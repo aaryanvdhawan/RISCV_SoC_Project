@@ -28,7 +28,9 @@ module RISCV_Pipeline (
                  rd_WB;
     
     logic [31:0] imm_ID, 
-                 imm_EX;
+                 imm_EX,
+                 imm_MEM;
+                 imm_WB;
     
     logic [31:0] rs1_data_ID, rs2_data_ID, 
                  rs1_data_EX, rs2_data_EX;
@@ -252,6 +254,7 @@ module RISCV_Pipeline (
             RegWrite_MEM   <= 1'b0;
             MemWrite_MEM   <= 1'b0;
             ResultSrc_MEM  <= 2'b00;
+            imm_MEM        <= 32'h0;
         end else begin
             pc_plus_4_MEM  <= pc_plus_4_EX;
             rd_MEM         <= rd_EX;
@@ -260,6 +263,7 @@ module RISCV_Pipeline (
             RegWrite_MEM   <= RegWrite_EX;
             MemWrite_MEM   <= MemWrite_EX;
             ResultSrc_MEM  <= ResultSrc_EX;
+            imm_MEM        <= imm_EX;
         end
     end
 
@@ -284,6 +288,7 @@ module RISCV_Pipeline (
             ReadData_WB    <= 32'h0;
             RegWrite_WB    <= 1'b0;
             ResultSrc_WB   <= 2'b00;
+            imm_WB         <= 32'h0;
         end else begin
             pc_plus_4_WB   <= pc_plus_4_MEM;
             rd_WB          <= rd_MEM;
@@ -291,6 +296,7 @@ module RISCV_Pipeline (
             ReadData_WB    <= ReadData_MEM;
             RegWrite_WB    <= RegWrite_MEM;
             ResultSrc_WB   <= ResultSrc_MEM;
+            imm_WB         <= imm_MEM;
         end
     end
 
@@ -300,6 +306,7 @@ module RISCV_Pipeline (
             2'b00: ResultWB = alu_result_WB;      // ALU result
             2'b01: ResultWB = ReadData_WB;        // Memory data
             2'b10: ResultWB = pc_plus_4_WB;       // PC + 4 (for JAL/JALR)
+            2'b11: ResultWB = imm_WB;             // Immediate (for LUI)
             default: ResultWB = alu_result_WB;
         endcase
     end
