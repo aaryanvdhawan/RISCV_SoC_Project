@@ -11,9 +11,11 @@ module HazardUnit (
     input  logic        RegWrite_MEM,
     input  logic [4:0]  rd_WB,
     input  logic        RegWrite_WB,
+    input  logic        busy_EX,
 
     output logic        stall_IF,
     output logic        stall_ID,
+    output logic        stall_EX,
     output logic        flush_ID,
     output logic        flush_EX,
     output logic [1:0]  forwardA_EX,
@@ -29,8 +31,9 @@ module HazardUnit (
     assign control_hazard = PCSrc_EX || ResultSrc_EX;
 
     // Stall and flush signals
-    assign stall_IF = load_use_hazard;
-    assign stall_ID = load_use_hazard;
+    assign stall_IF = load_use_hazard || busy_EX; // Stall IF stage for load-use hazard or if EX stage is busy
+    assign stall_ID = load_use_hazard || busy_EX; // Stall ID stage for load-use hazard or if EX stage is busy
+    assign stall_EX = busy_EX; // Stall EX stage if it's busy
     assign flush_ID = PCSrc_EX;
     assign flush_EX = load_use_hazard || control_hazard;
 

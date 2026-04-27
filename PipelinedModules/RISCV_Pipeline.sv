@@ -27,6 +27,8 @@ module RISCV_Pipeline (
                  rd_MEM, 
                  rd_WB;
     
+    logic [2:0]  funct3_EX;
+
     logic [31:0] imm_ID, 
                  imm_EX,
                  imm_MEM;
@@ -44,14 +46,14 @@ module RISCV_Pipeline (
                  RegWrite_MEM, MemWrite_MEM,
                  RegWrite_WB;
 
-    logic [1:0]  ResultSrc_ID, ImmSrc_ID,
+    logic [1:0]  ResultSrc_ID, 
                  ResultSrc_EX, 
                  ResultSrc_MEM,
                  ResultSrc_WB;
 
     logic [1:0]  aluOp_ID;
     
-    logic [3:0]  ALUCtrl_ID, ALUCtrl_EX;
+    logic [4:0]  ALUCtrl_ID, ALUCtrl_EX;
 
     logic [31:0] SR_A_EX, SR_B_EX, 
                  ReadData_MEM,
@@ -62,13 +64,14 @@ module RISCV_Pipeline (
 
     logic [31:0] OperandA, OperandB; 
 
-    logic [2:0]  funct3;
+    logic [2:0]  funct3, ImmSrc_ID;
     logic [6:0]  funct7;
                  
                  
     
     // Hazard Unit Signals
-    logic        stall_IF, stall_ID, flush_ID, flush_EX;
+    logic        stall_IF, stall_ID, stall_EX, flush_ID, flush_EX;
+    logic        busy_EX; // New signal to indicate if EX stage is busy
     logic [1:0]  forwardA_EX, forwardB_EX;
 
     // IF Stage
@@ -106,7 +109,8 @@ module RISCV_Pipeline (
             pc_ID        <= 32'h0;
             pc_plus_4_ID <= 32'h0;
             instr_ID     <= 32'h0;
-        end else if (!stall_ID) begin
+        end 
+        else if (!stall_ID) begin
             pc_ID        <= pc_IF;
             pc_plus_4_ID <= pc_plus_4_IF;
             instr_ID     <= instr_IF;
@@ -187,9 +191,29 @@ module RISCV_Pipeline (
             branch_EX     <= 1'b0;
             aluSrc_EX     <= 1'b0;
             jump_EX       <= 1'b0;
-            ALUCtrl_EX    <= 4'b0000;
+            ALUCtrl_EX    <= 5'b00000;
             ResultSrc_EX  <= 2'b00;
-        end else begin
+            funct3_EX     <= 3'b000;
+        end 
+        else if (stall_EX) begin
+            pc_EX         <= pc_EX;
+            pc_plus_4_EX  <= pc_plus_4_EX;
+            rd_EX         <= rd_EX;
+            rs1_EX        <= rs1_EX;
+            rs2_EX        <= rs2_EX;
+            imm_EX        <= imm_EX;
+            rs1_data_EX   <= rs1_data_EX;
+            rs2_data_EX   <= rs2_data_EX;
+            RegWrite_EX   <= RegWrite_EX;
+            MemWrite_EX   <= MemWrite_EX;
+            branch_EX     <= branch_EX;
+            aluSrc_EX     <= aluSrc_EX;
+            jump_EX       <= jump_EX;
+            ALUCtrl_EX    <= ALUCtrl_EX;
+            ResultSrc_EX  <= ResultSrc_EX;
+            funct3_EX     <= funct3_EX;
+        end
+        else begin
             pc_EX         <= pc_ID;
             pc_plus_4_EX  <= pc_plus_4_ID;
             rd_EX         <= rd_ID;
@@ -205,6 +229,7 @@ module RISCV_Pipeline (
             jump_EX       <= jump_ID;
             ALUCtrl_EX    <= ALUCtrl_ID;
             ResultSrc_EX  <= ResultSrc_ID;
+            funct3_EX     <= funct3;
         end
     end
 
@@ -244,6 +269,32 @@ module RISCV_Pipeline (
         .zero(zero_EX)
     );
 
+    // --- RV32M Extension Unit ---
+        logic [31:0] m_ext_result_EX;
+        logic        m_ext_valid;
+        
+        // Start pulse: Only trigger if it's an M-ext instruction AND we aren't already busy
+        logic m_ext_start;
+        assign m_ext_start = (ALUCtrl_EX[4]) && !busy_EX; 
+
+        M_Extension_Unit rv32m_unit (
+            .clk(clk),
+            .reset(reset),
+            .start(m_ext_start),
+            .funct3(funct3_EX),
+            .rs1(OperandA),
+            .rs2(OperandB),
+            .result(m_ext_result_EX),
+            .busy(busy_EX),
+            .valid(m_ext_valid)
+        );
+
+        // --- Execute Stage Output Mux ---
+        logic [31:0] final_execute_result;
+        // If ALUCtrl_EX[4] is high, it's an M-Extension instruction. Otherwise, standard ALU.
+        assign final_execute_result = (ALUCtrl_EX[4]) ? m_ext_result_EX : alu_result_EX;
+
+    // EX/MEM Pipeline Register
     // EX/MEM Pipeline Register
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -255,11 +306,12 @@ module RISCV_Pipeline (
             MemWrite_MEM   <= 1'b0;
             ResultSrc_MEM  <= 2'b00;
             imm_MEM        <= 32'h0;
-        end else begin
+        end 
+        else if (!stall_EX) begin 
             pc_plus_4_MEM  <= pc_plus_4_EX;
             rd_MEM         <= rd_EX;
-            alu_result_MEM <= alu_result_EX;
-            Write_data_MEM <= SR_B_EX; // Use forwarded data
+            alu_result_MEM <= final_execute_result; 
+            Write_data_MEM <= SR_B_EX;
             RegWrite_MEM   <= RegWrite_EX;
             MemWrite_MEM   <= MemWrite_EX;
             ResultSrc_MEM  <= ResultSrc_EX;
@@ -311,7 +363,6 @@ module RISCV_Pipeline (
         endcase
     end
     
-
     // Hazard Unit
     HazardUnit hazard_unit (
         .rs1_ID(rs1_ID),
@@ -325,8 +376,10 @@ module RISCV_Pipeline (
         .RegWrite_MEM(RegWrite_MEM),
         .rd_WB(rd_WB),
         .RegWrite_WB(RegWrite_WB),
+        .busy_EX(busy_EX),
         .stall_IF(stall_IF),
         .stall_ID(stall_ID),
+        .stall_EX(stall_EX),
         .flush_ID(flush_ID),
         .flush_EX(flush_EX),
         .forwardA_EX(forwardA_EX),
