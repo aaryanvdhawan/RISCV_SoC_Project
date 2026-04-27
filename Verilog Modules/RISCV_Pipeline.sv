@@ -277,7 +277,7 @@ module RISCV_Pipeline (
         logic m_ext_start;
         assign m_ext_start = (ALUCtrl_EX[4]) && !busy_EX; 
 
-        M_Extension_Unit rv32m_unit (
+        RV32M rv32m_unit (
             .clk(clk),
             .reset(reset),
             .start(m_ext_start),
