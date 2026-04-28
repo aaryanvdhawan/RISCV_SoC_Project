@@ -1,17 +1,14 @@
 module HazardUnit (
-    
-    input  logic [4:0]  rs1_ID,
-    input  logic [4:0]  rs2_ID,
-    input  logic [4:0]  rd_EX,
-    input  logic [4:0]  rs1_EX,
-    input  logic [4:0]  rs2_EX,
-    input  logic        PCSrc_EX,
-    input  logic        ResultSrc_EX,
+    input  logic [4:0]  rs1_ID, rs2_ID,
+    input  logic [4:0]  rd_EX, rs1_EX, rs2_EX,
+    input  logic        PCSrc_EX, ResultSrc_EX,
     input  logic [4:0]  rd_MEM,
     input  logic        RegWrite_MEM,
     input  logic [4:0]  rd_WB,
     input  logic        RegWrite_WB,
-    input  logic        busy_EX,
+    input  logic        busy_EX,    // From RV32M Multiplier/Divider
+    input  logic        l1i_stall,  // From IF stage L1I Cache Miss
+    input  logic        l1d_stall,  // From MEM stage L1D Cache Miss
 
     output logic        stall_IF,
     output logic        stall_ID,
@@ -26,16 +23,24 @@ module HazardUnit (
     logic load_use_hazard;
     assign load_use_hazard = ResultSrc_EX && ((rs1_ID == rd_EX) || (rs2_ID == rd_EX));
 
-    // Control hazard detection
-    logic control_hazard;
-    assign control_hazard = PCSrc_EX || ResultSrc_EX;
+    // Ripple Stall Logic 
+    // A stage stalls if it has a local reason to freeze, OR if a stage ahead of it freezes.
+    
+    // IF stalls for L1I misses, or if ID/EX/MEM back up.
+    assign stall_IF = l1i_stall || load_use_hazard || busy_EX || l1d_stall;
+    
+    // ID stalls for load-use, or if EX/MEM back up.
+    assign stall_ID = load_use_hazard || busy_EX || l1d_stall;
+    
+    // EX stalls if it's currently computing math, or if MEM backs up.
+    assign stall_EX = busy_EX || l1d_stall;
 
-    // Stall and flush signals
-    assign stall_IF = load_use_hazard || busy_EX; // Stall IF stage for load-use hazard or if EX stage is busy
-    assign stall_ID = load_use_hazard || busy_EX; // Stall ID stage for load-use hazard or if EX stage is busy
-    assign stall_EX = busy_EX; // Stall EX stage if it's busy
+    // Flushing Logic 
+    // Note: In physical hardware, a pipeline register's "Enable/Stall" pin usually 
+    // overrides its "Clear/Flush" pin. We flush on a branch (PCSrc_EX), or 
+    // insert a bubble for a load-use hazard.
     assign flush_ID = PCSrc_EX;
-    assign flush_EX = load_use_hazard || control_hazard;
+    assign flush_EX = PCSrc_EX || load_use_hazard;
 
     // Forwarding logic for EX stage
     always_comb begin
