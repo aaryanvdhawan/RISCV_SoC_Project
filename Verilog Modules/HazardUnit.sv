@@ -13,6 +13,7 @@ module HazardUnit (
     output logic        stall_IF,
     output logic        stall_ID,
     output logic        stall_EX,
+    output logic        stall_MEM,
     output logic        flush_ID,
     output logic        flush_EX,
     output logic [1:0]  forwardA_EX,
@@ -34,6 +35,9 @@ module HazardUnit (
     
     // EX stalls if it's currently computing math, or if MEM backs up.
     assign stall_EX = busy_EX || l1d_stall;
+
+    // MEM stalls if L1D cache misses.
+    assign stall_MEM = l1d_stall;
 
     // Flushing Logic 
     // Note: In physical hardware, a pipeline register's "Enable/Stall" pin usually 

@@ -1,8 +1,9 @@
 module RISCV_Core (
     input  logic         clk,
     input  logic         reset,
-    input  logic         start
+    input  logic         start,
     
+    axi4_if.master       ext_mainmem_bus
 );
     logic [31:0] pc_IF_next, pc_IF, 
                  pc_ID, 
@@ -84,13 +85,13 @@ module RISCV_Core (
         .clk(clk),
         .reset(reset),
         
-        // Master Ports (Inputs to the arbiter)
-        .axi_m0(axi_l1i_bus.slave),
-        .axi_m1(axi_l1d_bus.slave),
+        // CPU Masters (Connected as Slaves to the Interconnect)
+        .m_l1i(axi_l1i_bus.slave),
+        .m_l1d(axi_l1d_bus.slave),
         
-        // Slave Ports (Outputs from the arbiter)
-        .axi_s0(axi_bootrom_bus.master)
-        // .axi_s1(axi_l2_bus.master) // For later!
+        // Memory Slaves (Connected as Masters from the Interconnect)
+        .s_bootrom(axi_bootrom_bus.master),
+        .s_mainmem(ext_mainmem_bus) // Routes directly out of the core!
     );
 
     // IF Stage
@@ -112,15 +113,6 @@ module RISCV_Core (
     end
     // assign pc_out = pc_IF;
 
-    // Placeholder for Instruction Memory
-    // IMEM IMEM (
-    //     .pc(pc_IF),
-    //     .clk(clk),
-    //     .reset(reset),
-    //     .write_en(1'b0),
-    //     .write_instr(32'h0),
-    //     .instr_out(instr_IF)
-    // );
     // --- 1. L1 Instruction Cache ---
     L1I_Cache l1i_cache (
         .clk(clk),
@@ -137,16 +129,15 @@ module RISCV_Core (
     );
 
     // --- 3. The Boot ROM ---
-    BootROM boot_rom (
+    BootROM_AXI boot_rom (
         .clk(clk),
         .reset(reset),
-        // AXI4 Slave Interface
-        .axi(axi_bootrom_bus.slave)
+        .bus(axi_bootrom_bus.slave)
     );
 
     // IF/ID Pipeline Register
     always_ff @(posedge clk) begin
-        if (reset || flush_ID) begin
+        if (reset) begin
             pc_ID        <= 32'h0;
             pc_plus_4_ID <= 32'h0;
             instr_ID     <= 32'h0;
@@ -156,7 +147,12 @@ module RISCV_Core (
             pc_plus_4_ID <= pc_plus_4_IF;
             instr_ID     <= instr_IF;
         end
-        else begin
+        else if (flush_ID) begin
+            pc_ID        <= 32'h0;
+            pc_plus_4_ID <= 32'h0;
+            instr_ID     <= 32'h0;
+        end
+         else begin
             pc_ID        <= pc_ID;
             pc_plus_4_ID <= pc_plus_4_ID;
             instr_ID     <= instr_ID;
@@ -218,7 +214,7 @@ module RISCV_Core (
 
     // ID/EX Pipeline Register
     always_ff @(posedge clk) begin
-        if (reset || flush_EX) begin
+        if (reset) begin
             pc_EX          <= 32'h0;
             pc_plus_4_EX   <= 32'h0;
             rd_EX          <= 5'h0;
@@ -235,7 +231,6 @@ module RISCV_Core (
             ALUCtrl_EX     <= 5'b00000;
             ResultSrc_EX   <= 2'b00;
             funct3_EX      <= 3'b000;
-            mult_div_start <= 1'b0;
         end 
         else if (stall_EX) begin
             pc_EX          <= pc_EX;
@@ -254,7 +249,24 @@ module RISCV_Core (
             ALUCtrl_EX     <= ALUCtrl_EX;
             ResultSrc_EX   <= ResultSrc_EX;
             funct3_EX      <= funct3_EX;
-            mult_div_start <= 1'b0; // Hold the start signal steady if we're stalled
+        end
+        else if (flush_EX) begin
+            pc_EX          <= 32'h0;
+            pc_plus_4_EX   <= 32'h0;
+            rd_EX          <= 5'h0;
+            rs1_EX         <= 5'h0;
+            rs2_EX         <= 5'h0;
+            imm_EX         <= 32'h0;
+            rs1_data_EX    <= 32'h0;
+            rs2_data_EX    <= 32'h0;
+            RegWrite_EX    <= 1'b0;
+            MemWrite_EX    <= 1'b0;
+            branch_EX      <= 1'b0;
+            aluSrc_EX      <= 1'b0;
+            jump_EX        <= 1'b0;
+            ALUCtrl_EX     <= 5'b00000;
+            ResultSrc_EX   <= 2'b00;
+            funct3_EX      <= 3'b000;
         end
         else begin
             pc_EX         <= pc_ID;
@@ -273,9 +285,26 @@ module RISCV_Core (
             ALUCtrl_EX    <= ALUCtrl_ID;
             ResultSrc_EX  <= ResultSrc_ID;
             funct3_EX     <= funct3;
-             // Start mult/div if it's an M-extension instruction and we're not already busy
         end
     end
+
+    // Add a flip-flop to remember if we've already started this instruction
+    logic math_started;
+
+    always_ff @(posedge clk) begin
+        if (reset || flush_EX) begin
+            math_started <= 1'b0;
+        end else if (!stall_EX) begin
+            // When a new instruction moves into EX, reset our tracker
+            math_started <= 1'b0;
+        end else if (m_ext_start) begin
+            // Once we send the start pulse, remember it!
+            math_started <= 1'b1;
+        end
+    end
+
+    // Only trigger the start pulse if we haven't already started it for this instruction
+    assign m_ext_start = (ALUCtrl_EX[4]) && !busy_EX && !math_started;
 
     // EX Stage
     
@@ -360,19 +389,21 @@ module RISCV_Core (
             ResultSrc_MEM  <= ResultSrc_EX;
             imm_MEM        <= imm_EX;
         end
+        else begin
+            pc_plus_4_MEM  <= pc_plus_4_MEM;
+            rd_MEM         <= rd_MEM;
+            alu_result_MEM <= alu_result_MEM;
+            Write_data_MEM <= Write_data_MEM;
+            RegWrite_MEM   <= RegWrite_MEM;
+            MemWrite_MEM   <= MemWrite_MEM;
+            ResultSrc_MEM  <= ResultSrc_MEM;
+            imm_MEM        <= imm_MEM;
+        end
     end
 
     // MEM Stage
 
-    // Data Memory 
-    // DataMem data_mem (
-    //     .clk(clk),
-    //     .reset(reset),
-    //     .we(MemWrite_MEM),
-    //     .addr(alu_result_MEM),
-    //     .wdata(Write_data_MEM),
-    //     .rdata(ReadData_MEM)
-    // );
+    // L1 Data Cache
     L1D_Cache l1d_cache (
         .clk(clk),
         .reset(reset),
@@ -381,18 +412,18 @@ module RISCV_Core (
         .cpu_addr(alu_result_MEM),
         .cpu_wdata(Write_data_MEM),
         .cpu_we(MemWrite_MEM),
-        // Request is valid if it's a load or a store
+        .cpu_wmask(4'b1111), // Assuming Word writes for now; link to CPU byte enables later
         .cpu_req_valid(MemWrite_MEM | ResultSrc_MEM[0]), 
         .cpu_rdata(ReadData_MEM),
         .cpu_stall(l1d_stall),
         
         // AXI4 Master Interface
-        .axi(axi_l1d_bus.master)
+        .bus(axi_l1d_bus.master)
     );
 
     // MEM/WB Pipeline Register
     always_ff @(posedge clk) begin
-        if (reset) begin
+        if (reset || l1d_stall) begin
             pc_plus_4_WB   <= 32'h0;
             rd_WB          <= 5'h0;
             alu_result_WB  <= 32'h0;
@@ -441,6 +472,7 @@ module RISCV_Core (
         .stall_IF(stall_IF),
         .stall_ID(stall_ID),
         .stall_EX(stall_EX),
+        .stall_MEM(stall_MEM),
         .flush_ID(flush_ID),
         .flush_EX(flush_EX),
         .forwardA_EX(forwardA_EX),
