@@ -7,8 +7,7 @@ module HazardUnit (
     input  logic [4:0]  rd_WB,
     input  logic        RegWrite_WB,
     input  logic        busy_EX,    // From RV32M Multiplier/Divider
-    input  logic        l1i_stall,  // From IF stage L1I Cache Miss
-    input  logic        l1d_stall,  // From MEM stage L1D Cache Miss
+    input  logic        l1_stall,  // From IF stage L1I Cache Miss
 
     output logic        stall_IF,
     output logic        stall_ID,
@@ -28,16 +27,16 @@ module HazardUnit (
     // A stage stalls if it has a local reason to freeze, OR if a stage ahead of it freezes.
     
     // IF stalls for L1I misses, or if ID/EX/MEM back up.
-    assign stall_IF = l1i_stall || load_use_hazard || busy_EX || l1d_stall;
+    assign stall_IF = l1_stall || load_use_hazard || busy_EX;
     
     // ID stalls for load-use, or if EX/MEM back up.
-    assign stall_ID = load_use_hazard || busy_EX || l1d_stall;
+    assign stall_ID = load_use_hazard || busy_EX || l1_stall;
     
     // EX stalls if it's currently computing math, or if MEM backs up.
-    assign stall_EX = busy_EX || l1d_stall;
+    assign stall_EX = busy_EX || l1_stall;
 
     // MEM stalls if L1D cache misses.
-    assign stall_MEM = l1d_stall;
+    assign stall_MEM = l1_stall;
 
     // Flushing Logic 
     // Note: In physical hardware, a pipeline register's "Enable/Stall" pin usually 

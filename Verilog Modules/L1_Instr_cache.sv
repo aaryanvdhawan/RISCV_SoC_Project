@@ -1,3 +1,4 @@
+`timescale 1ns/1ps
 module L1I_Cache (
     input  logic         clk,
     input  logic         reset,
@@ -7,19 +8,30 @@ module L1I_Cache (
     output logic [31:0]  cpu_instr_out,   
     output logic         cpu_stall,       
 
-    output logic [31:0]  bus_addr,
-    output logic         bus_read_req,
-    input  logic         bus_ready,
-    input  logic [127:0] bus_read_data,   // Full 16-byte block from bus
-    input  logic         bus_read_valid
+    // --- AXI4 Manager Read Interface ---
+    // Read Address Channel (AR)
+    output logic [31:0]  m_axi_araddr,
+    output logic         m_axi_arvalid,
+    input  logic         m_axi_arready,
+    output logic [7:0]   m_axi_arlen,
+    output logic [2:0]   m_axi_arsize,
+    output logic [1:0]   m_axi_arburst,
+    
+    // Read Data Channel (R)
+    input  logic [31:0]  m_axi_rdata,
+    input  logic [1:0]   m_axi_rresp,
+    input  logic         m_axi_rlast,
+    input  logic         m_axi_rvalid,
+    output logic         m_axi_rready
 );
 
-    // Address Slicing
+    // --- Cache Parameters & Address Slicing ---
+    // 32-bit PC sliced into: Tag (23 bits), Index (5 bits -> 32 Sets), Offset (4 bits -> 16 Bytes/Line)
     wire [3:0]  offset = cpu_pc[3:0];
     wire [4:0]  index  = cpu_pc[8:4];
     wire [22:0] tag    = cpu_pc[31:9];
 
-    // The Physical SRAM Arrays 
+    // --- Physical SRAM Arrays (2-Way Set Associative) ---
     // Way 0
     logic         valid_0 [0:31];
     logic [22:0]  tag_0   [0:31];
@@ -30,123 +42,75 @@ module L1I_Cache (
     logic [22:0]  tag_1   [0:31];
     logic [127:0] data_1  [0:31];
 
-    // 1-bit LRU tracker (0 means replace Way 0, 1 means replace Way 1)
-    logic         lru     [0:31]; 
-
-    // Hit Logic 
-    wire hit_0 = valid_0[index] && (tag_0[index] == tag);
-    wire hit_1 = valid_1[index] && (tag_1[index] == tag);
-    wire cache_hit = hit_0 | hit_1;
-
-    // Data Extraction MUX 
-    // Select the winning 128-bit block
-    wire [127:0] hit_line = hit_0 ? data_0[index] : data_1[index];
-
-    // Select the specific 32-bit instruction based on the offset
-    // offset[3:2] determines which of the four words in the block we want
-    assign cpu_instr_out = (offset[3:2] == 2'b00) ? hit_line[31:0]   :
-                           (offset[3:2] == 2'b01) ? hit_line[63:32]  :
-                           (offset[3:2] == 2'b10) ? hit_line[95:64]  :
-                                                    hit_line[127:96] ;
-
-    // Stall CPU if there's a valid request but no hit
-    assign cpu_stall = cpu_req_valid && !cache_hit;
-
-    // --- 3. LRU Update Logic (Synchronous) ---
-    always_ff @(posedge clk) begin
-        if (reset) begin
-            for (int i = 0; i < 32; i++) begin
-                valid_0[i] <= 1'b0;
-                valid_1[i] <= 1'b0;
-                lru[i]     <= 1'b0;
-            end
-        end else if (cpu_req_valid && cache_hit) begin
-            // On a hit, update LRU to point to the *other* way
-            if (hit_0) lru[index] <= 1'b1; // We just used 0, so 1 is now LRU
-            if (hit_1) lru[index] <= 1'b0; // We just used 1, so 0 is now LRU
-        end
-        // NOTE: We will also update valid bits and data here during a Cache Miss fill
-    end
-
-    // --- FSM State Declarations ---
-    typedef enum logic [1:0] {
-        COMPARE     = 2'b00,  // Normal operation: Checking for hit
-        AXI_AR_REQ  = 2'b01,  // Miss: Sending address to AXI bus
-        AXI_R_WAIT  = 2'b10,  // Waiting: Receiving 4 beats of data
-        ALLOCATE    = 2'b11   // Update: Writing 128-bit line to SRAM
-    } state_t;
-    
+    // --- Internal State & Buffers ---
+    typedef enum logic [1:0] {COMPARE, AXI_AR_REQ, AXI_R_WAIT, ALLOCATE} state_t;
     state_t state, next_state;
 
-    // --- Temporary Buffers for Burst Data ---
     logic [127:0] line_buffer;
-    logic [1:0]   beat_count;      // Counts from 0 to 3 for the 4 beats
-    
-    // Target way to evict/allocate into (determined by LRU)
-    wire target_way = lru[index];
+    logic [1:0]   beat_count;
+    logic         target_way; // Pseudo-random/LRU replacement way pointer
 
-    // --- Next State Logic ---
+    // --- Hit/Miss Logic ---
+    logic hit_0, hit_1, cache_hit, cache_miss;
+    
+    assign hit_0      = valid_0[index] && (tag_0[index] == tag);
+    assign hit_1      = valid_1[index] && (tag_1[index] == tag);
+    assign cache_hit  = (hit_0 | hit_1) && cpu_req_valid;
+    assign cache_miss = !cache_hit && cpu_req_valid;
+
+    // --- CPU Data Output Multiplexer ---
+    // Select the correct 32-bit word from the 128-bit cache line based on offset[3:2]
+    logic [127:0] hit_data;
+    assign hit_data = hit_0 ? data_0[index] : data_1[index];
+
     always_comb begin
-        next_state = state;
-        
-        // Default AXI Master outputs
-        axi_arvalid = 1'b0;
-        axi_rready  = 1'b0;
-        
-        case (state)
-            COMPARE: begin
-                // If the CPU wants an instruction and we missed, stall and fetch
-                if (cpu_req_valid && !cache_hit) begin
-                    next_state = AXI_AR_REQ;
-                end
-            end
-            AXI_AR_REQ: begin
-                axi_arvalid = 1'b1;
-                // Once the bus accepts the address, move to waiting for data
-                if (axi_arready) begin
-                    next_state = AXI_R_WAIT;
-                end
-            end
-            AXI_R_WAIT: begin
-                axi_rready = 1'b1;
-                // Stay here until we get valid data AND it is the last beat (rlast)
-                if (axi_rvalid && axi_rlast) begin
-                    next_state = ALLOCATE;
-                end
-            end
-            ALLOCATE: begin
-                // Takes 1 cycle to write into SRAM, then back to normal
-                next_state = COMPARE;
-            end
+        case (offset[3:2])
+            2'b00: cpu_instr_out = hit_data[31:0];
+            2'b01: cpu_instr_out = hit_data[63:32];
+            2'b10: cpu_instr_out = hit_data[95:64];
+            2'b11: cpu_instr_out = hit_data[127:96];
         endcase
     end
 
-    always_ff @(posedge clk) begin
+    // Stall CPU if there is a miss and we aren't done allocating
+    assign cpu_stall = cache_miss || (state != COMPARE);
+
+
+    // --- FSM Sequential Logic ---
+    always_ff @(posedge clk or posedge reset) begin
         if (reset) begin
             state <= COMPARE;
             beat_count <= 2'b00;
-            line_buffer <= 128'b0;
+            target_way <= 1'b0;
+            
+            // Clear Valid Bits on Reset
+            for (int i = 0; i < 32; i++) begin
+                valid_0[i] <= 1'b0;
+                valid_1[i] <= 1'b0;
+            end
         end else begin
             state <= next_state;
+            
+            // Pseudo-random replacement strategy: toggle way every cycle
+            target_way <= ~target_way; 
 
             // Shift Register: Assemble the 128-bit block as AXI beats arrive
-            if (state == AXI_R_WAIT && axi_rvalid && axi_rready) begin
-                // Shift existing data left by 32, and bring in new 32-bit beat
-                line_buffer <= {axi_rdata, line_buffer[127:32]};
-                beat_count <= beat_count + 1'b1;
+            if (state == AXI_R_WAIT && m_axi_rvalid && m_axi_rready) begin
+                // Shift existing data down by 32, bring in new 32-bit beat at the top
+                line_buffer <= {m_axi_rdata, line_buffer[127:32]};
+                beat_count  <= beat_count + 1'b1;
             end
 
-            // Reset beat count when returning to COMPARE
             if (state == ALLOCATE) begin
-                beat_count <= 2'b00;
+                beat_count <= 2'b00; // Reset beat count for next miss
             end
         end
     end
 
-    // SRAM Array Write Logic 
+    // --- SRAM Array Write (Allocate) Logic ---
     always_ff @(posedge clk) begin
         if (state == ALLOCATE) begin
-            // We write the fully assembled 128-bit line_buffer into the target way
+            // Write the fully assembled 128-bit line_buffer into the physical cache
             if (target_way == 1'b0) begin
                 valid_0[index] <= 1'b1;
                 tag_0[index]   <= tag;
@@ -159,11 +123,52 @@ module L1I_Cache (
         end
     end
 
-    // --- Continuous AXI Address Assignments ---
-    // Align address to 16-byte boundary by zeroing bottom 4 bits
-    assign axi_araddr = {cpu_pc[31:4], 4'b0000}; 
-    assign axi_arlen  = 8'd3;   // AXI length is (Beats - 1), so 3 means 4 beats
-    assign axi_arsize = 3'b010; // 4 Bytes (32 bits) per beat
-    assign axi_arburst = 2'b01; // INCR burst type (address increments automatically)
+
+    // --- FSM Combinational Logic ---
+    always_comb begin
+        // Defaults
+        next_state    = state;
+        m_axi_arvalid = 1'b0;
+        m_axi_rready  = 1'b0;
+
+        case (state)
+            COMPARE: begin
+                if (cache_miss) begin
+                    next_state = AXI_AR_REQ;
+                end
+            end
+
+            AXI_AR_REQ: begin
+                m_axi_arvalid = 1'b1; // Tell interconnect address is valid
+                if (m_axi_arready) begin // Interconnect accepted the address
+                    next_state = AXI_R_WAIT;
+                end
+            end
+
+            AXI_R_WAIT: begin
+                m_axi_rready = 1'b1; // Tell interconnect we can accept data
+                // Wait for the final beat of the burst
+                if (m_axi_rvalid && m_axi_rlast) begin 
+                    next_state = ALLOCATE;
+                end
+            end
+
+            ALLOCATE: begin
+                // One cycle to write to SRAM arrays, then return to normal operation
+                next_state = COMPARE;
+            end
+            
+            default: next_state = COMPARE;
+        endcase
+    end
+
+    // --- Continuous AXI Assignments ---
+    // Align address to 16-byte boundary by zeroing the bottom 4 bits
+    assign m_axi_araddr  = {cpu_pc[31:4], 4'b0000};
+    
+    // AXI Burst Configurations
+    assign m_axi_arlen   = 8'd3;   // 4 beats total (Length is N-1)
+    assign m_axi_arsize  = 3'b010; // 4 Bytes (32 bits) per beat
+    assign m_axi_arburst = 2'b01;  // INCR (Incrementing) burst type
 
 endmodule

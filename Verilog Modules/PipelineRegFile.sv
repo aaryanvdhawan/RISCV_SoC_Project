@@ -6,8 +6,6 @@ module PipelineRegFile (
     input  logic  [4:0]  rd_addr,
     input  logic  [31:0] rd_data,
     input  logic         rd_we,
-    input  logic  [4:0]  SW,
-    output logic  [15:0] OUT,
     output logic  [31:0] rs1_data,
     output logic  [31:0] rs2_data
 );
@@ -23,9 +21,6 @@ module PipelineRegFile (
     // Read ports
     assign rs1_data = (rs1_addr == 0) ? 32'b0 : regs[rs1_addr];
     assign rs2_data = (rs2_addr == 0) ? 32'b0 : regs[rs2_addr];
-
-    // Output the lower 16 bits of the selected register
-    assign OUT = regs[SW][15:0];
 
     // Write port
     always_ff @(negedge clk) begin

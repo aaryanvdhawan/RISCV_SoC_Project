@@ -13,6 +13,7 @@ interface axi4_if #(
     logic                  rlast;
     logic                  rvalid;
     logic                  rready;
+    logic [1:0]            rresp;
 
     // Write Address Channel (AW)
     logic [ADDR_WIDTH-1:0] awaddr;
@@ -30,6 +31,12 @@ interface axi4_if #(
     logic [1:0]            bresp;
     logic                  bvalid;
     logic                  bready;
+
+    // Config handles
+    logic [2:0] arsize;
+    logic [1:0] arburst;
+    logic [2:0] awsize;
+    logic [1:0] awburst;
 
     // Master port (L1 Caches, L2 Cache outward)
     modport master (
