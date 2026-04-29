@@ -5,6 +5,7 @@ module RISCV_Core (
     
     axi4_if.master       ext_mainmem_bus
 );
+    localparam NOP = 32'h00000013; // ADDI x0, x0, 0
     // AXI4 Bus Instantiations 
     axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(32)) l1i_axi();
     axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(32)) l1d_axi();
@@ -24,7 +25,7 @@ module RISCV_Core (
     logic [31:0] instr_IF, 
                  instr_ID;
     
-    logic [6:0]  opcode;
+    logic [6:0]  opcode, opcode_EX;
     
     logic [4:0]  rd_ID, rs1_ID, rs2_ID, 
                  rd_EX, rs1_EX, rs2_EX, 
@@ -69,7 +70,7 @@ module RISCV_Core (
     logic [31:0] OperandA, OperandB; 
 
     logic [2:0]  funct3, ImmSrc_ID;
-    logic [6:0]  funct7;
+    logic [6:0]  funct7, funct7_EX;
                  
                  
     
@@ -125,7 +126,7 @@ module RISCV_Core (
         .cpu_pc         (pc_IF),
         .cpu_req_valid  (1'b1), // Always fetch
         .cpu_instr_out  (instr_IF),
-        .cpu_stall      (icache_stall),
+        .cpu_stall      (l1i_stall),
 
         // AXI4 Interface (Mapping flat ports to SV Interface)
         .m_axi_araddr   (l1i_axi.araddr),
@@ -157,21 +158,21 @@ module RISCV_Core (
             pc_plus_4_ID <= 32'h0;
             instr_ID     <= 32'h0;
         end 
+        else if (flush_ID) begin
+            pc_ID        <= 32'h0;
+            pc_plus_4_ID <= 32'h0;
+            instr_ID     <= NOP; // Insert a NOP on flush to prevent unintended side effects
+        end
         else if (!stall_ID) begin
             pc_ID        <= pc_IF;
             pc_plus_4_ID <= pc_plus_4_IF;
             instr_ID     <= instr_IF;
         end
-        else if (flush_ID) begin
-            pc_ID        <= 32'h0;
-            pc_plus_4_ID <= 32'h0;
-            instr_ID     <= 32'h0;
-        end
-         else begin
-            pc_ID        <= pc_ID;
-            pc_plus_4_ID <= pc_plus_4_ID;
-            instr_ID     <= instr_ID;
-        end
+        //  else begin
+        //     pc_ID        <= pc_ID;
+        //     pc_plus_4_ID <= pc_plus_4_ID;
+        //     instr_ID     <= instr_ID;
+        // end
     end
 
     // ID Stage
@@ -244,25 +245,9 @@ module RISCV_Core (
             ALUCtrl_EX     <= 5'b00000;
             ResultSrc_EX   <= 2'b00;
             funct3_EX      <= 3'b000;
+            opcode_EX      <= 7'b0000000;
+            funct7_EX      <= 7'b0000000;
         end 
-        else if (stall_EX) begin
-            pc_EX          <= pc_EX;
-            pc_plus_4_EX   <= pc_plus_4_EX;
-            rd_EX          <= rd_EX;
-            rs1_EX         <= rs1_EX;
-            rs2_EX         <= rs2_EX;
-            imm_EX         <= imm_EX;
-            rs1_data_EX    <= rs1_data_EX;
-            rs2_data_EX    <= rs2_data_EX;
-            RegWrite_EX    <= RegWrite_EX;
-            MemWrite_EX    <= MemWrite_EX;
-            branch_EX      <= branch_EX;
-            aluSrc_EX      <= aluSrc_EX;
-            jump_EX        <= jump_EX;
-            ALUCtrl_EX     <= ALUCtrl_EX;
-            ResultSrc_EX   <= ResultSrc_EX;
-            funct3_EX      <= funct3_EX;
-        end
         else if (flush_EX) begin
             pc_EX          <= 32'h0;
             pc_plus_4_EX   <= 32'h0;
@@ -280,8 +265,10 @@ module RISCV_Core (
             ALUCtrl_EX     <= 5'b00000;
             ResultSrc_EX   <= 2'b00;
             funct3_EX      <= 3'b000;
+            opcode_EX      <= 7'b0000000;
+            funct7_EX      <= 7'b0000000;
         end
-        else begin
+        else if (!stall_EX) begin
             pc_EX         <= pc_ID;
             pc_plus_4_EX  <= pc_plus_4_ID;
             rd_EX         <= rd_ID;
@@ -298,24 +285,8 @@ module RISCV_Core (
             ALUCtrl_EX    <= ALUCtrl_ID;
             ResultSrc_EX  <= ResultSrc_ID;
             funct3_EX     <= funct3;
-        end
-    end
-
-    // Add a flip-flop to remember if we've already started this instruction
-    logic math_started;
-    // Only trigger the start pulse if we haven't already started it for this instruction
-    logic m_ext_start; 
-    assign m_ext_start = (ALUCtrl_EX[4]) && !busy_EX && !math_started;
-    
-    always_ff @(posedge clk) begin
-        if (reset || flush_EX) begin
-            math_started <= 1'b0;
-        end else if (!stall_EX) begin
-            // When a new instruction moves into EX, reset our tracker
-            math_started <= 1'b0;
-        end else if (m_ext_start) begin
-            // Once we send the start pulse, remember it!
-            math_started <= 1'b1;
+            opcode_EX     <= opcode;
+            funct7_EX     <= funct7;
         end
     end
 
@@ -355,29 +326,51 @@ module RISCV_Core (
         .zero(zero_EX)
     );
 
-    // --- RV32M Extension Unit ---
-        logic [31:0] m_ext_result_EX;
-        
-        // Start pulse: Only trigger if it's an M-ext instruction AND we aren't already busy
-        
+    // --- 1. Instruction Identification ---
+    // Ensure we gate by Opcode AND Funct7 to prevent BLT (opcode 1100011) 
+    // from ever touching the divider.
+    logic is_rv32m_instr_EX;
+    assign is_rv32m_instr_EX = (opcode_EX == 7'b0110011) && (funct7_EX == 7'b0000001);
 
-        RV32M rv32m_unit (
-            .clk(clk),
-            .reset(reset),
-            .start(m_ext_start),
-            .funct3(funct3_EX),
-            .rs1(OperandA),
-            .rs2(OperandB),
-            .result(m_ext_result_EX),
-            .busy(busy_EX),
-            .valid(m_ext_valid)
-        );
+    // --- 2. Single-Cycle Start Pulse Logic ---
+    logic math_started;
+    logic m_ext_start; 
+    assign m_ext_start = is_rv32m_instr_EX && !math_started && !flush_EX;
+    
+    // --- 3. The Instruction Tracker (State Management) ---
+    always_ff @(posedge clk) begin
+        if (reset || flush_EX) begin
+            math_started <= 1'b0;
+        end else if (m_ext_start) begin
+            // Lock the tracker the moment we fire the start pulse
+            math_started <= 1'b1;
+        end else if (!stall_EX) begin
+            // Reset the tracker ONLY when the instruction finally moves 
+            // out of the EX stage (stall released).
+            math_started <= 1'b0;
+        end
+    end
 
-        // --- Execute Stage Output Mux ---
-        logic [31:0] final_execute_result;
-        // If ALUCtrl_EX[4] is high, it's an M-Extension instruction. Otherwise, standard ALU.
-        assign final_execute_result = ALUCtrl_EX[4] ? (m_ext_valid ? m_ext_result_EX : 32'h0) : alu_result_EX;
+    // --- 4. RV32M Unit Instantiation ---
+    logic [31:0] m_ext_result_EX;
+    logic        m_ext_valid; 
+    
+    RV32M rv32m_unit (
+        .clk(clk),
+        .reset(reset),
+        .start(m_ext_start),     // Clean, gated pulse
+        .funct3(funct3_EX),
+        .rs1(OperandA),
+        .rs2(OperandB),
+        .result(m_ext_result_EX),
+        .busy(busy_EX),
+        .valid(m_ext_valid)
+    );
 
+    // --- Execute Stage Output Mux ---
+    logic [31:0] final_execute_result;
+    assign final_execute_result = (is_rv32m_instr_EX) ? m_ext_result_EX : alu_result_EX;
+    
     // EX/MEM Pipeline Register
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -390,7 +383,7 @@ module RISCV_Core (
             ResultSrc_MEM  <= 2'b00;
             imm_MEM        <= 32'h0;
         end 
-        else if (!stall_EX) begin 
+        else if (!stall_MEM) begin 
             pc_plus_4_MEM  <= pc_plus_4_EX;
             rd_MEM         <= rd_EX;
             alu_result_MEM <= final_execute_result; 
@@ -400,16 +393,16 @@ module RISCV_Core (
             ResultSrc_MEM  <= ResultSrc_EX;
             imm_MEM        <= imm_EX;
         end
-        else begin
-            pc_plus_4_MEM  <= pc_plus_4_MEM;
-            rd_MEM         <= rd_MEM;
-            alu_result_MEM <= alu_result_MEM;
-            Write_data_MEM <= Write_data_MEM;
-            RegWrite_MEM   <= RegWrite_MEM;
-            MemWrite_MEM   <= MemWrite_MEM;
-            ResultSrc_MEM  <= ResultSrc_MEM;
-            imm_MEM        <= imm_MEM;
-        end
+        // else begin
+        //     pc_plus_4_MEM  <= pc_plus_4_MEM;
+        //     rd_MEM         <= rd_MEM;
+        //     alu_result_MEM <= alu_result_MEM;
+        //     Write_data_MEM <= Write_data_MEM;
+        //     RegWrite_MEM   <= RegWrite_MEM;
+        //     MemWrite_MEM   <= MemWrite_MEM;
+        //     ResultSrc_MEM  <= ResultSrc_MEM;
+        //     imm_MEM        <= imm_MEM;
+        // end
     end
 
     // MEM Stage
@@ -421,12 +414,12 @@ module RISCV_Core (
         
         // CPU Interface
         .cpu_req_addr   (alu_result_MEM),
-        .cpu_req_valid  (MemRead_MEM | MemWrite_MEM), // High for Loads/Stores
+        .cpu_req_valid  ((ResultSrc_MEM == 2'b01) | MemWrite_MEM), // High for Loads/Stores
         .cpu_write_en   (MemWrite_MEM),
         .cpu_write_strb (4'b1111), // Adjust based on SB/SH/SW decoding logic
         .cpu_write_data (Write_data_MEM),
         .cpu_read_data  (ReadData_MEM),
-        .dcache_stall   (dcache_stall),
+        .dcache_stall   (l1d_stall),
 
         // AXI4 Interface (Mapping flat ports to SV Interface)
         // AW Channel
@@ -496,7 +489,28 @@ module RISCV_Core (
             default: ResultWB = alu_result_WB;
         endcase
     end
-    
+    // 1. Create a stable, gated branch signal
+    // 1. Logic to evaluate if the specific branch condition (BEQ, BNE, BLT) is met
+    logic branch_satisfied;
+    always_comb begin
+        case (funct3_EX)
+            3'b000:  branch_satisfied = zero_EX;              // BEQ
+            3'b001:  branch_satisfied = !zero_EX;             // BNE
+            3'b100:  branch_satisfied = alu_result_EX[0];     // BLT (Assumes ALU returns 1 if Less Than)
+            3'b101:  branch_satisfied = !alu_result_EX[0];    // BGE
+            default: branch_satisfied = 1'b0;
+        endcase
+    end
+
+    // 2. The Gated "Decision" signal (ignores the Divider spikes)
+    logic branch_decision_stable;
+    assign branch_decision_stable = (opcode_EX == 7'b1100011) && branch_satisfied && !busy_EX;
+    logic PCSrc_EX;
+    // 3. The Register (Final protection against the Zero_EX glitches)
+    always_ff @(posedge clk) begin
+        if (reset) PCSrc_EX <= 1'b0;
+        else       PCSrc_EX <= branch_decision_stable; 
+    end
     // Hazard Unit
     HazardUnit hazard_unit (
         .rs1_ID(rs1_ID),
@@ -504,7 +518,7 @@ module RISCV_Core (
         .rd_EX(rd_EX),
         .rs1_EX(rs1_EX),
         .rs2_EX(rs2_EX),
-        .PCSrc_EX(branch_EX & zero_EX),
+        .PCSrc_EX(PCSrc_EX),
         .ResultSrc_EX(ResultSrc_EX[0]), // Load instruction
         .rd_MEM(rd_MEM),
         .RegWrite_MEM(RegWrite_MEM),

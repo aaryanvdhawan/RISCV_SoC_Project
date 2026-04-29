@@ -63,8 +63,9 @@ module L1_data_cache (
     logic [127:0] data  [0:3][0:63];
 
     // --- Internal State & Buffers ---
-    typedef enum logic [2:0] {
+    typedef enum logic [3:0] {
         COMPARE, 
+        EVICT_READ,
         AXI_AW_REQ, AXI_W_DATA, AXI_B_WAIT,  // Write-back (Eviction) states
         AXI_AR_REQ, AXI_R_WAIT,              // Fetch (Allocation) states
         ALLOCATE
@@ -131,30 +132,31 @@ module L1_data_cache (
             end
         end else begin
             state <= next_state;
-            
             // Shift target_way to rotate replacement policy
             if (state == COMPARE && cache_hit) begin
                  target_way <= target_way + 1'b1;
             end
-
+            if (state == EVICT_READ) begin
+                // By the time we enter this state, the synchronous SRAM has output the data.
+                // Latch the entire 128-bit cache line out of the data RAM into our buffer
+                // so the AXI_W_DATA state can burst it out safely.
+                line_buffer <= data[target_way][index]; 
+            end
             // AXI Read: Assemble 128-bit block as beats arrive
             if (state == AXI_R_WAIT && m_axi_rvalid && m_axi_rready) begin
                 line_buffer <= {m_axi_rdata, line_buffer[127:32]};
                 beat_count  <= beat_count + 1'b1;
             end
-            
             // AXI Write: Shift line_buffer to send out 32-bit beats
             if (state == AXI_W_DATA && m_axi_wvalid && m_axi_wready) begin
                 line_buffer <= {32'b0, line_buffer[127:32]};
                 beat_count  <= beat_count + 1'b1;
             end
-
             // Populate eviction buffer on a miss requiring write-back
             if (state == COMPARE && cache_miss && is_dirty) begin
                 line_buffer <= data[target_way][index];
                 beat_count  <= 2'b00;
             end
-
             // Reset beat count when allocation finishes
             if (state == ALLOCATE) beat_count <= 2'b00;
         end
@@ -190,12 +192,27 @@ module L1_data_cache (
 
         case (state)
             COMPARE: begin
-                if (cache_miss) begin
-                    if (is_dirty) next_state = AXI_AW_REQ; // Evict old line first
-                    else          next_state = AXI_AR_REQ; // Just fetch new line
+                if (cpu_req_valid) begin
+                    if (cache_hit) begin
+                        next_state = COMPARE; // Hit! Stay in compare
+                    end else begin
+                        // Cache Miss! Check the dirty bit of the LRU way
+                        if (dirty[target_way][index]) begin
+                            // WAY IS DIRTY: Go to EVICT_READ to fetch the old data from SRAM
+                            next_state = EVICT_READ; 
+                        end else begin
+                            // WAY IS CLEAN: Safe to overwrite, skip eviction, go to Read request
+                            next_state = AXI_AR_REQ; 
+                        end
+                    end
                 end
             end
-
+            EVICT_READ: begin
+                // The SRAM was given the address during COMPARE. 
+                // We waited 1 cycle, so the old data is now sitting on the SRAM output wires.
+                // Move immediately to request the AXI bus.
+                next_state = AXI_AW_REQ;
+            end
             // --- Write-Back (Eviction) States ---
             AXI_AW_REQ: begin
                 m_axi_awvalid = 1'b1;

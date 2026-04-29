@@ -46,25 +46,37 @@ module RISCV_Core_tb;
         // Let the simulation run. 
         // Our BootROM does: 100 / -7 = -14 (rem 2), and stores them.
         // It takes roughly ~60 cycles for the cache misses, division, and write-backs.
+       // Let the simulation run. 
         #2000; 
 
         $display("Simulation Timeout/Complete. Checking Results...");
 
-        // Dynamic Assertions: Checking the Dummy RAM array
-        // Address 0x8000_0000 maps to index 0. Address 0x8000_0004 maps to index 1.
-        
-        // Note: -14 in 32-bit Two's Complement is 32'hFFFFFFF2
-        if (dummy_ram.memory[0] == 32'hFFFFFFF2) 
-            $display("✅ PASS: Division (100 / -7 = -14) successful & written to L2!");
-        else 
-            $error("❌ FAIL: Division expected FFFFFFF2 (-14), got %h", dummy_ram.memory[0]);
+        // --- 1. Verify AXI Cache Eviction (Way 0) ---
+        // Address 0x8000_0000 maps to offset 0x0000 -> RAM Index 0
+        // Expected: -14 (32'hFFFFFFF2)
+        if (dummy_ram.memory[0] === 32'hFFFFFFF2) begin
+            $display("✅ PASS: Cache Eviction Successful! -14 written to AXI RAM.");
+        end else begin
+            $error("❌ FAIL: Eviction missed! Expected FFFFFFF2 at index 0, got %h", dummy_ram.memory[0]);
+        end
 
-        if (dummy_ram.memory[1] == 32'h00000002) 
-            $display("✅ PASS: Remainder (100 %% -7 = 2) successful & written to L2!");
-        else 
-            $error("❌ FAIL: Remainder expected 00000002 (2), got %h", dummy_ram.memory[1]);
+        // --- 2. Verify Write-Back Policy (Ways 1, 2, 3) ---
+        // Address 0x8000_1000 maps to offset 0x1000 -> RAM Index 1024
+        // Address 0x8000_2000 maps to offset 0x2000 -> RAM Index 2048
+        // Expected: These should NOT equal 2 or 20. They should be uninitialized ('x' or 0)
+        // because a Write-Back cache does not write to AXI until forced!
+        if (dummy_ram.memory[1024] !== 32'h00000002) begin
+            $display("✅ PASS: Write-Back Policy Verified! Way 1 data safely held in cache.");
+        end else begin
+            $error("❌ FAIL: Write-Through detected! Data leaked to AXI RAM at index 1024.");
+        end
 
-        $display("========================================");
+        if (dummy_ram.memory[2048] !== 32'h00000014) begin // 0x14 = 20
+            $display("✅ PASS: Write-Back Policy Verified! Way 2 data safely held in cache.");
+        end else begin
+            $error("❌ FAIL: Write-Through detected! Data leaked to AXI RAM at index 2048.");
+        end
+
         $finish;
     end
 

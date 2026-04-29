@@ -53,7 +53,7 @@ module RV32M (
         end
     end
 
-    assign busy  = div_busy;
+    assign busy  = div_busy || (div_start && !div_valid);
     assign valid = funct3[2] ? div_valid : start; // Multiplier is 1-cycle [cite: 10]
 
 endmodule

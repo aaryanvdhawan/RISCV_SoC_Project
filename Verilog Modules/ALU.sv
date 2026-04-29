@@ -16,7 +16,7 @@ module ALU #(
     localparam ALU_XOR  = 5'b00011;
     localparam ALU_SLL  = 5'b00100;
     localparam ALU_SRL  = 5'b00101;
-    localparam ALU_SUB  = 5'b00110;
+    localparam ALU_SUB  = 5'b01100;
     localparam ALU_SRA  = 5'b00111;
     localparam ALU_SLT  = 5'b01000;
     localparam ALU_SLTU = 5'b01001;
@@ -31,12 +31,12 @@ module ALU #(
             ALU_SRL:   result = a >> b[4:0];
             ALU_SUB:   result = a - b;
             ALU_SRA:   result = $signed(a) >>> b[4:0];
-            ALU_SLT:   result = ($signed(a) < $signed(b)) ? 1 : 0;
-            ALU_SLTU:  result = (a < b) ? 1 : 0;
-            default:   result = '0;
+            ALU_SLT:   result = ($signed(a) < $signed(b)) ? 'd1 : 'd0;
+            ALU_SLTU:  result = (a < b) ? 'd1 : 'd0;
+            default:   result = 'd0;
         endcase
     end
 
-    assign zero = (result == 0);
+    assign zero = (result == 'd0);
 
 endmodule

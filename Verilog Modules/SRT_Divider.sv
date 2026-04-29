@@ -37,7 +37,7 @@ module SRT_Radix4_Divider (
             case (state)
                 IDLE: begin
                     valid <= 0;
-                    if (start) begin
+                    if (start && !valid) begin
                         if (divisor == 0) begin
                             quotient  <= 32'hFFFFFFFF;
                             remainder <= dividend;

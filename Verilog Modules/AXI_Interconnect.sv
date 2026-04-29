@@ -103,33 +103,51 @@ module AXI_Interconnect (
 
     // --- 3. Read Data (R) Channel Demultiplexer ---
     // Route Slave data back to the correct Master based on r_owner
+    // 1. Multiplex the Active Slave Data
+    logic [31:0] active_rdata;
+    logic        active_rvalid;
+    logic        active_rlast;
+    logic [1:0]  active_rresp;
+    
     always_comb begin
-        // Default everything to 0
-        m_l1d.rvalid = 1'b0; m_l1i.rvalid = 1'b0;
-        m_l1d.rdata  = 32'h0; m_l1i.rdata  = 32'h0;
-        m_l1d.rlast  = 1'b0; m_l1i.rlast  = 1'b0;
-        s_bootrom.rready = 1'b0; s_mainmem.rready = 1'b0;
+        // Provide absolute defaults to prevent latches!
+        active_rdata  = 32'h0;
+        active_rvalid = 1'b0;
+        active_rlast  = 1'b0;
+        active_rresp  = 2'b00;
 
-        if (read_in_flight) begin
-            if (r_owner == MASTER_L1D) begin
-                // L1D is receiving data
-                m_l1d.rvalid = s_bootrom.rvalid | s_mainmem.rvalid;
-                m_l1d.rdata  = s_bootrom.rvalid ? s_bootrom.rdata : s_mainmem.rdata;
-                m_l1d.rlast  = s_bootrom.rvalid ? s_bootrom.rlast : s_mainmem.rlast;
-                
-                s_bootrom.rready = m_l1d.rready;
-                s_mainmem.rready = m_l1d.rready;
-            end else begin
-                // L1I is receiving data
-                m_l1i.rvalid = s_bootrom.rvalid | s_mainmem.rvalid;
-                m_l1i.rdata  = s_bootrom.rvalid ? s_bootrom.rdata : s_mainmem.rdata;
-                m_l1i.rlast  = s_bootrom.rvalid ? s_bootrom.rlast : s_mainmem.rlast;
-                
-                s_bootrom.rready = m_l1i.rready;
-                s_mainmem.rready = m_l1i.rready;
-            end
+        if (s_bootrom.rvalid) begin
+            active_rdata  = s_bootrom.rdata;
+            active_rvalid = s_bootrom.rvalid;
+            active_rlast  = s_bootrom.rlast;
+            active_rresp  = s_bootrom.rresp;
+        end else if (s_mainmem.rvalid) begin
+            active_rdata  = s_mainmem.rdata;
+            active_rvalid = s_mainmem.rvalid;
+            active_rlast  = s_mainmem.rlast;
+            active_rresp  = s_mainmem.rresp;
         end
     end
+
+    // 2. Broadcast Data to BOTH Masters (Safe because Valid acts as the gate)
+    assign m_l1d.rdata = active_rdata;
+    assign m_l1d.rlast = active_rlast;
+    assign m_l1d.rresp = active_rresp;
+    
+    assign m_l1i.rdata = active_rdata;
+    assign m_l1i.rlast = active_rlast;
+    assign m_l1i.rresp = active_rresp;
+    
+    // 3. Route RVALID to the correct Master based on r_owner
+    assign m_l1d.rvalid = (r_owner == MASTER_L1D) ? active_rvalid : 1'b0; 
+    assign m_l1i.rvalid = (r_owner == MASTER_L1I) ? active_rvalid : 1'b0; 
+
+    // 4. Route RREADY down to the Active Slave
+    logic active_rready;
+    assign active_rready = (r_owner == MASTER_L1D) ? m_l1d.rready : m_l1i.rready;
+    
+    assign s_bootrom.rready = s_bootrom.rvalid ? active_rready : 1'b0;
+    assign s_mainmem.rready = s_mainmem.rvalid ? active_rready : 1'b0;
 
     // --- 4. Write Channels (AW, W, B) Direct Routing ---
     // Because L1I is Read-Only, and BootROM is Read-Only, 

@@ -9,7 +9,17 @@ module ALUControl (
     always_comb begin
         unique case (ALUOp)
             2'b00: ALUCtrl = 5'b00010; // Load/Store: ADD
-            2'b01: ALUCtrl = 5'b01100; // Branch: SUB
+            2'b01: begin
+                unique case (funct3)
+                    3'b000: ALUCtrl = 5'b01100; // BEQ (Use SUB)
+                    3'b001: ALUCtrl = 5'b01100; // BNE (Use SUB)
+                    3'b100: ALUCtrl = 5'b10000; // BLT (Use Signed Comparison)
+                    3'b101: ALUCtrl = 5'b10000; // BGE (Use Signed Comparison)
+                    3'b110: ALUCtrl = 5'b10010; // BLTU (Use Unsigned Comparison)
+                    3'b111: ALUCtrl = 5'b10010; // BGEU (Use Unsigned Comparison)
+                    default: ALUCtrl = 5'b11111; // Invalid
+                endcase
+            end
             2'b10: begin // R-type/I-type
                 unique case (opcode)
                     7'b0110011: begin // R-type

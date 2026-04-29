@@ -1,24 +1,31 @@
+`timescale 1ns/1ps
 module Dummy_AXI_RAM (
     input logic clk,
     input logic reset,
     axi4_if.slave bus
 );
+    // -----------------------------------------
     // 4KB Memory Array (1024 Words)
-    logic [31:0] memory [0:1023];
-    
-    // --- Behavioral Read Channel (AR/R) ---
+    // -----------------------------------------
+    logic [31:0] memory [0:1023] = '{default: 32'h00000000};
+
+    // -----------------------------------------
+    // AXI Read State Machine (AR / R Channels)
+    // -----------------------------------------
     logic [31:0] r_addr;
     logic [7:0]  r_beats_left;
     logic        r_active;
 
     // Accept address immediately if not active
     assign bus.arready = !r_active;
-    
+
     always_ff @(posedge clk) begin
         if (reset) begin
-            r_active <= 1'b0;
+            r_active   <= 1'b0;
             bus.rvalid <= 1'b0;
+            bus.rlast  <= 1'b0;
         end else begin
+            // 1. Accept Read Address
             if (bus.arvalid && bus.arready) begin
                 // Translate 0x8000_xxxx to array index
                 r_addr <= (bus.araddr & 32'h0FFF_FFFF) >> 2; 
@@ -26,15 +33,18 @@ module Dummy_AXI_RAM (
                 r_active <= 1'b1;
             end
             
+            // 2. Process Read Data Burst
             if (r_active) begin
                 bus.rvalid <= 1'b1;
                 bus.rdata  <= memory[r_addr];
                 bus.rlast  <= (r_beats_left == 0);
+                bus.rresp  <= 2'b00; // OKAY response
                 
                 if (bus.rready) begin
                     if (r_beats_left == 0) begin
-                        r_active <= 1'b0;
+                        r_active   <= 1'b0;
                         bus.rvalid <= 1'b0;
+                        bus.rlast  <= 1'b0;
                     end else begin
                         r_addr <= r_addr + 1;
                         r_beats_left <= r_beats_left - 1;
@@ -44,41 +54,59 @@ module Dummy_AXI_RAM (
         end
     end
 
-    // --- Behavioral Write Channel (AW/W/B) ---
-    logic [31:0] w_addr;
-    logic        w_active;
+    // -----------------------------------------
+    // AXI Write State Machine (AW / W / B Channels)
+    // -----------------------------------------
+    typedef enum logic [1:0] {W_IDLE, W_DATA, W_RESP} wstate_t;
+    wstate_t wstate;
 
-    assign bus.awready = !w_active;
-    assign bus.wready  = w_active;
+    logic [31:0] write_addr_reg;
+
+    // AXI Write Channel Handshakes
+    assign bus.awready = (wstate == W_IDLE);
+    assign bus.wready  = (wstate == W_DATA);
+    assign bus.bresp   = 2'b00; // OKAY response
+    assign bus.bvalid  = (wstate == W_RESP);
 
     always_ff @(posedge clk) begin
         if (reset) begin
-            w_active <= 1'b0;
-            bus.bvalid <= 1'b0;
+            wstate <= W_IDLE;
         end else begin
-            // 1. Accept Write Address
-            if (bus.awvalid && bus.awready) begin
-                w_addr <= (bus.awaddr & 32'h0FFF_FFFF) >> 2;
-                w_active <= 1'b1;
-            end
-            
-            // 2. Accept Write Data
-            if (w_active && bus.wvalid && bus.wready) begin
-                memory[w_addr] <= bus.wdata;
-                w_addr <= w_addr + 1;
-                
-                // 3. Send Write Response on Last Beat
-                if (bus.wlast) begin
-                    w_active <= 1'b0;
-                    bus.bvalid <= 1'b1;
-                    bus.bresp <= 2'b00; // OKAY
+            case (wstate)
+                W_IDLE: begin
+                    // Wait for Cache to request an eviction write
+                    if (bus.awvalid && bus.awready) begin
+                        write_addr_reg <= bus.awaddr;
+                        wstate <= W_DATA;
+                    end
                 end
-            end
-            
-            // Clear Response
-            if (bus.bvalid && bus.bready) begin
-                bus.bvalid <= 1'b0;
-            end
+                
+                W_DATA: begin
+                    // Wait for Cache to put data on the bus
+                    if (bus.wvalid && bus.wready) begin
+                        // Mask the base address (0x8000_XXXX) and shift to a word index
+                        memory[(write_addr_reg & 32'h0FFF_FFFF) >> 2] <= bus.wdata;
+                        
+                        // Auto-increment the byte address for 4-beat cache bursts
+                        write_addr_reg <= write_addr_reg + 4; 
+                        
+                        // If this is the last beat of the burst, send the response
+                        if (bus.wlast) begin
+                            wstate <= W_RESP;
+                        end
+                    end
+                end
+                
+                W_RESP: begin
+                    // Wait for Cache to accept our OKAY response
+                    if (bus.bready && bus.bvalid) begin
+                        wstate <= W_IDLE;
+                    end
+                end
+                
+                default: wstate <= W_IDLE;
+            endcase
         end
     end
+
 endmodule

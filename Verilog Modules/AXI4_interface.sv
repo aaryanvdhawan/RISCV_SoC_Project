@@ -26,6 +26,7 @@ interface axi4_if #(
     logic                  wlast;
     logic                  wvalid;
     logic                  wready;
+    logic [3:0]            wstrb;
 
     // Write Response Channel (B)
     logic [1:0]            bresp;
@@ -40,13 +41,13 @@ interface axi4_if #(
 
     // Master port (L1 Caches, L2 Cache outward)
     modport master (
-        output araddr, arlen, arvalid, rready, awaddr, awlen, awvalid, wdata, wlast, wvalid, bready,
-        input  arready, rdata, rlast, rvalid, awready, wready, bresp, bvalid
+        output araddr, arlen, arvalid, rready, awaddr, awlen, awvalid, wdata, wlast, wvalid, bready, wstrb,
+        input  arready, rdata, rlast, rvalid, awready, wready, bresp, bvalid, rresp 
     );
 
     // Slave port (BootROM, L2 Cache inward, Main Memory)
     modport slave (
-        input  araddr, arlen, arvalid, rready, awaddr, awlen, awvalid, wdata, wlast, wvalid, bready,
-        output arready, rdata, rlast, rvalid, awready, wready, bresp, bvalid
+        input  araddr, arlen, arvalid, rready, awaddr, awlen, awvalid, wdata, wlast, wvalid, bready, wstrb,
+        output arready, rdata, rlast, rvalid, awready, wready, bresp, bvalid, rresp
     );
 endinterface
