@@ -99,7 +99,7 @@ module RISCV_Core (
     // IF Stage
     assign pc_plus_4_IF = pc_IF + 32'd4;
 
-    assign pc_IF_next = ((branch_EX & zero_EX) | jump_EX) ? pc_target_EX : pc_plus_4_IF;
+    assign pc_IF_next = ((branch_EX & zero_EX)| jump_EX) ? pc_target_EX : pc_plus_4_IF;
 
     // PC Register
     always_ff @(posedge clk) begin
@@ -158,21 +158,16 @@ module RISCV_Core (
             pc_plus_4_ID <= 32'h0;
             instr_ID     <= 32'h0;
         end 
-        else if (flush_ID) begin
-            pc_ID        <= 32'h0;
-            pc_plus_4_ID <= 32'h0;
-            instr_ID     <= NOP; // Insert a NOP on flush to prevent unintended side effects
-        end
         else if (!stall_ID) begin
             pc_ID        <= pc_IF;
             pc_plus_4_ID <= pc_plus_4_IF;
             instr_ID     <= instr_IF;
         end
-        //  else begin
-        //     pc_ID        <= pc_ID;
-        //     pc_plus_4_ID <= pc_plus_4_ID;
-        //     instr_ID     <= instr_ID;
-        // end
+        else if (flush_ID) begin
+            pc_ID        <= 32'h0;
+            pc_plus_4_ID <= 32'h0;
+            instr_ID     <= NOP; // Insert a NOP on flush to prevent unintended side effects
+        end
     end
 
     // ID Stage
@@ -247,26 +242,6 @@ module RISCV_Core (
             funct3_EX      <= 3'b000;
             opcode_EX      <= 7'b0000000;
             funct7_EX      <= 7'b0000000;
-        end 
-        else if (flush_EX) begin
-            pc_EX          <= 32'h0;
-            pc_plus_4_EX   <= 32'h0;
-            rd_EX          <= 5'h0;
-            rs1_EX         <= 5'h0;
-            rs2_EX         <= 5'h0;
-            imm_EX         <= 32'h0;
-            rs1_data_EX    <= 32'h0;
-            rs2_data_EX    <= 32'h0;
-            RegWrite_EX    <= 1'b0;
-            MemWrite_EX    <= 1'b0;
-            branch_EX      <= 1'b0;
-            aluSrc_EX      <= 1'b0;
-            jump_EX        <= 1'b0;
-            ALUCtrl_EX     <= 5'b00000;
-            ResultSrc_EX   <= 2'b00;
-            funct3_EX      <= 3'b000;
-            opcode_EX      <= 7'b0000000;
-            funct7_EX      <= 7'b0000000;
         end
         else if (!stall_EX) begin
             pc_EX         <= pc_ID;
@@ -288,6 +263,26 @@ module RISCV_Core (
             opcode_EX     <= opcode;
             funct7_EX     <= funct7;
         end
+        else if (flush_EX) begin
+            pc_EX          <= 32'h0;
+            pc_plus_4_EX   <= 32'h0;
+            rd_EX          <= 5'h0;
+            rs1_EX         <= 5'h0;
+            rs2_EX         <= 5'h0;
+            imm_EX         <= 32'h0;
+            rs1_data_EX    <= 32'h0;
+            rs2_data_EX    <= 32'h0;
+            RegWrite_EX    <= 1'b0;
+            MemWrite_EX    <= 1'b0;
+            branch_EX      <= 1'b0;
+            aluSrc_EX      <= 1'b0;
+            jump_EX        <= 1'b0;
+            ALUCtrl_EX     <= 5'b00000;
+            ResultSrc_EX   <= 2'b00;
+            funct3_EX      <= 3'b000;
+            opcode_EX      <= 7'b0000000;
+            funct7_EX      <= 7'b0000000;
+        end
     end
 
     // EX Stage
@@ -295,19 +290,22 @@ module RISCV_Core (
     // Branch/Jump Target Calculation
     assign pc_target_EX = pc_EX + imm_EX;
 
+    // MEM Stage
+    logic [31:0] Forward_Data_MEM;
+
     // Forwarding Muxes
     always_comb begin
         case (forwardA_EX)
             2'b00: SR_A_EX   = rs1_data_EX; // No forwarding
             2'b01: SR_A_EX   = ResultWB;    // Forward from WB stage
-            2'b10: SR_A_EX   = alu_result_MEM; // Forward from MEM stage
+            2'b10: SR_A_EX   = Forward_Data_MEM; // Forward from MEM stage
             default: SR_A_EX = rs1_data_EX;
         endcase
 
         case (forwardB_EX)
             2'b00: SR_B_EX   = rs2_data_EX; // No forwarding
             2'b01: SR_B_EX   = ResultWB;    // Forward from WB stage
-            2'b10: SR_B_EX   = alu_result_MEM; // Forward from MEM stage
+            2'b10: SR_B_EX   = Forward_Data_MEM; // Forward from MEM stage
             default: SR_B_EX = rs2_data_EX; 
         endcase
     end
@@ -405,7 +403,20 @@ module RISCV_Core (
         // end
     end
 
-    // MEM Stage
+    
+    
+    always_comb begin
+        case (ResultSrc_MEM)
+            2'b00: Forward_Data_MEM = alu_result_MEM;      // Standard ALU result
+            2'b01: Forward_Data_MEM = alu_result_MEM;      
+            2'b10: Forward_Data_MEM = pc_plus_4_MEM;       // JAL / JALR return addresses
+            2'b11: Forward_Data_MEM = imm_MEM;             // <--- THE FIX: Forward the LUI Immediate!
+            default: Forward_Data_MEM = alu_result_MEM;
+        endcase
+    end
+
+    logic ResultSrc_MEM_is_load;
+    assign ResultSrc_MEM_is_load = (ResultSrc_MEM == 2'b01);
 
     // L1 Data Cache
     L1_data_cache l1_dcache_inst (
@@ -414,11 +425,11 @@ module RISCV_Core (
         
         // CPU Interface
         .cpu_req_addr   (alu_result_MEM),
-        .cpu_req_valid  ((ResultSrc_MEM == 2'b01) | MemWrite_MEM), // High for Loads/Stores
+        .cpu_req_valid  (ResultSrc_MEM_is_load || MemWrite_MEM), // High for Loads/Stores
         .cpu_write_en   (MemWrite_MEM),
         .cpu_write_strb (4'b1111), // Adjust based on SB/SH/SW decoding logic
         .cpu_write_data (Write_data_MEM),
-        .cpu_read_data  (ReadData_MEM),
+        .cpu_read_data  (ReadData_MEM), 
         .dcache_stall   (l1d_stall),
 
         // AXI4 Interface (Mapping flat ports to SV Interface)
@@ -467,7 +478,7 @@ module RISCV_Core (
             ResultSrc_WB   <= 2'b00;
             imm_WB         <= 32'h0;
         end 
-        else if (!stall_MEM) begin
+        else begin
             // Normal Pipeline Flow: Only accept new data if we are NOT stalled
             pc_plus_4_WB   <= pc_plus_4_MEM;
             rd_WB          <= rd_MEM;
@@ -489,28 +500,8 @@ module RISCV_Core (
             default: ResultWB = alu_result_WB;
         endcase
     end
-    // 1. Create a stable, gated branch signal
-    // 1. Logic to evaluate if the specific branch condition (BEQ, BNE, BLT) is met
-    logic branch_satisfied;
-    always_comb begin
-        case (funct3_EX)
-            3'b000:  branch_satisfied = zero_EX;              // BEQ
-            3'b001:  branch_satisfied = !zero_EX;             // BNE
-            3'b100:  branch_satisfied = alu_result_EX[0];     // BLT (Assumes ALU returns 1 if Less Than)
-            3'b101:  branch_satisfied = !alu_result_EX[0];    // BGE
-            default: branch_satisfied = 1'b0;
-        endcase
-    end
-
-    // 2. The Gated "Decision" signal (ignores the Divider spikes)
-    logic branch_decision_stable;
-    assign branch_decision_stable = (opcode_EX == 7'b1100011) && branch_satisfied && !busy_EX;
     logic PCSrc_EX;
-    // 3. The Register (Final protection against the Zero_EX glitches)
-    always_ff @(posedge clk) begin
-        if (reset) PCSrc_EX <= 1'b0;
-        else       PCSrc_EX <= branch_decision_stable; 
-    end
+    assign PCSrc_EX = (branch_EX & zero_EX);
     // Hazard Unit
     HazardUnit hazard_unit (
         .rs1_ID(rs1_ID),

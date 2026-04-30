@@ -79,6 +79,7 @@ module L1_data_cache (
 
     // --- Hit/Miss Logic ---
     logic [3:0] hit_ways;
+    logic [127:0] modified_line;
     logic       cache_hit, cache_miss;
     
     assign hit_ways[0] = valid[0][index] && (tags[0][index] == tag);
@@ -101,6 +102,16 @@ module L1_data_cache (
             hit_ways[2]: hit_data = data[2][index];
             hit_ways[3]: hit_data = data[3][index];
             default:     hit_data = 128'b0;
+        endcase
+    end
+
+    always_comb begin
+        modified_line = hit_data; // Default: keep the old data for the rest of the line
+        case (offset[3:2])
+            2'b00: modified_line[31:0]   = cpu_write_data;
+            2'b01: modified_line[63:32]  = cpu_write_data;
+            2'b10: modified_line[95:64]  = cpu_write_data;
+            2'b11: modified_line[127:96] = cpu_write_data;
         endcase
     end
 
@@ -159,6 +170,23 @@ module L1_data_cache (
             end
             // Reset beat count when allocation finishes
             if (state == ALLOCATE) beat_count <= 2'b00;
+            if (state == COMPARE && cache_hit && cpu_write_en) begin
+                // Write hit: Modify existing line with CPU data and mark as dirty
+                dirty[hit_ways][index] <= 1'b1;
+                data[hit_ways][index]  <= modified_line; // <-- The injected -14 data!
+            end
+            
+            if (state == ALLOCATE) begin
+                // Allocate: Write the fully assembled AXI burst into the SRAM
+                valid[target_way][index] <= 1'b1;
+                tags[target_way][index]  <= tag;         // <-- The Tag fix!
+                data[target_way][index]  <= line_buffer; 
+                
+                // If the CPU requested a write, mark it dirty so it gets modified 
+                // when we cycle back to the COMPARE state on the next clock
+                if (cpu_write_en) dirty[target_way][index] <= 1'b1;
+                else              dirty[target_way][index] <= 1'b0;
+            end
         end
     end
 
@@ -234,7 +262,7 @@ module L1_data_cache (
             end
             AXI_R_WAIT: begin
                 m_axi_rready = 1'b1;
-                if (m_axi_rvalid && m_axi_rlast) next_state = ALLOCATE;
+                if (m_axi_rvalid && m_axi_rlast) next_state = ALLOCATE; 
             end
 
             ALLOCATE: next_state = COMPARE; // Return to resolve the CPU request
@@ -255,7 +283,10 @@ module L1_data_cache (
     assign m_axi_wstrb   = 4'b1111; // Writing full lines back
 
     // Burst Configurations
-    assign m_axi_arlen   = 8'd3;   assign m_axi_awlen   = 8'd3;   // 4 Beats
-    assign m_axi_arsize  = 3'b010; assign m_axi_awsize  = 3'b010; // 4 Bytes/Beat
-    assign m_axi_arburst = 2'b01;  assign m_axi_awburst = 2'b01;  // INCR Burst
+    assign m_axi_arlen   = 8'd3;   
+    assign m_axi_awlen   = 8'd3;   // 4 Beats
+    assign m_axi_arsize  = 3'b010; 
+    assign m_axi_awsize  = 3'b010; // 4 Bytes/Beat
+    assign m_axi_arburst = 2'b01;  
+    assign m_axi_awburst = 2'b01;  // INCR Burst
 endmodule

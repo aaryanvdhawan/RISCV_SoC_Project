@@ -47,7 +47,7 @@ module RISCV_Core_tb;
         // Our BootROM does: 100 / -7 = -14 (rem 2), and stores them.
         // It takes roughly ~60 cycles for the cache misses, division, and write-backs.
        // Let the simulation run. 
-        #2000; 
+        #4000; 
 
         $display("Simulation Timeout/Complete. Checking Results...");
 

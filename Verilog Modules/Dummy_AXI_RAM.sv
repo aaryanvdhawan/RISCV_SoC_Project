@@ -16,8 +16,9 @@ module Dummy_AXI_RAM (
     logic [7:0]  r_beats_left;
     logic        r_active;
 
-    // Accept address immediately if not active
+    // Combinational outputs for zero-latency data updates
     assign bus.arready = !r_active;
+    assign bus.rdata   = r_active ? memory[r_addr] : 32'h0;
 
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -25,30 +26,27 @@ module Dummy_AXI_RAM (
             bus.rvalid <= 1'b0;
             bus.rlast  <= 1'b0;
         end else begin
-            // 1. Accept Read Address
+            // 1. Accept Read Request
             if (bus.arvalid && bus.arready) begin
-                // Translate 0x8000_xxxx to array index
-                r_addr <= (bus.araddr & 32'h0FFF_FFFF) >> 2; 
+                r_addr       <= (bus.araddr & 32'h0FFF_FFFF) >> 2; 
                 r_beats_left <= bus.arlen;
-                r_active <= 1'b1;
+                r_active     <= 1'b1;
+                bus.rvalid   <= 1'b1;
+                bus.rlast    <= (bus.arlen == 0); // High immediately if it's a 1-beat burst
             end
             
-            // 2. Process Read Data Burst
-            if (r_active) begin
-                bus.rvalid <= 1'b1;
-                bus.rdata  <= memory[r_addr];
-                bus.rlast  <= (r_beats_left == 0);
-                bus.rresp  <= 2'b00; // OKAY response
-                
-                if (bus.rready) begin
-                    if (r_beats_left == 0) begin
-                        r_active   <= 1'b0;
-                        bus.rvalid <= 1'b0;
-                        bus.rlast  <= 1'b0;
-                    end else begin
-                        r_addr <= r_addr + 1;
-                        r_beats_left <= r_beats_left - 1;
-                    end
+            // 2. Process the Burst
+            else if (r_active && bus.rvalid && bus.rready) begin
+                if (r_beats_left == 0) begin
+                    // Burst complete, close the channel
+                    r_active   <= 1'b0;
+                    bus.rvalid <= 1'b0;
+                    bus.rlast  <= 1'b0;
+                end else begin
+                    // Advance to next word in the burst
+                    r_addr       <= r_addr + 1;
+                    r_beats_left <= r_beats_left - 1;
+                    bus.rlast    <= (r_beats_left == 1); // Set rlast for the final beat
                 end
             end
         end
