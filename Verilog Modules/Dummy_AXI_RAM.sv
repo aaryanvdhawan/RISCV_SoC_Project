@@ -7,7 +7,7 @@ module Dummy_AXI_RAM (
     // -----------------------------------------
     // 4KB Memory Array (1024 Words)
     // -----------------------------------------
-    logic [31:0] memory [0:1023] = '{default: 32'h00000000};
+    logic [31:0] memory [0:8191] = '{default: 32'h00000000};
 
     // -----------------------------------------
     // AXI Read State Machine (AR / R Channels)

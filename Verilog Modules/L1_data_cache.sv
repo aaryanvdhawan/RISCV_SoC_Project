@@ -1,20 +1,24 @@
 `timescale 1ns/1ps
-module L1_data_cache (
-    // --- Global Signals ---
+module L1_data_cache #(
+    parameter ADDR_WIDTH = 32,
+    parameter DATA_WIDTH = 32,
+    parameter SETS = 64, // 64 Sets x 4 Ways x 16 Bytes = 4096 Bytes (4KB)
+    parameter WAYS = 4
+)(
     input  logic        clk,
     input  logic        reset,
     
-    // --- CPU Interface (To MEM Stage) ---
+    // CPU Interface
     input  logic [31:0] cpu_req_addr,
     input  logic        cpu_req_valid,
-    input  logic        cpu_write_en,   // 1 = Store, 0 = Load
-    input  logic [3:0]  cpu_write_strb, // Byte enables (sb, sh, sw)
+    input  logic        cpu_write_en,   
+    input  logic [3:0]  cpu_write_strb, // Byte enables for SB, SH, SW
     input  logic [31:0] cpu_write_data,
     output logic [31:0] cpu_read_data,
     output logic        dcache_stall,
 
-    // --- AXI4 Manager Read/Write Interface ---
-    // Write Address Channel (AW)
+    // AXI4 Manager Interface
+    // Write Address Channel
     output logic [31:0] m_axi_awaddr,
     output logic        m_axi_awvalid,
     input  logic        m_axi_awready,
@@ -22,19 +26,19 @@ module L1_data_cache (
     output logic [2:0]  m_axi_awsize,
     output logic [1:0]  m_axi_awburst,
     
-    // Write Data Channel (W)
+    // Write Data Channel
     output logic [31:0] m_axi_wdata,
     output logic [3:0]  m_axi_wstrb,
     output logic        m_axi_wlast,
     output logic        m_axi_wvalid,
     input  logic        m_axi_wready,
     
-    // Write Response Channel (B)
+    // Write Response Channel
     input  logic [1:0]  m_axi_bresp,
     input  logic        m_axi_bvalid,
     output logic        m_axi_bready,
-    
-    // Read Address Channel (AR)
+
+    // Read Address Channel
     output logic [31:0] m_axi_araddr,
     output logic        m_axi_arvalid,
     input  logic        m_axi_arready,
@@ -42,7 +46,7 @@ module L1_data_cache (
     output logic [2:0]  m_axi_arsize,
     output logic [1:0]  m_axi_arburst,
     
-    // Read Data Channel (R)
+    // Read Data Channel
     input  logic [31:0] m_axi_rdata,
     input  logic [1:0]  m_axi_rresp,
     input  logic        m_axi_rlast,
@@ -50,243 +54,202 @@ module L1_data_cache (
     output logic        m_axi_rready
 );
 
-    // --- Cache Parameters & Address Slicing ---
-    // 32-bit PC sliced into: Tag (22 bits), Index (6 bits -> 64 Sets), Offset (4 bits -> 16 Bytes/Line)
-    wire [3:0]  offset = cpu_req_addr[3:0];
-    wire [5:0]  index  = cpu_req_addr[9:4];
-    wire [21:0] tag    = cpu_req_addr[31:10];
+    // Internal Constants
+    localparam OFFSET_BITS = 4; // 128-bit line = 16 bytes
+    localparam INDEX_BITS  = 6; // 64 sets
+    localparam TAG_BITS    = 32 - INDEX_BITS - OFFSET_BITS; // 22 bits
 
-    // --- Physical SRAM Arrays (4-Way Set Associative) ---
-    logic         valid [0:3][0:63];
-    logic         dirty [0:3][0:63];
-    logic [21:0]  tags  [0:3][0:63];
-    logic [127:0] data  [0:3][0:63];
+    // Cache Storage Arrays
+    logic [127:0]          data  [WAYS][SETS];
+    logic [TAG_BITS-1:0]   tags  [WAYS][SETS];
+    logic                  valid [WAYS][SETS];
+    logic                  dirty [WAYS][SETS];
+    logic [2:0]            plru  [SETS]; // 3 bits for 4-way tree
 
-    // --- Internal State & Buffers ---
-    typedef enum logic [3:0] {
-        COMPARE, 
-        EVICT_READ,
-        AXI_AW_REQ, AXI_W_DATA, AXI_B_WAIT,  // Write-back (Eviction) states
-        AXI_AR_REQ, AXI_R_WAIT,              // Fetch (Allocation) states
-        ALLOCATE
+    // Address Slicing
+    logic [TAG_BITS-1:0]   tag;
+    logic [INDEX_BITS-1:0] index;
+    logic [1:0]            offset; // Word offset within 128-bit line
+
+    assign tag    = cpu_req_addr[31 : 10];
+    assign index  = cpu_req_addr[9 : 4];
+    assign offset = cpu_req_addr[3 : 2];
+
+    // Hit/Miss Logic
+    logic hit;
+    logic [1:0] hit_way_idx;
+
+    always_comb begin
+        hit = 1'b0;
+        hit_way_idx = 2'b00;
+        for (int i = 0; i < WAYS; i++) begin
+            if (valid[i][index] && (tags[i][index] == tag)) begin
+                hit = 1'b1;
+                hit_way_idx = i[1:0];
+            end
+        end
+    end
+
+    // PLRU Victim Selection
+    logic [1:0] victim_way;
+    always_comb begin
+        victim_way = 2'b00;
+        if      (!valid[0][index]) victim_way = 2'd0; // Fill invalid ways first
+        else if (!valid[1][index]) victim_way = 2'd1;
+        else if (!valid[2][index]) victim_way = 2'd2;
+        else if (!valid[3][index]) victim_way = 2'd3;
+        else begin
+            // All ways valid, follow PLRU tree
+            if (plru[index][0] == 0) // Pointing Left
+                victim_way = (plru[index][1] == 0) ? 2'd0 : 2'd1;
+            else                     // Pointing Right
+                victim_way = (plru[index][2] == 0) ? 2'd2 : 2'd3;
+        end
+    end
+
+    // FSM States
+    // Note: 'COMPARE' was removed for true 0-cycle hit latency
+    typedef enum logic [2:0] {
+        IDLE, AXI_AW_START, AXI_W_WAIT, AXI_B_WAIT, AXI_AR_START, AXI_R_WAIT, ALLOCATE
     } state_t;
-    
-    state_t state, next_state;
 
-    logic [127:0] line_buffer;
+    state_t state;
     logic [1:0]   beat_count;
-    logic [1:0]   target_way; // Pseudo-random replacement way pointer
+    logic [127:0] line_buffer;
 
-    // --- Hit/Miss Logic ---
-    logic [3:0] hit_ways;
-    logic [127:0] modified_line;
-    logic       cache_hit, cache_miss;
-    
-    assign hit_ways[0] = valid[0][index] && (tags[0][index] == tag);
-    assign hit_ways[1] = valid[1][index] && (tags[1][index] == tag);
-    assign hit_ways[2] = valid[2][index] && (tags[2][index] == tag);
-    assign hit_ways[3] = valid[3][index] && (tags[3][index] == tag);
-    
-    assign cache_hit  = (hit_ways != 4'b0000) && cpu_req_valid;
-    assign cache_miss = (hit_ways == 4'b0000) && cpu_req_valid;
-    
-    logic is_dirty;
-    assign is_dirty = dirty[target_way][index] && valid[target_way][index];
-
-    // --- CPU Data Output Multiplexer ---
-    logic [127:0] hit_data;
-    always_comb begin
-        case (1'b1)
-            hit_ways[0]: hit_data = data[0][index];
-            hit_ways[1]: hit_data = data[1][index];
-            hit_ways[2]: hit_data = data[2][index];
-            hit_ways[3]: hit_data = data[3][index];
-            default:     hit_data = 128'b0;
-        endcase
-    end
-
-    always_comb begin
-        modified_line = hit_data; // Default: keep the old data for the rest of the line
-        case (offset[3:2])
-            2'b00: modified_line[31:0]   = cpu_write_data;
-            2'b01: modified_line[63:32]  = cpu_write_data;
-            2'b10: modified_line[95:64]  = cpu_write_data;
-            2'b11: modified_line[127:96] = cpu_write_data;
-        endcase
-    end
-
-    // Extract the correct 32-bit word based on the offset
-    always_comb begin
-        case (offset[3:2])
-            2'b00: cpu_read_data = hit_data[31:0];
-            2'b01: cpu_read_data = hit_data[63:32];
-            2'b10: cpu_read_data = hit_data[95:64];
-            2'b11: cpu_read_data = hit_data[127:96];
-        endcase
-    end
-
-    // Stall CPU if there is a miss and we aren't done fetching/writing back
-    assign dcache_stall = cache_miss || (state != COMPARE);
-
-    // --- FSM Sequential Logic ---
-    always_ff @(posedge clk or posedge reset) begin
+    // Main Sequential Block
+    always_ff @(posedge clk) begin
         if (reset) begin
-            state <= COMPARE;
-            beat_count <= 2'b00;
-            target_way <= 2'b00;
-            
-            for (int w = 0; w < 4; w++) begin
-                for (int i = 0; i < 64; i++) begin
-                    valid[w][i] <= 1'b0;
-                    dirty[w][i] <= 1'b0;
+            state <= IDLE;
+            beat_count <= '0;
+            line_buffer <= '0;
+            for (int i = 0; i < WAYS; i++) begin
+                for (int j = 0; j < SETS; j++) begin
+                    valid[i][j] <= 1'b0;
+                    dirty[i][j] <= 1'b0;
                 end
             end
+            for (int j = 0; j < SETS; j++) plru[j] <= 3'b000;
         end else begin
-            state <= next_state;
-            // Shift target_way to rotate replacement policy
-            if (state == COMPARE && cache_hit) begin
-                 target_way <= target_way + 1'b1;
-            end
-            if (state == EVICT_READ) begin
-                // By the time we enter this state, the synchronous SRAM has output the data.
-                // Latch the entire 128-bit cache line out of the data RAM into our buffer
-                // so the AXI_W_DATA state can burst it out safely.
-                line_buffer <= data[target_way][index]; 
-            end
-            // AXI Read: Assemble 128-bit block as beats arrive
-            if (state == AXI_R_WAIT && m_axi_rvalid && m_axi_rready) begin
-                line_buffer <= {m_axi_rdata, line_buffer[127:32]};
-                beat_count  <= beat_count + 1'b1;
-            end
-            // AXI Write: Shift line_buffer to send out 32-bit beats
-            if (state == AXI_W_DATA && m_axi_wvalid && m_axi_wready) begin
-                line_buffer <= {32'b0, line_buffer[127:32]};
-                beat_count  <= beat_count + 1'b1;
-            end
-            // Populate eviction buffer on a miss requiring write-back
-            if (state == COMPARE && cache_miss && is_dirty) begin
-                line_buffer <= data[target_way][index];
-                beat_count  <= 2'b00;
-            end
-            // Reset beat count when allocation finishes
-            if (state == ALLOCATE) beat_count <= 2'b00;
-            if (state == COMPARE && cache_hit && cpu_write_en) begin
-                // Write hit: Modify existing line with CPU data and mark as dirty
-                dirty[hit_ways][index] <= 1'b1;
-                data[hit_ways][index]  <= modified_line; // <-- The injected -14 data!
-            end
-            
-            if (state == ALLOCATE) begin
-                // Allocate: Write the fully assembled AXI burst into the SRAM
-                valid[target_way][index] <= 1'b1;
-                tags[target_way][index]  <= tag;         // <-- The Tag fix!
-                data[target_way][index]  <= line_buffer; 
-                
-                // If the CPU requested a write, mark it dirty so it gets modified 
-                // when we cycle back to the COMPARE state on the next clock
-                if (cpu_write_en) dirty[target_way][index] <= 1'b1;
-                else              dirty[target_way][index] <= 1'b0;
-            end
-        end
-    end
-
-    // --- SRAM Array Write Logic (Stores & Allocates) ---
-    always_ff @(posedge clk) begin
-        if (state == COMPARE && cache_hit && cpu_write_en) begin
-            // 1. Write hit: Modify existing line and mark as dirty
-            dirty[hit_ways[1] ? 1 : hit_ways[2] ? 2 : hit_ways[3] ? 3 : 0][index] <= 1'b1;
-            // Note: In reality, you apply byte-strobes (cpu_write_strb) here to the specific word
-        end 
-        else if (state == ALLOCATE) begin
-            // 2. Allocate: Write fetched data into cache
-            valid[target_way][index] <= 1'b1;
-            tags[target_way][index]  <= tag;
-            data[target_way][index]  <= line_buffer;
-            
-            // If the CPU requested a write, apply it immediately on allocation
-            if (cpu_write_en) dirty[target_way][index] <= 1'b1;
-            else              dirty[target_way][index] <= 1'b0;
-        end
-    end
-
-    // --- FSM Combinational Logic ---
-    always_comb begin
-        next_state    = state;
-        m_axi_arvalid = 1'b0;
-        m_axi_rready  = 1'b0;
-        m_axi_awvalid = 1'b0;
-        m_axi_wvalid  = 1'b0;
-        m_axi_bready  = 1'b0;
-
-        case (state)
-            COMPARE: begin
-                if (cpu_req_valid) begin
-                    if (cache_hit) begin
-                        next_state = COMPARE; // Hit! Stay in compare
-                    end else begin
-                        // Cache Miss! Check the dirty bit of the LRU way
-                        if (dirty[target_way][index]) begin
-                            // WAY IS DIRTY: Go to EVICT_READ to fetch the old data from SRAM
-                            next_state = EVICT_READ; 
-                        end else begin
-                            // WAY IS CLEAN: Safe to overwrite, skip eviction, go to Read request
-                            next_state = AXI_AR_REQ; 
+            case (state)
+                IDLE: begin
+                    if (cpu_req_valid) begin
+                        if (hit) begin
+                            // 1. HIT: Resolve Immediately
+                            if (cpu_write_en) begin
+                                // Apply explicit byte-enables for SB, SH, SW
+                                if (cpu_write_strb[0]) data[hit_way_idx][index][offset*32 + 0  +: 8] <= cpu_write_data[7:0];
+                                if (cpu_write_strb[1]) data[hit_way_idx][index][offset*32 + 8  +: 8] <= cpu_write_data[15:8];
+                                if (cpu_write_strb[2]) data[hit_way_idx][index][offset*32 + 16 +: 8] <= cpu_write_data[23:16];
+                                if (cpu_write_strb[3]) data[hit_way_idx][index][offset*32 + 24 +: 8] <= cpu_write_data[31:24];
+                                dirty[hit_way_idx][index] <= 1'b1;
+                            end
+                            // Update PLRU tree (point AWAY from hit way)
+                            case (hit_way_idx)
+                                2'd0: begin plru[index][0] <= 1; plru[index][1] <= 1; end
+                                2'd1: begin plru[index][0] <= 1; plru[index][1] <= 0; end
+                                2'd2: begin plru[index][0] <= 0; plru[index][2] <= 1; end
+                                2'd3: begin plru[index][0] <= 0; plru[index][2] <= 0; end
+                            endcase
+                        end 
+                        else begin
+                            // 2. MISS: Trigger Eviction or Refill
+                            if (valid[victim_way][index] && dirty[victim_way][index]) begin
+                                state <= AXI_AW_START; // Evict dirty line
+                            end else begin
+                                state <= AXI_AR_START; // Clean/Invalid line, fetch directly
+                            end
                         end
                     end
                 end
-            end
-            EVICT_READ: begin
-                // The SRAM was given the address during COMPARE. 
-                // We waited 1 cycle, so the old data is now sitting on the SRAM output wires.
-                // Move immediately to request the AXI bus.
-                next_state = AXI_AW_REQ;
-            end
-            // --- Write-Back (Eviction) States ---
-            AXI_AW_REQ: begin
-                m_axi_awvalid = 1'b1;
-                if (m_axi_awready) next_state = AXI_W_DATA;
-            end
-            AXI_W_DATA: begin
-                m_axi_wvalid = 1'b1;
-                if (m_axi_wready && m_axi_wlast) next_state = AXI_B_WAIT;
-            end
-            AXI_B_WAIT: begin
-                m_axi_bready = 1'b1;
-                if (m_axi_bvalid) next_state = AXI_AR_REQ; // Eviction done, now fetch
-            end
 
-            // --- Read (Allocation) States ---
-            AXI_AR_REQ: begin
-                m_axi_arvalid = 1'b1;
-                if (m_axi_arready) next_state = AXI_R_WAIT;
-            end
-            AXI_R_WAIT: begin
-                m_axi_rready = 1'b1;
-                if (m_axi_rvalid && m_axi_rlast) next_state = ALLOCATE; 
-            end
+                // WRITE-BACK SEQUENCE (Evicting Dirty Line)
+                AXI_AW_START: begin
+                    if (m_axi_awready) begin
+                        state <= AXI_W_WAIT;
+                        beat_count <= 2'b00;
+                    end
+                end
 
-            ALLOCATE: next_state = COMPARE; // Return to resolve the CPU request
-            default:  next_state = COMPARE;
-        endcase
+                AXI_W_WAIT: begin
+                    if (m_axi_wready) begin
+                        if (beat_count == 2'b11) state <= AXI_B_WAIT;
+                        else beat_count <= beat_count + 1'b1;
+                    end
+                end
+
+                AXI_B_WAIT: begin
+                    if (m_axi_bvalid) state <= AXI_AR_START;
+                end
+
+                // REFILL SEQUENCE (Fetching New Line)
+                AXI_AR_START: begin
+                    if (m_axi_arready) begin
+                        state <= AXI_R_WAIT;
+                        beat_count <= 2'b00;
+                    end
+                end
+
+                AXI_R_WAIT: begin
+                    if (m_axi_rvalid) begin
+                        line_buffer[beat_count*32 +: 32] <= m_axi_rdata;
+                        if (m_axi_rlast) state <= ALLOCATE;
+                        else beat_count <= beat_count + 1'b1;
+                    end
+                end
+
+                ALLOCATE: begin
+                    // Write new line into cache array
+                    data[victim_way][index]  <= line_buffer;
+                    tags[victim_way][index]  <= tag;
+                    valid[victim_way][index] <= 1'b1;
+                    dirty[victim_way][index] <= 1'b0; // Freshly loaded line is clean
+                    
+                    // Update PLRU tree (point AWAY from newly allocated way)
+                    case (victim_way)
+                        2'd0: begin plru[index][0] <= 1; plru[index][1] <= 1; end
+                        2'd1: begin plru[index][0] <= 1; plru[index][1] <= 0; end
+                        2'd2: begin plru[index][0] <= 0; plru[index][2] <= 1; end
+                        2'd3: begin plru[index][0] <= 0; plru[index][2] <= 0; end
+                    endcase
+                    
+                    // Pipeline remains stalled until we return to IDLE to naturally Hit
+                    state <= IDLE; 
+                end
+            endcase
+        end
     end
 
-    // --- Continuous AXI Assignments ---
-    // Read Address: Aligned to 16 bytes
-    assign m_axi_araddr  = {cpu_req_addr[31:4], 4'b0000};
+    // Output Logic
+    // Immediately forward data on a hit.
+    assign cpu_read_data = hit ? data[hit_way_idx][index][offset*32 +: 32] : 32'h0;
     
-    // Write Address: Use the evicted tag, not the new tag
-    assign m_axi_awaddr  = {tags[target_way][index], index, 4'b0000};
-    
-    // Write Data: Bottom 32 bits of line buffer
-    assign m_axi_wdata   = line_buffer[31:0];
-    assign m_axi_wlast   = (beat_count == 2'b11);
-    assign m_axi_wstrb   = 4'b1111; // Writing full lines back
+    // Stall if there is a miss, OR if the FSM is actively fetching/evicting data.
+    assign dcache_stall  = (cpu_req_valid && !hit) || (state != IDLE);
 
-    // Burst Configurations
-    assign m_axi_arlen   = 8'd3;   
-    assign m_axi_awlen   = 8'd3;   // 4 Beats
-    assign m_axi_arsize  = 3'b010; 
-    assign m_axi_awsize  = 3'b010; // 4 Bytes/Beat
-    assign m_axi_arburst = 2'b01;  
-    assign m_axi_awburst = 2'b01;  // INCR Burst
+    // AXI Master Static Routing
+    // Address Channels (Zero out the lowest 4 bits for 16-byte alignment)
+    assign m_axi_araddr  = {cpu_req_addr[31:4], 4'b0000};
+    assign m_axi_awaddr  = {tags[victim_way][index], index, 4'b0000}; // MUST use Tag of victim
+
+    // Control Handshakes
+    assign m_axi_awvalid = (state == AXI_AW_START);
+    assign m_axi_wvalid  = (state == AXI_W_WAIT);
+    assign m_axi_bready  = (state == AXI_B_WAIT);
+    assign m_axi_arvalid = (state == AXI_AR_START);
+    assign m_axi_rready  = (state == AXI_R_WAIT);
+
+    // Burst Configuration
+    assign m_axi_awlen   = 8'd3;   // 4 beats
+    assign m_axi_awsize  = 3'b010; // 4 bytes (32-bits) per beat
+    assign m_axi_awburst = 2'b01;  // INCR
+    assign m_axi_arlen   = 8'd3;
+    assign m_axi_arsize  = 3'b010;
+    assign m_axi_arburst = 2'b01;
+
+    // Write Data Multiplexer (Slices out 32 bits from 128-bit line per beat)
+    assign m_axi_wdata   = data[victim_way][index][beat_count*32 +: 32];
+    assign m_axi_wstrb   = 4'b1111; // Always write full words to RAM on Write-Back
+    assign m_axi_wlast = (state == AXI_W_WAIT) && (beat_count == 2'b11);
+
 endmodule

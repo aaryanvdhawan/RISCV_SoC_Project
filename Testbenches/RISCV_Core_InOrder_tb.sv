@@ -1,4 +1,4 @@
-`timescale 1ns/1ps
+`timescale 1ns/1ns
 module RISCV_Core_tb;
 
     // 1. Signals
@@ -46,37 +46,80 @@ module RISCV_Core_tb;
         // Let the simulation run. 
         // Our BootROM does: 100 / -7 = -14 (rem 2), and stores them.
         // It takes roughly ~60 cycles for the cache misses, division, and write-backs.
-       // Let the simulation run. 
+        // Let the simulation run for enough time to finish the BootROM
         #4000; 
+        $display("Simulation Complete. Checking Results...");
 
-        $display("Simulation Timeout/Complete. Checking Results...");
+        $display("----------------------------------------");
+        $display("       VERIFYING PIPELINE EXECUTION     ");
+        $display("----------------------------------------");
 
-        // --- 1. Verify AXI Cache Eviction (Way 0) ---
-        // Address 0x8000_0000 maps to offset 0x0000 -> RAM Index 0
-        // Expected: -14 (32'hFFFFFFF2)
+        // --- 1. Verify ALU & Data Forwarding (x3, x4) ---
+        // BootROM: addi x3, x2, 20 (10+20=30), sub x4, x3, x2 (30-10=20)
+        if (dut.reg_file.regs[3] === 32'd30 && dut.reg_file.regs[4] === 32'd20) begin
+            $display("PASS: ALU & Forwarding Verified! x3=30, x4=20.");
+        end else begin
+            $error("FAIL: ALU/Forwarding error. x3=%0d (Expected 30), x4=%0d (Expected 20)", 
+                    dut.reg_file.regs[3], dut.reg_file.regs[4]);
+        end
+
+        // --- 2. Verify RV32M Divider (x7, x8) ---
+        // BootROM: 100 / -7. Expected div (x7) = -14, rem (x8) = 2.
+        if (dut.reg_file.regs[7] === 32'hFFFFFFF2 && dut.reg_file.regs[8] === 32'd2) begin
+            $display("PASS: RV32M Divider Verified! div=-14, rem=2.");
+        end else begin
+            $error("FAIL: Divider error. x7=%0h (Expected FFFFFFF2), x8=%0d (Expected 2)", 
+                    dut.reg_file.regs[7], dut.reg_file.regs[8]);
+        end
+
+        // --- 3. Verify Branch & Control Hazards (x2) ---
+        // BootROM initialized x2 to 10. 
+        // Then it executed a 'blt' which should have jumped OVER the 'addi x2, x0, -1' instruction.
+        if (dut.reg_file.regs[2] === 32'd10) begin
+            $display("PASS: Branch Logic Verified! Pipeline flushed the invalid addi correctly.");
+        end else if (dut.reg_file.regs[2] === 32'hFFFFFFFF) begin
+            $error("FAIL: Branch Missed! The 'addi x2, x0, -1' was accidentally executed.");
+        end else begin
+            $error("FAIL: Branch error. x2=%0d (Expected 10)", dut.reg_file.regs[2]);
+        end
+
+
+        $display("----------------------------------------");
+        $display("       VERIFYING MEMORY SUBSYSTEM       ");
+        $display("----------------------------------------");
+
+        // --- 4. Verify Cache Eviction (Way 0) via AXI RAM ---
+        // Address 0x8000_0000 maps to word 0 in dummy RAM.
+        // The 5th write should have evicted Way 0, writing -14 to main memory.
         if (dummy_ram.memory[0] === 32'hFFFFFFF2) begin
-            $display("✅ PASS: Cache Eviction Successful! -14 written to AXI RAM.");
+            $display("PASS: Cache Eviction Successful! -14 written to AXI RAM.");
         end else begin
-            $error("❌ FAIL: Eviction missed! Expected FFFFFFF2 at index 0, got %h", dummy_ram.memory[0]);
+            $error("FAIL: Eviction missed! Expected FFFFFFF2 at AXI RAM index 0, got %h", dummy_ram.memory[0]);
         end
 
-        // --- 2. Verify Write-Back Policy (Ways 1, 2, 3) ---
-        // Address 0x8000_1000 maps to offset 0x1000 -> RAM Index 1024
-        // Address 0x8000_2000 maps to offset 0x2000 -> RAM Index 2048
-        // Expected: These should NOT equal 2 or 20. They should be uninitialized ('x' or 0)
-        // because a Write-Back cache does not write to AXI until forced!
-        if (dummy_ram.memory[1024] !== 32'h00000002) begin
-            $display("✅ PASS: Write-Back Policy Verified! Way 1 data safely held in cache.");
+        // --- 5. Verify Internal Cache State (Ways 1, 2) ---
+        if (dut.l1_dcache_inst.data[1][0][31:0] === 32'd2 && dut.l1_dcache_inst.valid[1][0] && dut.l1_dcache_inst.dirty[1][0]) begin
+            $display("PASS: 0x8000_1000 successfully written and held in Cache Way 1.");
         end else begin
-            $error("❌ FAIL: Write-Through detected! Data leaked to AXI RAM at index 1024.");
+            $error("FAIL: Way 1 write failed! Valid: %b, Dirty: %b, Data: %h", 
+                    dut.l1_dcache_inst.valid[1][0], dut.l1_dcache_inst.dirty[1][0], dut.l1_dcache_inst.data[1][0][31:0]);
         end
 
-        if (dummy_ram.memory[2048] !== 32'h00000014) begin // 0x14 = 20
-            $display("✅ PASS: Write-Back Policy Verified! Way 2 data safely held in cache.");
+        if (dut.l1_dcache_inst.data[2][0][31:0] === 32'd20 && dut.l1_dcache_inst.valid[2][0] && dut.l1_dcache_inst.dirty[2][0]) begin
+            $display("PASS: 0x8000_2000 successfully written and held in Cache Way 2.");
         end else begin
-            $error("❌ FAIL: Write-Through detected! Data leaked to AXI RAM at index 2048.");
+            $error("FAIL: Way 2 write failed! Valid: %b, Dirty: %b, Data: %h", 
+                    dut.l1_dcache_inst.valid[2][0], dut.l1_dcache_inst.dirty[2][0], dut.l1_dcache_inst.data[2][0][31:0]);
         end
 
+        // --- 6. Verify Write-Back Safety ---
+        if (dummy_ram.memory[1024] !== 32'd2 && dummy_ram.memory[2048] !== 32'd20) begin
+            $display("PASS: Write-Back Policy Verified! Data correctly held in cache without leaking to AXI.");
+        end else begin
+            $error("FAIL: Write-Through detected! Data prematurely leaked to AXI RAM.");
+        end
+
+        $display("----------------------------------------");
         $finish;
     end
 

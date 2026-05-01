@@ -13,8 +13,10 @@ module HazardUnit (
     output logic        stall_ID,
     output logic        stall_EX,
     output logic        stall_MEM,
+    output logic        stall_WB,
     output logic        flush_ID,
     output logic        flush_EX,
+    output logic        flush_MEM,
     output logic [1:0]  forwardA_EX,
     output logic [1:0]  forwardB_EX
 );
@@ -24,26 +26,18 @@ module HazardUnit (
     assign load_use_hazard = ResultSrc_EX && ((rs1_ID == rd_EX) || (rs2_ID == rd_EX));
 
     // Ripple Stall Logic 
-    // A stage stalls if it has a local reason to freeze, OR if a stage ahead of it freezes.
-    
-    // IF stalls for L1I misses, or if ID/EX/MEM back up.
-    assign stall_IF = l1_stall || load_use_hazard || busy_EX;
-    
-    // ID stalls for load-use, or if EX/MEM back up.
-    assign stall_ID = load_use_hazard || busy_EX || l1_stall;
-    
-    // EX stalls if it's currently computing math, or if MEM backs up.
-    assign stall_EX = busy_EX || l1_stall;
-
-    // MEM stalls if L1D cache misses.
-    assign stall_MEM = l1_stall;
+    assign stall_WB   = l1_stall;
+    assign stall_MEM  = l1_stall;
+    assign stall_EX   = l1_stall || busy_EX;
+    assign stall_ID   = l1_stall || busy_EX || load_use_hazard;
+    assign stall_IF   = l1_stall || busy_EX || load_use_hazard;
 
     // Flushing Logic 
-    // Note: In physical hardware, a pipeline register's "Enable/Stall" pin usually 
-    // overrides its "Clear/Flush" pin. We flush on a branch (PCSrc_EX), or 
-    // insert a bubble for a load-use hazard.
-    assign flush_ID = PCSrc_EX;
-    assign flush_EX = PCSrc_EX || load_use_hazard;
+    // Clear ID/EX when a branch is taken (2-cycle penalty)
+    assign flush_ID   = PCSrc_EX && !l1_stall;
+    
+    // Clear EX/MEM for branch OR to insert a bubble for Load-Use
+    assign flush_EX   = (PCSrc_EX || load_use_hazard) && !l1_stall && !busy_EX;;
 
     // Forwarding logic for EX stage
     always_comb begin
