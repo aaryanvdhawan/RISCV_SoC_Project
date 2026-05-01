@@ -219,7 +219,7 @@ module RISCV_Core (
     );
 
     // Register File
-    PipelineRegFile reg_file (
+    RegFile reg_file (
         .clk(clk),
         .reset(reset),
         .rs1_addr(rs1_ID),
