@@ -8,6 +8,9 @@ module HazardUnit (
     input  logic        RegWrite_WB,
     input  logic        busy_EX,    // From RV32M Multiplier/Divider
     input  logic        l1_stall,  // From IF stage L1I Cache Miss
+    input  logic [4:0]  rs3_EX,
+    input  logic        fpRegWrite_MEM,
+    input  logic        fpRegWrite_WB,
 
     output logic        stall_IF,
     output logic        stall_ID,
@@ -19,6 +22,9 @@ module HazardUnit (
     output logic        flush_MEM,
     output logic [1:0]  forwardA_EX,
     output logic [1:0]  forwardB_EX
+    output logic [1:0]  forwardA_fp_EX,
+    output logic [1:0]  forwardB_fp_EX,
+    output logic [1:0]  forwardC_fp_EX
 );
 
     // Load-use hazard detection
@@ -39,7 +45,7 @@ module HazardUnit (
     // Clear EX/MEM for branch OR to insert a bubble for Load-Use
     assign flush_EX   = (PCSrc_EX || load_use_hazard) && !l1_stall && !busy_EX;;
 
-    // Forwarding logic for EX stage
+    // Forwarding logic for Intger ALU
     always_comb begin
         if(rs1_EX == rd_MEM && RegWrite_MEM && (rs1_EX != 0)) begin
             forwardA_EX = 2'b10;
@@ -57,6 +63,37 @@ module HazardUnit (
             forwardB_EX = 2'b01; // Forward from WB stage
         end else begin
             forwardB_EX = 2'b00; // No forwarding
+        end
+    end
+
+    // Forwarding logic for FPU
+    always_comb begin
+        if(rs1_EX == rd_MEM && fpRegWrite_MEM && (rs1_EX != 0)) begin
+            forwardA_fp_EX = 2'b10;
+        end else if(rs1_EX == rd_WB && fpRegWrite_WB && (rs1_EX != 0)) begin
+            forwardA_fp_EX = 2'b01; // Forward from WB stage
+        end else begin
+            forwardA_fp_EX = 2'b00; // No forwarding
+        end
+    end
+
+    always_comb begin
+        if(rs2_EX == rd_MEM && fpRegWrite_MEM && (rs2_EX != 0)) begin
+            forwardB_fp_EX = 2'b10;
+        end else if(rs2_EX == rd_WB && fpRegWrite_WB && (rs2_EX != 0)) begin
+            forwardB_fp_EX = 2'b01; // Forward from WB stage
+        end else begin
+            forwardB_fp_EX = 2'b00; // No forwarding
+        end
+    end
+
+    always_comb begin
+        if(rs3_EX == rd_MEM && fpRegWrite_MEM && (rs3_EX != 0)) begin
+            forwardC_fp_EX = 2'b10;
+        end else if(rs3_EX == rd_WB && fpRegWrite_WB && (rs3_EX != 0)) begin
+            forwardC_fp_EX = 2'b01; // Forward from WB stage
+        end else begin
+            forwardC_fp_EX = 2'b00; // No forwarding
         end
     end
 
