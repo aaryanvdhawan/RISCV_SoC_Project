@@ -13,6 +13,7 @@ module FPU (
     input  logic [63:0] SR_A_fp_EX, 
     input  logic [63:0] SR_B_fp_EX, 
     input  logic [63:0] SR_C_fp_EX,
+    input  logic [63:0] rs1_int_EX, // Integer operand
     
     // Control
     input  logic [4:0]  FPUCtrl,
@@ -22,7 +23,8 @@ module FPU (
     // Output
     output logic [63:0] fpu_result_EX,
     output logic        fpu_stall,
-    output logic        fpu_valid
+    output logic        fpu_valid,
+    output logic [4:0]  fpu_flags_EX // NV, DZ, OF, UF, NX (in that order)
 );
 
     fp_data_t opA, opB, opC;
@@ -53,22 +55,25 @@ module FPU (
     logic acu_done,  fma_done,  div_done;
     logic [63:0] acu_res, fma_res, div_res; // Internal cores pack their own 64-bit raw results
     
+    // Comparions, Conversions, and Add/Sub Core
     ACU_Core acu_inst (
         .clk(clk), .reset(reset), .start(start_acu), .fmt(fmt_EX),
-        .opA(opA), .opB(opB), .FPUCtrl(FPUCtrl), .Funct3(Funct3_EX),
-        .result(acu_res), .done(acu_done)
+        .opA(opA), .opB(opB), .rs1_int(rs1_int_EX),
+        .FPUCtrl(FPUCtrl), .Funct3(Funct3_EX),
+        .result(acu_res), .fflags(fpu_flags_EX), .done(acu_done)
     );
-
+    // Fused Multiply-Add Core (Handles both FMUL and FMA based on control signals)
     FMA_Core fma_inst (
         .clk(clk), .reset(reset), .start(start_fma), .fmt(fmt_EX),
         .opA(opA), .opB(opB), .opC(opC), .FPUCtrl(FPUCtrl), .Funct3(Funct3_EX),
-        .result(fma_res), .done(fma_done)
+        .result(fma_res), .fflags(fpu_flags_EX), .done(fma_done)
     );
 
+    // Division and Square Root Core (Handles both FDIV and FSQRT based on control signals)
     DIV_SQRT_Core div_inst (
         .clk(clk), .reset(reset), .start(start_div), .fmt(fmt_EX),
         .opA(opA), .opB(opB), .FPUCtrl(FPUCtrl), .Funct3(Funct3_EX),
-        .result(div_res), .done(div_done)
+        .result(div_res), .fflags(fpu_flags_EX), .done(div_done)
     );
 
     
@@ -146,9 +151,12 @@ module FPU (
     
     always_comb begin
         raw_result = 64'b0;
-        if      (active_core == 2'b00) raw_result = acu_res;
-        else if (active_core == 2'b01) raw_result = fma_res;
-        else if (active_core == 2'b10) raw_result = div_res;
+        case (active_core)
+            2'b00: raw_result = acu_res;
+            2'b01: raw_result = fma_res;
+            2'b10: raw_result = div_res;
+            default: raw_result = 64'b0;
+        endcase
         
         // Final NaN-boxing for Single Precision (Format back to ISA spec)
         fpu_result_EX = (!fmt_EX) ? {32'hFFFFFFFF, raw_result[31:0]} : raw_result;

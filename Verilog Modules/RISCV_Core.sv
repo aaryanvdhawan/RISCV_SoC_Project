@@ -594,9 +594,9 @@ module RISCV_Core (
     );
 
     // MEM/WB Pipeline Register 
-    logic fpRegWrite_WB; // Pipeline register for FPU reg write enable in WB stage
-    logic [63:0] fpu_ResultWB; // Pipeline register for FPU result in WB stage
-    logic [63:0] fpu_ResultWB_boxed; // Boxed version of FPU result for single-precision NaN boxing
+    // logic fpRegWrite_WB; // Pipeline register for FPU reg write enable in WB stage
+    // logic [63:0] fpu_ResultWB; // Pipeline register for FPU result in WB stage
+    // logic [63:0] fpu_ResultWB_boxed; // Boxed version of FPU result for single-precision NaN boxing
     always_ff @(posedge clk) begin
         if (reset) begin
             RegWrite_WB    <= 1'b0;
