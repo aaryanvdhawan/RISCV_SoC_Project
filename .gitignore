@@ -3,8 +3,7 @@ __pycache__/
 *.pyc
 *.pyo
 *.pyd
-test_counter/
-macro_sram_1kb/
+/.venv** 
 Modelfile.rtl
 Modelfile.dv
     
