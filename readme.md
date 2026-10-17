@@ -15,9 +15,9 @@ This repository contains the design and implementation of a RISC-V System on Chi
 ## Directory Structure
 
 - **rtl/**: Contains the Verilog and SystemVerilog source files for the SoC components.
-- **librelane/**: Includes the LibreLane scripts and configuration files for synthesis.
-- **openram/**: Houses the OpenRAM configuration files and generated SRAM macros.
-- **verilator/**: Contains the Verilator scripts for simulation and verification.
-- **tests/**: Includes testbench files for the SoC components.
-- **docs/**: Documentation for the project, including design specifications and user guides.
+- **LibreLane/**: Includes the LibreLane scripts and configuration files for synthesis.
+- **OpenRAM/**: Houses the OpenRAM configuration files and generated SRAM macros.
+- **Verilator/**: Contains the Verilator scripts for simulation and verification.
+- **scripts/**: Contains utility scripts for automating various tasks in the project.
+- **docs/**: Documentation related to the project, including design specifications and user guides.
 
