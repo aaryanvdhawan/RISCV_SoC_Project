@@ -21,7 +21,7 @@ module BootROM_AXI #(
     // AXI4 Read State Machine
     // -----------------------------------------
     typedef enum logic [1:0] {IDLE, READ_SRAM, SEND_DATA} state_t;
-    state_t state, next_state;
+    state_t state;
 
     logic [ADDR_WIDTH-1:0] addr_reg;
     logic [7:0]            len_reg;

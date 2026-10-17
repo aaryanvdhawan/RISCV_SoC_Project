@@ -1,5 +1,5 @@
 `timescale 1ns/1ps
-module L1D_cache_64 #(
+module L1D_Cache_64 #(
     parameter ADDR_WIDTH = 32,
     parameter DATA_WIDTH = 64,  // Configurable: 32 or 64
     parameter SETS = 64,        // 64 Sets x 4 Ways x 16 Bytes = 4096 Bytes (4KB)

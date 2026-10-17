@@ -531,7 +531,7 @@ module RISCV_Core (
                 Write_data_MEM <= SR_B_fp_EX; // For floating-point store, the data to write comes from the FPU result
             end 
             else begin
-                Write_data_MEM <= {32{1'b0}, SR_B_EX}; // For store instructions, the data to write comes from the register file (after forwarding)
+                Write_data_MEM <= {{32{1'b0}}, SR_B_EX}; // For store instructions, the data to write comes from the register file (after forwarding)
             end
         end
     end

@@ -4,7 +4,7 @@ module ALUControl (
     input  logic [1:0] ALUOp,
     input  logic [6:0] opcode,
     input  logic       fpuOp,
-    output logic [4:0] ALUCtrl // Bit 4: M-Ext Flag | Bits 3-0: Op
+    output logic [4:0] ALUCtrl, // Bit 4: M-Ext Flag | Bits 3-0: Op
     output logic [4:0] FPUCtrl
 );
 

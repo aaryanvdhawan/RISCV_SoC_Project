@@ -3,7 +3,9 @@ __pycache__/
 *.pyc
 *.pyo
 *.pyd
-/.venv** 
-Modelfile.rtl
-Modelfile.dv
-    
+env.sh
+
+# LibreLane and EDA automated run artifacts
+LibreLane/**/test_run/
+OpenRAM/**/test_run/
+scripts/__pycache__/
