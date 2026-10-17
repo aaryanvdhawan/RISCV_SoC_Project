@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""
+flow_utils.py - Shared utilities for RISC-V SoC ASIC Automation Tools
+Handles project root detection, environment setup, gitignore tracking, and synthesis metric parsing.
+"""
+
+import os
+import sys
+import json
+from pathlib import Path
+from typing import Dict, Optional, Any
+
+# ANSI Color Codes for pretty terminal output
+BOLD = "\033[1m"
+GREEN = "\033[32m"
+CYAN = "\033[36m"
+YELLOW = "\033[33m"
+RED = "\033[31m"
+DIM = "\033[2m"
+RESET = "\033[0m"
+
+
+def print_banner(title: str, subtitle: Optional[str] = None):
+    width = 70
+    print(f"\n{CYAN}{'=' * width}{RESET}")
+    print(f"{BOLD}{CYAN} {title.center(width - 2)} {RESET}")
+    if subtitle:
+        print(f"{DIM} {subtitle.center(width - 2)} {RESET}")
+    print(f"{CYAN}{'=' * width}{RESET}\n")
+
+
+def print_info(label: str, value: Any):
+    print(f"  {BOLD}{label:<22}:{RESET} {value}")
+
+
+def print_success(msg: str):
+    print(f"\n{BOLD}{GREEN}✔ {msg}{RESET}\n")
+
+
+def print_warning(msg: str):
+    print(f"\n{BOLD}{YELLOW}⚠ {msg}{RESET}\n")
+
+
+def print_error(msg: str):
+    print(f"\n{BOLD}{RED}✖ {msg}{RESET}\n")
+
+
+def find_project_root(start_dir: Optional[Path] = None) -> Path:
+    """Finds the root of RISCV_SoC_Project."""
+    if start_dir is None:
+        start_dir = Path.cwd()
+
+    curr = start_dir.resolve()
+    # If currently in RISCV_Project and RISCV_SoC_Project is a subdirectory
+    if (curr / "RISCV_SoC_Project").is_dir():
+        return curr / "RISCV_SoC_Project"
+
+    # Search upward
+    for parent in [curr] + list(curr.parents):
+        if (parent / "Verilog Modules").is_dir() or (parent / "env.sh").is_file():
+            return parent
+        if parent.name == "RISCV_SoC_Project":
+            return parent
+
+    # Fallback to standard location
+    standard_path = Path("/home/actualgem/RISCV_Project/RISCV_SoC_Project")
+    if standard_path.is_dir():
+        return standard_path
+
+    return curr
+
+
+def setup_environment(project_root: Optional[Path] = None) -> Dict[str, str]:
+    """Configures environment variables for LibreLane, Yosys, and OpenRAM."""
+    if project_root is None:
+        project_root = find_project_root()
+
+    env = os.environ.copy()
+    home = Path.home()
+
+    # Prepend required binary paths to PATH
+    bin_paths = [
+        str(home / ".local/bin"),
+        str(home / ".nix-profile/bin"),
+        "/nix/var/nix/profiles/default/bin",
+        "/usr/local/bin",
+        "/usr/bin",
+    ]
+    current_path = env.get("PATH", "")
+    for p in reversed(bin_paths):
+        if p not in current_path.split(":"):
+            current_path = f"{p}:{current_path}"
+    env["PATH"] = current_path
+    os.environ["PATH"] = current_path
+
+    # PDK Root
+    pdk_root = env.get("PDK_ROOT", str(home / "pdk"))
+    env["PDK_ROOT"] = pdk_root
+    os.environ["PDK_ROOT"] = pdk_root
+
+    # OpenRAM Paths
+    openram_home = env.get("OPENRAM_HOME", str(home / ".openram/compiler"))
+    openram_tech = env.get("OPENRAM_TECH", str(home / ".openram/technology"))
+    env["OPENRAM_HOME"] = openram_home
+    env["OPENRAM_TECH"] = openram_tech
+    os.environ["OPENRAM_HOME"] = openram_home
+    os.environ["OPENRAM_TECH"] = openram_tech
+
+    # Python Path
+    python_paths = [
+        openram_home,
+        str(home / ".local/lib/python3.14/site-packages"),
+        str(project_root),
+    ]
+    curr_pythonpath = env.get("PYTHONPATH", "")
+    for p in python_paths:
+        if p not in curr_pythonpath.split(":"):
+            curr_pythonpath = f"{p}:{curr_pythonpath}"
+        if p not in sys.path:
+            sys.path.insert(0, p)
+    env["PYTHONPATH"] = curr_pythonpath
+    os.environ["PYTHONPATH"] = curr_pythonpath
+
+    return env
+
+
+def ensure_gitignore(project_root: Path) -> bool:
+    """Ensures test_run entries for LibreLane and OpenRAM are present in .gitignore."""
+    gitignore_file = project_root / ".gitignore"
+    required_entries = [
+        "LibreLane/**/test_run/",
+        "OpenRAM/**/test_run/",
+    ]
+
+    if gitignore_file.exists():
+        content = gitignore_file.read_text(encoding="utf-8")
+        lines = [line.strip() for line in content.splitlines()]
+    else:
+        content = ""
+        lines = []
+
+    missing = [entry for entry in required_entries if entry not in lines]
+    if not missing:
+        return False
+
+    with open(gitignore_file, "a", encoding="utf-8") as f:
+        if content and not content.endswith("\n"):
+            f.write("\n")
+        f.write("\n# EDA automated test run artifacts (ignored by git)\n")
+        for entry in missing:
+            f.write(f"{entry}\n")
+    return True
+
+
+def parse_synthesis_stats(stat_json_path: Path) -> Optional[Dict[str, Any]]:
+    """Parses Yosys stat.json for synthesis metrics."""
+    if not stat_json_path.is_file():
+        return None
+
+    try:
+        data = json.loads(stat_json_path.read_text(encoding="utf-8"))
+        design = data.get("design", {})
+        if not design and "modules" in data:
+            first_key = next(iter(data["modules"]))
+            design = data["modules"][first_key]
+
+        return {
+            "num_cells": design.get("num_cells", 0),
+            "area_um2": design.get("area", 0.0),
+            "num_wires": design.get("num_wires", 0),
+            "num_ports": design.get("num_ports", 0),
+            "cells_by_type": design.get("num_cells_by_type", {}),
+        }
+    except Exception:
+        return None
