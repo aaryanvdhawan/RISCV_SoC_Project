@@ -5,7 +5,8 @@ __pycache__/
 *.pyd
 env.sh
 
-# LibreLane and EDA automated run artifacts
+# LibreLane, OpenRAM, and Verilator automated run/build artifacts
 LibreLane/**/test_run/
 OpenRAM/**/test_run/
+verif/**/build/
 scripts/__pycache__/

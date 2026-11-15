@@ -1,0 +1,813 @@
+// ============================================================================
+// Layered Black-Box Verilator C++ Testbench for: L1D_Cache_64 (Memory)
+// Location: verif/Memory/L1D_Cache_64/L1D_Cache_64_tb.cpp
+// Generated strictly from RTL Documentation:
+//   - docs/rtl_docs_db/Memory/L1D_Cache_64.json
+//   - docs/RTL_Documentation.pdf
+//
+// Architecture:
+//   1. L1D_Cache_64_Generator  : Generates directed, eviction, & seeded random CPU reqs
+//   2. L1D_Cache_64_Driver     : Assigns Sequence ID (seq_id), drives CPU reqs & AXI4 RAM
+//   3. L1D_Cache_64_InMonitor  : Samples driven CPU/AXI inputs cycle-by-cycle -> .trace
+//   4. L1D_Cache_64_OutMonitor : Samples DUT CPU/AXI outputs cycle-by-cycle  -> .trace
+//   5. L1D_Cache_64_Checker    : Byte-accurate golden memory & AXI4 protocol checker
+// ============================================================================
+
+#include <verilated.h>
+#include <verilated_vcd_c.h>
+#include "VL1D_Cache_64_dv.h"
+
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <map>
+#include <queue>
+#include <random>
+#include <sstream>
+#include <string>
+#include <vector>
+
+// ============================================================================
+// Helper: Deterministic Initial Backing Memory Pattern
+// ============================================================================
+static uint8_t default_mem_byte(uint32_t byte_addr) {
+    // Deterministic non-zero byte pattern derived from byte address
+    uint32_t h = byte_addr ^ (byte_addr >> 7) ^ (byte_addr >> 13);
+    return static_cast<uint8_t>((h * 0x5DU + 0xA3U) & 0xFFU);
+}
+
+// ============================================================================
+// Transaction Definitions (Keyed by Sequence ID `seq_id`)
+// ============================================================================
+struct L1D_InTx {
+    uint64_t    seq_id = 0;       // Assigned by Driver when issued to DUT
+    uint64_t    start_cycle = 0;  // Cycle when request was first driven
+    uint8_t     req_valid = 0;
+    uint8_t     write_en = 0;     // 0 = Load, 1 = Store
+    uint32_t    addr = 0;         // 32-bit byte address
+    uint8_t     write_strb = 0;   // 8-bit byte lane mask
+    uint64_t    write_data = 0;   // 64-bit store data
+    std::string tag;              // Human-readable test description
+};
+
+struct L1D_OutTx {
+    uint64_t seq_id = 0;
+    uint64_t complete_cycle = 0;
+    uint64_t latency_cycles = 0;
+    uint64_t read_data = 0;
+    uint8_t  stall = 0;
+    bool     saw_axi_ar = false;
+    bool     saw_axi_aw = false;
+};
+
+// ============================================================================
+// 1. GENERATOR: Directed, Eviction, Boundary & Seeded Constrained-Random Ops
+// ============================================================================
+class L1D_Cache_64_Generator {
+public:
+    std::queue<L1D_InTx> stimulus_queue;
+
+    void push_load(uint32_t addr, const std::string& tag) {
+        L1D_InTx tx;
+        tx.req_valid  = 1;
+        tx.write_en   = 0;
+        tx.addr       = addr;
+        tx.write_strb = 0;
+        tx.write_data = 0;
+        tx.tag        = tag;
+        stimulus_queue.push(tx);
+    }
+
+    void push_store(uint32_t addr, uint8_t strb, uint64_t data, const std::string& tag) {
+        L1D_InTx tx;
+        tx.req_valid  = 1;
+        tx.write_en   = 1;
+        tx.addr       = addr;
+        tx.write_strb = strb;
+        tx.write_data = data;
+        tx.tag        = tag;
+        stimulus_queue.push(tx);
+    }
+
+    void push_idle(const std::string& tag = "Idle bubble") {
+        L1D_InTx tx;
+        tx.req_valid = 0;
+        tx.tag       = tag;
+        stimulus_queue.push(tx);
+    }
+
+    void generate_all(uint32_t seed) {
+        // --- A. Cold Read Miss & Same-Line Read Hits (Set 0) ---
+        push_load(0x80000000U, "Cold Read Miss: Set 0, Way 0, Word 0 (0x80000000)");
+        push_load(0x80000000U, "Warm Read Hit:  Set 0, Word 0 (1-cycle hit)");
+        push_load(0x80000008U, "Warm Read Hit:  Set 0, Word 1 in same 16B line (0x80000008)");
+
+        // --- B. Byte, Halfword, Word, and Doubleword Store Hits + Readback ---
+        push_store(0x80000000U, 0xFFU, 0x1122334455667788ULL, "Store Hit SD (strb=0xFF) @ 0x80000000");
+        push_load(0x80000000U,  "Readback after SD @ 0x80000000");
+
+        push_store(0x80000000U, 0x01U, 0x00000000000000AAULL, "Store Hit SB byte 0 (strb=0x01)");
+        push_store(0x80000000U, 0x80U, 0xBB00000000000000ULL, "Store Hit SB byte 7 (strb=0x80)");
+        push_load(0x80000000U,  "Readback after SB byte 0 & byte 7");
+
+        push_store(0x80000000U, 0x0CU, 0x00000000DEAD0000ULL, "Store Hit SH bytes 2..3 (strb=0x0C)");
+        push_store(0x80000000U, 0xF0U, 0xCAFEBABE00000000ULL, "Store Hit SW upper word (strb=0xF0)");
+        push_load(0x80000000U,  "Readback after SH & SW merges @ 0x80000000");
+
+        // Also test Word 1 (offset bit 3 = 1) byte-masked write hit
+        push_store(0x80000008U, 0x0FU, 0x0000000012345678ULL, "Store Hit SW lower word @ 0x80000008 (Word 1)");
+        push_load(0x80000008U,  "Readback Word 1 @ 0x80000008");
+
+        push_idle("Inter-phase idle bubble");
+
+        // --- C. Cold Write Miss (Write-Allocate + Partial Byte Strobe) ---
+        push_store(0x80000100U, 0x0FU, 0xAAAAAAAA55AA55AAULL, "Cold Write Miss (Write-Allocate, strb=0x0F) @ 0x80000100");
+        push_load(0x80000100U,  "Readback Write-Allocated line Word 0 @ 0x80000100");
+        push_load(0x80000108U,  "Readback Write-Allocated line Word 1 @ 0x80000108");
+
+        // --- D. 4-Way Associative Fill, PLRU Dirty Eviction (AW/W/B), and Re-Read (Set 5 = 0x50) ---
+        // Note: SETS=64, Line=16B -> Set stride = 64 * 16 = 0x400 (1024 bytes).
+        // Addresses 0x8000_0050 + k*0x400 all map to Set 5 (index = 5) with distinct tags!
+        const uint32_t set5_base = 0x80000050U;
+        for (uint32_t way = 0; way < 4; ++way) {
+            uint32_t addr_w0 = set5_base + way * 0x400U;
+            uint32_t addr_w1 = addr_w0 + 8U;
+            uint64_t pat0 = 0xA000000000000000ULL | (uint64_t(way) << 32) | 0x1111U;
+            uint64_t pat1 = 0xB000000000000000ULL | (uint64_t(way) << 32) | 0x2222U;
+            std::ostringstream oss0, oss1;
+            oss0 << "Set 5 Fill & Dirty Way " << way << " Word 0 (@0x" << std::hex << addr_w0 << ")";
+            oss1 << "Set 5 Dirty Way " << way << " Word 1 (@0x" << std::hex << addr_w1 << ")";
+            push_store(addr_w0, 0xFFU, pat0, oss0.str());
+            push_store(addr_w1, 0xFFU, pat1, oss1.str());
+        }
+
+        // Now access 5th and 6th conflicting tags in Set 5 to force dirty PLRU evictions over AXI4!
+        for (uint32_t extra = 4; extra < 6; ++extra) {
+            uint32_t addr_w0 = set5_base + extra * 0x400U;
+            uint64_t pat = 0xC000000000000000ULL | (uint64_t(extra) << 32) | 0x9999U;
+            std::ostringstream oss;
+            oss << "Set 5 Conflict Tag #" << extra << " (Forces Dirty Victim Eviction AW/W/B @0x" << std::hex << addr_w0 << ")";
+            push_store(addr_w0, 0xFFU, pat, oss.str());
+        }
+
+        // Re-read all 6 conflicting tags in Set 5 (verifies evicted dirty data was written to AXI RAM and re-fetched!)
+        for (uint32_t t = 0; t < 6; ++t) {
+            uint32_t addr_w0 = set5_base + t * 0x400U;
+            uint32_t addr_w1 = addr_w0 + 8U;
+            std::ostringstream oss0, oss1;
+            oss0 << "Set 5 Verify Tag #" << t << " Word 0 (@0x" << std::hex << addr_w0 << ")";
+            oss1 << "Set 5 Verify Tag #" << t << " Word 1 (@0x" << std::hex << addr_w1 << ")";
+            push_load(addr_w0, oss0.str());
+            push_load(addr_w1, oss1.str());
+        }
+
+        // --- E. Set Boundary Check (Set 63 = 0x3F0) ---
+        push_store(0x800003F0U, 0xFFU, 0xFEEDC0DE12345678ULL, "Set 63 (Max Index) Store Word 0");
+        push_store(0x800003F8U, 0xFFU, 0x87654321CAFEBABEULL, "Set 63 (Max Index) Store Word 1");
+        push_load(0x800003F0U,  "Set 63 Readback Word 0");
+        push_load(0x800003F8U,  "Set 63 Readback Word 1");
+
+        // --- F. Seeded Constrained-Random Load/Store Stress Sequence ---
+        // Constrain addresses to 4 target sets (sets 10, 20, 30, 40) and 6 tags per set
+        // so random traffic frequently triggers hits, clean refills, and dirty write-back evictions!
+        std::mt19937 rng(seed);
+        const uint32_t rand_sets[4] = {10, 20, 30, 40};
+        const uint8_t  valid_strbs[8] = {0x01U, 0x02U, 0x03U, 0x0CU, 0x0FU, 0xF0U, 0xFFU, 0x5AU};
+
+        for (int i = 0; i < 120; ++i) {
+            uint32_t s = rand_sets[rng() % 4];
+            uint32_t tag_idx = rng() % 6; // 6 tags competing for 4 ways -> frequent evictions
+            uint32_t word_sel = (rng() % 2) * 8U;
+            uint32_t addr = 0x80000000U + (tag_idx * 0x400U) + (s * 16U) + word_sel;
+            bool is_store = (rng() % 2 == 1);
+
+            if (is_store) {
+                uint8_t strb = valid_strbs[rng() % 8];
+                uint64_t wdata = (uint64_t(rng()) << 32) | uint64_t(rng());
+                std::ostringstream oss;
+                oss << "Random[" << i << "] STORE set=" << s << " tag=" << tag_idx
+                    << " strb=0x" << std::hex << int(strb);
+                push_store(addr, strb, wdata, oss.str());
+            } else {
+                std::ostringstream oss;
+                oss << "Random[" << i << "] LOAD  set=" << s << " tag=" << tag_idx;
+                push_load(addr, oss.str());
+            }
+
+            if (i % 19 == 0) {
+                push_idle("Random inter-request idle cycle");
+            }
+        }
+    }
+
+    bool has_next() const { return !stimulus_queue.empty(); }
+    L1D_InTx next() {
+        L1D_InTx tx = stimulus_queue.front();
+        stimulus_queue.pop();
+        return tx;
+    }
+};
+
+// ============================================================================
+// 4. CHECKER / SCOREBOARD: Byte-Accurate Golden Memory & Protocol Verifier
+// ============================================================================
+class L1D_Cache_64_Checker {
+public:
+    std::map<uint32_t, uint8_t> golden_mem;
+    std::map<uint64_t, L1D_InTx> active_tx;
+
+    int total_checked = 0;
+    int load_checked  = 0;
+    int store_checked = 0;
+    int pass_count    = 0;
+    int fail_count    = 0;
+    int axi_ar_bursts = 0;
+    int axi_aw_bursts = 0;
+
+    uint8_t read_golden_byte(uint32_t byte_addr) const {
+        auto it = golden_mem.find(byte_addr);
+        if (it != golden_mem.end()) return it->second;
+        return default_mem_byte(byte_addr);
+    }
+
+    uint64_t read_golden_word64(uint32_t addr) const {
+        uint32_t base = addr & ~0x7U;
+        uint64_t word = 0;
+        for (int b = 0; b < 8; ++b) {
+            word |= (uint64_t(read_golden_byte(base + b)) << (b * 8));
+        }
+        return word;
+    }
+
+    void write_golden_word64(uint32_t addr, uint8_t strb, uint64_t data) {
+        uint32_t base = addr & ~0x7U;
+        for (int b = 0; b < 8; ++b) {
+            if ((strb >> b) & 1U) {
+                golden_mem[base + b] = static_cast<uint8_t>((data >> (b * 8)) & 0xFFULL);
+            }
+        }
+    }
+
+    void register_input(const L1D_InTx& in_tx) {
+        active_tx[in_tx.seq_id] = in_tx;
+    }
+
+    // Check AXI4 protocol invariants on every cycle
+    void check_axi_protocol(const VL1D_Cache_64_dv* dut, uint64_t cycle) {
+        if (dut->reset) return;
+        if (dut->m_axi_arvalid) {
+            if ((dut->m_axi_araddr & 0xFU) != 0 || dut->m_axi_arlen != 1 ||
+                dut->m_axi_arsize != 3 || dut->m_axi_arburst != 1) {
+                fail_count++;
+                std::cerr << "[AXI-PROTOCOL-FAIL] Cycle " << cycle << ": Invalid AR burst params "
+                          << "(addr=0x" << std::hex << dut->m_axi_araddr << std::dec
+                          << " len=" << int(dut->m_axi_arlen)
+                          << " size=" << int(dut->m_axi_arsize)
+                          << " burst=" << int(dut->m_axi_arburst) << ")\n";
+            }
+        }
+        if (dut->m_axi_awvalid) {
+            if ((dut->m_axi_awaddr & 0xFU) != 0 || dut->m_axi_awlen != 1 ||
+                dut->m_axi_awsize != 3 || dut->m_axi_awburst != 1) {
+                fail_count++;
+                std::cerr << "[AXI-PROTOCOL-FAIL] Cycle " << cycle << ": Invalid AW burst params "
+                          << "(addr=0x" << std::hex << dut->m_axi_awaddr << std::dec
+                          << " len=" << int(dut->m_axi_awlen)
+                          << " size=" << int(dut->m_axi_awsize)
+                          << " burst=" << int(dut->m_axi_awburst) << ")\n";
+            }
+        }
+    }
+
+    std::string verify_completion(const L1D_OutTx& out_tx) {
+        auto it = active_tx.find(out_tx.seq_id);
+        if (it == active_tx.end()) {
+            fail_count++;
+            std::cerr << "[CHECKER-FAIL] Unknown completed seq_id=" << out_tx.seq_id << "\n";
+            return "FAIL(Unknown SeqID)";
+        }
+
+        const L1D_InTx& in_tx = it->second;
+        total_checked++;
+
+        std::string path_str = "HIT(1c)";
+        if (out_tx.saw_axi_aw && out_tx.saw_axi_ar) {
+            path_str = "DIRTY_EVICT+REFILL(" + std::to_string(out_tx.latency_cycles) + "c)";
+        } else if (out_tx.saw_axi_ar) {
+            path_str = "CLEAN_MISS_REFILL(" + std::to_string(out_tx.latency_cycles) + "c)";
+        }
+
+        std::ostringstream verdict;
+        if (in_tx.write_en) {
+            // Store operation: update golden memory at completion (hit edge in IDLE)
+            store_checked++;
+            write_golden_word64(in_tx.addr, in_tx.write_strb, in_tx.write_data);
+            pass_count++;
+            verdict << "STORE COMPLETE [" << path_str << "] -> PASS";
+        } else {
+            // Load operation: compare dut->cpu_read_data against golden memory
+            load_checked++;
+            uint64_t exp_data = read_golden_word64(in_tx.addr);
+            if (out_tx.read_data == exp_data) {
+                pass_count++;
+                verdict << "LOAD COMPLETE  [" << path_str << "] -> PASS [exp=0x"
+                        << std::hex << std::uppercase << std::setw(16) << std::setfill('0') << exp_data
+                        << std::dec << std::nouppercase << "]";
+            } else {
+                fail_count++;
+                verdict << "LOAD COMPLETE  [" << path_str << "] -> FAIL [exp=0x"
+                        << std::hex << std::uppercase << std::setw(16) << std::setfill('0') << exp_data
+                        << " got=0x" << std::setw(16) << out_tx.read_data << std::dec << std::nouppercase << "]";
+                std::cerr << "[CHECKER-FAIL] SeqID#" << in_tx.seq_id << " (" << in_tx.tag << "): "
+                          << verdict.str() << "\n";
+            }
+        }
+
+        active_tx.erase(it);
+        return verdict.str();
+    }
+};
+
+// ============================================================================
+// 2. DRIVER: CPU Request Driver (with `seq_id`) + AXI4 Backing RAM Responder
+// ============================================================================
+class L1D_Cache_64_Driver {
+public:
+    VL1D_Cache_64_dv* dut;
+    uint64_t next_seq_id = 1;
+    bool tx_in_flight = false;
+    L1D_InTx current_tx;
+    bool new_launch_this_cycle = false;
+    bool saw_ar_this_tx = false;
+    bool saw_aw_this_tx = false;
+
+    // AXI4 Backing Memory (byte-indexed sparse map; falls back to default_mem_byte)
+    std::map<uint32_t, uint8_t> axi_ram;
+
+    // AXI4 Slave Responder State (services L1D_Cache_64 master requests)
+    enum RdState { RD_IDLE, RD_BURST };
+    RdState  rd_state = RD_IDLE;
+    uint32_t rd_addr  = 0;
+    uint8_t  rd_beat  = 0;
+    uint8_t  rd_len   = 0;
+
+    enum WrState { WR_IDLE, WR_DATA, WR_RESP };
+    WrState  wr_state = WR_IDLE;
+    uint32_t wr_addr  = 0;
+    uint8_t  wr_beat  = 0;
+    uint8_t  wr_len   = 0;
+
+    explicit L1D_Cache_64_Driver(VL1D_Cache_64_dv* d) : dut(d) {}
+
+    uint8_t ram_read_byte(uint32_t addr) const {
+        auto it = axi_ram.find(addr);
+        if (it != axi_ram.end()) return it->second;
+        return default_mem_byte(addr);
+    }
+
+    uint64_t ram_read_word64(uint32_t addr) const {
+        uint32_t base = addr & ~0x7U;
+        uint64_t w = 0;
+        for (int b = 0; b < 8; ++b) {
+            w |= (uint64_t(ram_read_byte(base + b)) << (b * 8));
+        }
+        return w;
+    }
+
+    void ram_write_word64(uint32_t addr, uint8_t strb, uint64_t data) {
+        uint32_t base = addr & ~0x7U;
+        for (int b = 0; b < 8; ++b) {
+            if ((strb >> b) & 1U) {
+                axi_ram[base + b] = static_cast<uint8_t>((data >> (b * 8)) & 0xFFULL);
+            }
+        }
+    }
+
+    void drive_reset() {
+        dut->reset          = 1;
+        dut->cpu_req_addr   = 0;
+        dut->cpu_req_valid  = 0;
+        dut->cpu_write_en   = 0;
+        dut->cpu_write_strb = 0;
+        dut->cpu_write_data = 0;
+
+        dut->m_axi_awready  = 0;
+        dut->m_axi_wready   = 0;
+        dut->m_axi_bresp    = 0;
+        dut->m_axi_bvalid   = 0;
+        dut->m_axi_arready  = 0;
+        dut->m_axi_rdata    = 0;
+        dut->m_axi_rresp    = 0;
+        dut->m_axi_rlast    = 0;
+        dut->m_axi_rvalid   = 0;
+
+        tx_in_flight = false;
+        new_launch_this_cycle = false;
+        saw_ar_this_tx = false;
+        saw_aw_this_tx = false;
+        current_tx = L1D_InTx{};
+        rd_state = RD_IDLE;
+        wr_state = WR_IDLE;
+    }
+
+    void drive_cpu_inputs(L1D_Cache_64_Generator& gen, uint64_t cycle_num) {
+        dut->reset = 0;
+        new_launch_this_cycle = false;
+
+        if (!tx_in_flight) {
+            if (!gen.has_next()) {
+                dut->cpu_req_addr   = 0;
+                dut->cpu_req_valid  = 0;
+                dut->cpu_write_en   = 0;
+                dut->cpu_write_strb = 0;
+                dut->cpu_write_data = 0;
+                current_tx = L1D_InTx{};
+                return;
+            }
+            current_tx = gen.next();
+            current_tx.start_cycle = cycle_num;
+            saw_ar_this_tx = false;
+            saw_aw_this_tx = false;
+
+            if (current_tx.req_valid) {
+                current_tx.seq_id = next_seq_id++;
+                tx_in_flight = true;
+                new_launch_this_cycle = true;
+            } else {
+                current_tx.seq_id = 0;
+                tx_in_flight = false;
+            }
+        }
+
+        // Drive (and hold during dcache_stall) CPU request signals
+        dut->cpu_req_addr   = current_tx.addr;
+        dut->cpu_req_valid  = current_tx.req_valid;
+        dut->cpu_write_en   = current_tx.write_en;
+        dut->cpu_write_strb = current_tx.write_strb;
+        dut->cpu_write_data = current_tx.write_data;
+
+        // Drive combinational AXI4 slave outputs based on current responder state
+        dut->m_axi_arready = (rd_state == RD_IDLE) ? 1 : 0;
+        if (rd_state == RD_BURST) {
+            dut->m_axi_rvalid = 1;
+            dut->m_axi_rdata  = ram_read_word64(rd_addr + uint32_t(rd_beat) * 8U);
+            dut->m_axi_rresp  = 0; // OKAY
+            dut->m_axi_rlast  = (rd_beat == rd_len) ? 1 : 0;
+        } else {
+            dut->m_axi_rvalid = 0;
+            dut->m_axi_rdata  = 0;
+            dut->m_axi_rresp  = 0;
+            dut->m_axi_rlast  = 0;
+        }
+
+        dut->m_axi_awready = (wr_state == WR_IDLE) ? 1 : 0;
+        dut->m_axi_wready  = (wr_state == WR_DATA) ? 1 : 0;
+        dut->m_axi_bvalid  = (wr_state == WR_RESP) ? 1 : 0;
+        dut->m_axi_bresp   = 0; // OKAY
+    }
+
+    // Advance AXI4 Slave Responder state & CPU in-flight tracker just before posedge clk
+    void update_before_posedge(L1D_Cache_64_Checker& chk) {
+        if (dut->reset) return;
+
+        // 1. AXI Read Channel state transitions
+        if (rd_state == RD_IDLE) {
+            if (dut->m_axi_arvalid && dut->m_axi_arready) {
+                rd_addr  = dut->m_axi_araddr;
+                rd_len   = dut->m_axi_arlen;
+                rd_beat  = 0;
+                rd_state = RD_BURST;
+                saw_ar_this_tx = true;
+                chk.axi_ar_bursts++;
+            }
+        } else if (rd_state == RD_BURST) {
+            if (dut->m_axi_rvalid && dut->m_axi_rready) {
+                if (rd_beat >= rd_len) {
+                    rd_state = RD_IDLE;
+                } else {
+                    rd_beat++;
+                }
+            }
+        }
+
+        // 2. AXI Write Channel state transitions
+        if (wr_state == WR_IDLE) {
+            if (dut->m_axi_awvalid && dut->m_axi_awready) {
+                wr_addr  = dut->m_axi_awaddr;
+                wr_len   = dut->m_axi_awlen;
+                wr_beat  = 0;
+                wr_state = WR_DATA;
+                saw_aw_this_tx = true;
+                chk.axi_aw_bursts++;
+            }
+        } else if (wr_state == WR_DATA) {
+            if (dut->m_axi_wvalid && dut->m_axi_wready) {
+                ram_write_word64(wr_addr + uint32_t(wr_beat) * 8U,
+                                 dut->m_axi_wstrb,
+                                 dut->m_axi_wdata);
+                if (dut->m_axi_wlast || wr_beat >= wr_len) {
+                    wr_state = WR_RESP;
+                } else {
+                    wr_beat++;
+                }
+            }
+        } else if (wr_state == WR_RESP) {
+            if (dut->m_axi_bvalid && dut->m_axi_bready) {
+                wr_state = WR_IDLE;
+            }
+        }
+
+        // 3. CPU Request completion check (when dcache_stall == 0)
+        if (tx_in_flight && dut->cpu_req_valid && !dut->dcache_stall) {
+            tx_in_flight = false;
+        }
+    }
+};
+
+// ============================================================================
+// 3. INPUT & OUTPUT MONITORS: Record I/O Cycle-by-Cycle & Write `.trace` File
+// ============================================================================
+class L1D_Cache_64_InMonitor {
+public:
+    VL1D_Cache_64_dv* dut;
+    explicit L1D_Cache_64_InMonitor(VL1D_Cache_64_dv* d) : dut(d) {}
+
+    L1D_InTx sample(const L1D_Cache_64_Driver& drv, L1D_Cache_64_Checker& checker) {
+        L1D_InTx s;
+        s.seq_id      = drv.current_tx.seq_id;
+        s.start_cycle = drv.current_tx.start_cycle;
+        s.req_valid   = dut->cpu_req_valid;
+        s.write_en    = dut->cpu_write_en;
+        s.addr        = dut->cpu_req_addr;
+        s.write_strb  = dut->cpu_write_strb;
+        s.write_data  = dut->cpu_write_data;
+        s.tag         = drv.current_tx.tag;
+
+        if (!dut->reset && drv.new_launch_this_cycle && s.req_valid) {
+            checker.register_input(s);
+        }
+        return s;
+    }
+};
+
+class L1D_Cache_64_OutMonitor {
+public:
+    VL1D_Cache_64_dv* dut;
+    explicit L1D_Cache_64_OutMonitor(VL1D_Cache_64_dv* d) : dut(d) {}
+
+    L1D_OutTx sample(const L1D_InTx& in_s, const L1D_Cache_64_Driver& drv,
+                     uint64_t cycle, L1D_Cache_64_Checker& checker, std::string& verdict) {
+        L1D_OutTx out;
+        out.seq_id         = in_s.seq_id;
+        out.complete_cycle = cycle;
+        out.latency_cycles = (in_s.seq_id > 0) ? (cycle - in_s.start_cycle + 1) : 0;
+        out.read_data      = dut->cpu_read_data;
+        out.stall          = dut->dcache_stall;
+        out.saw_axi_ar     = drv.saw_ar_this_tx;
+        out.saw_axi_aw     = drv.saw_aw_this_tx;
+
+        checker.check_axi_protocol(dut, cycle);
+
+        verdict.clear();
+        if (!dut->reset && in_s.req_valid && !out.stall) {
+            verdict = checker.verify_completion(out);
+        }
+        return out;
+    }
+};
+
+// ============================================================================
+// Trace Logger: Writes Cycle-by-Cycle CPU + AXI4 I/O Table to `L1D_Cache_64.trace`
+// ============================================================================
+class TraceLogger {
+public:
+    std::ofstream ofs;
+
+    bool open(const std::string& path, uint32_t seed) {
+        ofs.open(path, std::ios::out | std::ios::trunc);
+        if (!ofs.is_open()) return false;
+
+        ofs << "==============================================================================================================================================================================\n";
+        ofs << " L1D_Cache_64 CYCLE-BY-CYCLE I/O & SEQUENCE TRACE LOG (Black-Box DV) | Test Seed: 0x"
+            << std::hex << std::uppercase << std::setw(8) << std::setfill('0') << seed
+            << std::dec << std::nouppercase << " (" << seed << ")\n";
+        ofs << "==============================================================================================================================================================================\n";
+        ofs << " Cycle |  SeqID   | Rst |  Op   |  CPU Addr  | Strb |     CPU WData      ||     CPU RData      | Stall | AXI4 Bus Activity            | Cycle Event & Verdict\n";
+        ofs << "-------+----------+-----+-------+------------+------+--------------------++--------------------+-------+------------------------------+----------------------------------------\n";
+        return true;
+    }
+
+    static std::string format_axi_activity(const VL1D_Cache_64_dv* dut) {
+        if (dut->reset) return "-";
+        std::ostringstream oss;
+        if (dut->m_axi_awvalid && dut->m_axi_awready) {
+            oss << "AW[0x" << std::hex << std::uppercase << std::setw(8) << std::setfill('0') << dut->m_axi_awaddr << "]";
+        } else if (dut->m_axi_wvalid && dut->m_axi_wready) {
+            oss << "W[0x" << std::hex << std::uppercase << std::setw(16) << std::setfill('0') << dut->m_axi_wdata
+                << (dut->m_axi_wlast ? ",LAST]" : "]");
+        } else if (dut->m_axi_bvalid && dut->m_axi_bready) {
+            oss << "B[OKAY]";
+        } else if (dut->m_axi_arvalid && dut->m_axi_arready) {
+            oss << "AR[0x" << std::hex << std::uppercase << std::setw(8) << std::setfill('0') << dut->m_axi_araddr << "]";
+        } else if (dut->m_axi_rvalid && dut->m_axi_rready) {
+            oss << "R[0x" << std::hex << std::uppercase << std::setw(16) << std::setfill('0') << dut->m_axi_rdata
+                << (dut->m_axi_rlast ? ",LAST]" : "]");
+        } else if (dut->dcache_stall) {
+            oss << "FSM_ALLOCATE";
+        } else {
+            oss << "-";
+        }
+        return oss.str();
+    }
+
+    void log_cycle(uint64_t cycle, const VL1D_Cache_64_dv* dut, bool new_launch,
+                   const L1D_InTx& in_tx, const L1D_OutTx& out_tx, const std::string& verdict) {
+        if (!ofs.is_open()) return;
+
+        bool rst = dut->reset != 0;
+        std::ostringstream seq_str;
+        if (rst) {
+            seq_str << "  RESET ";
+        } else if (in_tx.seq_id == 0) {
+            seq_str << "   IDLE ";
+        } else {
+            seq_str << "SEQ#" << std::setw(4) << std::setfill('0') << in_tx.seq_id;
+        }
+
+        const char* op_str = "IDLE ";
+        if (!rst && in_tx.req_valid) {
+            op_str = in_tx.write_en ? "STORE" : "LOAD ";
+        }
+
+        std::string axi_str = format_axi_activity(dut);
+
+        std::ostringstream event_str;
+        if (rst) {
+            event_str << "DUT Reset asserted (invalidating ways & clearing PLRU)";
+        } else if (!in_tx.req_valid) {
+            event_str << "Idle bubble (cpu_req_valid=0)";
+        } else if (!out_tx.stall) {
+            event_str << verdict;
+        } else if (new_launch) {
+            event_str << "MISS LAUNCH (" << in_tx.tag << ") -> STALL";
+        } else {
+            event_str << "MISS STALL (cyc " << out_tx.latency_cycles << ")";
+        }
+
+        ofs << std::setw(6) << std::setfill(' ') << cycle << " | "
+            << seq_str.str() << " |  "
+            << int(rst) << "  | "
+            << op_str << " | "
+            << "0x" << std::hex << std::uppercase << std::setw(8) << std::setfill('0') << in_tx.addr << " | "
+            << "0x" << std::setw(2) << std::setfill('0') << int(in_tx.write_strb) << " | "
+            << "0x" << std::setw(16) << std::setfill('0') << in_tx.write_data << " || "
+            << "0x" << std::setw(16) << std::setfill('0') << out_tx.read_data << std::dec << std::nouppercase << " |   "
+            << int(out_tx.stall) << "   | "
+            << std::left << std::setw(28) << std::setfill(' ') << axi_str << std::right << " | "
+            << event_str.str() << "\n";
+    }
+
+    void log_footer(const L1D_Cache_64_Checker& chk, uint64_t total_cycles, uint32_t seed) {
+        if (!ofs.is_open()) return;
+        ofs << "==============================================================================================================================================================================\n";
+        ofs << " TRACE SUMMARY: Seed=0x" << std::hex << std::uppercase << std::setw(8) << std::setfill('0') << seed
+            << std::dec << std::nouppercase
+            << " | Total Cycles=" << total_cycles
+            << " | Seq Verified=" << chk.total_checked
+            << " (Loads=" << chk.load_checked << ", Stores=" << chk.store_checked << ")"
+            << " | AXI AR Refills=" << chk.axi_ar_bursts
+            << " | AXI AW Dirty Evictions=" << chk.axi_aw_bursts
+            << " | Passed=" << chk.pass_count
+            << " | Failed=" << chk.fail_count << "\n";
+        ofs << "==============================================================================================================================================================================\n";
+        ofs.flush();
+    }
+};
+
+// ============================================================================
+// Top-Level Simulation Runner
+// ============================================================================
+int main(int argc, char** argv) {
+    Verilated::commandArgs(argc, argv);
+
+    bool vcd_trace = false;
+    bool seed_provided = false;
+    uint32_t seed = 0;
+    std::string trace_file_path = "../L1D_Cache_64.trace";
+
+    for (int i = 1; i < argc; ++i) {
+        std::string arg = argv[i];
+        if (arg == "--trace") {
+            vcd_trace = true;
+        } else if (arg == "--trace-file" && i + 1 < argc) {
+            trace_file_path = argv[++i];
+        } else if (arg == "--seed" && i + 1 < argc) {
+            seed = static_cast<uint32_t>(std::stoul(argv[++i], nullptr, 0));
+            seed_provided = true;
+        }
+    }
+
+    if (!seed_provided) {
+        std::random_device rd;
+        seed = rd();
+        if (seed == 0) seed = 1;
+    }
+
+    VL1D_Cache_64_dv* dut = new VL1D_Cache_64_dv;
+    VerilatedVcdC* tfp = nullptr;
+    if (vcd_trace) {
+        Verilated::traceEverOn(true);
+        tfp = new VerilatedVcdC;
+        dut->trace(tfp, 99);
+        tfp->open("L1D_Cache_64_waveform.vcd");
+    }
+
+    L1D_Cache_64_Generator  generator;
+    L1D_Cache_64_Driver     driver(dut);
+    L1D_Cache_64_InMonitor  in_mon(dut);
+    L1D_Cache_64_OutMonitor out_mon(dut);
+    L1D_Cache_64_Checker    checker;
+    TraceLogger             trace_log;
+
+    if (!trace_log.open(trace_file_path, seed)) {
+        std::cerr << "[ERROR] Could not open trace output file: " << trace_file_path << "\n";
+        return 1;
+    }
+
+    generator.generate_all(seed);
+
+    uint64_t sim_time = 0;
+    uint64_t cycle = 0;
+
+    auto posedge_clk = [&]() {
+        dut->clk = 0;
+        dut->eval();
+        if (tfp) tfp->dump(sim_time++);
+        dut->clk = 1;
+        dut->eval();
+        if (tfp) tfp->dump(sim_time++);
+    };
+
+    // 1. Reset sequence (3 cycles)
+    for (int r = 0; r < 3; ++r) {
+        driver.drive_reset();
+        dut->eval();
+        std::string verdict;
+        L1D_InTx  in_s  = in_mon.sample(driver, checker);
+        L1D_OutTx out_s = out_mon.sample(in_s, driver, cycle, checker, verdict);
+        trace_log.log_cycle(cycle, dut, false, in_s, out_s, verdict);
+        posedge_clk();
+        cycle++;
+    }
+
+    // 2. Main stimulus & cycle-by-cycle monitoring loop
+    const uint64_t max_cycles = 20000;
+    while ((generator.has_next() || driver.tx_in_flight) && cycle < max_cycles) {
+        driver.drive_cpu_inputs(generator, cycle);
+        dut->eval();
+
+        std::string verdict;
+        L1D_InTx  in_s  = in_mon.sample(driver, checker);
+        L1D_OutTx out_s = out_mon.sample(in_s, driver, cycle, checker, verdict);
+
+        trace_log.log_cycle(cycle, dut, driver.new_launch_this_cycle, in_s, out_s, verdict);
+
+        driver.update_before_posedge(checker);
+        posedge_clk();
+        cycle++;
+    }
+
+    if (cycle >= max_cycles) {
+        std::cerr << "[TIMEOUT] Simulation hit max_cycles=" << max_cycles
+                  << " while waiting for L1D_Cache_64 completion!\n";
+        checker.fail_count++;
+    }
+
+    trace_log.log_footer(checker, cycle, seed);
+
+    if (tfp) {
+        tfp->close();
+        delete tfp;
+    }
+    delete dut;
+
+    std::cout << "========================================================\n";
+    std::cout << " L1D_Cache_64 Layered Black-Box DV Summary\n";
+    std::cout << "--------------------------------------------------------\n";
+    std::cout << " Test Seed               : 0x" << std::hex << std::uppercase << std::setw(8) << std::setfill('0') << seed
+              << std::dec << std::nouppercase << " (" << seed << ")\n";
+    std::cout << " Total Simulation Cycles : " << cycle << "\n";
+    std::cout << " Sequences Verified      : " << checker.total_checked
+              << " (Loads: " << checker.load_checked << ", Stores: " << checker.store_checked << ")\n";
+    std::cout << " AXI4 Line Refills (AR)  : " << checker.axi_ar_bursts << "\n";
+    std::cout << " AXI4 Dirty Evicts (AW)  : " << checker.axi_aw_bursts << "\n";
+    std::cout << " Passed                  : " << checker.pass_count << "\n";
+    std::cout << " Failed                  : " << checker.fail_count << "\n";
+    std::cout << " Trace File              : verif/Memory/L1D_Cache_64/L1D_Cache_64.trace\n";
+    std::cout << "========================================================\n";
+
+    return (checker.fail_count == 0 && checker.total_checked > 0) ? 0 : 1;
+}
