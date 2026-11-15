@@ -251,7 +251,7 @@ public:
         }
     }
 
-    void register_input(const L1D_InTx& in_tx) {
+    void write_input(const L1D_InTx& in_tx) {
         active_tx[in_tx.seq_id] = in_tx;
     }
 
@@ -282,7 +282,7 @@ public:
         }
     }
 
-    std::string verify_completion(const L1D_OutTx& out_tx) {
+    std::string write_output(const L1D_OutTx& out_tx) {
         auto it = active_tx.find(out_tx.seq_id);
         if (it == active_tx.end()) {
             fail_count++;
@@ -528,52 +528,109 @@ public:
 };
 
 // ============================================================================
-// 3. INPUT & OUTPUT MONITORS: Record I/O Cycle-by-Cycle & Write `.trace` File
+// 3. PASSIVE INPUT & OUTPUT MONITORS (Observe ONLY DUT Pins)
 // ============================================================================
 class L1D_Cache_64_InMonitor {
 public:
-    VL1D_Cache_64_dv* dut;
-    explicit L1D_Cache_64_InMonitor(VL1D_Cache_64_dv* d) : dut(d) {}
+    const VL1D_Cache_64_dv* dut;
+    uint64_t mon_seq_id = 0;
+    bool in_flight = false;
+    bool new_launch_this_cycle = false;
+    L1D_InTx latched_tx;
 
-    L1D_InTx sample(const L1D_Cache_64_Driver& drv, L1D_Cache_64_Checker& checker) {
+    explicit L1D_Cache_64_InMonitor(const VL1D_Cache_64_dv* d) : dut(d) {}
+
+    L1D_InTx sample(uint64_t cycle_num, L1D_Cache_64_Checker& checker) {
+        new_launch_this_cycle = false;
+
         L1D_InTx s;
-        s.seq_id      = drv.current_tx.seq_id;
-        s.start_cycle = drv.current_tx.start_cycle;
-        s.req_valid   = dut->cpu_req_valid;
-        s.write_en    = dut->cpu_write_en;
-        s.addr        = dut->cpu_req_addr;
-        s.write_strb  = dut->cpu_write_strb;
-        s.write_data  = dut->cpu_write_data;
-        s.tag         = drv.current_tx.tag;
+        s.req_valid  = dut->cpu_req_valid;
+        s.write_en   = dut->cpu_write_en;
+        s.addr       = dut->cpu_req_addr;
+        s.write_strb = dut->cpu_write_strb;
+        s.write_data = dut->cpu_write_data;
 
-        if (!dut->reset && drv.new_launch_this_cycle && s.req_valid) {
-            checker.register_input(s);
+        if (dut->reset) {
+            in_flight = false;
+            s.seq_id = 0;
+            s.start_cycle = cycle_num;
+            return s;
+        }
+
+        if (!in_flight) {
+            if (dut->cpu_req_valid) {
+                mon_seq_id++;
+                in_flight = true;
+                new_launch_this_cycle = true;
+                s.seq_id = mon_seq_id;
+                s.start_cycle = cycle_num;
+                s.tag = s.write_en ? "STORE" : "LOAD";
+                latched_tx = s;
+                checker.write_input(s);
+            } else {
+                s.seq_id = 0;
+                s.start_cycle = cycle_num;
+            }
+        } else {
+            s.seq_id = latched_tx.seq_id;
+            s.start_cycle = latched_tx.start_cycle;
+            s.tag = latched_tx.tag;
+
+            // Verify pin-stability rule while dcache_stall is asserted
+            if (s.req_valid != latched_tx.req_valid || s.write_en != latched_tx.write_en ||
+                s.addr != latched_tx.addr || s.write_strb != latched_tx.write_strb ||
+                s.write_data != latched_tx.write_data) {
+                checker.fail_count++;
+                std::cerr << "[INMON-PROTOCOL-FAIL] Cycle " << cycle_num
+                          << ": CPU request pins changed while SEQ#" << s.seq_id
+                          << " was stalled in flight!\n";
+            }
         }
         return s;
+    }
+
+    void on_cycle_end() {
+        if (!dut->reset && in_flight && dut->cpu_req_valid && !dut->dcache_stall) {
+            in_flight = false;
+        }
     }
 };
 
 class L1D_Cache_64_OutMonitor {
 public:
-    VL1D_Cache_64_dv* dut;
-    explicit L1D_Cache_64_OutMonitor(VL1D_Cache_64_dv* d) : dut(d) {}
+    const VL1D_Cache_64_dv* dut;
+    bool mon_saw_axi_ar = false;
+    bool mon_saw_axi_aw = false;
 
-    L1D_OutTx sample(const L1D_InTx& in_s, const L1D_Cache_64_Driver& drv,
+    explicit L1D_Cache_64_OutMonitor(const VL1D_Cache_64_dv* d) : dut(d) {}
+
+    L1D_OutTx sample(const L1D_InTx& in_s, bool new_launch,
                      uint64_t cycle, L1D_Cache_64_Checker& checker, std::string& verdict) {
+        if (dut->reset || new_launch) {
+            mon_saw_axi_ar = false;
+            mon_saw_axi_aw = false;
+        }
+        if (!dut->reset) {
+            if (dut->m_axi_arvalid && dut->m_axi_arready) mon_saw_axi_ar = true;
+            if (dut->m_axi_awvalid && dut->m_axi_awready) mon_saw_axi_aw = true;
+        }
+
         L1D_OutTx out;
         out.seq_id         = in_s.seq_id;
         out.complete_cycle = cycle;
         out.latency_cycles = (in_s.seq_id > 0) ? (cycle - in_s.start_cycle + 1) : 0;
         out.read_data      = dut->cpu_read_data;
         out.stall          = dut->dcache_stall;
-        out.saw_axi_ar     = drv.saw_ar_this_tx;
-        out.saw_axi_aw     = drv.saw_aw_this_tx;
+        out.saw_axi_ar     = mon_saw_axi_ar;
+        out.saw_axi_aw     = mon_saw_axi_aw;
 
         checker.check_axi_protocol(dut, cycle);
 
         verdict.clear();
-        if (!dut->reset && in_s.req_valid && !out.stall) {
-            verdict = checker.verify_completion(out);
+        if (!dut->reset && dut->cpu_req_valid && !out.stall) {
+            verdict = checker.write_output(out);
+            mon_saw_axi_ar = false;
+            mon_saw_axi_aw = false;
         }
         return out;
     }
@@ -756,9 +813,10 @@ int main(int argc, char** argv) {
         driver.drive_reset();
         dut->eval();
         std::string verdict;
-        L1D_InTx  in_s  = in_mon.sample(driver, checker);
-        L1D_OutTx out_s = out_mon.sample(in_s, driver, cycle, checker, verdict);
+        L1D_InTx  in_s  = in_mon.sample(cycle, checker);
+        L1D_OutTx out_s = out_mon.sample(in_s, false, cycle, checker, verdict);
         trace_log.log_cycle(cycle, dut, false, in_s, out_s, verdict);
+        in_mon.on_cycle_end();
         posedge_clk();
         cycle++;
     }
@@ -770,11 +828,12 @@ int main(int argc, char** argv) {
         dut->eval();
 
         std::string verdict;
-        L1D_InTx  in_s  = in_mon.sample(driver, checker);
-        L1D_OutTx out_s = out_mon.sample(in_s, driver, cycle, checker, verdict);
+        L1D_InTx  in_s  = in_mon.sample(cycle, checker);
+        L1D_OutTx out_s = out_mon.sample(in_s, in_mon.new_launch_this_cycle, cycle, checker, verdict);
 
-        trace_log.log_cycle(cycle, dut, driver.new_launch_this_cycle, in_s, out_s, verdict);
+        trace_log.log_cycle(cycle, dut, in_mon.new_launch_this_cycle, in_s, out_s, verdict);
 
+        in_mon.on_cycle_end();
         driver.update_before_posedge(checker);
         posedge_clk();
         cycle++;

@@ -276,11 +276,11 @@ public:
         return g;
     }
 
-    void register_input(const RV32M_InTx& in_tx) {
+    void write_input(const RV32M_InTx& in_tx) {
         active_transactions[in_tx.seq_id] = in_tx;
     }
 
-    std::string verify(const RV32M_OutTx& out_tx) {
+    std::string write_output(const RV32M_OutTx& out_tx) {
         auto it = active_transactions.find(out_tx.seq_id);
         if (it == active_transactions.end()) {
             fail_count++;
@@ -383,35 +383,76 @@ public:
 };
 
 // ============================================================================
-// 3. INPUT & OUTPUT MONITORS: Record I/O Cycle-by-Cycle & Write `.trace` File
+// 3. PASSIVE INPUT & OUTPUT MONITORS (Observe ONLY DUT Pins)
 // ============================================================================
 class RV32M_InMonitor {
 public:
-    VRV32M_dv* dut;
-    explicit RV32M_InMonitor(VRV32M_dv* d) : dut(d) {}
+    const VRV32M_dv* dut;
+    uint64_t mon_seq_id = 0;
+    bool in_flight = false;
+    bool new_launch_this_cycle = false;
+    RV32M_InTx latched_tx;
 
-    RV32M_InTx sample(const RV32M_Driver& drv, uint64_t cycle_num, RV32M_Checker& checker) {
+    explicit RV32M_InMonitor(const VRV32M_dv* d) : dut(d) {}
+
+    RV32M_InTx sample(uint64_t cycle_num, RV32M_Checker& checker) {
+        new_launch_this_cycle = false;
+
         RV32M_InTx sampled;
-        sampled.seq_id      = drv.current_tx.seq_id;
-        sampled.start_cycle = drv.current_tx.start_cycle;
-        sampled.start       = dut->start;
-        sampled.funct3      = dut->funct3;
-        sampled.rs1         = dut->rs1;
-        sampled.rs2         = dut->rs2;
-        sampled.tag         = drv.current_tx.tag;
+        sampled.start  = dut->start;
+        sampled.funct3 = dut->funct3;
+        sampled.rs1    = dut->rs1;
+        sampled.rs2    = dut->rs2;
 
-        if (!dut->reset && drv.new_launch_this_cycle && sampled.start) {
-            checker.register_input(sampled);
+        if (dut->reset) {
+            in_flight = false;
+            sampled.seq_id = 0;
+            sampled.start_cycle = cycle_num;
+            return sampled;
         }
-        (void)cycle_num;
+
+        if (!in_flight) {
+            if (dut->start) {
+                mon_seq_id++;
+                in_flight = true;
+                new_launch_this_cycle = true;
+                sampled.seq_id = mon_seq_id;
+                sampled.start_cycle = cycle_num;
+                sampled.tag = op_mnemonic(sampled.funct3, sampled.start);
+                latched_tx = sampled;
+                checker.write_input(sampled);
+            } else {
+                sampled.seq_id = 0;
+                sampled.start_cycle = cycle_num;
+            }
+        } else {
+            sampled.seq_id = latched_tx.seq_id;
+            sampled.start_cycle = latched_tx.start_cycle;
+            sampled.tag = latched_tx.tag;
+
+            // Verify pin-stability rule while stalled
+            if (sampled.start != latched_tx.start || sampled.funct3 != latched_tx.funct3 ||
+                sampled.rs1 != latched_tx.rs1 || sampled.rs2 != latched_tx.rs2) {
+                checker.fail_count++;
+                std::cerr << "[INMON-PROTOCOL-FAIL] Cycle " << cycle_num
+                          << ": Input pins changed while instruction SEQ#" << sampled.seq_id
+                          << " was stalled in flight!\n";
+            }
+        }
         return sampled;
+    }
+
+    void on_cycle_end() {
+        if (!dut->reset && in_flight && dut->valid && !dut->busy) {
+            in_flight = false;
+        }
     }
 };
 
 class RV32M_OutMonitor {
 public:
-    VRV32M_dv* dut;
-    explicit RV32M_OutMonitor(VRV32M_dv* d) : dut(d) {}
+    const VRV32M_dv* dut;
+    explicit RV32M_OutMonitor(const VRV32M_dv* d) : dut(d) {}
 
     RV32M_OutTx sample(const RV32M_InTx& in_sampled, uint64_t cycle_num,
                        RV32M_Checker& checker, std::string& out_verdict) {
@@ -424,8 +465,8 @@ public:
         out.valid          = dut->valid;
 
         out_verdict.clear();
-        if (!dut->reset && in_sampled.start && out.valid) {
-            out_verdict = checker.verify(out);
+        if (!dut->reset && dut->start && out.valid) {
+            out_verdict = checker.write_output(out);
         }
         return out;
     }
@@ -584,9 +625,10 @@ int main(int argc, char** argv) {
         driver.drive_reset();
         step_Combinational();
         std::string verdict;
-        RV32M_InTx  in_s  = in_mon.sample(driver, cycle, checker);
+        RV32M_InTx  in_s  = in_mon.sample(cycle, checker);
         RV32M_OutTx out_s = out_mon.sample(in_s, cycle, checker, verdict);
         trace_log.log_cycle(cycle, true, false, in_s, out_s, verdict);
+        in_mon.on_cycle_end();
         posedge_clk();
         cycle++;
     }
@@ -598,11 +640,12 @@ int main(int argc, char** argv) {
         step_Combinational();
 
         std::string verdict;
-        RV32M_InTx  in_s  = in_mon.sample(driver, cycle, checker);
+        RV32M_InTx  in_s  = in_mon.sample(cycle, checker);
         RV32M_OutTx out_s = out_mon.sample(in_s, cycle, checker, verdict);
 
-        trace_log.log_cycle(cycle, false, driver.new_launch_this_cycle, in_s, out_s, verdict);
+        trace_log.log_cycle(cycle, false, in_mon.new_launch_this_cycle, in_s, out_s, verdict);
 
+        in_mon.on_cycle_end();
         driver.on_cycle_end();
         posedge_clk();
         cycle++;

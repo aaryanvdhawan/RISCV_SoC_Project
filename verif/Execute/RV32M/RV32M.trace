@@ -13,7 +13,7 @@
      7 | SEQ#0005 |  0  |   1   | 010 (MULHSU) | 0xFFFFFFFF | 0x00000002 ||  0xFFFFFFFF  |  0   |   1   | LAUNCH + COMPLETE (1-cyc) -> PASS [exp=0xffffffff, lat=1c]
      8 | SEQ#0006 |  0  |   1   | 011 (MULHU ) | 0x80000000 | 0x00000002 ||  0x00000001  |  0   |   1   | LAUNCH + COMPLETE (1-cyc) -> PASS [exp=0x00000001, lat=1c]
      9 |    IDLE  |  0  |   0   | 000 (IDLE  ) | 0x00000000 | 0x00000000 ||  0x00000000  |  0   |   0   | Idle bubble (start=0)
-    10 | SEQ#0007 |  0  |   1   | 100 (DIV   ) | 0x00000064 | 0x00000007 ||  0x00000000  |  1   |   0   | LAUNCH (Directed: DIV (+100 / +7 = +14)) -> STALL (busy=1)
+    10 | SEQ#0007 |  0  |   1   | 100 (DIV   ) | 0x00000064 | 0x00000007 ||  0x00000000  |  1   |   0   | LAUNCH (DIV   ) -> STALL (busy=1)
     11 | SEQ#0007 |  0  |   1   | 100 (DIV   ) | 0x00000064 | 0x00000007 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
     12 | SEQ#0007 |  0  |   1   | 100 (DIV   ) | 0x00000064 | 0x00000007 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
     13 | SEQ#0007 |  0  |   1   | 100 (DIV   ) | 0x00000064 | 0x00000007 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -32,7 +32,7 @@
     26 | SEQ#0007 |  0  |   1   | 100 (DIV   ) | 0x00000064 | 0x00000007 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
     27 | SEQ#0007 |  0  |   1   | 100 (DIV   ) | 0x00000064 | 0x00000007 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
     28 | SEQ#0007 |  0  |   1   | 100 (DIV   ) | 0x00000064 | 0x00000007 ||  0x0000000E  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x0000000e, lat=19c]
-    29 | SEQ#0008 |  0  |   1   | 100 (DIV   ) | 0xFFFFFF9C | 0x00000007 ||  0x0000000E  |  1   |   0   | LAUNCH (Directed: DIV (-100 / +7 = -14)) -> STALL (busy=1)
+    29 | SEQ#0008 |  0  |   1   | 100 (DIV   ) | 0xFFFFFF9C | 0x00000007 ||  0x0000000E  |  1   |   0   | LAUNCH (DIV   ) -> STALL (busy=1)
     30 | SEQ#0008 |  0  |   1   | 100 (DIV   ) | 0xFFFFFF9C | 0x00000007 ||  0x0000000E  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
     31 | SEQ#0008 |  0  |   1   | 100 (DIV   ) | 0xFFFFFF9C | 0x00000007 ||  0x0000000E  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
     32 | SEQ#0008 |  0  |   1   | 100 (DIV   ) | 0xFFFFFF9C | 0x00000007 ||  0x0000000E  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -51,7 +51,7 @@
     45 | SEQ#0008 |  0  |   1   | 100 (DIV   ) | 0xFFFFFF9C | 0x00000007 ||  0x0000000E  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
     46 | SEQ#0008 |  0  |   1   | 100 (DIV   ) | 0xFFFFFF9C | 0x00000007 ||  0x0000000E  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
     47 | SEQ#0008 |  0  |   1   | 100 (DIV   ) | 0xFFFFFF9C | 0x00000007 ||  0xFFFFFFF2  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0xfffffff2, lat=19c]
-    48 | SEQ#0009 |  0  |   1   | 100 (DIV   ) | 0x00000064 | 0xFFFFFFF9 ||  0xFFFFFFF2  |  1   |   0   | LAUNCH (Directed: DIV (+100 / -7 = -14)) -> STALL (busy=1)
+    48 | SEQ#0009 |  0  |   1   | 100 (DIV   ) | 0x00000064 | 0xFFFFFFF9 ||  0xFFFFFFF2  |  1   |   0   | LAUNCH (DIV   ) -> STALL (busy=1)
     49 | SEQ#0009 |  0  |   1   | 100 (DIV   ) | 0x00000064 | 0xFFFFFFF9 ||  0xFFFFFFF2  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
     50 | SEQ#0009 |  0  |   1   | 100 (DIV   ) | 0x00000064 | 0xFFFFFFF9 ||  0xFFFFFFF2  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
     51 | SEQ#0009 |  0  |   1   | 100 (DIV   ) | 0x00000064 | 0xFFFFFFF9 ||  0xFFFFFFF2  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -70,7 +70,7 @@
     64 | SEQ#0009 |  0  |   1   | 100 (DIV   ) | 0x00000064 | 0xFFFFFFF9 ||  0xFFFFFFF2  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
     65 | SEQ#0009 |  0  |   1   | 100 (DIV   ) | 0x00000064 | 0xFFFFFFF9 ||  0xFFFFFFF2  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
     66 | SEQ#0009 |  0  |   1   | 100 (DIV   ) | 0x00000064 | 0xFFFFFFF9 ||  0xFFFFFFF2  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0xfffffff2, lat=19c]
-    67 | SEQ#0010 |  0  |   1   | 100 (DIV   ) | 0xFFFFFF9C | 0xFFFFFFF9 ||  0xFFFFFFF2  |  1   |   0   | LAUNCH (Directed: DIV (-100 / -7 = +14)) -> STALL (busy=1)
+    67 | SEQ#0010 |  0  |   1   | 100 (DIV   ) | 0xFFFFFF9C | 0xFFFFFFF9 ||  0xFFFFFFF2  |  1   |   0   | LAUNCH (DIV   ) -> STALL (busy=1)
     68 | SEQ#0010 |  0  |   1   | 100 (DIV   ) | 0xFFFFFF9C | 0xFFFFFFF9 ||  0xFFFFFFF2  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
     69 | SEQ#0010 |  0  |   1   | 100 (DIV   ) | 0xFFFFFF9C | 0xFFFFFFF9 ||  0xFFFFFFF2  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
     70 | SEQ#0010 |  0  |   1   | 100 (DIV   ) | 0xFFFFFF9C | 0xFFFFFFF9 ||  0xFFFFFFF2  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -89,7 +89,7 @@
     83 | SEQ#0010 |  0  |   1   | 100 (DIV   ) | 0xFFFFFF9C | 0xFFFFFFF9 ||  0xFFFFFFF2  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
     84 | SEQ#0010 |  0  |   1   | 100 (DIV   ) | 0xFFFFFF9C | 0xFFFFFFF9 ||  0xFFFFFFF2  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
     85 | SEQ#0010 |  0  |   1   | 100 (DIV   ) | 0xFFFFFF9C | 0xFFFFFFF9 ||  0x0000000E  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x0000000e, lat=19c]
-    86 | SEQ#0011 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0x00000002 ||  0x0000000E  |  1   |   0   | LAUNCH (Directed: DIVU (0x80000000 / 2 = 0x40000000)) -> STALL (busy=1)
+    86 | SEQ#0011 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0x00000002 ||  0x0000000E  |  1   |   0   | LAUNCH (DIVU  ) -> STALL (busy=1)
     87 | SEQ#0011 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0x00000002 ||  0x0000000E  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
     88 | SEQ#0011 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0x00000002 ||  0x0000000E  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
     89 | SEQ#0011 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0x00000002 ||  0x0000000E  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -108,7 +108,7 @@
    102 | SEQ#0011 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0x00000002 ||  0x0000000E  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    103 | SEQ#0011 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0x00000002 ||  0x0000000E  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    104 | SEQ#0011 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0x00000002 ||  0x40000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x40000000, lat=19c]
-   105 | SEQ#0012 |  0  |   1   | 110 (REM   ) | 0x00000064 | 0x00000007 ||  0x00000000  |  1   |   0   | LAUNCH (Directed: REM (+100 % +7 = +2)) -> STALL (busy=1)
+   105 | SEQ#0012 |  0  |   1   | 110 (REM   ) | 0x00000064 | 0x00000007 ||  0x00000000  |  1   |   0   | LAUNCH (REM   ) -> STALL (busy=1)
    106 | SEQ#0012 |  0  |   1   | 110 (REM   ) | 0x00000064 | 0x00000007 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    107 | SEQ#0012 |  0  |   1   | 110 (REM   ) | 0x00000064 | 0x00000007 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    108 | SEQ#0012 |  0  |   1   | 110 (REM   ) | 0x00000064 | 0x00000007 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -127,7 +127,7 @@
    121 | SEQ#0012 |  0  |   1   | 110 (REM   ) | 0x00000064 | 0x00000007 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    122 | SEQ#0012 |  0  |   1   | 110 (REM   ) | 0x00000064 | 0x00000007 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    123 | SEQ#0012 |  0  |   1   | 110 (REM   ) | 0x00000064 | 0x00000007 ||  0x00000002  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000002, lat=19c]
-   124 | SEQ#0013 |  0  |   1   | 110 (REM   ) | 0xFFFFFF9C | 0x00000007 ||  0x00000002  |  1   |   0   | LAUNCH (Directed: REM (-100 % +7 = -2)) -> STALL (busy=1)
+   124 | SEQ#0013 |  0  |   1   | 110 (REM   ) | 0xFFFFFF9C | 0x00000007 ||  0x00000002  |  1   |   0   | LAUNCH (REM   ) -> STALL (busy=1)
    125 | SEQ#0013 |  0  |   1   | 110 (REM   ) | 0xFFFFFF9C | 0x00000007 ||  0x00000002  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    126 | SEQ#0013 |  0  |   1   | 110 (REM   ) | 0xFFFFFF9C | 0x00000007 ||  0x00000002  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    127 | SEQ#0013 |  0  |   1   | 110 (REM   ) | 0xFFFFFF9C | 0x00000007 ||  0x00000002  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -146,7 +146,7 @@
    140 | SEQ#0013 |  0  |   1   | 110 (REM   ) | 0xFFFFFF9C | 0x00000007 ||  0x00000002  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    141 | SEQ#0013 |  0  |   1   | 110 (REM   ) | 0xFFFFFF9C | 0x00000007 ||  0x00000002  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    142 | SEQ#0013 |  0  |   1   | 110 (REM   ) | 0xFFFFFF9C | 0x00000007 ||  0xFFFFFFFE  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0xfffffffe, lat=19c]
-   143 | SEQ#0014 |  0  |   1   | 110 (REM   ) | 0x00000064 | 0xFFFFFFF9 ||  0xFFFFFFFE  |  1   |   0   | LAUNCH (Directed: REM (+100 % -7 = +2)) -> STALL (busy=1)
+   143 | SEQ#0014 |  0  |   1   | 110 (REM   ) | 0x00000064 | 0xFFFFFFF9 ||  0xFFFFFFFE  |  1   |   0   | LAUNCH (REM   ) -> STALL (busy=1)
    144 | SEQ#0014 |  0  |   1   | 110 (REM   ) | 0x00000064 | 0xFFFFFFF9 ||  0xFFFFFFFE  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    145 | SEQ#0014 |  0  |   1   | 110 (REM   ) | 0x00000064 | 0xFFFFFFF9 ||  0xFFFFFFFE  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    146 | SEQ#0014 |  0  |   1   | 110 (REM   ) | 0x00000064 | 0xFFFFFFF9 ||  0xFFFFFFFE  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -165,7 +165,7 @@
    159 | SEQ#0014 |  0  |   1   | 110 (REM   ) | 0x00000064 | 0xFFFFFFF9 ||  0xFFFFFFFE  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    160 | SEQ#0014 |  0  |   1   | 110 (REM   ) | 0x00000064 | 0xFFFFFFF9 ||  0xFFFFFFFE  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    161 | SEQ#0014 |  0  |   1   | 110 (REM   ) | 0x00000064 | 0xFFFFFFF9 ||  0x00000002  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000002, lat=19c]
-   162 | SEQ#0015 |  0  |   1   | 110 (REM   ) | 0xFFFFFF9C | 0xFFFFFFF9 ||  0x00000002  |  1   |   0   | LAUNCH (Directed: REM (-100 % -7 = -2)) -> STALL (busy=1)
+   162 | SEQ#0015 |  0  |   1   | 110 (REM   ) | 0xFFFFFF9C | 0xFFFFFFF9 ||  0x00000002  |  1   |   0   | LAUNCH (REM   ) -> STALL (busy=1)
    163 | SEQ#0015 |  0  |   1   | 110 (REM   ) | 0xFFFFFF9C | 0xFFFFFFF9 ||  0x00000002  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    164 | SEQ#0015 |  0  |   1   | 110 (REM   ) | 0xFFFFFF9C | 0xFFFFFFF9 ||  0x00000002  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    165 | SEQ#0015 |  0  |   1   | 110 (REM   ) | 0xFFFFFF9C | 0xFFFFFFF9 ||  0x00000002  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -184,7 +184,7 @@
    178 | SEQ#0015 |  0  |   1   | 110 (REM   ) | 0xFFFFFF9C | 0xFFFFFFF9 ||  0x00000002  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    179 | SEQ#0015 |  0  |   1   | 110 (REM   ) | 0xFFFFFF9C | 0xFFFFFFF9 ||  0x00000002  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    180 | SEQ#0015 |  0  |   1   | 110 (REM   ) | 0xFFFFFF9C | 0xFFFFFFF9 ||  0xFFFFFFFE  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0xfffffffe, lat=19c]
-   181 | SEQ#0016 |  0  |   1   | 111 (REMU  ) | 0x80000003 | 0x00000004 ||  0xFFFFFFFE  |  1   |   0   | LAUNCH (Directed: REMU (0x80000003 % 4 = 3)) -> STALL (busy=1)
+   181 | SEQ#0016 |  0  |   1   | 111 (REMU  ) | 0x80000003 | 0x00000004 ||  0xFFFFFFFE  |  1   |   0   | LAUNCH (REMU  ) -> STALL (busy=1)
    182 | SEQ#0016 |  0  |   1   | 111 (REMU  ) | 0x80000003 | 0x00000004 ||  0xFFFFFFFE  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    183 | SEQ#0016 |  0  |   1   | 111 (REMU  ) | 0x80000003 | 0x00000004 ||  0xFFFFFFFE  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    184 | SEQ#0016 |  0  |   1   | 111 (REMU  ) | 0x80000003 | 0x00000004 ||  0xFFFFFFFE  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -203,19 +203,19 @@
    197 | SEQ#0016 |  0  |   1   | 111 (REMU  ) | 0x80000003 | 0x00000004 ||  0xFFFFFFFE  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    198 | SEQ#0016 |  0  |   1   | 111 (REMU  ) | 0x80000003 | 0x00000004 ||  0xFFFFFFFE  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    199 | SEQ#0016 |  0  |   1   | 111 (REMU  ) | 0x80000003 | 0x00000004 ||  0x00000003  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000003, lat=19c]
-   200 | SEQ#0017 |  0  |   1   | 100 (DIV   ) | 0x12345678 | 0x00000000 ||  0x20000000  |  1   |   0   | LAUNCH (Corner: DIV by zero (+dividend)) -> STALL (busy=1)
+   200 | SEQ#0017 |  0  |   1   | 100 (DIV   ) | 0x12345678 | 0x00000000 ||  0x20000000  |  1   |   0   | LAUNCH (DIV   ) -> STALL (busy=1)
    201 | SEQ#0017 |  0  |   1   | 100 (DIV   ) | 0x12345678 | 0x00000000 ||  0xFFFFFFFF  |  0   |   1   | COMPLETE (cyc 2) -> PASS [exp=0xffffffff, lat=2c]
-   202 | SEQ#0018 |  0  |   1   | 100 (DIV   ) | 0x87654321 | 0x00000000 ||  0xFFFFFFFF  |  1   |   0   | LAUNCH (Corner: DIV by zero (-dividend)) -> STALL (busy=1)
+   202 | SEQ#0018 |  0  |   1   | 100 (DIV   ) | 0x87654321 | 0x00000000 ||  0xFFFFFFFF  |  1   |   0   | LAUNCH (DIV   ) -> STALL (busy=1)
    203 | SEQ#0018 |  0  |   1   | 100 (DIV   ) | 0x87654321 | 0x00000000 ||  0xFFFFFFFF  |  0   |   1   | COMPLETE (cyc 2) -> PASS [exp=0xffffffff, lat=2c]
-   204 | SEQ#0019 |  0  |   1   | 101 (DIVU  ) | 0xCAFEBABE | 0x00000000 ||  0xFFFFFFFF  |  1   |   0   | LAUNCH (Corner: DIVU by zero) -> STALL (busy=1)
+   204 | SEQ#0019 |  0  |   1   | 101 (DIVU  ) | 0xCAFEBABE | 0x00000000 ||  0xFFFFFFFF  |  1   |   0   | LAUNCH (DIVU  ) -> STALL (busy=1)
    205 | SEQ#0019 |  0  |   1   | 101 (DIVU  ) | 0xCAFEBABE | 0x00000000 ||  0xFFFFFFFF  |  0   |   1   | COMPLETE (cyc 2) -> PASS [exp=0xffffffff, lat=2c]
-   206 | SEQ#0020 |  0  |   1   | 110 (REM   ) | 0x12345678 | 0x00000000 ||  0xCAFEBABE  |  1   |   0   | LAUNCH (Corner: REM by zero (+dividend)) -> STALL (busy=1)
+   206 | SEQ#0020 |  0  |   1   | 110 (REM   ) | 0x12345678 | 0x00000000 ||  0xCAFEBABE  |  1   |   0   | LAUNCH (REM   ) -> STALL (busy=1)
    207 | SEQ#0020 |  0  |   1   | 110 (REM   ) | 0x12345678 | 0x00000000 ||  0x12345678  |  0   |   1   | COMPLETE (cyc 2) -> PASS [exp=0x12345678, lat=2c]
-   208 | SEQ#0021 |  0  |   1   | 110 (REM   ) | 0x87654321 | 0x00000000 ||  0x12345678  |  1   |   0   | LAUNCH (Corner: REM by zero (-dividend)) -> STALL (busy=1)
+   208 | SEQ#0021 |  0  |   1   | 110 (REM   ) | 0x87654321 | 0x00000000 ||  0x12345678  |  1   |   0   | LAUNCH (REM   ) -> STALL (busy=1)
    209 | SEQ#0021 |  0  |   1   | 110 (REM   ) | 0x87654321 | 0x00000000 ||  0x87654321  |  0   |   1   | COMPLETE (cyc 2) -> PASS [exp=0x87654321, lat=2c]
-   210 | SEQ#0022 |  0  |   1   | 111 (REMU  ) | 0xCAFEBABE | 0x00000000 ||  0x87654321  |  1   |   0   | LAUNCH (Corner: REMU by zero) -> STALL (busy=1)
+   210 | SEQ#0022 |  0  |   1   | 111 (REMU  ) | 0xCAFEBABE | 0x00000000 ||  0x87654321  |  1   |   0   | LAUNCH (REMU  ) -> STALL (busy=1)
    211 | SEQ#0022 |  0  |   1   | 111 (REMU  ) | 0xCAFEBABE | 0x00000000 ||  0xCAFEBABE  |  0   |   1   | COMPLETE (cyc 2) -> PASS [exp=0xcafebabe, lat=2c]
-   212 | SEQ#0023 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0xFFFFFFFF ||  0xFFFFFFFF  |  1   |   0   | LAUNCH (Corner: DIV signed overflow (INT32_MIN / -1)) -> STALL (busy=1)
+   212 | SEQ#0023 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0xFFFFFFFF ||  0xFFFFFFFF  |  1   |   0   | LAUNCH (DIV   ) -> STALL (busy=1)
    213 | SEQ#0023 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0xFFFFFFFF ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    214 | SEQ#0023 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0xFFFFFFFF ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    215 | SEQ#0023 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0xFFFFFFFF ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -234,7 +234,7 @@
    228 | SEQ#0023 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0xFFFFFFFF ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    229 | SEQ#0023 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0xFFFFFFFF ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    230 | SEQ#0023 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0xFFFFFFFF ||  0x80000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x80000000, lat=19c]
-   231 | SEQ#0024 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (Corner: REM signed overflow (INT32_MIN % -1)) -> STALL (busy=1)
+   231 | SEQ#0024 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (REM   ) -> STALL (busy=1)
    232 | SEQ#0024 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    233 | SEQ#0024 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    234 | SEQ#0024 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -333,7 +333,7 @@
    327 | SEQ#0102 |  0  |   1   | 011 (MULHU ) | 0x80000000 | 0xFFFFFFFF ||  0x7FFFFFFF  |  0   |   1   | LAUNCH + COMPLETE (1-cyc) -> PASS [exp=0x7fffffff, lat=1c]
    328 | SEQ#0103 |  0  |   1   | 011 (MULHU ) | 0x80000000 | 0x7FFFFFFF ||  0x3FFFFFFF  |  0   |   1   | LAUNCH + COMPLETE (1-cyc) -> PASS [exp=0x3fffffff, lat=1c]
    329 | SEQ#0104 |  0  |   1   | 011 (MULHU ) | 0x80000000 | 0x80000000 ||  0x40000000  |  0   |   1   | LAUNCH + COMPLETE (1-cyc) -> PASS [exp=0x40000000, lat=1c]
-   330 | SEQ#0105 |  0  |   1   | 100 (DIV   ) | 0x00000000 | 0x00000001 ||  0x80000000  |  1   |   0   | LAUNCH (Boundary: DIV    rs1=0x0 rs2=0x1) -> STALL (busy=1)
+   330 | SEQ#0105 |  0  |   1   | 100 (DIV   ) | 0x00000000 | 0x00000001 ||  0x80000000  |  1   |   0   | LAUNCH (DIV   ) -> STALL (busy=1)
    331 | SEQ#0105 |  0  |   1   | 100 (DIV   ) | 0x00000000 | 0x00000001 ||  0x80000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    332 | SEQ#0105 |  0  |   1   | 100 (DIV   ) | 0x00000000 | 0x00000001 ||  0x80000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    333 | SEQ#0105 |  0  |   1   | 100 (DIV   ) | 0x00000000 | 0x00000001 ||  0x80000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -352,7 +352,7 @@
    346 | SEQ#0105 |  0  |   1   | 100 (DIV   ) | 0x00000000 | 0x00000001 ||  0x80000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    347 | SEQ#0105 |  0  |   1   | 100 (DIV   ) | 0x00000000 | 0x00000001 ||  0x80000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    348 | SEQ#0105 |  0  |   1   | 100 (DIV   ) | 0x00000000 | 0x00000001 ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-   349 | SEQ#0106 |  0  |   1   | 100 (DIV   ) | 0x00000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: DIV    rs1=0x0 rs2=0xffffffff) -> STALL (busy=1)
+   349 | SEQ#0106 |  0  |   1   | 100 (DIV   ) | 0x00000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (DIV   ) -> STALL (busy=1)
    350 | SEQ#0106 |  0  |   1   | 100 (DIV   ) | 0x00000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    351 | SEQ#0106 |  0  |   1   | 100 (DIV   ) | 0x00000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    352 | SEQ#0106 |  0  |   1   | 100 (DIV   ) | 0x00000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -371,7 +371,7 @@
    365 | SEQ#0106 |  0  |   1   | 100 (DIV   ) | 0x00000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    366 | SEQ#0106 |  0  |   1   | 100 (DIV   ) | 0x00000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    367 | SEQ#0106 |  0  |   1   | 100 (DIV   ) | 0x00000000 | 0xFFFFFFFF ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-   368 | SEQ#0107 |  0  |   1   | 100 (DIV   ) | 0x00000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: DIV    rs1=0x0 rs2=0x7fffffff) -> STALL (busy=1)
+   368 | SEQ#0107 |  0  |   1   | 100 (DIV   ) | 0x00000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (DIV   ) -> STALL (busy=1)
    369 | SEQ#0107 |  0  |   1   | 100 (DIV   ) | 0x00000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    370 | SEQ#0107 |  0  |   1   | 100 (DIV   ) | 0x00000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    371 | SEQ#0107 |  0  |   1   | 100 (DIV   ) | 0x00000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -390,7 +390,7 @@
    384 | SEQ#0107 |  0  |   1   | 100 (DIV   ) | 0x00000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    385 | SEQ#0107 |  0  |   1   | 100 (DIV   ) | 0x00000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    386 | SEQ#0107 |  0  |   1   | 100 (DIV   ) | 0x00000000 | 0x7FFFFFFF ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-   387 | SEQ#0108 |  0  |   1   | 100 (DIV   ) | 0x00000000 | 0x80000000 ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: DIV    rs1=0x0 rs2=0x80000000) -> STALL (busy=1)
+   387 | SEQ#0108 |  0  |   1   | 100 (DIV   ) | 0x00000000 | 0x80000000 ||  0x00000000  |  1   |   0   | LAUNCH (DIV   ) -> STALL (busy=1)
    388 | SEQ#0108 |  0  |   1   | 100 (DIV   ) | 0x00000000 | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    389 | SEQ#0108 |  0  |   1   | 100 (DIV   ) | 0x00000000 | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    390 | SEQ#0108 |  0  |   1   | 100 (DIV   ) | 0x00000000 | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -409,7 +409,7 @@
    403 | SEQ#0108 |  0  |   1   | 100 (DIV   ) | 0x00000000 | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    404 | SEQ#0108 |  0  |   1   | 100 (DIV   ) | 0x00000000 | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    405 | SEQ#0108 |  0  |   1   | 100 (DIV   ) | 0x00000000 | 0x80000000 ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-   406 | SEQ#0109 |  0  |   1   | 100 (DIV   ) | 0x00000001 | 0x00000001 ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: DIV    rs1=0x1 rs2=0x1) -> STALL (busy=1)
+   406 | SEQ#0109 |  0  |   1   | 100 (DIV   ) | 0x00000001 | 0x00000001 ||  0x00000000  |  1   |   0   | LAUNCH (DIV   ) -> STALL (busy=1)
    407 | SEQ#0109 |  0  |   1   | 100 (DIV   ) | 0x00000001 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    408 | SEQ#0109 |  0  |   1   | 100 (DIV   ) | 0x00000001 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    409 | SEQ#0109 |  0  |   1   | 100 (DIV   ) | 0x00000001 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -428,7 +428,7 @@
    422 | SEQ#0109 |  0  |   1   | 100 (DIV   ) | 0x00000001 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    423 | SEQ#0109 |  0  |   1   | 100 (DIV   ) | 0x00000001 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    424 | SEQ#0109 |  0  |   1   | 100 (DIV   ) | 0x00000001 | 0x00000001 ||  0x00000001  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000001, lat=19c]
-   425 | SEQ#0110 |  0  |   1   | 100 (DIV   ) | 0x00000001 | 0xFFFFFFFF ||  0x00000001  |  1   |   0   | LAUNCH (Boundary: DIV    rs1=0x1 rs2=0xffffffff) -> STALL (busy=1)
+   425 | SEQ#0110 |  0  |   1   | 100 (DIV   ) | 0x00000001 | 0xFFFFFFFF ||  0x00000001  |  1   |   0   | LAUNCH (DIV   ) -> STALL (busy=1)
    426 | SEQ#0110 |  0  |   1   | 100 (DIV   ) | 0x00000001 | 0xFFFFFFFF ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    427 | SEQ#0110 |  0  |   1   | 100 (DIV   ) | 0x00000001 | 0xFFFFFFFF ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    428 | SEQ#0110 |  0  |   1   | 100 (DIV   ) | 0x00000001 | 0xFFFFFFFF ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -447,7 +447,7 @@
    441 | SEQ#0110 |  0  |   1   | 100 (DIV   ) | 0x00000001 | 0xFFFFFFFF ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    442 | SEQ#0110 |  0  |   1   | 100 (DIV   ) | 0x00000001 | 0xFFFFFFFF ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    443 | SEQ#0110 |  0  |   1   | 100 (DIV   ) | 0x00000001 | 0xFFFFFFFF ||  0xFFFFFFFF  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0xffffffff, lat=19c]
-   444 | SEQ#0111 |  0  |   1   | 100 (DIV   ) | 0x00000001 | 0x7FFFFFFF ||  0xFFFFFFFF  |  1   |   0   | LAUNCH (Boundary: DIV    rs1=0x1 rs2=0x7fffffff) -> STALL (busy=1)
+   444 | SEQ#0111 |  0  |   1   | 100 (DIV   ) | 0x00000001 | 0x7FFFFFFF ||  0xFFFFFFFF  |  1   |   0   | LAUNCH (DIV   ) -> STALL (busy=1)
    445 | SEQ#0111 |  0  |   1   | 100 (DIV   ) | 0x00000001 | 0x7FFFFFFF ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    446 | SEQ#0111 |  0  |   1   | 100 (DIV   ) | 0x00000001 | 0x7FFFFFFF ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    447 | SEQ#0111 |  0  |   1   | 100 (DIV   ) | 0x00000001 | 0x7FFFFFFF ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -466,7 +466,7 @@
    460 | SEQ#0111 |  0  |   1   | 100 (DIV   ) | 0x00000001 | 0x7FFFFFFF ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    461 | SEQ#0111 |  0  |   1   | 100 (DIV   ) | 0x00000001 | 0x7FFFFFFF ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    462 | SEQ#0111 |  0  |   1   | 100 (DIV   ) | 0x00000001 | 0x7FFFFFFF ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-   463 | SEQ#0112 |  0  |   1   | 100 (DIV   ) | 0x00000001 | 0x80000000 ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: DIV    rs1=0x1 rs2=0x80000000) -> STALL (busy=1)
+   463 | SEQ#0112 |  0  |   1   | 100 (DIV   ) | 0x00000001 | 0x80000000 ||  0x00000000  |  1   |   0   | LAUNCH (DIV   ) -> STALL (busy=1)
    464 | SEQ#0112 |  0  |   1   | 100 (DIV   ) | 0x00000001 | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    465 | SEQ#0112 |  0  |   1   | 100 (DIV   ) | 0x00000001 | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    466 | SEQ#0112 |  0  |   1   | 100 (DIV   ) | 0x00000001 | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -485,7 +485,7 @@
    479 | SEQ#0112 |  0  |   1   | 100 (DIV   ) | 0x00000001 | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    480 | SEQ#0112 |  0  |   1   | 100 (DIV   ) | 0x00000001 | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    481 | SEQ#0112 |  0  |   1   | 100 (DIV   ) | 0x00000001 | 0x80000000 ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-   482 | SEQ#0113 |  0  |   1   | 100 (DIV   ) | 0xFFFFFFFF | 0x00000001 ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: DIV    rs1=0xffffffff rs2=0x1) -> STALL (busy=1)
+   482 | SEQ#0113 |  0  |   1   | 100 (DIV   ) | 0xFFFFFFFF | 0x00000001 ||  0x00000000  |  1   |   0   | LAUNCH (DIV   ) -> STALL (busy=1)
    483 | SEQ#0113 |  0  |   1   | 100 (DIV   ) | 0xFFFFFFFF | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    484 | SEQ#0113 |  0  |   1   | 100 (DIV   ) | 0xFFFFFFFF | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    485 | SEQ#0113 |  0  |   1   | 100 (DIV   ) | 0xFFFFFFFF | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -504,7 +504,7 @@
    498 | SEQ#0113 |  0  |   1   | 100 (DIV   ) | 0xFFFFFFFF | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    499 | SEQ#0113 |  0  |   1   | 100 (DIV   ) | 0xFFFFFFFF | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    500 | SEQ#0113 |  0  |   1   | 100 (DIV   ) | 0xFFFFFFFF | 0x00000001 ||  0xFFFFFFFF  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0xffffffff, lat=19c]
-   501 | SEQ#0114 |  0  |   1   | 100 (DIV   ) | 0xFFFFFFFF | 0xFFFFFFFF ||  0xFFFFFFFF  |  1   |   0   | LAUNCH (Boundary: DIV    rs1=0xffffffff rs2=0xffffffff) -> STALL (busy=1)
+   501 | SEQ#0114 |  0  |   1   | 100 (DIV   ) | 0xFFFFFFFF | 0xFFFFFFFF ||  0xFFFFFFFF  |  1   |   0   | LAUNCH (DIV   ) -> STALL (busy=1)
    502 | SEQ#0114 |  0  |   1   | 100 (DIV   ) | 0xFFFFFFFF | 0xFFFFFFFF ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    503 | SEQ#0114 |  0  |   1   | 100 (DIV   ) | 0xFFFFFFFF | 0xFFFFFFFF ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    504 | SEQ#0114 |  0  |   1   | 100 (DIV   ) | 0xFFFFFFFF | 0xFFFFFFFF ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -523,7 +523,7 @@
    517 | SEQ#0114 |  0  |   1   | 100 (DIV   ) | 0xFFFFFFFF | 0xFFFFFFFF ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    518 | SEQ#0114 |  0  |   1   | 100 (DIV   ) | 0xFFFFFFFF | 0xFFFFFFFF ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    519 | SEQ#0114 |  0  |   1   | 100 (DIV   ) | 0xFFFFFFFF | 0xFFFFFFFF ||  0x00000001  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000001, lat=19c]
-   520 | SEQ#0115 |  0  |   1   | 100 (DIV   ) | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000001  |  1   |   0   | LAUNCH (Boundary: DIV    rs1=0xffffffff rs2=0x7fffffff) -> STALL (busy=1)
+   520 | SEQ#0115 |  0  |   1   | 100 (DIV   ) | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000001  |  1   |   0   | LAUNCH (DIV   ) -> STALL (busy=1)
    521 | SEQ#0115 |  0  |   1   | 100 (DIV   ) | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    522 | SEQ#0115 |  0  |   1   | 100 (DIV   ) | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    523 | SEQ#0115 |  0  |   1   | 100 (DIV   ) | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -542,7 +542,7 @@
    536 | SEQ#0115 |  0  |   1   | 100 (DIV   ) | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    537 | SEQ#0115 |  0  |   1   | 100 (DIV   ) | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    538 | SEQ#0115 |  0  |   1   | 100 (DIV   ) | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-   539 | SEQ#0116 |  0  |   1   | 100 (DIV   ) | 0xFFFFFFFF | 0x80000000 ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: DIV    rs1=0xffffffff rs2=0x80000000) -> STALL (busy=1)
+   539 | SEQ#0116 |  0  |   1   | 100 (DIV   ) | 0xFFFFFFFF | 0x80000000 ||  0x00000000  |  1   |   0   | LAUNCH (DIV   ) -> STALL (busy=1)
    540 | SEQ#0116 |  0  |   1   | 100 (DIV   ) | 0xFFFFFFFF | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    541 | SEQ#0116 |  0  |   1   | 100 (DIV   ) | 0xFFFFFFFF | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    542 | SEQ#0116 |  0  |   1   | 100 (DIV   ) | 0xFFFFFFFF | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -561,7 +561,7 @@
    555 | SEQ#0116 |  0  |   1   | 100 (DIV   ) | 0xFFFFFFFF | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    556 | SEQ#0116 |  0  |   1   | 100 (DIV   ) | 0xFFFFFFFF | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    557 | SEQ#0116 |  0  |   1   | 100 (DIV   ) | 0xFFFFFFFF | 0x80000000 ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-   558 | SEQ#0117 |  0  |   1   | 100 (DIV   ) | 0x7FFFFFFF | 0x00000001 ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: DIV    rs1=0x7fffffff rs2=0x1) -> STALL (busy=1)
+   558 | SEQ#0117 |  0  |   1   | 100 (DIV   ) | 0x7FFFFFFF | 0x00000001 ||  0x00000000  |  1   |   0   | LAUNCH (DIV   ) -> STALL (busy=1)
    559 | SEQ#0117 |  0  |   1   | 100 (DIV   ) | 0x7FFFFFFF | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    560 | SEQ#0117 |  0  |   1   | 100 (DIV   ) | 0x7FFFFFFF | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    561 | SEQ#0117 |  0  |   1   | 100 (DIV   ) | 0x7FFFFFFF | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -580,7 +580,7 @@
    574 | SEQ#0117 |  0  |   1   | 100 (DIV   ) | 0x7FFFFFFF | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    575 | SEQ#0117 |  0  |   1   | 100 (DIV   ) | 0x7FFFFFFF | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    576 | SEQ#0117 |  0  |   1   | 100 (DIV   ) | 0x7FFFFFFF | 0x00000001 ||  0x7FFFFFFF  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x7fffffff, lat=19c]
-   577 | SEQ#0118 |  0  |   1   | 100 (DIV   ) | 0x7FFFFFFF | 0xFFFFFFFF ||  0x7FFFFFFF  |  1   |   0   | LAUNCH (Boundary: DIV    rs1=0x7fffffff rs2=0xffffffff) -> STALL (busy=1)
+   577 | SEQ#0118 |  0  |   1   | 100 (DIV   ) | 0x7FFFFFFF | 0xFFFFFFFF ||  0x7FFFFFFF  |  1   |   0   | LAUNCH (DIV   ) -> STALL (busy=1)
    578 | SEQ#0118 |  0  |   1   | 100 (DIV   ) | 0x7FFFFFFF | 0xFFFFFFFF ||  0x7FFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    579 | SEQ#0118 |  0  |   1   | 100 (DIV   ) | 0x7FFFFFFF | 0xFFFFFFFF ||  0x7FFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    580 | SEQ#0118 |  0  |   1   | 100 (DIV   ) | 0x7FFFFFFF | 0xFFFFFFFF ||  0x7FFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -599,7 +599,7 @@
    593 | SEQ#0118 |  0  |   1   | 100 (DIV   ) | 0x7FFFFFFF | 0xFFFFFFFF ||  0x7FFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    594 | SEQ#0118 |  0  |   1   | 100 (DIV   ) | 0x7FFFFFFF | 0xFFFFFFFF ||  0x7FFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    595 | SEQ#0118 |  0  |   1   | 100 (DIV   ) | 0x7FFFFFFF | 0xFFFFFFFF ||  0x80000001  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x80000001, lat=19c]
-   596 | SEQ#0119 |  0  |   1   | 100 (DIV   ) | 0x7FFFFFFF | 0x7FFFFFFF ||  0x80000001  |  1   |   0   | LAUNCH (Boundary: DIV    rs1=0x7fffffff rs2=0x7fffffff) -> STALL (busy=1)
+   596 | SEQ#0119 |  0  |   1   | 100 (DIV   ) | 0x7FFFFFFF | 0x7FFFFFFF ||  0x80000001  |  1   |   0   | LAUNCH (DIV   ) -> STALL (busy=1)
    597 | SEQ#0119 |  0  |   1   | 100 (DIV   ) | 0x7FFFFFFF | 0x7FFFFFFF ||  0x80000001  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    598 | SEQ#0119 |  0  |   1   | 100 (DIV   ) | 0x7FFFFFFF | 0x7FFFFFFF ||  0x80000001  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    599 | SEQ#0119 |  0  |   1   | 100 (DIV   ) | 0x7FFFFFFF | 0x7FFFFFFF ||  0x80000001  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -618,7 +618,7 @@
    612 | SEQ#0119 |  0  |   1   | 100 (DIV   ) | 0x7FFFFFFF | 0x7FFFFFFF ||  0x80000001  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    613 | SEQ#0119 |  0  |   1   | 100 (DIV   ) | 0x7FFFFFFF | 0x7FFFFFFF ||  0x80000001  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    614 | SEQ#0119 |  0  |   1   | 100 (DIV   ) | 0x7FFFFFFF | 0x7FFFFFFF ||  0x00000001  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000001, lat=19c]
-   615 | SEQ#0120 |  0  |   1   | 100 (DIV   ) | 0x7FFFFFFF | 0x80000000 ||  0x00000001  |  1   |   0   | LAUNCH (Boundary: DIV    rs1=0x7fffffff rs2=0x80000000) -> STALL (busy=1)
+   615 | SEQ#0120 |  0  |   1   | 100 (DIV   ) | 0x7FFFFFFF | 0x80000000 ||  0x00000001  |  1   |   0   | LAUNCH (DIV   ) -> STALL (busy=1)
    616 | SEQ#0120 |  0  |   1   | 100 (DIV   ) | 0x7FFFFFFF | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    617 | SEQ#0120 |  0  |   1   | 100 (DIV   ) | 0x7FFFFFFF | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    618 | SEQ#0120 |  0  |   1   | 100 (DIV   ) | 0x7FFFFFFF | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -637,7 +637,7 @@
    631 | SEQ#0120 |  0  |   1   | 100 (DIV   ) | 0x7FFFFFFF | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    632 | SEQ#0120 |  0  |   1   | 100 (DIV   ) | 0x7FFFFFFF | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    633 | SEQ#0120 |  0  |   1   | 100 (DIV   ) | 0x7FFFFFFF | 0x80000000 ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-   634 | SEQ#0121 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0x00000001 ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: DIV    rs1=0x80000000 rs2=0x1) -> STALL (busy=1)
+   634 | SEQ#0121 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0x00000001 ||  0x00000000  |  1   |   0   | LAUNCH (DIV   ) -> STALL (busy=1)
    635 | SEQ#0121 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    636 | SEQ#0121 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    637 | SEQ#0121 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -656,7 +656,7 @@
    650 | SEQ#0121 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    651 | SEQ#0121 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    652 | SEQ#0121 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0x00000001 ||  0x80000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x80000000, lat=19c]
-   653 | SEQ#0122 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0xFFFFFFFF ||  0x80000000  |  1   |   0   | LAUNCH (Boundary: DIV    rs1=0x80000000 rs2=0xffffffff) -> STALL (busy=1)
+   653 | SEQ#0122 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0xFFFFFFFF ||  0x80000000  |  1   |   0   | LAUNCH (DIV   ) -> STALL (busy=1)
    654 | SEQ#0122 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0xFFFFFFFF ||  0x80000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    655 | SEQ#0122 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0xFFFFFFFF ||  0x80000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    656 | SEQ#0122 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0xFFFFFFFF ||  0x80000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -675,7 +675,7 @@
    669 | SEQ#0122 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0xFFFFFFFF ||  0x80000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    670 | SEQ#0122 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0xFFFFFFFF ||  0x80000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    671 | SEQ#0122 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0xFFFFFFFF ||  0x80000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x80000000, lat=19c]
-   672 | SEQ#0123 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0x7FFFFFFF ||  0x80000000  |  1   |   0   | LAUNCH (Boundary: DIV    rs1=0x80000000 rs2=0x7fffffff) -> STALL (busy=1)
+   672 | SEQ#0123 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0x7FFFFFFF ||  0x80000000  |  1   |   0   | LAUNCH (DIV   ) -> STALL (busy=1)
    673 | SEQ#0123 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0x7FFFFFFF ||  0x80000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    674 | SEQ#0123 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0x7FFFFFFF ||  0x80000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    675 | SEQ#0123 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0x7FFFFFFF ||  0x80000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -694,7 +694,7 @@
    688 | SEQ#0123 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0x7FFFFFFF ||  0x80000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    689 | SEQ#0123 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0x7FFFFFFF ||  0x80000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    690 | SEQ#0123 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0x7FFFFFFF ||  0xFFFFFFFF  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0xffffffff, lat=19c]
-   691 | SEQ#0124 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0x80000000 ||  0xFFFFFFFF  |  1   |   0   | LAUNCH (Boundary: DIV    rs1=0x80000000 rs2=0x80000000) -> STALL (busy=1)
+   691 | SEQ#0124 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0x80000000 ||  0xFFFFFFFF  |  1   |   0   | LAUNCH (DIV   ) -> STALL (busy=1)
    692 | SEQ#0124 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0x80000000 ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    693 | SEQ#0124 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0x80000000 ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    694 | SEQ#0124 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0x80000000 ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -713,7 +713,7 @@
    707 | SEQ#0124 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0x80000000 ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    708 | SEQ#0124 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0x80000000 ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    709 | SEQ#0124 |  0  |   1   | 100 (DIV   ) | 0x80000000 | 0x80000000 ||  0x00000001  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000001, lat=19c]
-   710 | SEQ#0125 |  0  |   1   | 101 (DIVU  ) | 0x00000000 | 0x00000001 ||  0x00000001  |  1   |   0   | LAUNCH (Boundary: DIVU   rs1=0x0 rs2=0x1) -> STALL (busy=1)
+   710 | SEQ#0125 |  0  |   1   | 101 (DIVU  ) | 0x00000000 | 0x00000001 ||  0x00000001  |  1   |   0   | LAUNCH (DIVU  ) -> STALL (busy=1)
    711 | SEQ#0125 |  0  |   1   | 101 (DIVU  ) | 0x00000000 | 0x00000001 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    712 | SEQ#0125 |  0  |   1   | 101 (DIVU  ) | 0x00000000 | 0x00000001 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    713 | SEQ#0125 |  0  |   1   | 101 (DIVU  ) | 0x00000000 | 0x00000001 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -732,7 +732,7 @@
    726 | SEQ#0125 |  0  |   1   | 101 (DIVU  ) | 0x00000000 | 0x00000001 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    727 | SEQ#0125 |  0  |   1   | 101 (DIVU  ) | 0x00000000 | 0x00000001 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    728 | SEQ#0125 |  0  |   1   | 101 (DIVU  ) | 0x00000000 | 0x00000001 ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-   729 | SEQ#0126 |  0  |   1   | 101 (DIVU  ) | 0x00000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: DIVU   rs1=0x0 rs2=0xffffffff) -> STALL (busy=1)
+   729 | SEQ#0126 |  0  |   1   | 101 (DIVU  ) | 0x00000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (DIVU  ) -> STALL (busy=1)
    730 | SEQ#0126 |  0  |   1   | 101 (DIVU  ) | 0x00000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    731 | SEQ#0126 |  0  |   1   | 101 (DIVU  ) | 0x00000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    732 | SEQ#0126 |  0  |   1   | 101 (DIVU  ) | 0x00000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -751,7 +751,7 @@
    745 | SEQ#0126 |  0  |   1   | 101 (DIVU  ) | 0x00000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    746 | SEQ#0126 |  0  |   1   | 101 (DIVU  ) | 0x00000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    747 | SEQ#0126 |  0  |   1   | 101 (DIVU  ) | 0x00000000 | 0xFFFFFFFF ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-   748 | SEQ#0127 |  0  |   1   | 101 (DIVU  ) | 0x00000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: DIVU   rs1=0x0 rs2=0x7fffffff) -> STALL (busy=1)
+   748 | SEQ#0127 |  0  |   1   | 101 (DIVU  ) | 0x00000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (DIVU  ) -> STALL (busy=1)
    749 | SEQ#0127 |  0  |   1   | 101 (DIVU  ) | 0x00000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    750 | SEQ#0127 |  0  |   1   | 101 (DIVU  ) | 0x00000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    751 | SEQ#0127 |  0  |   1   | 101 (DIVU  ) | 0x00000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -770,7 +770,7 @@
    764 | SEQ#0127 |  0  |   1   | 101 (DIVU  ) | 0x00000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    765 | SEQ#0127 |  0  |   1   | 101 (DIVU  ) | 0x00000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    766 | SEQ#0127 |  0  |   1   | 101 (DIVU  ) | 0x00000000 | 0x7FFFFFFF ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-   767 | SEQ#0128 |  0  |   1   | 101 (DIVU  ) | 0x00000000 | 0x80000000 ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: DIVU   rs1=0x0 rs2=0x80000000) -> STALL (busy=1)
+   767 | SEQ#0128 |  0  |   1   | 101 (DIVU  ) | 0x00000000 | 0x80000000 ||  0x00000000  |  1   |   0   | LAUNCH (DIVU  ) -> STALL (busy=1)
    768 | SEQ#0128 |  0  |   1   | 101 (DIVU  ) | 0x00000000 | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    769 | SEQ#0128 |  0  |   1   | 101 (DIVU  ) | 0x00000000 | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    770 | SEQ#0128 |  0  |   1   | 101 (DIVU  ) | 0x00000000 | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -789,7 +789,7 @@
    783 | SEQ#0128 |  0  |   1   | 101 (DIVU  ) | 0x00000000 | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    784 | SEQ#0128 |  0  |   1   | 101 (DIVU  ) | 0x00000000 | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    785 | SEQ#0128 |  0  |   1   | 101 (DIVU  ) | 0x00000000 | 0x80000000 ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-   786 | SEQ#0129 |  0  |   1   | 101 (DIVU  ) | 0x00000001 | 0x00000001 ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: DIVU   rs1=0x1 rs2=0x1) -> STALL (busy=1)
+   786 | SEQ#0129 |  0  |   1   | 101 (DIVU  ) | 0x00000001 | 0x00000001 ||  0x00000000  |  1   |   0   | LAUNCH (DIVU  ) -> STALL (busy=1)
    787 | SEQ#0129 |  0  |   1   | 101 (DIVU  ) | 0x00000001 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    788 | SEQ#0129 |  0  |   1   | 101 (DIVU  ) | 0x00000001 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    789 | SEQ#0129 |  0  |   1   | 101 (DIVU  ) | 0x00000001 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -808,7 +808,7 @@
    802 | SEQ#0129 |  0  |   1   | 101 (DIVU  ) | 0x00000001 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    803 | SEQ#0129 |  0  |   1   | 101 (DIVU  ) | 0x00000001 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    804 | SEQ#0129 |  0  |   1   | 101 (DIVU  ) | 0x00000001 | 0x00000001 ||  0x00000001  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000001, lat=19c]
-   805 | SEQ#0130 |  0  |   1   | 101 (DIVU  ) | 0x00000001 | 0xFFFFFFFF ||  0x00000001  |  1   |   0   | LAUNCH (Boundary: DIVU   rs1=0x1 rs2=0xffffffff) -> STALL (busy=1)
+   805 | SEQ#0130 |  0  |   1   | 101 (DIVU  ) | 0x00000001 | 0xFFFFFFFF ||  0x00000001  |  1   |   0   | LAUNCH (DIVU  ) -> STALL (busy=1)
    806 | SEQ#0130 |  0  |   1   | 101 (DIVU  ) | 0x00000001 | 0xFFFFFFFF ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    807 | SEQ#0130 |  0  |   1   | 101 (DIVU  ) | 0x00000001 | 0xFFFFFFFF ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    808 | SEQ#0130 |  0  |   1   | 101 (DIVU  ) | 0x00000001 | 0xFFFFFFFF ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -827,7 +827,7 @@
    821 | SEQ#0130 |  0  |   1   | 101 (DIVU  ) | 0x00000001 | 0xFFFFFFFF ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    822 | SEQ#0130 |  0  |   1   | 101 (DIVU  ) | 0x00000001 | 0xFFFFFFFF ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    823 | SEQ#0130 |  0  |   1   | 101 (DIVU  ) | 0x00000001 | 0xFFFFFFFF ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-   824 | SEQ#0131 |  0  |   1   | 101 (DIVU  ) | 0x00000001 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: DIVU   rs1=0x1 rs2=0x7fffffff) -> STALL (busy=1)
+   824 | SEQ#0131 |  0  |   1   | 101 (DIVU  ) | 0x00000001 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (DIVU  ) -> STALL (busy=1)
    825 | SEQ#0131 |  0  |   1   | 101 (DIVU  ) | 0x00000001 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    826 | SEQ#0131 |  0  |   1   | 101 (DIVU  ) | 0x00000001 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    827 | SEQ#0131 |  0  |   1   | 101 (DIVU  ) | 0x00000001 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -846,7 +846,7 @@
    840 | SEQ#0131 |  0  |   1   | 101 (DIVU  ) | 0x00000001 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    841 | SEQ#0131 |  0  |   1   | 101 (DIVU  ) | 0x00000001 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    842 | SEQ#0131 |  0  |   1   | 101 (DIVU  ) | 0x00000001 | 0x7FFFFFFF ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-   843 | SEQ#0132 |  0  |   1   | 101 (DIVU  ) | 0x00000001 | 0x80000000 ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: DIVU   rs1=0x1 rs2=0x80000000) -> STALL (busy=1)
+   843 | SEQ#0132 |  0  |   1   | 101 (DIVU  ) | 0x00000001 | 0x80000000 ||  0x00000000  |  1   |   0   | LAUNCH (DIVU  ) -> STALL (busy=1)
    844 | SEQ#0132 |  0  |   1   | 101 (DIVU  ) | 0x00000001 | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    845 | SEQ#0132 |  0  |   1   | 101 (DIVU  ) | 0x00000001 | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    846 | SEQ#0132 |  0  |   1   | 101 (DIVU  ) | 0x00000001 | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -865,7 +865,7 @@
    859 | SEQ#0132 |  0  |   1   | 101 (DIVU  ) | 0x00000001 | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    860 | SEQ#0132 |  0  |   1   | 101 (DIVU  ) | 0x00000001 | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    861 | SEQ#0132 |  0  |   1   | 101 (DIVU  ) | 0x00000001 | 0x80000000 ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-   862 | SEQ#0133 |  0  |   1   | 101 (DIVU  ) | 0xFFFFFFFF | 0x00000001 ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: DIVU   rs1=0xffffffff rs2=0x1) -> STALL (busy=1)
+   862 | SEQ#0133 |  0  |   1   | 101 (DIVU  ) | 0xFFFFFFFF | 0x00000001 ||  0x00000000  |  1   |   0   | LAUNCH (DIVU  ) -> STALL (busy=1)
    863 | SEQ#0133 |  0  |   1   | 101 (DIVU  ) | 0xFFFFFFFF | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    864 | SEQ#0133 |  0  |   1   | 101 (DIVU  ) | 0xFFFFFFFF | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    865 | SEQ#0133 |  0  |   1   | 101 (DIVU  ) | 0xFFFFFFFF | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -884,7 +884,7 @@
    878 | SEQ#0133 |  0  |   1   | 101 (DIVU  ) | 0xFFFFFFFF | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    879 | SEQ#0133 |  0  |   1   | 101 (DIVU  ) | 0xFFFFFFFF | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    880 | SEQ#0133 |  0  |   1   | 101 (DIVU  ) | 0xFFFFFFFF | 0x00000001 ||  0xFFFFFFFF  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0xffffffff, lat=19c]
-   881 | SEQ#0134 |  0  |   1   | 101 (DIVU  ) | 0xFFFFFFFF | 0xFFFFFFFF ||  0xFFFFFFFF  |  1   |   0   | LAUNCH (Boundary: DIVU   rs1=0xffffffff rs2=0xffffffff) -> STALL (busy=1)
+   881 | SEQ#0134 |  0  |   1   | 101 (DIVU  ) | 0xFFFFFFFF | 0xFFFFFFFF ||  0xFFFFFFFF  |  1   |   0   | LAUNCH (DIVU  ) -> STALL (busy=1)
    882 | SEQ#0134 |  0  |   1   | 101 (DIVU  ) | 0xFFFFFFFF | 0xFFFFFFFF ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    883 | SEQ#0134 |  0  |   1   | 101 (DIVU  ) | 0xFFFFFFFF | 0xFFFFFFFF ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    884 | SEQ#0134 |  0  |   1   | 101 (DIVU  ) | 0xFFFFFFFF | 0xFFFFFFFF ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -903,7 +903,7 @@
    897 | SEQ#0134 |  0  |   1   | 101 (DIVU  ) | 0xFFFFFFFF | 0xFFFFFFFF ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    898 | SEQ#0134 |  0  |   1   | 101 (DIVU  ) | 0xFFFFFFFF | 0xFFFFFFFF ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    899 | SEQ#0134 |  0  |   1   | 101 (DIVU  ) | 0xFFFFFFFF | 0xFFFFFFFF ||  0x00000001  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000001, lat=19c]
-   900 | SEQ#0135 |  0  |   1   | 101 (DIVU  ) | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000001  |  1   |   0   | LAUNCH (Boundary: DIVU   rs1=0xffffffff rs2=0x7fffffff) -> STALL (busy=1)
+   900 | SEQ#0135 |  0  |   1   | 101 (DIVU  ) | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000001  |  1   |   0   | LAUNCH (DIVU  ) -> STALL (busy=1)
    901 | SEQ#0135 |  0  |   1   | 101 (DIVU  ) | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    902 | SEQ#0135 |  0  |   1   | 101 (DIVU  ) | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    903 | SEQ#0135 |  0  |   1   | 101 (DIVU  ) | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -922,7 +922,7 @@
    916 | SEQ#0135 |  0  |   1   | 101 (DIVU  ) | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    917 | SEQ#0135 |  0  |   1   | 101 (DIVU  ) | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    918 | SEQ#0135 |  0  |   1   | 101 (DIVU  ) | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000002  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000002, lat=19c]
-   919 | SEQ#0136 |  0  |   1   | 101 (DIVU  ) | 0xFFFFFFFF | 0x80000000 ||  0x00000002  |  1   |   0   | LAUNCH (Boundary: DIVU   rs1=0xffffffff rs2=0x80000000) -> STALL (busy=1)
+   919 | SEQ#0136 |  0  |   1   | 101 (DIVU  ) | 0xFFFFFFFF | 0x80000000 ||  0x00000002  |  1   |   0   | LAUNCH (DIVU  ) -> STALL (busy=1)
    920 | SEQ#0136 |  0  |   1   | 101 (DIVU  ) | 0xFFFFFFFF | 0x80000000 ||  0x00000002  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    921 | SEQ#0136 |  0  |   1   | 101 (DIVU  ) | 0xFFFFFFFF | 0x80000000 ||  0x00000002  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    922 | SEQ#0136 |  0  |   1   | 101 (DIVU  ) | 0xFFFFFFFF | 0x80000000 ||  0x00000002  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -941,7 +941,7 @@
    935 | SEQ#0136 |  0  |   1   | 101 (DIVU  ) | 0xFFFFFFFF | 0x80000000 ||  0x00000002  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    936 | SEQ#0136 |  0  |   1   | 101 (DIVU  ) | 0xFFFFFFFF | 0x80000000 ||  0x00000002  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    937 | SEQ#0136 |  0  |   1   | 101 (DIVU  ) | 0xFFFFFFFF | 0x80000000 ||  0x00000001  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000001, lat=19c]
-   938 | SEQ#0137 |  0  |   1   | 101 (DIVU  ) | 0x7FFFFFFF | 0x00000001 ||  0x00000001  |  1   |   0   | LAUNCH (Boundary: DIVU   rs1=0x7fffffff rs2=0x1) -> STALL (busy=1)
+   938 | SEQ#0137 |  0  |   1   | 101 (DIVU  ) | 0x7FFFFFFF | 0x00000001 ||  0x00000001  |  1   |   0   | LAUNCH (DIVU  ) -> STALL (busy=1)
    939 | SEQ#0137 |  0  |   1   | 101 (DIVU  ) | 0x7FFFFFFF | 0x00000001 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    940 | SEQ#0137 |  0  |   1   | 101 (DIVU  ) | 0x7FFFFFFF | 0x00000001 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    941 | SEQ#0137 |  0  |   1   | 101 (DIVU  ) | 0x7FFFFFFF | 0x00000001 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -960,7 +960,7 @@
    954 | SEQ#0137 |  0  |   1   | 101 (DIVU  ) | 0x7FFFFFFF | 0x00000001 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    955 | SEQ#0137 |  0  |   1   | 101 (DIVU  ) | 0x7FFFFFFF | 0x00000001 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    956 | SEQ#0137 |  0  |   1   | 101 (DIVU  ) | 0x7FFFFFFF | 0x00000001 ||  0x7FFFFFFF  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x7fffffff, lat=19c]
-   957 | SEQ#0138 |  0  |   1   | 101 (DIVU  ) | 0x7FFFFFFF | 0xFFFFFFFF ||  0x7FFFFFFF  |  1   |   0   | LAUNCH (Boundary: DIVU   rs1=0x7fffffff rs2=0xffffffff) -> STALL (busy=1)
+   957 | SEQ#0138 |  0  |   1   | 101 (DIVU  ) | 0x7FFFFFFF | 0xFFFFFFFF ||  0x7FFFFFFF  |  1   |   0   | LAUNCH (DIVU  ) -> STALL (busy=1)
    958 | SEQ#0138 |  0  |   1   | 101 (DIVU  ) | 0x7FFFFFFF | 0xFFFFFFFF ||  0x7FFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    959 | SEQ#0138 |  0  |   1   | 101 (DIVU  ) | 0x7FFFFFFF | 0xFFFFFFFF ||  0x7FFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    960 | SEQ#0138 |  0  |   1   | 101 (DIVU  ) | 0x7FFFFFFF | 0xFFFFFFFF ||  0x7FFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -979,7 +979,7 @@
    973 | SEQ#0138 |  0  |   1   | 101 (DIVU  ) | 0x7FFFFFFF | 0xFFFFFFFF ||  0x7FFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    974 | SEQ#0138 |  0  |   1   | 101 (DIVU  ) | 0x7FFFFFFF | 0xFFFFFFFF ||  0x7FFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    975 | SEQ#0138 |  0  |   1   | 101 (DIVU  ) | 0x7FFFFFFF | 0xFFFFFFFF ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-   976 | SEQ#0139 |  0  |   1   | 101 (DIVU  ) | 0x7FFFFFFF | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: DIVU   rs1=0x7fffffff rs2=0x7fffffff) -> STALL (busy=1)
+   976 | SEQ#0139 |  0  |   1   | 101 (DIVU  ) | 0x7FFFFFFF | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (DIVU  ) -> STALL (busy=1)
    977 | SEQ#0139 |  0  |   1   | 101 (DIVU  ) | 0x7FFFFFFF | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    978 | SEQ#0139 |  0  |   1   | 101 (DIVU  ) | 0x7FFFFFFF | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    979 | SEQ#0139 |  0  |   1   | 101 (DIVU  ) | 0x7FFFFFFF | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -998,7 +998,7 @@
    992 | SEQ#0139 |  0  |   1   | 101 (DIVU  ) | 0x7FFFFFFF | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
    993 | SEQ#0139 |  0  |   1   | 101 (DIVU  ) | 0x7FFFFFFF | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
    994 | SEQ#0139 |  0  |   1   | 101 (DIVU  ) | 0x7FFFFFFF | 0x7FFFFFFF ||  0x00000001  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000001, lat=19c]
-   995 | SEQ#0140 |  0  |   1   | 101 (DIVU  ) | 0x7FFFFFFF | 0x80000000 ||  0x00000001  |  1   |   0   | LAUNCH (Boundary: DIVU   rs1=0x7fffffff rs2=0x80000000) -> STALL (busy=1)
+   995 | SEQ#0140 |  0  |   1   | 101 (DIVU  ) | 0x7FFFFFFF | 0x80000000 ||  0x00000001  |  1   |   0   | LAUNCH (DIVU  ) -> STALL (busy=1)
    996 | SEQ#0140 |  0  |   1   | 101 (DIVU  ) | 0x7FFFFFFF | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
    997 | SEQ#0140 |  0  |   1   | 101 (DIVU  ) | 0x7FFFFFFF | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
    998 | SEQ#0140 |  0  |   1   | 101 (DIVU  ) | 0x7FFFFFFF | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1017,7 +1017,7 @@
   1011 | SEQ#0140 |  0  |   1   | 101 (DIVU  ) | 0x7FFFFFFF | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1012 | SEQ#0140 |  0  |   1   | 101 (DIVU  ) | 0x7FFFFFFF | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1013 | SEQ#0140 |  0  |   1   | 101 (DIVU  ) | 0x7FFFFFFF | 0x80000000 ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-  1014 | SEQ#0141 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0x00000001 ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: DIVU   rs1=0x80000000 rs2=0x1) -> STALL (busy=1)
+  1014 | SEQ#0141 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0x00000001 ||  0x00000000  |  1   |   0   | LAUNCH (DIVU  ) -> STALL (busy=1)
   1015 | SEQ#0141 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1016 | SEQ#0141 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1017 | SEQ#0141 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1036,7 +1036,7 @@
   1030 | SEQ#0141 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1031 | SEQ#0141 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1032 | SEQ#0141 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0x00000001 ||  0x80000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x80000000, lat=19c]
-  1033 | SEQ#0142 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0xFFFFFFFF ||  0x80000000  |  1   |   0   | LAUNCH (Boundary: DIVU   rs1=0x80000000 rs2=0xffffffff) -> STALL (busy=1)
+  1033 | SEQ#0142 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0xFFFFFFFF ||  0x80000000  |  1   |   0   | LAUNCH (DIVU  ) -> STALL (busy=1)
   1034 | SEQ#0142 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0xFFFFFFFF ||  0x80000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1035 | SEQ#0142 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0xFFFFFFFF ||  0x80000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1036 | SEQ#0142 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0xFFFFFFFF ||  0x80000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1055,7 +1055,7 @@
   1049 | SEQ#0142 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0xFFFFFFFF ||  0x80000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1050 | SEQ#0142 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0xFFFFFFFF ||  0x80000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1051 | SEQ#0142 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0xFFFFFFFF ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-  1052 | SEQ#0143 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: DIVU   rs1=0x80000000 rs2=0x7fffffff) -> STALL (busy=1)
+  1052 | SEQ#0143 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (DIVU  ) -> STALL (busy=1)
   1053 | SEQ#0143 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1054 | SEQ#0143 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1055 | SEQ#0143 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1074,7 +1074,7 @@
   1068 | SEQ#0143 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1069 | SEQ#0143 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1070 | SEQ#0143 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0x7FFFFFFF ||  0x00000001  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000001, lat=19c]
-  1071 | SEQ#0144 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0x80000000 ||  0x00000001  |  1   |   0   | LAUNCH (Boundary: DIVU   rs1=0x80000000 rs2=0x80000000) -> STALL (busy=1)
+  1071 | SEQ#0144 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0x80000000 ||  0x00000001  |  1   |   0   | LAUNCH (DIVU  ) -> STALL (busy=1)
   1072 | SEQ#0144 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1073 | SEQ#0144 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1074 | SEQ#0144 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1093,7 +1093,7 @@
   1087 | SEQ#0144 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1088 | SEQ#0144 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1089 | SEQ#0144 |  0  |   1   | 101 (DIVU  ) | 0x80000000 | 0x80000000 ||  0x00000001  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000001, lat=19c]
-  1090 | SEQ#0145 |  0  |   1   | 110 (REM   ) | 0x00000000 | 0x00000001 ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: REM    rs1=0x0 rs2=0x1) -> STALL (busy=1)
+  1090 | SEQ#0145 |  0  |   1   | 110 (REM   ) | 0x00000000 | 0x00000001 ||  0x00000000  |  1   |   0   | LAUNCH (REM   ) -> STALL (busy=1)
   1091 | SEQ#0145 |  0  |   1   | 110 (REM   ) | 0x00000000 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1092 | SEQ#0145 |  0  |   1   | 110 (REM   ) | 0x00000000 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1093 | SEQ#0145 |  0  |   1   | 110 (REM   ) | 0x00000000 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1112,7 +1112,7 @@
   1106 | SEQ#0145 |  0  |   1   | 110 (REM   ) | 0x00000000 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1107 | SEQ#0145 |  0  |   1   | 110 (REM   ) | 0x00000000 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1108 | SEQ#0145 |  0  |   1   | 110 (REM   ) | 0x00000000 | 0x00000001 ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-  1109 | SEQ#0146 |  0  |   1   | 110 (REM   ) | 0x00000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: REM    rs1=0x0 rs2=0xffffffff) -> STALL (busy=1)
+  1109 | SEQ#0146 |  0  |   1   | 110 (REM   ) | 0x00000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (REM   ) -> STALL (busy=1)
   1110 | SEQ#0146 |  0  |   1   | 110 (REM   ) | 0x00000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1111 | SEQ#0146 |  0  |   1   | 110 (REM   ) | 0x00000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1112 | SEQ#0146 |  0  |   1   | 110 (REM   ) | 0x00000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1131,7 +1131,7 @@
   1125 | SEQ#0146 |  0  |   1   | 110 (REM   ) | 0x00000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1126 | SEQ#0146 |  0  |   1   | 110 (REM   ) | 0x00000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1127 | SEQ#0146 |  0  |   1   | 110 (REM   ) | 0x00000000 | 0xFFFFFFFF ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-  1128 | SEQ#0147 |  0  |   1   | 110 (REM   ) | 0x00000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: REM    rs1=0x0 rs2=0x7fffffff) -> STALL (busy=1)
+  1128 | SEQ#0147 |  0  |   1   | 110 (REM   ) | 0x00000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (REM   ) -> STALL (busy=1)
   1129 | SEQ#0147 |  0  |   1   | 110 (REM   ) | 0x00000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1130 | SEQ#0147 |  0  |   1   | 110 (REM   ) | 0x00000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1131 | SEQ#0147 |  0  |   1   | 110 (REM   ) | 0x00000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1150,7 +1150,7 @@
   1144 | SEQ#0147 |  0  |   1   | 110 (REM   ) | 0x00000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1145 | SEQ#0147 |  0  |   1   | 110 (REM   ) | 0x00000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1146 | SEQ#0147 |  0  |   1   | 110 (REM   ) | 0x00000000 | 0x7FFFFFFF ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-  1147 | SEQ#0148 |  0  |   1   | 110 (REM   ) | 0x00000000 | 0x80000000 ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: REM    rs1=0x0 rs2=0x80000000) -> STALL (busy=1)
+  1147 | SEQ#0148 |  0  |   1   | 110 (REM   ) | 0x00000000 | 0x80000000 ||  0x00000000  |  1   |   0   | LAUNCH (REM   ) -> STALL (busy=1)
   1148 | SEQ#0148 |  0  |   1   | 110 (REM   ) | 0x00000000 | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1149 | SEQ#0148 |  0  |   1   | 110 (REM   ) | 0x00000000 | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1150 | SEQ#0148 |  0  |   1   | 110 (REM   ) | 0x00000000 | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1169,7 +1169,7 @@
   1163 | SEQ#0148 |  0  |   1   | 110 (REM   ) | 0x00000000 | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1164 | SEQ#0148 |  0  |   1   | 110 (REM   ) | 0x00000000 | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1165 | SEQ#0148 |  0  |   1   | 110 (REM   ) | 0x00000000 | 0x80000000 ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-  1166 | SEQ#0149 |  0  |   1   | 110 (REM   ) | 0x00000001 | 0x00000001 ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: REM    rs1=0x1 rs2=0x1) -> STALL (busy=1)
+  1166 | SEQ#0149 |  0  |   1   | 110 (REM   ) | 0x00000001 | 0x00000001 ||  0x00000000  |  1   |   0   | LAUNCH (REM   ) -> STALL (busy=1)
   1167 | SEQ#0149 |  0  |   1   | 110 (REM   ) | 0x00000001 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1168 | SEQ#0149 |  0  |   1   | 110 (REM   ) | 0x00000001 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1169 | SEQ#0149 |  0  |   1   | 110 (REM   ) | 0x00000001 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1188,7 +1188,7 @@
   1182 | SEQ#0149 |  0  |   1   | 110 (REM   ) | 0x00000001 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1183 | SEQ#0149 |  0  |   1   | 110 (REM   ) | 0x00000001 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1184 | SEQ#0149 |  0  |   1   | 110 (REM   ) | 0x00000001 | 0x00000001 ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-  1185 | SEQ#0150 |  0  |   1   | 110 (REM   ) | 0x00000001 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: REM    rs1=0x1 rs2=0xffffffff) -> STALL (busy=1)
+  1185 | SEQ#0150 |  0  |   1   | 110 (REM   ) | 0x00000001 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (REM   ) -> STALL (busy=1)
   1186 | SEQ#0150 |  0  |   1   | 110 (REM   ) | 0x00000001 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1187 | SEQ#0150 |  0  |   1   | 110 (REM   ) | 0x00000001 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1188 | SEQ#0150 |  0  |   1   | 110 (REM   ) | 0x00000001 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1207,7 +1207,7 @@
   1201 | SEQ#0150 |  0  |   1   | 110 (REM   ) | 0x00000001 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1202 | SEQ#0150 |  0  |   1   | 110 (REM   ) | 0x00000001 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1203 | SEQ#0150 |  0  |   1   | 110 (REM   ) | 0x00000001 | 0xFFFFFFFF ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-  1204 | SEQ#0151 |  0  |   1   | 110 (REM   ) | 0x00000001 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: REM    rs1=0x1 rs2=0x7fffffff) -> STALL (busy=1)
+  1204 | SEQ#0151 |  0  |   1   | 110 (REM   ) | 0x00000001 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (REM   ) -> STALL (busy=1)
   1205 | SEQ#0151 |  0  |   1   | 110 (REM   ) | 0x00000001 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1206 | SEQ#0151 |  0  |   1   | 110 (REM   ) | 0x00000001 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1207 | SEQ#0151 |  0  |   1   | 110 (REM   ) | 0x00000001 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1226,7 +1226,7 @@
   1220 | SEQ#0151 |  0  |   1   | 110 (REM   ) | 0x00000001 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1221 | SEQ#0151 |  0  |   1   | 110 (REM   ) | 0x00000001 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1222 | SEQ#0151 |  0  |   1   | 110 (REM   ) | 0x00000001 | 0x7FFFFFFF ||  0x00000001  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000001, lat=19c]
-  1223 | SEQ#0152 |  0  |   1   | 110 (REM   ) | 0x00000001 | 0x80000000 ||  0x00000001  |  1   |   0   | LAUNCH (Boundary: REM    rs1=0x1 rs2=0x80000000) -> STALL (busy=1)
+  1223 | SEQ#0152 |  0  |   1   | 110 (REM   ) | 0x00000001 | 0x80000000 ||  0x00000001  |  1   |   0   | LAUNCH (REM   ) -> STALL (busy=1)
   1224 | SEQ#0152 |  0  |   1   | 110 (REM   ) | 0x00000001 | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1225 | SEQ#0152 |  0  |   1   | 110 (REM   ) | 0x00000001 | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1226 | SEQ#0152 |  0  |   1   | 110 (REM   ) | 0x00000001 | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1245,7 +1245,7 @@
   1239 | SEQ#0152 |  0  |   1   | 110 (REM   ) | 0x00000001 | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1240 | SEQ#0152 |  0  |   1   | 110 (REM   ) | 0x00000001 | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1241 | SEQ#0152 |  0  |   1   | 110 (REM   ) | 0x00000001 | 0x80000000 ||  0x00000001  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000001, lat=19c]
-  1242 | SEQ#0153 |  0  |   1   | 110 (REM   ) | 0xFFFFFFFF | 0x00000001 ||  0x00000001  |  1   |   0   | LAUNCH (Boundary: REM    rs1=0xffffffff rs2=0x1) -> STALL (busy=1)
+  1242 | SEQ#0153 |  0  |   1   | 110 (REM   ) | 0xFFFFFFFF | 0x00000001 ||  0x00000001  |  1   |   0   | LAUNCH (REM   ) -> STALL (busy=1)
   1243 | SEQ#0153 |  0  |   1   | 110 (REM   ) | 0xFFFFFFFF | 0x00000001 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1244 | SEQ#0153 |  0  |   1   | 110 (REM   ) | 0xFFFFFFFF | 0x00000001 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1245 | SEQ#0153 |  0  |   1   | 110 (REM   ) | 0xFFFFFFFF | 0x00000001 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1264,7 +1264,7 @@
   1258 | SEQ#0153 |  0  |   1   | 110 (REM   ) | 0xFFFFFFFF | 0x00000001 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1259 | SEQ#0153 |  0  |   1   | 110 (REM   ) | 0xFFFFFFFF | 0x00000001 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1260 | SEQ#0153 |  0  |   1   | 110 (REM   ) | 0xFFFFFFFF | 0x00000001 ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-  1261 | SEQ#0154 |  0  |   1   | 110 (REM   ) | 0xFFFFFFFF | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: REM    rs1=0xffffffff rs2=0xffffffff) -> STALL (busy=1)
+  1261 | SEQ#0154 |  0  |   1   | 110 (REM   ) | 0xFFFFFFFF | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (REM   ) -> STALL (busy=1)
   1262 | SEQ#0154 |  0  |   1   | 110 (REM   ) | 0xFFFFFFFF | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1263 | SEQ#0154 |  0  |   1   | 110 (REM   ) | 0xFFFFFFFF | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1264 | SEQ#0154 |  0  |   1   | 110 (REM   ) | 0xFFFFFFFF | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1283,7 +1283,7 @@
   1277 | SEQ#0154 |  0  |   1   | 110 (REM   ) | 0xFFFFFFFF | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1278 | SEQ#0154 |  0  |   1   | 110 (REM   ) | 0xFFFFFFFF | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1279 | SEQ#0154 |  0  |   1   | 110 (REM   ) | 0xFFFFFFFF | 0xFFFFFFFF ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-  1280 | SEQ#0155 |  0  |   1   | 110 (REM   ) | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: REM    rs1=0xffffffff rs2=0x7fffffff) -> STALL (busy=1)
+  1280 | SEQ#0155 |  0  |   1   | 110 (REM   ) | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (REM   ) -> STALL (busy=1)
   1281 | SEQ#0155 |  0  |   1   | 110 (REM   ) | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1282 | SEQ#0155 |  0  |   1   | 110 (REM   ) | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1283 | SEQ#0155 |  0  |   1   | 110 (REM   ) | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1302,7 +1302,7 @@
   1296 | SEQ#0155 |  0  |   1   | 110 (REM   ) | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1297 | SEQ#0155 |  0  |   1   | 110 (REM   ) | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1298 | SEQ#0155 |  0  |   1   | 110 (REM   ) | 0xFFFFFFFF | 0x7FFFFFFF ||  0xFFFFFFFF  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0xffffffff, lat=19c]
-  1299 | SEQ#0156 |  0  |   1   | 110 (REM   ) | 0xFFFFFFFF | 0x80000000 ||  0xFFFFFFFF  |  1   |   0   | LAUNCH (Boundary: REM    rs1=0xffffffff rs2=0x80000000) -> STALL (busy=1)
+  1299 | SEQ#0156 |  0  |   1   | 110 (REM   ) | 0xFFFFFFFF | 0x80000000 ||  0xFFFFFFFF  |  1   |   0   | LAUNCH (REM   ) -> STALL (busy=1)
   1300 | SEQ#0156 |  0  |   1   | 110 (REM   ) | 0xFFFFFFFF | 0x80000000 ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1301 | SEQ#0156 |  0  |   1   | 110 (REM   ) | 0xFFFFFFFF | 0x80000000 ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1302 | SEQ#0156 |  0  |   1   | 110 (REM   ) | 0xFFFFFFFF | 0x80000000 ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1321,7 +1321,7 @@
   1315 | SEQ#0156 |  0  |   1   | 110 (REM   ) | 0xFFFFFFFF | 0x80000000 ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1316 | SEQ#0156 |  0  |   1   | 110 (REM   ) | 0xFFFFFFFF | 0x80000000 ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1317 | SEQ#0156 |  0  |   1   | 110 (REM   ) | 0xFFFFFFFF | 0x80000000 ||  0xFFFFFFFF  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0xffffffff, lat=19c]
-  1318 | SEQ#0157 |  0  |   1   | 110 (REM   ) | 0x7FFFFFFF | 0x00000001 ||  0xFFFFFFFF  |  1   |   0   | LAUNCH (Boundary: REM    rs1=0x7fffffff rs2=0x1) -> STALL (busy=1)
+  1318 | SEQ#0157 |  0  |   1   | 110 (REM   ) | 0x7FFFFFFF | 0x00000001 ||  0xFFFFFFFF  |  1   |   0   | LAUNCH (REM   ) -> STALL (busy=1)
   1319 | SEQ#0157 |  0  |   1   | 110 (REM   ) | 0x7FFFFFFF | 0x00000001 ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1320 | SEQ#0157 |  0  |   1   | 110 (REM   ) | 0x7FFFFFFF | 0x00000001 ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1321 | SEQ#0157 |  0  |   1   | 110 (REM   ) | 0x7FFFFFFF | 0x00000001 ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1340,7 +1340,7 @@
   1334 | SEQ#0157 |  0  |   1   | 110 (REM   ) | 0x7FFFFFFF | 0x00000001 ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1335 | SEQ#0157 |  0  |   1   | 110 (REM   ) | 0x7FFFFFFF | 0x00000001 ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1336 | SEQ#0157 |  0  |   1   | 110 (REM   ) | 0x7FFFFFFF | 0x00000001 ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-  1337 | SEQ#0158 |  0  |   1   | 110 (REM   ) | 0x7FFFFFFF | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: REM    rs1=0x7fffffff rs2=0xffffffff) -> STALL (busy=1)
+  1337 | SEQ#0158 |  0  |   1   | 110 (REM   ) | 0x7FFFFFFF | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (REM   ) -> STALL (busy=1)
   1338 | SEQ#0158 |  0  |   1   | 110 (REM   ) | 0x7FFFFFFF | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1339 | SEQ#0158 |  0  |   1   | 110 (REM   ) | 0x7FFFFFFF | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1340 | SEQ#0158 |  0  |   1   | 110 (REM   ) | 0x7FFFFFFF | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1359,7 +1359,7 @@
   1353 | SEQ#0158 |  0  |   1   | 110 (REM   ) | 0x7FFFFFFF | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1354 | SEQ#0158 |  0  |   1   | 110 (REM   ) | 0x7FFFFFFF | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1355 | SEQ#0158 |  0  |   1   | 110 (REM   ) | 0x7FFFFFFF | 0xFFFFFFFF ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-  1356 | SEQ#0159 |  0  |   1   | 110 (REM   ) | 0x7FFFFFFF | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: REM    rs1=0x7fffffff rs2=0x7fffffff) -> STALL (busy=1)
+  1356 | SEQ#0159 |  0  |   1   | 110 (REM   ) | 0x7FFFFFFF | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (REM   ) -> STALL (busy=1)
   1357 | SEQ#0159 |  0  |   1   | 110 (REM   ) | 0x7FFFFFFF | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1358 | SEQ#0159 |  0  |   1   | 110 (REM   ) | 0x7FFFFFFF | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1359 | SEQ#0159 |  0  |   1   | 110 (REM   ) | 0x7FFFFFFF | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1378,7 +1378,7 @@
   1372 | SEQ#0159 |  0  |   1   | 110 (REM   ) | 0x7FFFFFFF | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1373 | SEQ#0159 |  0  |   1   | 110 (REM   ) | 0x7FFFFFFF | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1374 | SEQ#0159 |  0  |   1   | 110 (REM   ) | 0x7FFFFFFF | 0x7FFFFFFF ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-  1375 | SEQ#0160 |  0  |   1   | 110 (REM   ) | 0x7FFFFFFF | 0x80000000 ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: REM    rs1=0x7fffffff rs2=0x80000000) -> STALL (busy=1)
+  1375 | SEQ#0160 |  0  |   1   | 110 (REM   ) | 0x7FFFFFFF | 0x80000000 ||  0x00000000  |  1   |   0   | LAUNCH (REM   ) -> STALL (busy=1)
   1376 | SEQ#0160 |  0  |   1   | 110 (REM   ) | 0x7FFFFFFF | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1377 | SEQ#0160 |  0  |   1   | 110 (REM   ) | 0x7FFFFFFF | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1378 | SEQ#0160 |  0  |   1   | 110 (REM   ) | 0x7FFFFFFF | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1397,7 +1397,7 @@
   1391 | SEQ#0160 |  0  |   1   | 110 (REM   ) | 0x7FFFFFFF | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1392 | SEQ#0160 |  0  |   1   | 110 (REM   ) | 0x7FFFFFFF | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1393 | SEQ#0160 |  0  |   1   | 110 (REM   ) | 0x7FFFFFFF | 0x80000000 ||  0x7FFFFFFF  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x7fffffff, lat=19c]
-  1394 | SEQ#0161 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0x00000001 ||  0x7FFFFFFF  |  1   |   0   | LAUNCH (Boundary: REM    rs1=0x80000000 rs2=0x1) -> STALL (busy=1)
+  1394 | SEQ#0161 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0x00000001 ||  0x7FFFFFFF  |  1   |   0   | LAUNCH (REM   ) -> STALL (busy=1)
   1395 | SEQ#0161 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0x00000001 ||  0x7FFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1396 | SEQ#0161 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0x00000001 ||  0x7FFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1397 | SEQ#0161 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0x00000001 ||  0x7FFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1416,7 +1416,7 @@
   1410 | SEQ#0161 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0x00000001 ||  0x7FFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1411 | SEQ#0161 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0x00000001 ||  0x7FFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1412 | SEQ#0161 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0x00000001 ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-  1413 | SEQ#0162 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: REM    rs1=0x80000000 rs2=0xffffffff) -> STALL (busy=1)
+  1413 | SEQ#0162 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (REM   ) -> STALL (busy=1)
   1414 | SEQ#0162 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1415 | SEQ#0162 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1416 | SEQ#0162 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1435,7 +1435,7 @@
   1429 | SEQ#0162 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1430 | SEQ#0162 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1431 | SEQ#0162 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0xFFFFFFFF ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-  1432 | SEQ#0163 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: REM    rs1=0x80000000 rs2=0x7fffffff) -> STALL (busy=1)
+  1432 | SEQ#0163 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (REM   ) -> STALL (busy=1)
   1433 | SEQ#0163 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1434 | SEQ#0163 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1435 | SEQ#0163 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1454,7 +1454,7 @@
   1448 | SEQ#0163 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1449 | SEQ#0163 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1450 | SEQ#0163 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0x7FFFFFFF ||  0xFFFFFFFF  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0xffffffff, lat=19c]
-  1451 | SEQ#0164 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0x80000000 ||  0xFFFFFFFF  |  1   |   0   | LAUNCH (Boundary: REM    rs1=0x80000000 rs2=0x80000000) -> STALL (busy=1)
+  1451 | SEQ#0164 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0x80000000 ||  0xFFFFFFFF  |  1   |   0   | LAUNCH (REM   ) -> STALL (busy=1)
   1452 | SEQ#0164 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0x80000000 ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1453 | SEQ#0164 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0x80000000 ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1454 | SEQ#0164 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0x80000000 ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1473,7 +1473,7 @@
   1467 | SEQ#0164 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0x80000000 ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1468 | SEQ#0164 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0x80000000 ||  0xFFFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1469 | SEQ#0164 |  0  |   1   | 110 (REM   ) | 0x80000000 | 0x80000000 ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-  1470 | SEQ#0165 |  0  |   1   | 111 (REMU  ) | 0x00000000 | 0x00000001 ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: REMU   rs1=0x0 rs2=0x1) -> STALL (busy=1)
+  1470 | SEQ#0165 |  0  |   1   | 111 (REMU  ) | 0x00000000 | 0x00000001 ||  0x00000000  |  1   |   0   | LAUNCH (REMU  ) -> STALL (busy=1)
   1471 | SEQ#0165 |  0  |   1   | 111 (REMU  ) | 0x00000000 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1472 | SEQ#0165 |  0  |   1   | 111 (REMU  ) | 0x00000000 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1473 | SEQ#0165 |  0  |   1   | 111 (REMU  ) | 0x00000000 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1492,7 +1492,7 @@
   1486 | SEQ#0165 |  0  |   1   | 111 (REMU  ) | 0x00000000 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1487 | SEQ#0165 |  0  |   1   | 111 (REMU  ) | 0x00000000 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1488 | SEQ#0165 |  0  |   1   | 111 (REMU  ) | 0x00000000 | 0x00000001 ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-  1489 | SEQ#0166 |  0  |   1   | 111 (REMU  ) | 0x00000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: REMU   rs1=0x0 rs2=0xffffffff) -> STALL (busy=1)
+  1489 | SEQ#0166 |  0  |   1   | 111 (REMU  ) | 0x00000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (REMU  ) -> STALL (busy=1)
   1490 | SEQ#0166 |  0  |   1   | 111 (REMU  ) | 0x00000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1491 | SEQ#0166 |  0  |   1   | 111 (REMU  ) | 0x00000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1492 | SEQ#0166 |  0  |   1   | 111 (REMU  ) | 0x00000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1511,7 +1511,7 @@
   1505 | SEQ#0166 |  0  |   1   | 111 (REMU  ) | 0x00000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1506 | SEQ#0166 |  0  |   1   | 111 (REMU  ) | 0x00000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1507 | SEQ#0166 |  0  |   1   | 111 (REMU  ) | 0x00000000 | 0xFFFFFFFF ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-  1508 | SEQ#0167 |  0  |   1   | 111 (REMU  ) | 0x00000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: REMU   rs1=0x0 rs2=0x7fffffff) -> STALL (busy=1)
+  1508 | SEQ#0167 |  0  |   1   | 111 (REMU  ) | 0x00000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (REMU  ) -> STALL (busy=1)
   1509 | SEQ#0167 |  0  |   1   | 111 (REMU  ) | 0x00000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1510 | SEQ#0167 |  0  |   1   | 111 (REMU  ) | 0x00000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1511 | SEQ#0167 |  0  |   1   | 111 (REMU  ) | 0x00000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1530,7 +1530,7 @@
   1524 | SEQ#0167 |  0  |   1   | 111 (REMU  ) | 0x00000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1525 | SEQ#0167 |  0  |   1   | 111 (REMU  ) | 0x00000000 | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1526 | SEQ#0167 |  0  |   1   | 111 (REMU  ) | 0x00000000 | 0x7FFFFFFF ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-  1527 | SEQ#0168 |  0  |   1   | 111 (REMU  ) | 0x00000000 | 0x80000000 ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: REMU   rs1=0x0 rs2=0x80000000) -> STALL (busy=1)
+  1527 | SEQ#0168 |  0  |   1   | 111 (REMU  ) | 0x00000000 | 0x80000000 ||  0x00000000  |  1   |   0   | LAUNCH (REMU  ) -> STALL (busy=1)
   1528 | SEQ#0168 |  0  |   1   | 111 (REMU  ) | 0x00000000 | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1529 | SEQ#0168 |  0  |   1   | 111 (REMU  ) | 0x00000000 | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1530 | SEQ#0168 |  0  |   1   | 111 (REMU  ) | 0x00000000 | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1549,7 +1549,7 @@
   1543 | SEQ#0168 |  0  |   1   | 111 (REMU  ) | 0x00000000 | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1544 | SEQ#0168 |  0  |   1   | 111 (REMU  ) | 0x00000000 | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1545 | SEQ#0168 |  0  |   1   | 111 (REMU  ) | 0x00000000 | 0x80000000 ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-  1546 | SEQ#0169 |  0  |   1   | 111 (REMU  ) | 0x00000001 | 0x00000001 ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: REMU   rs1=0x1 rs2=0x1) -> STALL (busy=1)
+  1546 | SEQ#0169 |  0  |   1   | 111 (REMU  ) | 0x00000001 | 0x00000001 ||  0x00000000  |  1   |   0   | LAUNCH (REMU  ) -> STALL (busy=1)
   1547 | SEQ#0169 |  0  |   1   | 111 (REMU  ) | 0x00000001 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1548 | SEQ#0169 |  0  |   1   | 111 (REMU  ) | 0x00000001 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1549 | SEQ#0169 |  0  |   1   | 111 (REMU  ) | 0x00000001 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1568,7 +1568,7 @@
   1562 | SEQ#0169 |  0  |   1   | 111 (REMU  ) | 0x00000001 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1563 | SEQ#0169 |  0  |   1   | 111 (REMU  ) | 0x00000001 | 0x00000001 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1564 | SEQ#0169 |  0  |   1   | 111 (REMU  ) | 0x00000001 | 0x00000001 ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-  1565 | SEQ#0170 |  0  |   1   | 111 (REMU  ) | 0x00000001 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: REMU   rs1=0x1 rs2=0xffffffff) -> STALL (busy=1)
+  1565 | SEQ#0170 |  0  |   1   | 111 (REMU  ) | 0x00000001 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (REMU  ) -> STALL (busy=1)
   1566 | SEQ#0170 |  0  |   1   | 111 (REMU  ) | 0x00000001 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1567 | SEQ#0170 |  0  |   1   | 111 (REMU  ) | 0x00000001 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1568 | SEQ#0170 |  0  |   1   | 111 (REMU  ) | 0x00000001 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1587,7 +1587,7 @@
   1581 | SEQ#0170 |  0  |   1   | 111 (REMU  ) | 0x00000001 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1582 | SEQ#0170 |  0  |   1   | 111 (REMU  ) | 0x00000001 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1583 | SEQ#0170 |  0  |   1   | 111 (REMU  ) | 0x00000001 | 0xFFFFFFFF ||  0x00000001  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000001, lat=19c]
-  1584 | SEQ#0171 |  0  |   1   | 111 (REMU  ) | 0x00000001 | 0x7FFFFFFF ||  0x00000001  |  1   |   0   | LAUNCH (Boundary: REMU   rs1=0x1 rs2=0x7fffffff) -> STALL (busy=1)
+  1584 | SEQ#0171 |  0  |   1   | 111 (REMU  ) | 0x00000001 | 0x7FFFFFFF ||  0x00000001  |  1   |   0   | LAUNCH (REMU  ) -> STALL (busy=1)
   1585 | SEQ#0171 |  0  |   1   | 111 (REMU  ) | 0x00000001 | 0x7FFFFFFF ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1586 | SEQ#0171 |  0  |   1   | 111 (REMU  ) | 0x00000001 | 0x7FFFFFFF ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1587 | SEQ#0171 |  0  |   1   | 111 (REMU  ) | 0x00000001 | 0x7FFFFFFF ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1606,7 +1606,7 @@
   1600 | SEQ#0171 |  0  |   1   | 111 (REMU  ) | 0x00000001 | 0x7FFFFFFF ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1601 | SEQ#0171 |  0  |   1   | 111 (REMU  ) | 0x00000001 | 0x7FFFFFFF ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1602 | SEQ#0171 |  0  |   1   | 111 (REMU  ) | 0x00000001 | 0x7FFFFFFF ||  0x00000001  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000001, lat=19c]
-  1603 | SEQ#0172 |  0  |   1   | 111 (REMU  ) | 0x00000001 | 0x80000000 ||  0x00000001  |  1   |   0   | LAUNCH (Boundary: REMU   rs1=0x1 rs2=0x80000000) -> STALL (busy=1)
+  1603 | SEQ#0172 |  0  |   1   | 111 (REMU  ) | 0x00000001 | 0x80000000 ||  0x00000001  |  1   |   0   | LAUNCH (REMU  ) -> STALL (busy=1)
   1604 | SEQ#0172 |  0  |   1   | 111 (REMU  ) | 0x00000001 | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1605 | SEQ#0172 |  0  |   1   | 111 (REMU  ) | 0x00000001 | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1606 | SEQ#0172 |  0  |   1   | 111 (REMU  ) | 0x00000001 | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1625,7 +1625,7 @@
   1619 | SEQ#0172 |  0  |   1   | 111 (REMU  ) | 0x00000001 | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1620 | SEQ#0172 |  0  |   1   | 111 (REMU  ) | 0x00000001 | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1621 | SEQ#0172 |  0  |   1   | 111 (REMU  ) | 0x00000001 | 0x80000000 ||  0x00000001  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000001, lat=19c]
-  1622 | SEQ#0173 |  0  |   1   | 111 (REMU  ) | 0xFFFFFFFF | 0x00000001 ||  0x00000001  |  1   |   0   | LAUNCH (Boundary: REMU   rs1=0xffffffff rs2=0x1) -> STALL (busy=1)
+  1622 | SEQ#0173 |  0  |   1   | 111 (REMU  ) | 0xFFFFFFFF | 0x00000001 ||  0x00000001  |  1   |   0   | LAUNCH (REMU  ) -> STALL (busy=1)
   1623 | SEQ#0173 |  0  |   1   | 111 (REMU  ) | 0xFFFFFFFF | 0x00000001 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1624 | SEQ#0173 |  0  |   1   | 111 (REMU  ) | 0xFFFFFFFF | 0x00000001 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1625 | SEQ#0173 |  0  |   1   | 111 (REMU  ) | 0xFFFFFFFF | 0x00000001 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1644,7 +1644,7 @@
   1638 | SEQ#0173 |  0  |   1   | 111 (REMU  ) | 0xFFFFFFFF | 0x00000001 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1639 | SEQ#0173 |  0  |   1   | 111 (REMU  ) | 0xFFFFFFFF | 0x00000001 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1640 | SEQ#0173 |  0  |   1   | 111 (REMU  ) | 0xFFFFFFFF | 0x00000001 ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-  1641 | SEQ#0174 |  0  |   1   | 111 (REMU  ) | 0xFFFFFFFF | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: REMU   rs1=0xffffffff rs2=0xffffffff) -> STALL (busy=1)
+  1641 | SEQ#0174 |  0  |   1   | 111 (REMU  ) | 0xFFFFFFFF | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (REMU  ) -> STALL (busy=1)
   1642 | SEQ#0174 |  0  |   1   | 111 (REMU  ) | 0xFFFFFFFF | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1643 | SEQ#0174 |  0  |   1   | 111 (REMU  ) | 0xFFFFFFFF | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1644 | SEQ#0174 |  0  |   1   | 111 (REMU  ) | 0xFFFFFFFF | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1663,7 +1663,7 @@
   1657 | SEQ#0174 |  0  |   1   | 111 (REMU  ) | 0xFFFFFFFF | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1658 | SEQ#0174 |  0  |   1   | 111 (REMU  ) | 0xFFFFFFFF | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1659 | SEQ#0174 |  0  |   1   | 111 (REMU  ) | 0xFFFFFFFF | 0xFFFFFFFF ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-  1660 | SEQ#0175 |  0  |   1   | 111 (REMU  ) | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: REMU   rs1=0xffffffff rs2=0x7fffffff) -> STALL (busy=1)
+  1660 | SEQ#0175 |  0  |   1   | 111 (REMU  ) | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (REMU  ) -> STALL (busy=1)
   1661 | SEQ#0175 |  0  |   1   | 111 (REMU  ) | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1662 | SEQ#0175 |  0  |   1   | 111 (REMU  ) | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1663 | SEQ#0175 |  0  |   1   | 111 (REMU  ) | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1682,7 +1682,7 @@
   1676 | SEQ#0175 |  0  |   1   | 111 (REMU  ) | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1677 | SEQ#0175 |  0  |   1   | 111 (REMU  ) | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1678 | SEQ#0175 |  0  |   1   | 111 (REMU  ) | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000001  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000001, lat=19c]
-  1679 | SEQ#0176 |  0  |   1   | 111 (REMU  ) | 0xFFFFFFFF | 0x80000000 ||  0x00000001  |  1   |   0   | LAUNCH (Boundary: REMU   rs1=0xffffffff rs2=0x80000000) -> STALL (busy=1)
+  1679 | SEQ#0176 |  0  |   1   | 111 (REMU  ) | 0xFFFFFFFF | 0x80000000 ||  0x00000001  |  1   |   0   | LAUNCH (REMU  ) -> STALL (busy=1)
   1680 | SEQ#0176 |  0  |   1   | 111 (REMU  ) | 0xFFFFFFFF | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1681 | SEQ#0176 |  0  |   1   | 111 (REMU  ) | 0xFFFFFFFF | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1682 | SEQ#0176 |  0  |   1   | 111 (REMU  ) | 0xFFFFFFFF | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1701,7 +1701,7 @@
   1695 | SEQ#0176 |  0  |   1   | 111 (REMU  ) | 0xFFFFFFFF | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1696 | SEQ#0176 |  0  |   1   | 111 (REMU  ) | 0xFFFFFFFF | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1697 | SEQ#0176 |  0  |   1   | 111 (REMU  ) | 0xFFFFFFFF | 0x80000000 ||  0x7FFFFFFF  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x7fffffff, lat=19c]
-  1698 | SEQ#0177 |  0  |   1   | 111 (REMU  ) | 0x7FFFFFFF | 0x00000001 ||  0x7FFFFFFF  |  1   |   0   | LAUNCH (Boundary: REMU   rs1=0x7fffffff rs2=0x1) -> STALL (busy=1)
+  1698 | SEQ#0177 |  0  |   1   | 111 (REMU  ) | 0x7FFFFFFF | 0x00000001 ||  0x7FFFFFFF  |  1   |   0   | LAUNCH (REMU  ) -> STALL (busy=1)
   1699 | SEQ#0177 |  0  |   1   | 111 (REMU  ) | 0x7FFFFFFF | 0x00000001 ||  0x7FFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1700 | SEQ#0177 |  0  |   1   | 111 (REMU  ) | 0x7FFFFFFF | 0x00000001 ||  0x7FFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1701 | SEQ#0177 |  0  |   1   | 111 (REMU  ) | 0x7FFFFFFF | 0x00000001 ||  0x7FFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1720,7 +1720,7 @@
   1714 | SEQ#0177 |  0  |   1   | 111 (REMU  ) | 0x7FFFFFFF | 0x00000001 ||  0x7FFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1715 | SEQ#0177 |  0  |   1   | 111 (REMU  ) | 0x7FFFFFFF | 0x00000001 ||  0x7FFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1716 | SEQ#0177 |  0  |   1   | 111 (REMU  ) | 0x7FFFFFFF | 0x00000001 ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-  1717 | SEQ#0178 |  0  |   1   | 111 (REMU  ) | 0x7FFFFFFF | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: REMU   rs1=0x7fffffff rs2=0xffffffff) -> STALL (busy=1)
+  1717 | SEQ#0178 |  0  |   1   | 111 (REMU  ) | 0x7FFFFFFF | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (REMU  ) -> STALL (busy=1)
   1718 | SEQ#0178 |  0  |   1   | 111 (REMU  ) | 0x7FFFFFFF | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1719 | SEQ#0178 |  0  |   1   | 111 (REMU  ) | 0x7FFFFFFF | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1720 | SEQ#0178 |  0  |   1   | 111 (REMU  ) | 0x7FFFFFFF | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1739,7 +1739,7 @@
   1733 | SEQ#0178 |  0  |   1   | 111 (REMU  ) | 0x7FFFFFFF | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1734 | SEQ#0178 |  0  |   1   | 111 (REMU  ) | 0x7FFFFFFF | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1735 | SEQ#0178 |  0  |   1   | 111 (REMU  ) | 0x7FFFFFFF | 0xFFFFFFFF ||  0x7FFFFFFF  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x7fffffff, lat=19c]
-  1736 | SEQ#0179 |  0  |   1   | 111 (REMU  ) | 0x7FFFFFFF | 0x7FFFFFFF ||  0x7FFFFFFF  |  1   |   0   | LAUNCH (Boundary: REMU   rs1=0x7fffffff rs2=0x7fffffff) -> STALL (busy=1)
+  1736 | SEQ#0179 |  0  |   1   | 111 (REMU  ) | 0x7FFFFFFF | 0x7FFFFFFF ||  0x7FFFFFFF  |  1   |   0   | LAUNCH (REMU  ) -> STALL (busy=1)
   1737 | SEQ#0179 |  0  |   1   | 111 (REMU  ) | 0x7FFFFFFF | 0x7FFFFFFF ||  0x7FFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1738 | SEQ#0179 |  0  |   1   | 111 (REMU  ) | 0x7FFFFFFF | 0x7FFFFFFF ||  0x7FFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1739 | SEQ#0179 |  0  |   1   | 111 (REMU  ) | 0x7FFFFFFF | 0x7FFFFFFF ||  0x7FFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1758,7 +1758,7 @@
   1752 | SEQ#0179 |  0  |   1   | 111 (REMU  ) | 0x7FFFFFFF | 0x7FFFFFFF ||  0x7FFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1753 | SEQ#0179 |  0  |   1   | 111 (REMU  ) | 0x7FFFFFFF | 0x7FFFFFFF ||  0x7FFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1754 | SEQ#0179 |  0  |   1   | 111 (REMU  ) | 0x7FFFFFFF | 0x7FFFFFFF ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-  1755 | SEQ#0180 |  0  |   1   | 111 (REMU  ) | 0x7FFFFFFF | 0x80000000 ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: REMU   rs1=0x7fffffff rs2=0x80000000) -> STALL (busy=1)
+  1755 | SEQ#0180 |  0  |   1   | 111 (REMU  ) | 0x7FFFFFFF | 0x80000000 ||  0x00000000  |  1   |   0   | LAUNCH (REMU  ) -> STALL (busy=1)
   1756 | SEQ#0180 |  0  |   1   | 111 (REMU  ) | 0x7FFFFFFF | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1757 | SEQ#0180 |  0  |   1   | 111 (REMU  ) | 0x7FFFFFFF | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1758 | SEQ#0180 |  0  |   1   | 111 (REMU  ) | 0x7FFFFFFF | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1777,7 +1777,7 @@
   1771 | SEQ#0180 |  0  |   1   | 111 (REMU  ) | 0x7FFFFFFF | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1772 | SEQ#0180 |  0  |   1   | 111 (REMU  ) | 0x7FFFFFFF | 0x80000000 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1773 | SEQ#0180 |  0  |   1   | 111 (REMU  ) | 0x7FFFFFFF | 0x80000000 ||  0x7FFFFFFF  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x7fffffff, lat=19c]
-  1774 | SEQ#0181 |  0  |   1   | 111 (REMU  ) | 0x80000000 | 0x00000001 ||  0x7FFFFFFF  |  1   |   0   | LAUNCH (Boundary: REMU   rs1=0x80000000 rs2=0x1) -> STALL (busy=1)
+  1774 | SEQ#0181 |  0  |   1   | 111 (REMU  ) | 0x80000000 | 0x00000001 ||  0x7FFFFFFF  |  1   |   0   | LAUNCH (REMU  ) -> STALL (busy=1)
   1775 | SEQ#0181 |  0  |   1   | 111 (REMU  ) | 0x80000000 | 0x00000001 ||  0x7FFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1776 | SEQ#0181 |  0  |   1   | 111 (REMU  ) | 0x80000000 | 0x00000001 ||  0x7FFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1777 | SEQ#0181 |  0  |   1   | 111 (REMU  ) | 0x80000000 | 0x00000001 ||  0x7FFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1796,7 +1796,7 @@
   1790 | SEQ#0181 |  0  |   1   | 111 (REMU  ) | 0x80000000 | 0x00000001 ||  0x7FFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1791 | SEQ#0181 |  0  |   1   | 111 (REMU  ) | 0x80000000 | 0x00000001 ||  0x7FFFFFFF  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1792 | SEQ#0181 |  0  |   1   | 111 (REMU  ) | 0x80000000 | 0x00000001 ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-  1793 | SEQ#0182 |  0  |   1   | 111 (REMU  ) | 0x80000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (Boundary: REMU   rs1=0x80000000 rs2=0xffffffff) -> STALL (busy=1)
+  1793 | SEQ#0182 |  0  |   1   | 111 (REMU  ) | 0x80000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | LAUNCH (REMU  ) -> STALL (busy=1)
   1794 | SEQ#0182 |  0  |   1   | 111 (REMU  ) | 0x80000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1795 | SEQ#0182 |  0  |   1   | 111 (REMU  ) | 0x80000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1796 | SEQ#0182 |  0  |   1   | 111 (REMU  ) | 0x80000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1815,7 +1815,7 @@
   1809 | SEQ#0182 |  0  |   1   | 111 (REMU  ) | 0x80000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1810 | SEQ#0182 |  0  |   1   | 111 (REMU  ) | 0x80000000 | 0xFFFFFFFF ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1811 | SEQ#0182 |  0  |   1   | 111 (REMU  ) | 0x80000000 | 0xFFFFFFFF ||  0x80000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x80000000, lat=19c]
-  1812 | SEQ#0183 |  0  |   1   | 111 (REMU  ) | 0x80000000 | 0x7FFFFFFF ||  0x80000000  |  1   |   0   | LAUNCH (Boundary: REMU   rs1=0x80000000 rs2=0x7fffffff) -> STALL (busy=1)
+  1812 | SEQ#0183 |  0  |   1   | 111 (REMU  ) | 0x80000000 | 0x7FFFFFFF ||  0x80000000  |  1   |   0   | LAUNCH (REMU  ) -> STALL (busy=1)
   1813 | SEQ#0183 |  0  |   1   | 111 (REMU  ) | 0x80000000 | 0x7FFFFFFF ||  0x80000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1814 | SEQ#0183 |  0  |   1   | 111 (REMU  ) | 0x80000000 | 0x7FFFFFFF ||  0x80000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1815 | SEQ#0183 |  0  |   1   | 111 (REMU  ) | 0x80000000 | 0x7FFFFFFF ||  0x80000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1834,7 +1834,7 @@
   1828 | SEQ#0183 |  0  |   1   | 111 (REMU  ) | 0x80000000 | 0x7FFFFFFF ||  0x80000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1829 | SEQ#0183 |  0  |   1   | 111 (REMU  ) | 0x80000000 | 0x7FFFFFFF ||  0x80000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1830 | SEQ#0183 |  0  |   1   | 111 (REMU  ) | 0x80000000 | 0x7FFFFFFF ||  0x00000001  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000001, lat=19c]
-  1831 | SEQ#0184 |  0  |   1   | 111 (REMU  ) | 0x80000000 | 0x80000000 ||  0x00000001  |  1   |   0   | LAUNCH (Boundary: REMU   rs1=0x80000000 rs2=0x80000000) -> STALL (busy=1)
+  1831 | SEQ#0184 |  0  |   1   | 111 (REMU  ) | 0x80000000 | 0x80000000 ||  0x00000001  |  1   |   0   | LAUNCH (REMU  ) -> STALL (busy=1)
   1832 | SEQ#0184 |  0  |   1   | 111 (REMU  ) | 0x80000000 | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1833 | SEQ#0184 |  0  |   1   | 111 (REMU  ) | 0x80000000 | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1834 | SEQ#0184 |  0  |   1   | 111 (REMU  ) | 0x80000000 | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1853,7 +1853,7 @@
   1847 | SEQ#0184 |  0  |   1   | 111 (REMU  ) | 0x80000000 | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1848 | SEQ#0184 |  0  |   1   | 111 (REMU  ) | 0x80000000 | 0x80000000 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1849 | SEQ#0184 |  0  |   1   | 111 (REMU  ) | 0x80000000 | 0x80000000 ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-  1850 | SEQ#0185 |  0  |   1   | 100 (DIV   ) | 0xA0A947BF | 0xA44FA084 ||  0x00000001  |  1   |   0   | LAUNCH (Random[0] DIV   ) -> STALL (busy=1)
+  1850 | SEQ#0185 |  0  |   1   | 100 (DIV   ) | 0xA0A947BF | 0xA44FA084 ||  0x00000001  |  1   |   0   | LAUNCH (DIV   ) -> STALL (busy=1)
   1851 | SEQ#0185 |  0  |   1   | 100 (DIV   ) | 0xA0A947BF | 0xA44FA084 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1852 | SEQ#0185 |  0  |   1   | 100 (DIV   ) | 0xA0A947BF | 0xA44FA084 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1853 | SEQ#0185 |  0  |   1   | 100 (DIV   ) | 0xA0A947BF | 0xA44FA084 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1874,7 +1874,7 @@
   1868 | SEQ#0185 |  0  |   1   | 100 (DIV   ) | 0xA0A947BF | 0xA44FA084 ||  0x00000001  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000001, lat=19c]
   1869 |    IDLE  |  0  |   0   | 000 (IDLE  ) | 0x00000000 | 0x00000000 ||  0x00000000  |  0   |   0   | Idle bubble (start=0)
   1870 | SEQ#0186 |  0  |   1   | 011 (MULHU ) | 0x371E961C | 0x8721BF0E ||  0x1D18653C  |  0   |   1   | LAUNCH + COMPLETE (1-cyc) -> PASS [exp=0x1d18653c, lat=1c]
-  1871 | SEQ#0187 |  0  |   1   | 101 (DIVU  ) | 0x517BC1A2 | 0x65982DE3 ||  0x00000001  |  1   |   0   | LAUNCH (Random[2] DIVU  ) -> STALL (busy=1)
+  1871 | SEQ#0187 |  0  |   1   | 101 (DIVU  ) | 0x517BC1A2 | 0x65982DE3 ||  0x00000001  |  1   |   0   | LAUNCH (DIVU  ) -> STALL (busy=1)
   1872 | SEQ#0187 |  0  |   1   | 101 (DIVU  ) | 0x517BC1A2 | 0x65982DE3 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1873 | SEQ#0187 |  0  |   1   | 101 (DIVU  ) | 0x517BC1A2 | 0x65982DE3 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1874 | SEQ#0187 |  0  |   1   | 101 (DIVU  ) | 0x517BC1A2 | 0x65982DE3 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1894,7 +1894,7 @@
   1888 | SEQ#0187 |  0  |   1   | 101 (DIVU  ) | 0x517BC1A2 | 0x65982DE3 ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1889 | SEQ#0187 |  0  |   1   | 101 (DIVU  ) | 0x517BC1A2 | 0x65982DE3 ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
   1890 | SEQ#0188 |  0  |   1   | 011 (MULHU ) | 0xACD8F72E | 0x4F6E4140 ||  0x35A1658F  |  0   |   1   | LAUNCH + COMPLETE (1-cyc) -> PASS [exp=0x35a1658f, lat=1c]
-  1891 | SEQ#0189 |  0  |   1   | 110 (REM   ) | 0x6C662774 | 0xF9EFC875 ||  0x517BC1A2  |  1   |   0   | LAUNCH (Random[4] REM   ) -> STALL (busy=1)
+  1891 | SEQ#0189 |  0  |   1   | 110 (REM   ) | 0x6C662774 | 0xF9EFC875 ||  0x517BC1A2  |  1   |   0   | LAUNCH (REM   ) -> STALL (busy=1)
   1892 | SEQ#0189 |  0  |   1   | 110 (REM   ) | 0x6C662774 | 0xF9EFC875 ||  0x517BC1A2  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1893 | SEQ#0189 |  0  |   1   | 110 (REM   ) | 0x6C662774 | 0xF9EFC875 ||  0x517BC1A2  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1894 | SEQ#0189 |  0  |   1   | 110 (REM   ) | 0x6C662774 | 0xF9EFC875 ||  0x517BC1A2  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1913,7 +1913,7 @@
   1907 | SEQ#0189 |  0  |   1   | 110 (REM   ) | 0x6C662774 | 0xF9EFC875 ||  0x517BC1A2  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1908 | SEQ#0189 |  0  |   1   | 110 (REM   ) | 0x6C662774 | 0xF9EFC875 ||  0x517BC1A2  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1909 | SEQ#0189 |  0  |   1   | 110 (REM   ) | 0x6C662774 | 0xF9EFC875 ||  0x05527739  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x05527739, lat=19c]
-  1910 | SEQ#0190 |  0  |   1   | 101 (DIVU  ) | 0x7D371AF0 | 0x3AD4AB7B ||  0xFFFFFFEF  |  1   |   0   | LAUNCH (Random[5] DIVU  ) -> STALL (busy=1)
+  1910 | SEQ#0190 |  0  |   1   | 101 (DIVU  ) | 0x7D371AF0 | 0x3AD4AB7B ||  0xFFFFFFEF  |  1   |   0   | LAUNCH (DIVU  ) -> STALL (busy=1)
   1911 | SEQ#0190 |  0  |   1   | 101 (DIVU  ) | 0x7D371AF0 | 0x3AD4AB7B ||  0xFFFFFFEF  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1912 | SEQ#0190 |  0  |   1   | 101 (DIVU  ) | 0x7D371AF0 | 0x3AD4AB7B ||  0xFFFFFFEF  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1913 | SEQ#0190 |  0  |   1   | 101 (DIVU  ) | 0x7D371AF0 | 0x3AD4AB7B ||  0xFFFFFFEF  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1933,7 +1933,7 @@
   1927 | SEQ#0190 |  0  |   1   | 101 (DIVU  ) | 0x7D371AF0 | 0x3AD4AB7B ||  0xFFFFFFEF  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1928 | SEQ#0190 |  0  |   1   | 101 (DIVU  ) | 0x7D371AF0 | 0x3AD4AB7B ||  0x00000002  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000002, lat=19c]
   1929 | SEQ#0191 |  0  |   1   | 000 (MUL   ) | 0x728389E2 | 0x30E6A017 ||  0xC10AA34E  |  0   |   1   | LAUNCH + COMPLETE (1-cyc) -> PASS [exp=0xc10aa34e, lat=1c]
-  1930 | SEQ#0192 |  0  |   1   | 100 (DIV   ) | 0x39466DA5 | 0xC2B20A43 ||  0x00000002  |  1   |   0   | LAUNCH (Random[7] DIV   ) -> STALL (busy=1)
+  1930 | SEQ#0192 |  0  |   1   | 100 (DIV   ) | 0x39466DA5 | 0xC2B20A43 ||  0x00000002  |  1   |   0   | LAUNCH (DIV   ) -> STALL (busy=1)
   1931 | SEQ#0192 |  0  |   1   | 100 (DIV   ) | 0x39466DA5 | 0xC2B20A43 ||  0x00000002  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1932 | SEQ#0192 |  0  |   1   | 100 (DIV   ) | 0x39466DA5 | 0xC2B20A43 ||  0x00000002  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1933 | SEQ#0192 |  0  |   1   | 100 (DIV   ) | 0x39466DA5 | 0xC2B20A43 ||  0x00000002  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1952,7 +1952,7 @@
   1946 | SEQ#0192 |  0  |   1   | 100 (DIV   ) | 0x39466DA5 | 0xC2B20A43 ||  0x00000002  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1947 | SEQ#0192 |  0  |   1   | 100 (DIV   ) | 0x39466DA5 | 0xC2B20A43 ||  0x00000002  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1948 | SEQ#0192 |  0  |   1   | 100 (DIV   ) | 0x39466DA5 | 0xC2B20A43 ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-  1949 | SEQ#0193 |  0  |   1   | 100 (DIV   ) | 0xAC6B72F7 | 0xC3C8F684 ||  0x00000000  |  1   |   0   | LAUNCH (Random[8] DIV   ) -> STALL (busy=1)
+  1949 | SEQ#0193 |  0  |   1   | 100 (DIV   ) | 0xAC6B72F7 | 0xC3C8F684 ||  0x00000000  |  1   |   0   | LAUNCH (DIV   ) -> STALL (busy=1)
   1950 | SEQ#0193 |  0  |   1   | 100 (DIV   ) | 0xAC6B72F7 | 0xC3C8F684 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1951 | SEQ#0193 |  0  |   1   | 100 (DIV   ) | 0xAC6B72F7 | 0xC3C8F684 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1952 | SEQ#0193 |  0  |   1   | 100 (DIV   ) | 0xAC6B72F7 | 0xC3C8F684 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1971,7 +1971,7 @@
   1965 | SEQ#0193 |  0  |   1   | 100 (DIV   ) | 0xAC6B72F7 | 0xC3C8F684 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1966 | SEQ#0193 |  0  |   1   | 100 (DIV   ) | 0xAC6B72F7 | 0xC3C8F684 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1967 | SEQ#0193 |  0  |   1   | 100 (DIV   ) | 0xAC6B72F7 | 0xC3C8F684 ||  0x00000001  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000001, lat=19c]
-  1968 | SEQ#0194 |  0  |   1   | 101 (DIVU  ) | 0x73092735 | 0x7DE6DEEA ||  0x00000001  |  1   |   0   | LAUNCH (Random[9] DIVU  ) -> STALL (busy=1)
+  1968 | SEQ#0194 |  0  |   1   | 101 (DIVU  ) | 0x73092735 | 0x7DE6DEEA ||  0x00000001  |  1   |   0   | LAUNCH (DIVU  ) -> STALL (busy=1)
   1969 | SEQ#0194 |  0  |   1   | 101 (DIVU  ) | 0x73092735 | 0x7DE6DEEA ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1970 | SEQ#0194 |  0  |   1   | 101 (DIVU  ) | 0x73092735 | 0x7DE6DEEA ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1971 | SEQ#0194 |  0  |   1   | 101 (DIVU  ) | 0x73092735 | 0x7DE6DEEA ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -1990,7 +1990,7 @@
   1984 | SEQ#0194 |  0  |   1   | 101 (DIVU  ) | 0x73092735 | 0x7DE6DEEA ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   1985 | SEQ#0194 |  0  |   1   | 101 (DIVU  ) | 0x73092735 | 0x7DE6DEEA ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   1986 | SEQ#0194 |  0  |   1   | 101 (DIVU  ) | 0x73092735 | 0x7DE6DEEA ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-  1987 | SEQ#0195 |  0  |   1   | 101 (DIVU  ) | 0xECE2A404 | 0xDC23300A ||  0x00000000  |  1   |   0   | LAUNCH (Random[10] DIVU  ) -> STALL (busy=1)
+  1987 | SEQ#0195 |  0  |   1   | 101 (DIVU  ) | 0xECE2A404 | 0xDC23300A ||  0x00000000  |  1   |   0   | LAUNCH (DIVU  ) -> STALL (busy=1)
   1988 | SEQ#0195 |  0  |   1   | 101 (DIVU  ) | 0xECE2A404 | 0xDC23300A ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   1989 | SEQ#0195 |  0  |   1   | 101 (DIVU  ) | 0xECE2A404 | 0xDC23300A ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   1990 | SEQ#0195 |  0  |   1   | 101 (DIVU  ) | 0xECE2A404 | 0xDC23300A ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -2012,7 +2012,7 @@
   2006 | SEQ#0196 |  0  |   1   | 011 (MULHU ) | 0xD379F21D | 0x5FA8D516 ||  0x4F05B8E6  |  0   |   1   | LAUNCH + COMPLETE (1-cyc) -> PASS [exp=0x4f05b8e6, lat=1c]
   2007 |    IDLE  |  0  |   0   | 000 (IDLE  ) | 0x00000000 | 0x00000000 ||  0x00000000  |  0   |   0   | Idle bubble (start=0)
   2008 | SEQ#0197 |  0  |   1   | 001 (MULH  ) | 0x0D1F8131 | 0xAE62E0CB ||  0xFBD0FA33  |  0   |   1   | LAUNCH + COMPLETE (1-cyc) -> PASS [exp=0xfbd0fa33, lat=1c]
-  2009 | SEQ#0198 |  0  |   1   | 101 (DIVU  ) | 0xEE16835A | 0x3C93179C ||  0x00000001  |  1   |   0   | LAUNCH (Random[13] DIVU  ) -> STALL (busy=1)
+  2009 | SEQ#0198 |  0  |   1   | 101 (DIVU  ) | 0xEE16835A | 0x3C93179C ||  0x00000001  |  1   |   0   | LAUNCH (DIVU  ) -> STALL (busy=1)
   2010 | SEQ#0198 |  0  |   1   | 101 (DIVU  ) | 0xEE16835A | 0x3C93179C ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   2011 | SEQ#0198 |  0  |   1   | 101 (DIVU  ) | 0xEE16835A | 0x3C93179C ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   2012 | SEQ#0198 |  0  |   1   | 101 (DIVU  ) | 0xEE16835A | 0x3C93179C ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -2031,7 +2031,7 @@
   2025 | SEQ#0198 |  0  |   1   | 101 (DIVU  ) | 0xEE16835A | 0x3C93179C ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   2026 | SEQ#0198 |  0  |   1   | 101 (DIVU  ) | 0xEE16835A | 0x3C93179C ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   2027 | SEQ#0198 |  0  |   1   | 101 (DIVU  ) | 0xEE16835A | 0x3C93179C ||  0x00000003  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000003, lat=19c]
-  2028 | SEQ#0199 |  0  |   1   | 110 (REM   ) | 0x5FB56792 | 0xF24C9225 ||  0x385D3C86  |  1   |   0   | LAUNCH (Random[14] REM   ) -> STALL (busy=1)
+  2028 | SEQ#0199 |  0  |   1   | 110 (REM   ) | 0x5FB56792 | 0xF24C9225 ||  0x385D3C86  |  1   |   0   | LAUNCH (REM   ) -> STALL (busy=1)
   2029 | SEQ#0199 |  0  |   1   | 110 (REM   ) | 0x5FB56792 | 0xF24C9225 ||  0x385D3C86  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   2030 | SEQ#0199 |  0  |   1   | 110 (REM   ) | 0x5FB56792 | 0xF24C9225 ||  0x385D3C86  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   2031 | SEQ#0199 |  0  |   1   | 110 (REM   ) | 0x5FB56792 | 0xF24C9225 ||  0x385D3C86  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -2052,7 +2052,7 @@
   2046 | SEQ#0199 |  0  |   1   | 110 (REM   ) | 0x5FB56792 | 0xF24C9225 ||  0x0D80D470  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x0d80d470, lat=19c]
   2047 | SEQ#0200 |  0  |   1   | 010 (MULHSU) | 0x7E5AE713 | 0x2FB47922 ||  0x178BC420  |  0   |   1   | LAUNCH + COMPLETE (1-cyc) -> PASS [exp=0x178bc420, lat=1c]
   2048 | SEQ#0201 |  0  |   1   | 000 (MUL   ) | 0x2AAFF055 | 0x10E47E3F ||  0x7549FAEB  |  0   |   1   | LAUNCH + COMPLETE (1-cyc) -> PASS [exp=0x7549faeb, lat=1c]
-  2049 | SEQ#0202 |  0  |   1   | 101 (DIVU  ) | 0x1E54A411 | 0x4DBC19E4 ||  0xFFFFFFFA  |  1   |   0   | LAUNCH (Random[17] DIVU  ) -> STALL (busy=1)
+  2049 | SEQ#0202 |  0  |   1   | 101 (DIVU  ) | 0x1E54A411 | 0x4DBC19E4 ||  0xFFFFFFFA  |  1   |   0   | LAUNCH (DIVU  ) -> STALL (busy=1)
   2050 | SEQ#0202 |  0  |   1   | 101 (DIVU  ) | 0x1E54A411 | 0x4DBC19E4 ||  0xFFFFFFFA  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   2051 | SEQ#0202 |  0  |   1   | 101 (DIVU  ) | 0x1E54A411 | 0x4DBC19E4 ||  0xFFFFFFFA  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   2052 | SEQ#0202 |  0  |   1   | 101 (DIVU  ) | 0x1E54A411 | 0x4DBC19E4 ||  0xFFFFFFFA  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -2071,7 +2071,7 @@
   2065 | SEQ#0202 |  0  |   1   | 101 (DIVU  ) | 0x1E54A411 | 0x4DBC19E4 ||  0xFFFFFFFA  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   2066 | SEQ#0202 |  0  |   1   | 101 (DIVU  ) | 0x1E54A411 | 0x4DBC19E4 ||  0xFFFFFFFA  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   2067 | SEQ#0202 |  0  |   1   | 101 (DIVU  ) | 0x1E54A411 | 0x4DBC19E4 ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-  2068 | SEQ#0203 |  0  |   1   | 110 (REM   ) | 0xA062F28E | 0xD73AFBD6 ||  0x1E54A411  |  1   |   0   | LAUNCH (Random[18] REM   ) -> STALL (busy=1)
+  2068 | SEQ#0203 |  0  |   1   | 110 (REM   ) | 0xA062F28E | 0xD73AFBD6 ||  0x1E54A411  |  1   |   0   | LAUNCH (REM   ) -> STALL (busy=1)
   2069 | SEQ#0203 |  0  |   1   | 110 (REM   ) | 0xA062F28E | 0xD73AFBD6 ||  0x1E54A411  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   2070 | SEQ#0203 |  0  |   1   | 110 (REM   ) | 0xA062F28E | 0xD73AFBD6 ||  0x1E54A411  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   2071 | SEQ#0203 |  0  |   1   | 110 (REM   ) | 0xA062F28E | 0xD73AFBD6 ||  0x1E54A411  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -2091,7 +2091,7 @@
   2085 | SEQ#0203 |  0  |   1   | 110 (REM   ) | 0xA062F28E | 0xD73AFBD6 ||  0x1E54A411  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   2086 | SEQ#0203 |  0  |   1   | 110 (REM   ) | 0xA062F28E | 0xD73AFBD6 ||  0xF1ECFAE2  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0xf1ecfae2, lat=19c]
   2087 | SEQ#0204 |  0  |   1   | 001 (MULH  ) | 0x6CA02C4C | 0x592ADCFF ||  0x25D5DF73  |  0   |   1   | LAUNCH + COMPLETE (1-cyc) -> PASS [exp=0x25d5df73, lat=1c]
-  2088 | SEQ#0205 |  0  |   1   | 110 (REM   ) | 0xC50953F4 | 0xA536B14D ||  0xF1ECFAE2  |  1   |   0   | LAUNCH (Random[20] REM   ) -> STALL (busy=1)
+  2088 | SEQ#0205 |  0  |   1   | 110 (REM   ) | 0xC50953F4 | 0xA536B14D ||  0xF1ECFAE2  |  1   |   0   | LAUNCH (REM   ) -> STALL (busy=1)
   2089 | SEQ#0205 |  0  |   1   | 110 (REM   ) | 0xC50953F4 | 0xA536B14D ||  0xF1ECFAE2  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   2090 | SEQ#0205 |  0  |   1   | 110 (REM   ) | 0xC50953F4 | 0xA536B14D ||  0xF1ECFAE2  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   2091 | SEQ#0205 |  0  |   1   | 110 (REM   ) | 0xC50953F4 | 0xA536B14D ||  0xF1ECFAE2  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -2114,7 +2114,7 @@
   2108 | SEQ#0207 |  0  |   1   | 000 (MUL   ) | 0xDC304491 | 0x9FA4177D ||  0xD59E81CD  |  0   |   1   | LAUNCH + COMPLETE (1-cyc) -> PASS [exp=0xd59e81cd, lat=1c]
   2109 |    IDLE  |  0  |   0   | 000 (IDLE  ) | 0x00000000 | 0x00000000 ||  0x00000000  |  0   |   0   | Idle bubble (start=0)
   2110 | SEQ#0208 |  0  |   1   | 010 (MULHSU) | 0x14B8B3C6 | 0x1268000B ||  0x017D67AD  |  0   |   1   | LAUNCH + COMPLETE (1-cyc) -> PASS [exp=0x017d67ad, lat=1c]
-  2111 | SEQ#0209 |  0  |   1   | 101 (DIVU  ) | 0xA683DE0C | 0x48F62744 ||  0x00000000  |  1   |   0   | LAUNCH (Random[24] DIVU  ) -> STALL (busy=1)
+  2111 | SEQ#0209 |  0  |   1   | 101 (DIVU  ) | 0xA683DE0C | 0x48F62744 ||  0x00000000  |  1   |   0   | LAUNCH (DIVU  ) -> STALL (busy=1)
   2112 | SEQ#0209 |  0  |   1   | 101 (DIVU  ) | 0xA683DE0C | 0x48F62744 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   2113 | SEQ#0209 |  0  |   1   | 101 (DIVU  ) | 0xA683DE0C | 0x48F62744 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   2114 | SEQ#0209 |  0  |   1   | 101 (DIVU  ) | 0xA683DE0C | 0x48F62744 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -2134,7 +2134,7 @@
   2128 | SEQ#0209 |  0  |   1   | 101 (DIVU  ) | 0xA683DE0C | 0x48F62744 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   2129 | SEQ#0209 |  0  |   1   | 101 (DIVU  ) | 0xA683DE0C | 0x48F62744 ||  0x00000002  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000002, lat=19c]
   2130 | SEQ#0210 |  0  |   1   | 010 (MULHSU) | 0xBE9FCC25 | 0x2DE576A1 ||  0xF4477D88  |  0   |   1   | LAUNCH + COMPLETE (1-cyc) -> PASS [exp=0xf4477d88, lat=1c]
-  2131 | SEQ#0211 |  0  |   1   | 111 (REMU  ) | 0xA32A9031 | 0xBF676B22 ||  0x14978F84  |  1   |   0   | LAUNCH (Random[26] REMU  ) -> STALL (busy=1)
+  2131 | SEQ#0211 |  0  |   1   | 111 (REMU  ) | 0xA32A9031 | 0xBF676B22 ||  0x14978F84  |  1   |   0   | LAUNCH (REMU  ) -> STALL (busy=1)
   2132 | SEQ#0211 |  0  |   1   | 111 (REMU  ) | 0xA32A9031 | 0xBF676B22 ||  0x14978F84  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   2133 | SEQ#0211 |  0  |   1   | 111 (REMU  ) | 0xA32A9031 | 0xBF676B22 ||  0x14978F84  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   2134 | SEQ#0211 |  0  |   1   | 111 (REMU  ) | 0xA32A9031 | 0xBF676B22 ||  0x14978F84  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -2154,7 +2154,7 @@
   2148 | SEQ#0211 |  0  |   1   | 111 (REMU  ) | 0xA32A9031 | 0xBF676B22 ||  0x14978F84  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   2149 | SEQ#0211 |  0  |   1   | 111 (REMU  ) | 0xA32A9031 | 0xBF676B22 ||  0xA32A9031  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0xa32a9031, lat=19c]
   2150 | SEQ#0212 |  0  |   1   | 010 (MULHSU) | 0x81469AAE | 0xBD637EBD ||  0xA23FDFC3  |  0   |   1   | LAUNCH + COMPLETE (1-cyc) -> PASS [exp=0xa23fdfc3, lat=1c]
-  2151 | SEQ#0213 |  0  |   1   | 110 (REM   ) | 0x6A5FF098 | 0xB364A7E4 ||  0xA32A9031  |  1   |   0   | LAUNCH (Random[28] REM   ) -> STALL (busy=1)
+  2151 | SEQ#0213 |  0  |   1   | 110 (REM   ) | 0x6A5FF098 | 0xB364A7E4 ||  0xA32A9031  |  1   |   0   | LAUNCH (REM   ) -> STALL (busy=1)
   2152 | SEQ#0213 |  0  |   1   | 110 (REM   ) | 0x6A5FF098 | 0xB364A7E4 ||  0xA32A9031  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   2153 | SEQ#0213 |  0  |   1   | 110 (REM   ) | 0x6A5FF098 | 0xB364A7E4 ||  0xA32A9031  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   2154 | SEQ#0213 |  0  |   1   | 110 (REM   ) | 0x6A5FF098 | 0xB364A7E4 ||  0xA32A9031  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -2176,7 +2176,7 @@
   2170 | SEQ#0214 |  0  |   1   | 001 (MULH  ) | 0xA4AE1B4D | 0x80432376 ||  0x2D90FF44  |  0   |   1   | LAUNCH + COMPLETE (1-cyc) -> PASS [exp=0x2d90ff44, lat=1c]
   2171 | SEQ#0215 |  0  |   1   | 011 (MULHU ) | 0xE24F1B4B | 0x9EF0E610 ||  0x8C81C863  |  0   |   1   | LAUNCH + COMPLETE (1-cyc) -> PASS [exp=0x8c81c863, lat=1c]
   2172 | SEQ#0216 |  0  |   1   | 010 (MULHSU) | 0x627C34F5 | 0x35306E68 ||  0x147658BA  |  0   |   1   | LAUNCH + COMPLETE (1-cyc) -> PASS [exp=0x147658ba, lat=1c]
-  2173 | SEQ#0217 |  0  |   1   | 111 (REMU  ) | 0xAED9CE80 | 0xE5019A78 ||  0x1DC4987C  |  1   |   0   | LAUNCH (Random[32] REMU  ) -> STALL (busy=1)
+  2173 | SEQ#0217 |  0  |   1   | 111 (REMU  ) | 0xAED9CE80 | 0xE5019A78 ||  0x1DC4987C  |  1   |   0   | LAUNCH (REMU  ) -> STALL (busy=1)
   2174 | SEQ#0217 |  0  |   1   | 111 (REMU  ) | 0xAED9CE80 | 0xE5019A78 ||  0x1DC4987C  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   2175 | SEQ#0217 |  0  |   1   | 111 (REMU  ) | 0xAED9CE80 | 0xE5019A78 ||  0x1DC4987C  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   2176 | SEQ#0217 |  0  |   1   | 111 (REMU  ) | 0xAED9CE80 | 0xE5019A78 ||  0x1DC4987C  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -2195,7 +2195,7 @@
   2189 | SEQ#0217 |  0  |   1   | 111 (REMU  ) | 0xAED9CE80 | 0xE5019A78 ||  0x1DC4987C  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   2190 | SEQ#0217 |  0  |   1   | 111 (REMU  ) | 0xAED9CE80 | 0xE5019A78 ||  0x1DC4987C  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   2191 | SEQ#0217 |  0  |   1   | 111 (REMU  ) | 0xAED9CE80 | 0xE5019A78 ||  0xAED9CE80  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0xaed9ce80, lat=19c]
-  2192 | SEQ#0218 |  0  |   1   | 101 (DIVU  ) | 0x35DE9AC6 | 0x242D7E35 ||  0x00000000  |  1   |   0   | LAUNCH (Random[33] DIVU  ) -> STALL (busy=1)
+  2192 | SEQ#0218 |  0  |   1   | 101 (DIVU  ) | 0x35DE9AC6 | 0x242D7E35 ||  0x00000000  |  1   |   0   | LAUNCH (DIVU  ) -> STALL (busy=1)
   2193 | SEQ#0218 |  0  |   1   | 101 (DIVU  ) | 0x35DE9AC6 | 0x242D7E35 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   2194 | SEQ#0218 |  0  |   1   | 101 (DIVU  ) | 0x35DE9AC6 | 0x242D7E35 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   2195 | SEQ#0218 |  0  |   1   | 101 (DIVU  ) | 0x35DE9AC6 | 0x242D7E35 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -2215,7 +2215,7 @@
   2209 | SEQ#0218 |  0  |   1   | 101 (DIVU  ) | 0x35DE9AC6 | 0x242D7E35 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   2210 | SEQ#0218 |  0  |   1   | 101 (DIVU  ) | 0x35DE9AC6 | 0x242D7E35 ||  0x00000001  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000001, lat=19c]
   2211 |    IDLE  |  0  |   0   | 000 (IDLE  ) | 0x00000000 | 0x00000000 ||  0x00000000  |  0   |   0   | Idle bubble (start=0)
-  2212 | SEQ#0219 |  0  |   1   | 111 (REMU  ) | 0x55CCCF9D | 0xCBE9EE7A ||  0x11B11C91  |  1   |   0   | LAUNCH (Random[34] REMU  ) -> STALL (busy=1)
+  2212 | SEQ#0219 |  0  |   1   | 111 (REMU  ) | 0x55CCCF9D | 0xCBE9EE7A ||  0x11B11C91  |  1   |   0   | LAUNCH (REMU  ) -> STALL (busy=1)
   2213 | SEQ#0219 |  0  |   1   | 111 (REMU  ) | 0x55CCCF9D | 0xCBE9EE7A ||  0x11B11C91  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   2214 | SEQ#0219 |  0  |   1   | 111 (REMU  ) | 0x55CCCF9D | 0xCBE9EE7A ||  0x11B11C91  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   2215 | SEQ#0219 |  0  |   1   | 111 (REMU  ) | 0x55CCCF9D | 0xCBE9EE7A ||  0x11B11C91  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -2234,7 +2234,7 @@
   2228 | SEQ#0219 |  0  |   1   | 111 (REMU  ) | 0x55CCCF9D | 0xCBE9EE7A ||  0x11B11C91  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   2229 | SEQ#0219 |  0  |   1   | 111 (REMU  ) | 0x55CCCF9D | 0xCBE9EE7A ||  0x11B11C91  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   2230 | SEQ#0219 |  0  |   1   | 111 (REMU  ) | 0x55CCCF9D | 0xCBE9EE7A ||  0x55CCCF9D  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x55cccf9d, lat=19c]
-  2231 | SEQ#0220 |  0  |   1   | 100 (DIV   ) | 0x116F93D0 | 0x6E3AA20A ||  0x00000000  |  1   |   0   | LAUNCH (Random[35] DIV   ) -> STALL (busy=1)
+  2231 | SEQ#0220 |  0  |   1   | 100 (DIV   ) | 0x116F93D0 | 0x6E3AA20A ||  0x00000000  |  1   |   0   | LAUNCH (DIV   ) -> STALL (busy=1)
   2232 | SEQ#0220 |  0  |   1   | 100 (DIV   ) | 0x116F93D0 | 0x6E3AA20A ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   2233 | SEQ#0220 |  0  |   1   | 100 (DIV   ) | 0x116F93D0 | 0x6E3AA20A ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   2234 | SEQ#0220 |  0  |   1   | 100 (DIV   ) | 0x116F93D0 | 0x6E3AA20A ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -2253,7 +2253,7 @@
   2247 | SEQ#0220 |  0  |   1   | 100 (DIV   ) | 0x116F93D0 | 0x6E3AA20A ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   2248 | SEQ#0220 |  0  |   1   | 100 (DIV   ) | 0x116F93D0 | 0x6E3AA20A ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   2249 | SEQ#0220 |  0  |   1   | 100 (DIV   ) | 0x116F93D0 | 0x6E3AA20A ||  0x00000000  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000000, lat=19c]
-  2250 | SEQ#0221 |  0  |   1   | 111 (REMU  ) | 0x3F382A3E | 0x9C5D24D2 ||  0x116F93D0  |  1   |   0   | LAUNCH (Random[36] REMU  ) -> STALL (busy=1)
+  2250 | SEQ#0221 |  0  |   1   | 111 (REMU  ) | 0x3F382A3E | 0x9C5D24D2 ||  0x116F93D0  |  1   |   0   | LAUNCH (REMU  ) -> STALL (busy=1)
   2251 | SEQ#0221 |  0  |   1   | 111 (REMU  ) | 0x3F382A3E | 0x9C5D24D2 ||  0x116F93D0  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   2252 | SEQ#0221 |  0  |   1   | 111 (REMU  ) | 0x3F382A3E | 0x9C5D24D2 ||  0x116F93D0  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   2253 | SEQ#0221 |  0  |   1   | 111 (REMU  ) | 0x3F382A3E | 0x9C5D24D2 ||  0x116F93D0  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -2275,7 +2275,7 @@
   2269 | SEQ#0222 |  0  |   1   | 001 (MULH  ) | 0x0B76B007 | 0x38385816 ||  0x02847C69  |  0   |   1   | LAUNCH + COMPLETE (1-cyc) -> PASS [exp=0x02847c69, lat=1c]
   2270 | SEQ#0223 |  0  |   1   | 000 (MUL   ) | 0x63EBC160 | 0x8BA2C004 ||  0xDF770580  |  0   |   1   | LAUNCH + COMPLETE (1-cyc) -> PASS [exp=0xdf770580, lat=1c]
   2271 | SEQ#0224 |  0  |   1   | 000 (MUL   ) | 0xD564CD65 | 0xBB2B3309 ||  0xDC6D578D  |  0   |   1   | LAUNCH + COMPLETE (1-cyc) -> PASS [exp=0xdc6d578d, lat=1c]
-  2272 | SEQ#0225 |  0  |   1   | 111 (REMU  ) | 0x1F0E0945 | 0x51F5ED88 ||  0x3F382A3E  |  1   |   0   | LAUNCH (Random[40] REMU  ) -> STALL (busy=1)
+  2272 | SEQ#0225 |  0  |   1   | 111 (REMU  ) | 0x1F0E0945 | 0x51F5ED88 ||  0x3F382A3E  |  1   |   0   | LAUNCH (REMU  ) -> STALL (busy=1)
   2273 | SEQ#0225 |  0  |   1   | 111 (REMU  ) | 0x1F0E0945 | 0x51F5ED88 ||  0x3F382A3E  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   2274 | SEQ#0225 |  0  |   1   | 111 (REMU  ) | 0x1F0E0945 | 0x51F5ED88 ||  0x3F382A3E  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   2275 | SEQ#0225 |  0  |   1   | 111 (REMU  ) | 0x1F0E0945 | 0x51F5ED88 ||  0x3F382A3E  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -2294,7 +2294,7 @@
   2288 | SEQ#0225 |  0  |   1   | 111 (REMU  ) | 0x1F0E0945 | 0x51F5ED88 ||  0x3F382A3E  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   2289 | SEQ#0225 |  0  |   1   | 111 (REMU  ) | 0x1F0E0945 | 0x51F5ED88 ||  0x3F382A3E  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   2290 | SEQ#0225 |  0  |   1   | 111 (REMU  ) | 0x1F0E0945 | 0x51F5ED88 ||  0x1F0E0945  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x1f0e0945, lat=19c]
-  2291 | SEQ#0226 |  0  |   1   | 110 (REM   ) | 0x5967ED54 | 0x50B4F15A ||  0x1F0E0945  |  1   |   0   | LAUNCH (Random[41] REM   ) -> STALL (busy=1)
+  2291 | SEQ#0226 |  0  |   1   | 110 (REM   ) | 0x5967ED54 | 0x50B4F15A ||  0x1F0E0945  |  1   |   0   | LAUNCH (REM   ) -> STALL (busy=1)
   2292 | SEQ#0226 |  0  |   1   | 110 (REM   ) | 0x5967ED54 | 0x50B4F15A ||  0x1F0E0945  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   2293 | SEQ#0226 |  0  |   1   | 110 (REM   ) | 0x5967ED54 | 0x50B4F15A ||  0x1F0E0945  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   2294 | SEQ#0226 |  0  |   1   | 110 (REM   ) | 0x5967ED54 | 0x50B4F15A ||  0x1F0E0945  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -2317,7 +2317,7 @@
   2311 | SEQ#0228 |  0  |   1   | 001 (MULH  ) | 0x97AF0078 | 0x2161C241 ||  0xF265B936  |  0   |   1   | LAUNCH + COMPLETE (1-cyc) -> PASS [exp=0xf265b936, lat=1c]
   2312 | SEQ#0229 |  0  |   1   | 001 (MULH  ) | 0xF9070F03 | 0xAF2B54AE ||  0x02339621  |  0   |   1   | LAUNCH + COMPLETE (1-cyc) -> PASS [exp=0x02339621, lat=1c]
   2313 |    IDLE  |  0  |   0   | 000 (IDLE  ) | 0x00000000 | 0x00000000 ||  0x00000000  |  0   |   0   | Idle bubble (start=0)
-  2314 | SEQ#0230 |  0  |   1   | 101 (DIVU  ) | 0x9D93EB80 | 0x4B9D84ED ||  0x00000001  |  1   |   0   | LAUNCH (Random[45] DIVU  ) -> STALL (busy=1)
+  2314 | SEQ#0230 |  0  |   1   | 101 (DIVU  ) | 0x9D93EB80 | 0x4B9D84ED ||  0x00000001  |  1   |   0   | LAUNCH (DIVU  ) -> STALL (busy=1)
   2315 | SEQ#0230 |  0  |   1   | 101 (DIVU  ) | 0x9D93EB80 | 0x4B9D84ED ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   2316 | SEQ#0230 |  0  |   1   | 101 (DIVU  ) | 0x9D93EB80 | 0x4B9D84ED ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   2317 | SEQ#0230 |  0  |   1   | 101 (DIVU  ) | 0x9D93EB80 | 0x4B9D84ED ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -2336,7 +2336,7 @@
   2330 | SEQ#0230 |  0  |   1   | 101 (DIVU  ) | 0x9D93EB80 | 0x4B9D84ED ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   2331 | SEQ#0230 |  0  |   1   | 101 (DIVU  ) | 0x9D93EB80 | 0x4B9D84ED ||  0x00000001  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   2332 | SEQ#0230 |  0  |   1   | 101 (DIVU  ) | 0x9D93EB80 | 0x4B9D84ED ||  0x00000002  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x00000002, lat=19c]
-  2333 | SEQ#0231 |  0  |   1   | 111 (REMU  ) | 0x27711448 | 0x6F79EB2B ||  0x0658E1A6  |  1   |   0   | LAUNCH (Random[46] REMU  ) -> STALL (busy=1)
+  2333 | SEQ#0231 |  0  |   1   | 111 (REMU  ) | 0x27711448 | 0x6F79EB2B ||  0x0658E1A6  |  1   |   0   | LAUNCH (REMU  ) -> STALL (busy=1)
   2334 | SEQ#0231 |  0  |   1   | 111 (REMU  ) | 0x27711448 | 0x6F79EB2B ||  0x0658E1A6  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   2335 | SEQ#0231 |  0  |   1   | 111 (REMU  ) | 0x27711448 | 0x6F79EB2B ||  0x0658E1A6  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   2336 | SEQ#0231 |  0  |   1   | 111 (REMU  ) | 0x27711448 | 0x6F79EB2B ||  0x0658E1A6  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -2355,7 +2355,7 @@
   2349 | SEQ#0231 |  0  |   1   | 111 (REMU  ) | 0x27711448 | 0x6F79EB2B ||  0x0658E1A6  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   2350 | SEQ#0231 |  0  |   1   | 111 (REMU  ) | 0x27711448 | 0x6F79EB2B ||  0x0658E1A6  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   2351 | SEQ#0231 |  0  |   1   | 111 (REMU  ) | 0x27711448 | 0x6F79EB2B ||  0x27711448  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0x27711448, lat=19c]
-  2352 | SEQ#0232 |  0  |   1   | 111 (REMU  ) | 0xC4612760 | 0xF15C2AD3 ||  0x27711448  |  1   |   0   | LAUNCH (Random[47] REMU  ) -> STALL (busy=1)
+  2352 | SEQ#0232 |  0  |   1   | 111 (REMU  ) | 0xC4612760 | 0xF15C2AD3 ||  0x27711448  |  1   |   0   | LAUNCH (REMU  ) -> STALL (busy=1)
   2353 | SEQ#0232 |  0  |   1   | 111 (REMU  ) | 0xC4612760 | 0xF15C2AD3 ||  0x27711448  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   2354 | SEQ#0232 |  0  |   1   | 111 (REMU  ) | 0xC4612760 | 0xF15C2AD3 ||  0x27711448  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   2355 | SEQ#0232 |  0  |   1   | 111 (REMU  ) | 0xC4612760 | 0xF15C2AD3 ||  0x27711448  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -2374,7 +2374,7 @@
   2368 | SEQ#0232 |  0  |   1   | 111 (REMU  ) | 0xC4612760 | 0xF15C2AD3 ||  0x27711448  |  1   |   0   | IN-FLIGHT STALL (cyc 17, busy=1)
   2369 | SEQ#0232 |  0  |   1   | 111 (REMU  ) | 0xC4612760 | 0xF15C2AD3 ||  0x27711448  |  1   |   0   | IN-FLIGHT STALL (cyc 18, busy=1)
   2370 | SEQ#0232 |  0  |   1   | 111 (REMU  ) | 0xC4612760 | 0xF15C2AD3 ||  0xC4612760  |  0   |   1   | COMPLETE (cyc 19) -> PASS [exp=0xc4612760, lat=19c]
-  2371 | SEQ#0233 |  0  |   1   | 111 (REMU  ) | 0xB767B7D4 | 0xC8808FE9 ||  0xC4612760  |  1   |   0   | LAUNCH (Random[48] REMU  ) -> STALL (busy=1)
+  2371 | SEQ#0233 |  0  |   1   | 111 (REMU  ) | 0xB767B7D4 | 0xC8808FE9 ||  0xC4612760  |  1   |   0   | LAUNCH (REMU  ) -> STALL (busy=1)
   2372 | SEQ#0233 |  0  |   1   | 111 (REMU  ) | 0xB767B7D4 | 0xC8808FE9 ||  0xC4612760  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   2373 | SEQ#0233 |  0  |   1   | 111 (REMU  ) | 0xB767B7D4 | 0xC8808FE9 ||  0xC4612760  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   2374 | SEQ#0233 |  0  |   1   | 111 (REMU  ) | 0xB767B7D4 | 0xC8808FE9 ||  0xC4612760  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -2397,7 +2397,7 @@
   2391 | SEQ#0235 |  0  |   1   | 001 (MULH  ) | 0xF915342B | 0xCA40C074 ||  0x0173C718  |  0   |   1   | LAUNCH + COMPLETE (1-cyc) -> PASS [exp=0x0173c718, lat=1c]
   2392 | SEQ#0236 |  0  |   1   | 000 (MUL   ) | 0x52EB051D | 0x1F6D5698 ||  0xDF9BC738  |  0   |   1   | LAUNCH + COMPLETE (1-cyc) -> PASS [exp=0xdf9bc738, lat=1c]
   2393 | SEQ#0237 |  0  |   1   | 010 (MULHSU) | 0x31185DAC | 0x5A17C606 ||  0x11472018  |  0   |   1   | LAUNCH + COMPLETE (1-cyc) -> PASS [exp=0x11472018, lat=1c]
-  2394 | SEQ#0238 |  0  |   1   | 101 (DIVU  ) | 0x60E0223B | 0x7E79A703 ||  0x00000000  |  1   |   0   | LAUNCH (Random[53] DIVU  ) -> STALL (busy=1)
+  2394 | SEQ#0238 |  0  |   1   | 101 (DIVU  ) | 0x60E0223B | 0x7E79A703 ||  0x00000000  |  1   |   0   | LAUNCH (DIVU  ) -> STALL (busy=1)
   2395 | SEQ#0238 |  0  |   1   | 101 (DIVU  ) | 0x60E0223B | 0x7E79A703 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   2396 | SEQ#0238 |  0  |   1   | 101 (DIVU  ) | 0x60E0223B | 0x7E79A703 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   2397 | SEQ#0238 |  0  |   1   | 101 (DIVU  ) | 0x60E0223B | 0x7E79A703 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)
@@ -2425,7 +2425,7 @@
   2419 | SEQ#0244 |  0  |   1   | 001 (MULH  ) | 0xD13AA351 | 0x0A55FD97 ||  0xFE1C9484  |  0   |   1   | LAUNCH + COMPLETE (1-cyc) -> PASS [exp=0xfe1c9484, lat=1c]
   2420 | SEQ#0245 |  0  |   1   | 010 (MULHSU) | 0x0E754247 | 0x839F6008 ||  0x076F012A  |  0   |   1   | LAUNCH + COMPLETE (1-cyc) -> PASS [exp=0x076f012a, lat=1c]
   2421 | SEQ#0246 |  0  |   1   | 010 (MULHSU) | 0xF6E8A997 | 0x6A2375A2 ||  0xFC3B13DA  |  0   |   1   | LAUNCH + COMPLETE (1-cyc) -> PASS [exp=0xfc3b13da, lat=1c]
-  2422 | SEQ#0247 |  0  |   1   | 100 (DIV   ) | 0xCD52FF7D | 0x2BEA7615 ||  0x00000000  |  1   |   0   | LAUNCH (Random[62] DIV   ) -> STALL (busy=1)
+  2422 | SEQ#0247 |  0  |   1   | 100 (DIV   ) | 0xCD52FF7D | 0x2BEA7615 ||  0x00000000  |  1   |   0   | LAUNCH (DIV   ) -> STALL (busy=1)
   2423 | SEQ#0247 |  0  |   1   | 100 (DIV   ) | 0xCD52FF7D | 0x2BEA7615 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 2, busy=1)
   2424 | SEQ#0247 |  0  |   1   | 100 (DIV   ) | 0xCD52FF7D | 0x2BEA7615 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 3, busy=1)
   2425 | SEQ#0247 |  0  |   1   | 100 (DIV   ) | 0xCD52FF7D | 0x2BEA7615 ||  0x00000000  |  1   |   0   | IN-FLIGHT STALL (cyc 4, busy=1)

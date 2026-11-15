@@ -30,20 +30,19 @@ Each instruction/stimulus item is represented by a transaction struct carrying:
 - Assigns a unique **`seq_id = next_seq_id++`** to the transaction.
 - Drives the DUT input ports (`dut-><port>`) and holds them stable across cycles whenever the documented protocol requires it (e.g., holding `rs1`, `rs2`, `funct3`, `start` while `busy == 1` in multi-cycle units).
 
-### D. Input & Output Monitors (`<Module>_InMonitor`, `<Module>_OutMonitor`) & `.trace` File
-- Sample the DUT pins **on every cycle** (`cycle = 0, 1, 2, ...`).
-- Record a formatted line per cycle into `verif/<Stage>/<ModuleName>/<ModuleName>.trace` showing:
-  - `Cycle` (6-char right-aligned integer)
-  - `SeqID` (`SEQ#0001`, `   IDLE `, or `  RESET ` — fixed 8-char field)
-  - `Input Monitor` snapshot (driven control/opcode mnemonic and hex operand values)
-  - `Output Monitor` snapshot (hex DUT outputs, `busy`/`stall`, `valid`/`done`)
-  - `Cycle Event & Verdict` (`LAUNCH`, `STALL (cyc k)`, `COMPLETE -> PASS/FAIL`)
-- **Strict Column Header Alignment Rule**:
+### D. Passive Input & Output Monitors (`<Module>_InMonitor`, `<Module>_OutMonitor`) & `.trace` File
+- **Strict Decoupling from Driver**: `InMonitor` and `OutMonitor` are passive pin-level observers connected **only to the DUT interface (`const V<Module>_dv* dut`)**. They must NOT access the `Driver` or `Generator` objects directly.
+- **`InMonitor` (Pin-Level Input Reconstruction)**:
+  - Observes `dut-><input_port>` and handshake signals on every cycle.
+  - Detects when a new instruction/request is accepted on the DUT pins, assigns the sequence ID (`mon_seq_id++`), captures all input pin values (`InTx`), checks that input pins remain stable while the DUT asserts `busy`/`stall`, and forwards the transaction to the scoreboard via `checker.write_input(in_tx)`.
+- **`OutMonitor` (Pin-Level Output Observation)**:
+  - Observes `dut-><output_port>` and handshake completion signals on every cycle.
+  - When a transaction completes on the DUT pins, captures all output pin values and cycle latency (`OutTx`) and forwards them to the scoreboard via `checker.write_output(out_tx)`.
+- **Cycle-by-Cycle `.trace` Logging & Strict Column Header Alignment**:
+  - Record a formatted line per cycle into `verif/<Stage>/<ModuleName>/<ModuleName>.trace` showing `Cycle`, `SeqID` (`SEQ#0001`, `   IDLE `, or `  RESET `), `InMonitor` pin values, `OutMonitor` pin values, and `Cycle Event & Verdict`.
   - Every column header (` Cycle |  SeqID   | ...`) and its separator bar (`-------+----------+...`) MUST have the **exact same character width** as the data printed in that column:
     - Example: A 32-bit hex value `" 0x00000000 "` is `1 + 10 + 1 = 12` characters between `|` bars, so its header must be 12 characters (`"  rs1 (Hex) "`) and its divider must be 12 dashes (`"------------"`).
     - Example: A 64-bit hex value `" 0x0000000000000000 "` is `1 + 18 + 1 = 20` characters between `|` bars, so its header must be 20 characters (`"     CPU WData      "`) and its divider must be 20 dashes (`"--------------------"`).
-- When a new instruction is accepted, `InMonitor` sends the driven input snapshot (`seq_id`) to the `Checker`.
-- When an operation completes (`valid == 1` or combinational settle), `OutMonitor` sends the captured DUT outputs (`seq_id`) to the `Checker`.
 
 ### E. Checker / Scoreboard (`<Module>_Checker`)
 - Implements an independent **Golden Reference Model** in C++ derived strictly from `docs/rtl_docs_db/<Stage>/<ModuleName>.json` and `docs/RTL_Documentation.pdf`.

@@ -14,9 +14,9 @@
 
 1. **`L1D_Cache_64_Generator`**: Generates 162 CPU memory sequences (`SEQ#0001`–`SEQ#0162`) parameterized by a reproducible 32-bit `--seed` (`0x404F4449`), plus reset and inter-request idle bubbles.
 2. **`L1D_Cache_64_Driver`**:
-   - **CPU Driver**: Assigns monotonically increasing Sequence IDs (`seq_id`) and holds `cpu_req_addr`, `cpu_req_valid`, `cpu_write_en`, `cpu_write_strb`, and `cpu_write_data` stable while `dcache_stall == 1`.
+   - **CPU Driver**: Drives the physical DUT request pins (`cpu_req_addr`, `cpu_req_valid`, `cpu_write_en`, `cpu_write_strb`, `cpu_write_data`) and holds them stable while `dcache_stall == 1`.
    - **AXI4 Backing RAM Responder**: Services 2-beat 64-bit AXI4 Read Refill bursts (`AR`/`R`) and 2-beat 64-bit AXI4 Dirty Victim Eviction bursts (`AW`/`W`/`B`).
-3. **`L1D_Cache_64_InMonitor` & `L1D_Cache_64_OutMonitor`**: Sample all CPU and AXI4 channels cycle-by-cycle (`0..603`) and write the formatted trace log to `verif/Memory/L1D_Cache_64/L1D_Cache_64.trace`.
+3. **Passive `L1D_Cache_64_InMonitor` & `L1D_Cache_64_OutMonitor` (Pin-Level Observers)**: Connected **only to `const VL1D_Cache_64_dv* dut`** (zero direct coupling to the Driver). `InMonitor` observes the DUT's CPU request pins, reconstructs transactions (`seq_id`, launch cycle), checks pin stability during stalls, and calls `checker.write_input()`. `OutMonitor` observes the DUT's CPU output and AXI4 pins, calls `checker.write_output()`, and logs every cycle to `verif/Memory/L1D_Cache_64/L1D_Cache_64.trace`.
 4. **`L1D_Cache_64_Checker`**: Maintains an independent byte-accurate golden memory model (`std::map<uint32_t, uint8_t>`) and verifies every load output, hit/miss/eviction latency, and AXI4 burst parameter invariant (`16B` alignment, `len=1`, `size=3`, `burst=INCR`).
 
 ---

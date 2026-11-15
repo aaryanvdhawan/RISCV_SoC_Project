@@ -538,18 +538,32 @@ public:
     }}
 }};
 
-// 4. CHECKER (Golden Reference Model)
+// 3. PASSIVE INPUT & OUTPUT MONITORS (Observe ONLY const V{mod_name}_dv* dut pins)
+class {mod_name}_InMonitor {{
+public:
+    const V{mod_name}_dv* dut;
+    uint64_t mon_seq_id = 0;
+    explicit {mod_name}_InMonitor(const V{mod_name}_dv* d) : dut(d) {{}}
+}};
+
+class {mod_name}_OutMonitor {{
+public:
+    const V{mod_name}_dv* dut;
+    explicit {mod_name}_OutMonitor(const V{mod_name}_dv* d) : dut(d) {{}}
+}};
+
+// 4. CHECKER / SCOREBOARD (Golden Reference Model)
 class {mod_name}_Checker {{
 public:
     std::map<uint64_t, {mod_name}_InTx> pending_in;
     int pass_count = 0;
     int fail_count = 0;
 
-    void record_input(const {mod_name}_InTx& in_tx) {{
+    void write_input(const {mod_name}_InTx& in_tx) {{
         pending_in[in_tx.seq_id] = in_tx;
     }}
 
-    bool verify_output(const {mod_name}_OutTx& out_tx, std::ofstream& trace_ofs) {{
+    bool write_output(const {mod_name}_OutTx& out_tx) {{
         auto it = pending_in.find(out_tx.seq_id);
         if (it == pending_in.end()) {{
             fail_count++;
@@ -558,7 +572,6 @@ public:
         }}
         const auto& in_tx = it->second;
         (void)in_tx;
-        (void)trace_ofs;
         // TODO: Compute golden reference from in_tx and compare with out_tx
         bool ok = true;
         if (ok) pass_count++;

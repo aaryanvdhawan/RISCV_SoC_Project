@@ -14,8 +14,8 @@
 ## 1. Layered Testbench Architecture
 
 1. **`RV32M_Generator`**: Generates 248 sequenced RV32M instructions (`SEQ#0001`–`SEQ#0248`) parameterized by a reproducible 32-bit `--seed` (`0xCAFE1234`), plus reset and inter-instruction idle bubbles (`start = 0`).
-2. **`RV32M_Driver`**: Assigns a monotonically increasing `seq_id` to each issued operation and holds `start`, `funct3`, `rs1`, and `rs2` stable across multi-cycle division stall cycles (`busy == 1 && valid == 0`) until `valid == 1`.
-3. **`RV32M_InMonitor` & `RV32M_OutMonitor`**: Sample all input and output ports on every simulation cycle (`0..2441`), logging each cycle's `SeqID`, inputs, outputs, stall state, and completion verdict to `verif/Execute/RV32M/RV32M.trace`.
+2. **`RV32M_Driver`**: Drives the physical DUT input pins (`dut->start`, `dut->funct3`, `dut->rs1`, `dut->rs2`) and holds them stable across multi-cycle division stall cycles (`busy == 1 && valid == 0`) until `valid == 1`.
+3. **Passive `RV32M_InMonitor` & `RV32M_OutMonitor` (Pin-Level Observers)**: Connected **only to `const VRV32M_dv* dut`** (zero direct coupling to the Driver). `RV32M_InMonitor` reconstructs input transactions (`seq_id`, driven operands, launch cycle) directly from the DUT's input pins, verifies pin stability during stalls, and publishes to the Checker (`write_input`). `RV32M_OutMonitor` observes the DUT's output pins (`result`, `busy`, `valid`), publishes completed operations to the Checker (`write_output`), and logs every cycle to `verif/Execute/RV32M/RV32M.trace`.
 4. **`RV32M_Checker`**: Independent C++ golden reference model computing expected 32-bit results and cycle latencies strictly from the documented specification.
 
 ---
