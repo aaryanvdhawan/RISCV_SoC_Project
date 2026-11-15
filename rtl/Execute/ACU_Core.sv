@@ -1,6 +1,3 @@
-/* verilator lint_off DECLFILENAME */
-/* verilator lint_off UNUSEDSIGNAL */
-
 // ============================================================================
 // Internal FPU Data Structure
 // ============================================================================
@@ -26,15 +23,17 @@ module ACU_Core (
 );
 
     // --- Decode ---
-    logic is_add_sub, is_sgnj, is_min_max, is_compare, is_cvt_i2f, is_cvt_f2i, fast_path_active;
+    logic is_add_sub, is_sgnj, is_min_max, is_compare, is_cvt_i2f, is_cvt_f2i, is_mv_f2i_class, is_mv_i2f, fast_path_active;
     
-    assign is_add_sub = (FPUCtrl == 5'b00000 || FPUCtrl == 5'b00001); 
-    assign is_sgnj    = (FPUCtrl == 5'b00100); 
-    assign is_min_max = (FPUCtrl == 5'b00101); 
-    assign is_compare = (FPUCtrl == 5'b10100); 
-    assign is_cvt_i2f = (FPUCtrl == 5'b11010); 
-    assign is_cvt_f2i = (FPUCtrl == 5'b11000); 
-    assign fast_path_active = is_sgnj || is_min_max;
+    assign is_add_sub      = (FPUCtrl == 5'b00000 || FPUCtrl == 5'b00001); 
+    assign is_sgnj         = (FPUCtrl == 5'b00100); 
+    assign is_min_max      = (FPUCtrl == 5'b00101); 
+    assign is_compare      = (FPUCtrl == 5'b10100); 
+    assign is_cvt_i2f      = (FPUCtrl == 5'b11010); 
+    assign is_cvt_f2i      = (FPUCtrl == 5'b11000); 
+    assign is_mv_f2i_class = (FPUCtrl == 5'b11100); // FMV.X.W (Funct3=000) or FCLASS (Funct3=001)
+    assign is_mv_i2f       = (FPUCtrl == 5'b11110); // FMV.W.X (Funct3=000)
+    assign fast_path_active = is_sgnj || is_min_max || is_mv_f2i_class || is_mv_i2f;
 
     // --- FSM Setup ---
     typedef enum logic [2:0] {IDLE, ALIGN, EXEC, ROUND, PACK} state_t;
@@ -130,6 +129,19 @@ module ACU_Core (
             else if (b_is_nan)         fast_result = {opA.sign, opA.exp, opA.frac[51:0]};
             else if (Funct3 == 3'b000) fast_result = a_lt_b ? {opA.sign, opA.exp, opA.frac[51:0]} : {opB.sign, opB.exp, opB.frac[51:0]};
             else if (Funct3 == 3'b001) fast_result = a_lt_b ? {opB.sign, opB.exp, opB.frac[51:0]} : {opA.sign, opA.exp, opA.frac[51:0]};
+        end else if (is_mv_f2i_class) begin
+            if (Funct3 == 3'b000) begin // FMV.X.W
+                fast_result = fmt ? {opA.sign, opA.exp, opA.frac[51:0]}
+                                  : {{32{opA.sign}}, opA.sign, opA.exp[7:0], opA.frac[22:0]};
+            end else if (Funct3 == 3'b001) begin // FCLASS
+                if (a_is_nan)                                    fast_result = opA.frac[51] ? 64'h200 : 64'h100; // qNaN (bit 9) : sNaN (bit 8)
+                else if (a_is_inf)                               fast_result = opA.sign     ? 64'h001 : 64'h080; // -inf (bit 0) : +inf (bit 7)
+                else if (opA.exp == 11'd0 && opA.frac[51:0] == 0) fast_result = opA.sign    ? 64'h008 : 64'h010; // -0   (bit 3) : +0   (bit 4)
+                else if (opA.exp == 11'd0)                       fast_result = opA.sign     ? 64'h004 : 64'h020; // -sub (bit 2) : +sub (bit 5)
+                else                                             fast_result = opA.sign     ? 64'h002 : 64'h040; // -norm(bit 1) : +norm(bit 6)
+            end
+        end else if (is_mv_i2f) begin // FMV.W.X
+            fast_result = {32'hFFFFFFFF, rs1_int[31:0]};
         end
     end
 

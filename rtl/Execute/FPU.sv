@@ -94,9 +94,9 @@ module FPU (
                         State <= BUSY;
                         
                         // Lock in which core is active to route the mux later
-                        if      (FPUCtrl == 5'b00010 || FPUCtrl >= 5'b10000) active_core <= 2'b01; // FMUL/FMA
-                        else if (FPUCtrl == 5'b00011 || FPUCtrl == 5'b00100) active_core <= 2'b10; // FDIV/FSQRT
-                        else                                                 active_core <= 2'b00; // ACU
+                        if      (FPUCtrl == 5'b00010 || FPUCtrl[4:2] == 3'b100) active_core <= 2'b01; // FMUL (00010) / FMA (10000..10011)
+                        else if (FPUCtrl == 5'b00011 || FPUCtrl == 5'b01011)    active_core <= 2'b10; // FDIV (00011) / FSQRT (01011)
+                        else                                                    active_core <= 2'b00; // ACU
                     end
                 end
                 
@@ -129,9 +129,9 @@ module FPU (
                     fpu_stall = 1'b1; // Instantly stall main pipeline
                     
                     // Fire a single-cycle start pulse to the correct core
-                    if      (FPUCtrl == 5'b00010 || FPUCtrl >= 5'b10000) start_fma = 1'b1;
-                    else if (FPUCtrl == 5'b00011 || FPUCtrl == 5'b00100) start_div = 1'b1;
-                    else                                                 start_acu = 1'b1;
+                    if      (FPUCtrl == 5'b00010 || FPUCtrl[4:2] == 3'b100) start_fma = 1'b1;
+                    else if (FPUCtrl == 5'b00011 || FPUCtrl == 5'b01011)    start_div = 1'b1;
+                    else                                                    start_acu = 1'b1;
                 end
             end
             

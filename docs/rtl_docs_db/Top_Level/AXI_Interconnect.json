@@ -1,0 +1,138 @@
+{
+  "module_name": "AXI_Interconnect",
+  "unit_kind": "module",
+  "category": "Top_Level",
+  "source_file": "rtl/Top_Level/AXI_Interconnect.sv",
+  "file_sha256": "68c2414d12726c55ebbbd861fdafc9afacd434bdae678f43faeb9584bc9ab469",
+  "module_sha256": "68c2414d12726c55ebbbd861fdafc9afacd434bdae678f43faeb9584bc9ab469",
+  "last_updated": "2026-11-15 01:53 UTC",
+  "overview": "2-Master (`m_l1i`, `m_l1d`) by 2-Slave (`s_bootrom`, `s_mainmem`) AXI4 bus interconnect and arbiter. Implements strict-priority read address (`AR`) arbitration favoring the L1 Data Cache (`m_l1d`) over the L1 Instruction Cache (`m_l1i`), single-transaction-in-flight lockout (`read_in_flight`) until `rlast`, high-nibble address decoding (`0x0000_0000` for BootROM, `0x8000_0000` for Main Memory), Read Data (`R`) channel demultiplexing by `r_owner`, and direct Combinational routing of Write channels (`AW`, `W`, `B`) from `m_l1d` to `s_mainmem`.",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_Core",
+        "instance_name": "bus_matrix_inst"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [],
+  "custom_types": [
+    {
+      "name": "r_owner_t",
+      "kind": "enum",
+      "definition": "enum logic { MASTER_L1D = 1'b0, MASTER_L1I = 1'b1 }",
+      "description": "1-bit enumeration tracking which cache master (`MASTER_L1D = 1'b0` or `MASTER_L1I = 1'b1`) owns the active in-flight AXI read burst."
+    },
+    {
+      "name": "ar_state_t",
+      "kind": "enum",
+      "definition": "enum logic [1:0] { IDLE, SERVE_L1D_AR, SERVE_L1I_AR }",
+      "description": "2-bit FSM state enumeration (`IDLE`, `SERVE_L1D_AR`, `SERVE_L1I_AR`) governing Read Address (`AR`) channel arbitration and slave handshake completion."
+    }
+  ],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock synchronizing the AR arbiter FSM, `read_in_flight` lock flag, and `r_owner` register."
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high synchronous reset returning `ar_state` to `IDLE`, clearing `read_in_flight`, and defaulting `r_owner` to `MASTER_L1D`."
+    },
+    {
+      "name": "m_l1i",
+      "direction": "interface",
+      "type": "axi4_if.slave",
+      "width": "bus",
+      "description": "AXI4 slave modport connected to the L1 Instruction Cache master (read-only burst requester)."
+    },
+    {
+      "name": "m_l1d",
+      "direction": "interface",
+      "type": "axi4_if.slave",
+      "width": "bus",
+      "description": "AXI4 slave modport connected to the L1 Data Cache master (read and write-back burst requester, highest priority)."
+    },
+    {
+      "name": "s_bootrom",
+      "direction": "interface",
+      "type": "axi4_if.master",
+      "width": "bus",
+      "description": "AXI4 master modport driving the on-chip Boot ROM slave mapped at `0x0000_0000` (`active_araddr[31:28] == 4'h0`)."
+    },
+    {
+      "name": "s_mainmem",
+      "direction": "interface",
+      "type": "axi4_if.master",
+      "width": "bus",
+      "description": "AXI4 master modport driving external Main Memory mapped at `0x8000_0000` (`active_araddr[31:28] == 4'h8`)."
+    }
+  ],
+  "state_machines": [
+    {
+      "name": "r_owner_t",
+      "state_enum": "enum logic { MASTER_L1D = 1'b0, MASTER_L1I = 1'b1 }",
+      "summary": "Tracks the owning master (`MASTER_L1D` or `MASTER_L1I`) of the currently active AXI read burst to route `rvalid` and `rready`.",
+      "states": [
+        {
+          "name": "MASTER_L1D",
+          "encoding": "1'b0",
+          "behavior": "Routes `active_rvalid` to `m_l1d.rvalid` (gating `m_l1i.rvalid` to 0) and connects `m_l1d.rready` to the active slave's `rready`.",
+          "transitions": "Set to `MASTER_L1D` on reset or when `ar_state == SERVE_L1D_AR && m_l1d.arready`; switches to `MASTER_L1I` when `ar_state == SERVE_L1I_AR && m_l1i.arready`."
+        },
+        {
+          "name": "MASTER_L1I",
+          "encoding": "1'b1",
+          "behavior": "Routes `active_rvalid` to `m_l1i.rvalid` (gating `m_l1d.rvalid` to 0) and connects `m_l1i.rready` to the active slave's `rready`.",
+          "transitions": "Switches to `MASTER_L1D` when a subsequent L1D read request completes its AR handshake (`ar_state == SERVE_L1D_AR && m_l1d.arready`)."
+        }
+      ]
+    },
+    {
+      "name": "ar_state_t",
+      "state_enum": "enum logic [1:0] { IDLE, SERVE_L1D_AR, SERVE_L1I_AR }",
+      "summary": "Strict-priority Read Address (`AR`) channel arbiter FSM with single-outstanding-read lockout (`read_in_flight`).",
+      "states": [
+        {
+          "name": "IDLE",
+          "encoding": "0",
+          "behavior": "Deasserts `arready` to both masters and `arvalid` to both slaves while monitoring incoming read requests when `!read_in_flight`.",
+          "transitions": "If `m_l1d.arvalid && !read_in_flight`, transitions to `SERVE_L1D_AR` (L1D priority). Else if `m_l1i.arvalid && !read_in_flight`, transitions to `SERVE_L1I_AR`."
+        },
+        {
+          "name": "SERVE_L1D_AR",
+          "encoding": "1",
+          "behavior": "Routes `m_l1d.araddr` and `m_l1d.arlen` to the decoded slave (`s_bootrom` or `s_mainmem`) and asserts the target slave's `arvalid`.",
+          "transitions": "When the targeted slave asserts `arready`, asserts `m_l1d.arready`, sets `read_in_flight <= 1'b1`, latches `r_owner <= MASTER_L1D`, and returns to `IDLE`."
+        },
+        {
+          "name": "SERVE_L1I_AR",
+          "encoding": "2",
+          "behavior": "Routes `m_l1i.araddr` and `m_l1i.arlen` to the decoded slave (`s_bootrom` or `s_mainmem`) and asserts the target slave's `arvalid`.",
+          "transitions": "When the targeted slave asserts `arready`, asserts `m_l1i.arready`, sets `read_in_flight <= 1'b1`, latches `r_owner <= MASTER_L1I`, and returns to `IDLE`."
+        }
+      ]
+    }
+  ],
+  "datapath_and_logic": [
+    {
+      "section": "Address Decoding (`0x0000_0000` vs `0x8000_0000`)",
+      "description": "Decodes the upper 4 bits of `active_araddr` (`[31:28]`): `4'h0` selects `s_bootrom` (`target_bootrom`) and `4'h8` selects `s_mainmem` (`target_mainmem`)."
+    },
+    {
+      "section": "Single-Transaction Lockout (`read_in_flight`)",
+      "description": "Asserts `read_in_flight` upon completion of an `AR` handshake and holds it until the active slave completes the final beat of the read burst (`rvalid && rready && rlast`), preventing interleaved read bursts."
+    },
+    {
+      "section": "Direct Write Channel Routing",
+      "description": "Since `L1I_Cache` and `BootROM_AXI` are read-only, all AXI write channels (`AW`, `W`, `B`) are wired directly between `m_l1d` and `s_mainmem`, while `s_bootrom` write inputs (`awvalid`, `wvalid`) are tied off to zero."
+    }
+  ]
+}

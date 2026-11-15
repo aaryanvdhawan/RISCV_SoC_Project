@@ -1,0 +1,59 @@
+{
+  "module_name": "SignExtend",
+  "unit_kind": "module",
+  "category": "Decode",
+  "source_file": "rtl/Decode/SignExtend.sv",
+  "file_sha256": "f826951d8b0f7510e1caee1c0009b92c0f5d08838cd3dd833904319d91c8b6ef",
+  "module_sha256": "f826951d8b0f7510e1caee1c0009b92c0f5d08838cd3dd833904319d91c8b6ef",
+  "last_updated": "2026-11-15 01:53 UTC",
+  "overview": "Purely combinational immediate generator in the ID stage. Extracts instruction bitfields from `instr[31:7]` and sign-extends (or zero-fills for U-type) them into a 32-bit immediate (`imm_out`) according to the 3-bit `ImmSrc` format code produced by `ControlUnit`.",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_Core",
+        "instance_name": "sign_extend"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [
+    {
+      "name": "OUT_WIDTH",
+      "kind": "parameter",
+      "type": "int/untyped",
+      "default": "32",
+      "description": "Width of the sign-extended immediate output in bits (default `32`)."
+    }
+  ],
+  "custom_types": [],
+  "ports": [
+    {
+      "name": "instr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:7]",
+      "description": "Upper 25 bits of the fetched instruction (`instr_ID[31:7]`, excluding the 7-bit opcode)."
+    },
+    {
+      "name": "ImmSrc",
+      "direction": "input",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "3-bit immediate format selector (`000`=I-type, `001`=S-type, `010`=B-type, `011`=J-type, `100`=U-type)."
+    },
+    {
+      "name": "imm_out",
+      "direction": "output",
+      "type": "logic",
+      "width": "[OUT_WIDTH-1:0]",
+      "description": "32-bit sign-extended immediate value routed to the ID/EX pipeline register."
+    }
+  ],
+  "state_machines": [],
+  "datapath_and_logic": [
+    {
+      "section": "RISC-V Immediate Format Multiplexer",
+      "description": "Constructs 32-bit immediates for all five RISC-V encoding formats: I-type (`{{20{instr[31]}}, instr[31:20]}`), S-type (`{{20{instr[31]}}, instr[31:25], instr[11:7]}`), B-type (`{{19{instr[31]}}, instr[31], instr[7], instr[30:25], instr[11:8], 1'b0}`), J-type (`{{12{instr[31]}}, instr[19:12], instr[20], instr[30:21], 1'b0}`), and U-type (`{instr[31:12], 12'b0}`)."
+    }
+  ]
+}

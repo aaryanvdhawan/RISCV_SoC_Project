@@ -1,0 +1,228 @@
+{
+  "module_name": "axi4_if",
+  "unit_kind": "interface",
+  "category": "Top_Level",
+  "source_file": "rtl/Top_Level/axi4_if.sv",
+  "file_sha256": "cbbef14c9778fa26db8b0f5fb8ca5b28ac5873cfb689d9cb4f605fe1fd7b389d",
+  "module_sha256": "cbbef14c9778fa26db8b0f5fb8ca5b28ac5873cfb689d9cb4f605fe1fd7b389d",
+  "last_updated": "2026-11-15 01:53 UTC",
+  "overview": "Parameterized SystemVerilog AXI4 interface encapsulating all five standard AMBA AXI4 channels: Read Address (`AR`), Read Data (`R`), Write Address (`AW`), Write Data (`W`), and Write Response (`B`). Provides directional `master` and `slave` modports used to connect `L1I_Cache`, `L1D_Cache_64`, `AXI_Interconnect`, `BootROM_AXI`, and external main memory (`Dummy_AXI_RAM`).",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_Core",
+        "instance_name": "l1i_axi"
+      },
+      {
+        "parent_module": "RISCV_Core",
+        "instance_name": "l1d_axi"
+      },
+      {
+        "parent_module": "RISCV_Core",
+        "instance_name": "bootrom_axi"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [
+    {
+      "name": "ADDR_WIDTH",
+      "kind": "parameter",
+      "type": "int/untyped",
+      "default": "32",
+      "description": "Bit width of the `araddr` and `awaddr` address buses (default `32`)."
+    },
+    {
+      "name": "DATA_WIDTH",
+      "kind": "parameter",
+      "type": "int/untyped",
+      "default": "32",
+      "description": "Bit width of the `rdata` and `wdata` data buses (default `32`, instantiated as `64` for `l1d_axi`)."
+    }
+  ],
+  "custom_types": [],
+  "ports": [
+    {
+      "name": "araddr",
+      "direction": "channel",
+      "type": "logic",
+      "width": "[ADDR_WIDTH-1:0]",
+      "description": "Read Address channel byte address driven by the master."
+    },
+    {
+      "name": "arlen",
+      "direction": "channel",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": "Read burst length (` beats = arlen + 1`, 8-bit encoding)."
+    },
+    {
+      "name": "arvalid",
+      "direction": "channel",
+      "type": "logic",
+      "width": "1",
+      "description": "Read Address valid handshake asserted by the master."
+    },
+    {
+      "name": "arready",
+      "direction": "channel",
+      "type": "logic",
+      "width": "1",
+      "description": "Read Address ready handshake asserted by the slave."
+    },
+    {
+      "name": "rdata",
+      "direction": "channel",
+      "type": "logic",
+      "width": "[DATA_WIDTH-1:0]",
+      "description": "Read Data bus (`DATA_WIDTH` bits) driven by the slave."
+    },
+    {
+      "name": "rlast",
+      "direction": "channel",
+      "type": "logic",
+      "width": "1",
+      "description": "Read burst last-beat indicator asserted by the slave on the final beat."
+    },
+    {
+      "name": "rvalid",
+      "direction": "channel",
+      "type": "logic",
+      "width": "1",
+      "description": "Read Data valid handshake asserted by the slave."
+    },
+    {
+      "name": "rready",
+      "direction": "channel",
+      "type": "logic",
+      "width": "1",
+      "description": "Read Data ready handshake asserted by the master."
+    },
+    {
+      "name": "rresp",
+      "direction": "channel",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "2-bit Read response status driven by the slave (`2'b00` = `OKAY`)."
+    },
+    {
+      "name": "awaddr",
+      "direction": "channel",
+      "type": "logic",
+      "width": "[ADDR_WIDTH-1:0]",
+      "description": "Write Address channel byte address driven by the master."
+    },
+    {
+      "name": "awlen",
+      "direction": "channel",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": "Write burst length (`beats = awlen + 1`, 8-bit encoding)."
+    },
+    {
+      "name": "awvalid",
+      "direction": "channel",
+      "type": "logic",
+      "width": "1",
+      "description": "Write Address valid handshake asserted by the master."
+    },
+    {
+      "name": "awready",
+      "direction": "channel",
+      "type": "logic",
+      "width": "1",
+      "description": "Write Address ready handshake asserted by the slave."
+    },
+    {
+      "name": "wdata",
+      "direction": "channel",
+      "type": "logic",
+      "width": "[DATA_WIDTH-1:0]",
+      "description": "Write Data bus (`DATA_WIDTH` bits) driven by the master."
+    },
+    {
+      "name": "wlast",
+      "direction": "channel",
+      "type": "logic",
+      "width": "1",
+      "description": "Write burst last-beat indicator asserted by the master on the final beat."
+    },
+    {
+      "name": "wvalid",
+      "direction": "channel",
+      "type": "logic",
+      "width": "1",
+      "description": "Write Data valid handshake asserted by the master."
+    },
+    {
+      "name": "wready",
+      "direction": "channel",
+      "type": "logic",
+      "width": "1",
+      "description": "Write Data ready handshake asserted by the slave."
+    },
+    {
+      "name": "wstrb",
+      "direction": "channel",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "Write byte-lane strobe mask driven by the master."
+    },
+    {
+      "name": "bresp",
+      "direction": "channel",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "2-bit Write response status driven by the slave (`2'b00` = `OKAY`)."
+    },
+    {
+      "name": "bvalid",
+      "direction": "channel",
+      "type": "logic",
+      "width": "1",
+      "description": "Write Response valid handshake asserted by the slave."
+    },
+    {
+      "name": "bready",
+      "direction": "channel",
+      "type": "logic",
+      "width": "1",
+      "description": "Write Response ready handshake asserted by the master."
+    },
+    {
+      "name": "arsize",
+      "direction": "channel",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "Read burst beat size encoding (`3'b010` = 4 bytes, `3'b011` = 8 bytes)."
+    },
+    {
+      "name": "arburst",
+      "direction": "channel",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Read burst type encoding (`2'b01` = `INCR`)."
+    },
+    {
+      "name": "awsize",
+      "direction": "channel",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "Write burst beat size encoding (`3'b010` = 4 bytes, `3'b011` = 8 bytes)."
+    },
+    {
+      "name": "awburst",
+      "direction": "channel",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Write burst type encoding (`2'b01` = `INCR`)."
+    }
+  ],
+  "state_machines": [],
+  "datapath_and_logic": [
+    {
+      "section": "Master and Slave Modports",
+      "description": "Defines `modport master` (initiates `AR`/`AW`/`W` requests and accepts `R`/`B` responses) and `modport slave` (accepts `AR`/`AW`/`W` requests and drives `R`/`B` responses) to enforce directionality across the memory hierarchy."
+    }
+  ]
+}

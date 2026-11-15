@@ -1,0 +1,107 @@
+{
+  "module_name": "FP_RegFile",
+  "unit_kind": "module",
+  "category": "Decode",
+  "source_file": "rtl/Decode/FP_RegFile.sv",
+  "file_sha256": "274e40e9f916f36119725ecdda255f810472e6aacd82e7a6ee108c1adf25db9a",
+  "module_sha256": "274e40e9f916f36119725ecdda255f810472e6aacd82e7a6ee108c1adf25db9a",
+  "last_updated": "2026-11-15 01:53 UTC",
+  "overview": "32-entry by 64-bit IEEE-754 floating-point register file (`f0`\u2013`f31`) supporting RV32F (NaN-boxed 32-bit single precision) and RV32D (64-bit double precision) operands. Provides three asynchronous read ports (`rs1_data`, `rs2_data`, `rs3_data`) to supply fused multiply-add (`R4`-type) instructions in a single cycle, and one synchronous write port where `f0` is fully writable per the RISC-V specification.",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_Core",
+        "instance_name": "fp_reg_file"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [],
+  "custom_types": [],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock triggering synchronous writes to `f_regs` on the rising edge."
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high synchronous reset initializing all 32 registers to `64'hFFFF_FFFF_FFFF_FFFF` (canonical NaN-boxed all-ones)."
+    },
+    {
+      "name": "rd_addr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[4:0]",
+      "description": "5-bit destination FP register index from WB stage (`rd_WB`)."
+    },
+    {
+      "name": "rd_data",
+      "direction": "input",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": "64-bit write-back data written to `f_regs[rd_addr]` when `we` is asserted."
+    },
+    {
+      "name": "we",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high floating-point register write enable from WB stage."
+    },
+    {
+      "name": "rs1_addr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[4:0]",
+      "description": "5-bit source FP register 1 index (`instr_ID[19:15]`)."
+    },
+    {
+      "name": "rs1_data",
+      "direction": "output",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": "64-bit combinational read data for FP operand 1."
+    },
+    {
+      "name": "rs2_addr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[4:0]",
+      "description": "5-bit source FP register 2 index (`instr_ID[24:20]`)."
+    },
+    {
+      "name": "rs2_data",
+      "direction": "output",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": "64-bit combinational read data for FP operand 2."
+    },
+    {
+      "name": "rs3_addr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[4:0]",
+      "description": "5-bit source FP register 3 index (`instr_ID[31:27]`) for R4-type FMA instructions."
+    },
+    {
+      "name": "rs3_data",
+      "direction": "output",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": "64-bit combinational read data for FP operand 3."
+    }
+  ],
+  "state_machines": [],
+  "datapath_and_logic": [
+    {
+      "section": "Three-Read-Port R4-Type Support & NaN-Boxed Reset",
+      "description": "Exposes three independent combinational read ports (`rs1`, `rs2`, `rs3`) for `FMADD`/`FMSUB`/`FNMSUB`/`FNMADD` instructions, and resets all entries to `64'hFFFF_FFFF_FFFF_FFFF` (boxed NaNs). Unlike integer `x0`, register `f0` is a normal writable register."
+    }
+  ]
+}

@@ -1,0 +1,234 @@
+{
+  "module_name": "HazardUnit",
+  "unit_kind": "module",
+  "category": "Top_Level",
+  "source_file": "rtl/Top_Level/HazardUnit.sv",
+  "file_sha256": "3b2daff07591805fd5af6747ff78a65ca2d7b5890693cd8e01bbbdf28c073122",
+  "module_sha256": "3b2daff07591805fd5af6747ff78a65ca2d7b5890693cd8e01bbbdf28c073122",
+  "last_updated": "2026-11-15 01:53 UTC",
+  "overview": "Purely combinational pipeline hazard detection and data-forwarding unit for the 5-stage `RISCV_Core`. Resolves RAW data hazards via EX-stage forwarding muxes for both 32-bit integer (`forwardA_EX`, `forwardB_EX`) and 64-bit floating-point (`forwardA_fp_EX`, `forwardB_fp_EX`, `forwardC_fp_EX`) datapaths, inserts load-use bubbles, stalls upstream stages when `RV32M` (`busy_EX`) or L1 caches (`l1_stall`) are busy, and flushes mispredicted instructions on taken branches or jumps (`PCSrc_EX`).",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_Core",
+        "instance_name": "hazard_unit"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [],
+  "custom_types": [],
+  "ports": [
+    {
+      "name": "rs1_ID",
+      "direction": "input",
+      "type": "logic",
+      "width": "[4:0]",
+      "description": "5-bit source register 1 index in Decode stage, compared against `rd_EX` for load-use hazard detection."
+    },
+    {
+      "name": "rs2_ID",
+      "direction": "input",
+      "type": "logic",
+      "width": "[4:0]",
+      "description": "5-bit source register 2 index in Decode stage, compared against `rd_EX` for load-use hazard detection."
+    },
+    {
+      "name": "rd_EX",
+      "direction": "input",
+      "type": "logic",
+      "width": "[4:0]",
+      "description": "5-bit destination register index in Execute stage, used to detect load-use hazards."
+    },
+    {
+      "name": "rs1_EX",
+      "direction": "input",
+      "type": "logic",
+      "width": "[4:0]",
+      "description": "5-bit source register 1 index in Execute stage, matched against `rd_MEM` and `rd_WB` for operand A forwarding."
+    },
+    {
+      "name": "rs2_EX",
+      "direction": "input",
+      "type": "logic",
+      "width": "[4:0]",
+      "description": "5-bit source register 2 index in Execute stage, matched against `rd_MEM` and `rd_WB` for operand B forwarding."
+    },
+    {
+      "name": "PCSrc_EX",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high branch/jump redirect flag from EX stage triggering `flush_ID` and `flush_EX`."
+    },
+    {
+      "name": "ResultSrc_EX",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Bit 0 of `ResultSrc_EX` indicating a load instruction in EX (`1'b1` = load), enabling load-use hazard checks."
+    },
+    {
+      "name": "rd_MEM",
+      "direction": "input",
+      "type": "logic",
+      "width": "[4:0]",
+      "description": "5-bit destination register index in Memory stage (`MEM -> EX` forwarding priority)."
+    },
+    {
+      "name": "RegWrite_MEM",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high integer register write enable in Memory stage."
+    },
+    {
+      "name": "rd_WB",
+      "direction": "input",
+      "type": "logic",
+      "width": "[4:0]",
+      "description": "5-bit destination register index in Write-Back stage (`WB -> EX` forwarding)."
+    },
+    {
+      "name": "RegWrite_WB",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high integer register write enable in Write-Back stage."
+    },
+    {
+      "name": "busy_EX",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high busy signal from the multi-cycle `RV32M` divider stalling IF, ID, and EX."
+    },
+    {
+      "name": "l1_stall",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high combined L1I/L1D cache miss stall signal freezing all five pipeline stages (IF through WB)."
+    },
+    {
+      "name": "rs3_EX",
+      "direction": "input",
+      "type": "logic",
+      "width": "[4:0]",
+      "description": "5-bit third source register index in Execute stage for R4-type fused multiply-add FP instructions (`forwardC_fp_EX`)."
+    },
+    {
+      "name": "fpRegWrite_MEM",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high floating-point register write enable in Memory stage."
+    },
+    {
+      "name": "fpRegWrite_WB",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high floating-point register write enable in Write-Back stage."
+    },
+    {
+      "name": "stall_IF",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high stall signal freezing `pc_IF` (`l1_stall || busy_EX || load_use_hazard`)."
+    },
+    {
+      "name": "stall_ID",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high stall signal freezing the IF/ID pipeline register (`l1_stall || busy_EX || load_use_hazard`)."
+    },
+    {
+      "name": "stall_EX",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high stall signal freezing the ID/EX pipeline register (`l1_stall || busy_EX`)."
+    },
+    {
+      "name": "stall_MEM",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high stall signal freezing the EX/MEM pipeline register (`l1_stall`)."
+    },
+    {
+      "name": "stall_WB",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high stall signal freezing the MEM/WB pipeline register (`l1_stall`)."
+    },
+    {
+      "name": "flush_ID",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high synchronous clear for IF/ID register on taken branch/jump (`PCSrc_EX && !l1_stall`)."
+    },
+    {
+      "name": "flush_EX",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high synchronous clear for ID/EX register on taken branch/jump or load-use bubble (`(PCSrc_EX || load_use_hazard) && !l1_stall && !busy_EX`)."
+    },
+    {
+      "name": "forwardA_EX",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "2-bit forwarding mux select for integer ALU operand A (`00`=ID/EX reg, `10`=MEM stage, `01`=WB stage)."
+    },
+    {
+      "name": "forwardB_EX",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "2-bit forwarding mux select for integer ALU operand B (`00`=ID/EX reg, `10`=MEM stage, `01`=WB stage)."
+    },
+    {
+      "name": "forwardA_fp_EX",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "2-bit forwarding mux select for FP operand A (`00`=ID/EX reg, `10`=MEM stage, `01`=WB stage)."
+    },
+    {
+      "name": "forwardB_fp_EX",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "2-bit forwarding mux select for FP operand B (`00`=ID/EX reg, `10`=MEM stage, `01`=WB stage)."
+    },
+    {
+      "name": "forwardC_fp_EX",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "2-bit forwarding mux select for FP operand C (`00`=ID/EX reg, `10`=MEM stage, `01`=WB stage)."
+    }
+  ],
+  "state_machines": [],
+  "datapath_and_logic": [
+    {
+      "section": "Load-Use Hazard Detection",
+      "description": "Asserts `load_use_hazard` when an instruction in EX is a memory load (`ResultSrc_EX == 1'b1`) and its destination `rd_EX` matches either `rs1_ID` or `rs2_ID`. Stalls IF and ID for one cycle while asserting `flush_EX` to inject a bubble into EX."
+    },
+    {
+      "section": "Hierarchical Ripple Stall Logic",
+      "description": "Cache stalls (`l1_stall`) freeze the entire pipeline (`stall_IF` through `stall_WB`). Multi-cycle execution stalls (`busy_EX`) freeze IF, ID, and EX while allowing MEM and WB to drain. Load-use hazards freeze only IF and ID."
+    },
+    {
+      "section": "Priority Data Forwarding (Integer & Floating-Point)",
+      "description": "Gives `MEM -> EX` forwarding (`2'b10`) priority over `WB -> EX` forwarding (`2'b01`) since `rd_MEM` holds the younger architectural write. Enforces `rs*_EX != 0` guard on both integer and FP forwarding comparators."
+    }
+  ]
+}

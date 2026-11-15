@@ -4,6 +4,71 @@ run_librelane.py - Automated LibreLane ASIC Flow Runner for RISC-V SoC Project
 Requires explicitly specifying the Verilog module file(s), automatically sets up an isolated
 run directory (categorized as a git-ignored test_run or a tracked production run matching .gitignore),
 prompts for synthesis vs full flow (if not flagged), and executes LibreLane without guessing.
+
+================================================================================
+CLI ARGUMENTS & DESCRIPTIONS
+================================================================================
+Positional / File Arguments:
+  files                        Path(s) to one or more Verilog/SystemVerilog (.sv/.v) files.
+  -f, --file <PATH>            Primary Verilog file path (alternative to positional arg).
+  -m, --module, --top <NAME>   Explicit top-level design/module name (defaults to primary
+                               file stem, e.g., ALU.sv -> ALU).
+
+Run Classification (Mutually Exclusive):
+  --test, --test-run           Test run: outputs to LibreLane/<module>/test_run/
+                               (ignored by git via .gitignore).
+  --no-test, --prod,           Production run: outputs to LibreLane/<module>/run/
+  --production                 (tracked by git for committing final signoff views).
+                               *If omitted, prompts interactively in terminal.*
+
+Flow Mode Selection (Mutually Exclusive):
+  --synth, --synthesis         Run synthesis only (stops after Yosys.Synthesis).
+  --full, --entire             Run the full RTL-to-GDSII ASIC implementation flow
+                               (Synthesis, Floorplan, Placement, CTS, Routing, DRC/LVS).
+                               *If omitted, prompts interactively in terminal.*
+
+Clock Configuration (Mutually Exclusive):
+  --clock, --clock-port <PORT> Specify the clock port name (e.g., --clock clk).
+  --no-clock                   Specify that the design is purely combinational (CLOCK_PORT: null).
+                               *If omitted, prompts interactively in terminal.*
+  --clock-period <FLOAT>       Target clock period in nanoseconds (default: 10.0 ns / 100 MHz).
+
+Physical Implementation Tuning:
+  --core-util <INT>            Floorplan core utilization percentage, FP_CORE_UTIL (default: 40).
+  --density <FLOAT>            Placement target density, PL_TARGET_DENSITY (default: 0.50).
+
+Directory, Tagging & Execution Control:
+  --run-dir <PATH>             Override the target working directory path completely.
+  --tag <TAG_NAME>             Custom run tag passed to LibreLane (--run-tag <TAG_NAME>).
+  --dry-run                    Generate the run directory and config.yaml without running LibreLane.
+  -- <EXTRA_ARGS...>           Any arguments after '--' are forwarded verbatim to librelane.
+
+================================================================================
+EXAMPLE CLI USAGE
+================================================================================
+1. Interactive Mode (prompts for Test/Prod, Clock port, and Synthesis/Full flow):
+   ./scripts/run_librelane.py rtl/Execute/ALU.sv
+
+2. Combinational Module - Test Run & Synthesis Only (git-ignored):
+   ./scripts/run_librelane.py rtl/Execute/ALU.sv --test --synth --no-clock
+
+3. Sequential Module - Test Run & Synthesis Only with 10ns Clock:
+   ./scripts/run_librelane.py rtl/Decode/RegFile.sv --test --synth --clock clk
+
+4. Sequential Module - Production Run & Full RTL-to-GDSII Flow (tracked by git):
+   ./scripts/run_librelane.py rtl/Decode/RegFile.sv --prod --full --clock clk --clock-period 8.0
+
+5. Multi-File Module (Explicit Top Module + Submodule Dependencies):
+   ./scripts/run_librelane.py rtl/Execute/RV32M.sv rtl/Execute/SRT_Radix4_Divider.sv \
+       -m RV32M --test --synth --clock clk
+
+6. Custom Floorplan Utilization & Density with Run Tag:
+   ./scripts/run_librelane.py rtl/Execute/FPU.sv --test --full --clock clk \
+       --core-util 50 --density 0.60 --tag fpu_opt_v1
+
+7. Dry Run (inspect generated config.yaml without launching LibreLane):
+   ./scripts/run_librelane.py rtl/Decode/ControlUnit.sv --test --synth --no-clock --dry-run
+================================================================================
 """
 
 import os
@@ -102,7 +167,11 @@ def resolve_file(path_str: str, project_root: Path) -> Path:
     if p_proj.is_file():
         return p_proj.resolve()
 
-    # Check inside 'Verilog Modules'
+    # Check inside 'rtl' or 'Verilog Modules'
+    p_rtl = project_root / "rtl" / path_str
+    if p_rtl.is_file():
+        return p_rtl.resolve()
+
     p_vm = project_root / "Verilog Modules" / path_str
     if p_vm.is_file():
         return p_vm.resolve()
@@ -353,19 +422,19 @@ def main():
         epilog="""
 Examples:
   # Interactively choose Test Run vs Production, Clock, and Flow Mode:
-  %(prog)s "Verilog Modules/ALU.sv"
+  %(prog)s rtl/Execute/ALU.sv
 
   # Explicit test run (git-ignored, output to LibreLane/ALU/test_run/):
-  %(prog)s "Verilog Modules/ALU.sv" --test --synth --no-clock
+  %(prog)s rtl/Execute/ALU.sv --test --synth --no-clock
 
   # Explicit production run (tracked by git, output to LibreLane/ALU/run/):
-  %(prog)s "Verilog Modules/ALU.sv" --prod --synth --no-clock
+  %(prog)s rtl/Execute/ALU.sv --prod --synth --no-clock
 
   # Sequential module test run with clock:
-  %(prog)s "Verilog Modules/RegFile.sv" --test --clock clk --synth
+  %(prog)s rtl/Decode/RegFile.sv --test --clock clk --synth
 
   # Multiple files with explicit top-level module:
-  %(prog)s "Verilog Modules/RV32M.sv" "Verilog Modules/SRT_Radix4_Divider.sv" -m RV32M --test --clock clk
+  %(prog)s rtl/Execute/RV32M.sv rtl/Execute/SRT_Radix4_Divider.sv -m RV32M --test --clock clk
         """,
     )
 

@@ -1,0 +1,157 @@
+{
+  "module_name": "ALU",
+  "unit_kind": "module",
+  "category": "Execute",
+  "source_file": "rtl/Execute/ALU.sv",
+  "file_sha256": "a4bdc975fb24f31521df494102575c49221b244374a2d4179480b0c0c21b3123",
+  "module_sha256": "a4bdc975fb24f31521df494102575c49221b244374a2d4179480b0c0c21b3123",
+  "last_updated": "2026-11-15 01:53 UTC",
+  "overview": "Parameterized 32-bit combinational Arithmetic Logic Unit in the EX stage. Executes all 10 base RV32I arithmetic, logical, shift, and comparison operations selected by `alu_op` (`ALUCtrl_EX`), while simultaneously generating `zero`, `lt_signed`, and `lt_unsigned` condition flags for branch resolution.",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_Core",
+        "instance_name": "alu"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [
+    {
+      "name": "WIDTH",
+      "kind": "parameter",
+      "type": "int/untyped",
+      "default": "32",
+      "description": "Bit width of the ALU operands and result (default `32`)."
+    },
+    {
+      "name": "ALU_AND",
+      "kind": "localparam",
+      "type": "implicit",
+      "default": "5'b00000",
+      "description": "5-bit operation code for bitwise AND (`5'b00000`)."
+    },
+    {
+      "name": "ALU_OR",
+      "kind": "localparam",
+      "type": "implicit",
+      "default": "5'b00001",
+      "description": "5-bit operation code for bitwise OR (`5'b00001`)."
+    },
+    {
+      "name": "ALU_ADD",
+      "kind": "localparam",
+      "type": "implicit",
+      "default": "5'b00010",
+      "description": "5-bit operation code for addition (`5'b00010`)."
+    },
+    {
+      "name": "ALU_XOR",
+      "kind": "localparam",
+      "type": "implicit",
+      "default": "5'b00110",
+      "description": "5-bit operation code for bitwise XOR (`5'b00110`)."
+    },
+    {
+      "name": "ALU_SLL",
+      "kind": "localparam",
+      "type": "implicit",
+      "default": "5'b00101",
+      "description": "5-bit operation code for logical left shift (`5'b00101`)."
+    },
+    {
+      "name": "ALU_SRL",
+      "kind": "localparam",
+      "type": "implicit",
+      "default": "5'b01000",
+      "description": "5-bit operation code for logical right shift (`5'b01000`)."
+    },
+    {
+      "name": "ALU_SUB",
+      "kind": "localparam",
+      "type": "implicit",
+      "default": "5'b01100",
+      "description": "5-bit operation code for subtraction (`5'b01100`)."
+    },
+    {
+      "name": "ALU_SRA",
+      "kind": "localparam",
+      "type": "implicit",
+      "default": "5'b00111",
+      "description": "5-bit operation code for arithmetic right shift (`5'b00111`)."
+    },
+    {
+      "name": "ALU_SLT",
+      "kind": "localparam",
+      "type": "implicit",
+      "default": "5'b00011",
+      "description": "5-bit operation code for signed set-less-than (`5'b00011`)."
+    },
+    {
+      "name": "ALU_SLTU",
+      "kind": "localparam",
+      "type": "implicit",
+      "default": "5'b00100",
+      "description": "5-bit operation code for unsigned set-less-than (`5'b00100`)."
+    }
+  ],
+  "custom_types": [],
+  "ports": [
+    {
+      "name": "a",
+      "direction": "input",
+      "type": "logic",
+      "width": "[WIDTH-1:0]",
+      "description": "Primary 32-bit operand (`OperandA` = forwarded `SR_A_EX`)."
+    },
+    {
+      "name": "b",
+      "direction": "input",
+      "type": "logic",
+      "width": "[WIDTH-1:0]",
+      "description": "Secondary 32-bit operand (`OperandB` = `aluSrc_EX ? imm_EX : SR_B_EX`)."
+    },
+    {
+      "name": "alu_op",
+      "direction": "input",
+      "type": "logic",
+      "width": "[4:0]",
+      "description": "5-bit operation selector from `ALUControl` (`ALUCtrl_EX`)."
+    },
+    {
+      "name": "result",
+      "direction": "output",
+      "type": "logic",
+      "width": "[WIDTH-1:0]",
+      "description": "32-bit combinational ALU computation result."
+    },
+    {
+      "name": "lt_signed",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high signed comparison flag (`$signed(a) < $signed(b)`), also zero-extended for `ALU_SLT`."
+    },
+    {
+      "name": "lt_unsigned",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high unsigned comparison flag (`a < b`), also zero-extended for `ALU_SLTU`."
+    },
+    {
+      "name": "zero",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high equality flag (`a == b`) used by `BEQ` and `BNE` branch evaluation in EX."
+    }
+  ],
+  "state_machines": [],
+  "datapath_and_logic": [
+    {
+      "section": "Shared Comparator & Branch Flag Generation",
+      "description": "Computes `zero = (a == b)`, `lt_signed = ($signed(a) < $signed(b))`, and `lt_unsigned = (a < b)` in parallel with the main operation mux, feeding both `ALU_SLT`/`ALU_SLTU` results (`{31'b0, lt_*}`) and the branch decision logic in `RISCV_Core`."
+    }
+  ]
+}

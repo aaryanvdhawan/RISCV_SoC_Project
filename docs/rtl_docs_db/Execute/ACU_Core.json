@@ -1,0 +1,184 @@
+{
+  "module_name": "ACU_Core",
+  "unit_kind": "module",
+  "category": "Execute",
+  "source_file": "rtl/Execute/ACU_Core.sv",
+  "file_sha256": "c723169cdf8956f06823a93d7b9301083a66161f21bade00d25890b49b30f277",
+  "module_sha256": "87f7a741772bb4ccbebf90e2d510eb358ec8bc61b5b3c3cdeb64c1111e3ae74e",
+  "last_updated": "2026-11-15 01:53 UTC",
+  "overview": "Floating-Point Arithmetic, Comparison, Sign-Injection, Min/Max, and Conversion Core (`ACU_Core`) inside the `FPU`. Implements a 1-cycle combinational fast path for `FSGNJ`/`FSGNJN`/`FSGNJX` and `FMIN`/`FMAX`, and a 5-state multi-cycle IEEE-754 FSM (`IDLE`, `ALIGN`, `EXEC`, `ROUND`, `PACK`) for floating-point addition/subtraction (`FADD`/`FSUB`), comparisons (`FEQ`/`FLT`/`FLE`), and 32-bit integer/FP conversions (`FCVT.W.S`/`FCVT.S.W`).",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "FPU",
+        "instance_name": "acu_inst"
+      }
+    ],
+    "submodules": [
+      {
+        "module_type": "LZC_64",
+        "instance_name": "norm_lzc",
+        "description": "64-bit Leading Zero Counter (`LZC_64`) computing the normalization left-shift count (`lzc_count`) and zero detection (`lzc_valid`) from `exec_frac_res`."
+      },
+      {
+        "module_type": "FPU_Rounding_Unit",
+        "instance_name": "round_unit",
+        "description": "IEEE-754 Round-to-Nearest-Even (`RNE`) rounding unit (`FPU_Rounding_Unit`) adjusting the normalized mantissa and exponent."
+      }
+    ]
+  },
+  "parameters": [],
+  "custom_types": [
+    {
+      "name": "fp_data_t",
+      "kind": "struct",
+      "definition": "struct packed { logic sign; logic [10:0] exp; logic [52:0] frac; }",
+      "description": "65-bit unpacked floating-point structure (`{sign, exp[10:0], frac[52:0]}`) with explicit hidden bit."
+    },
+    {
+      "name": "state_t",
+      "kind": "enum",
+      "definition": "enum logic [2:0] { IDLE, ALIGN, EXEC, ROUND, PACK }",
+      "description": "3-bit multi-cycle execution FSM enumeration (`IDLE`, `ALIGN`, `EXEC`, `ROUND`, `PACK`)."
+    }
+  ],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock driving the 5-state ACU FSM and internal pipeline registers (`algn_*`, `exec_frac_res`, `fsm_result_reg`)."
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high asynchronous/synchronous reset returning `state` to `IDLE` and clearing `fsm_done_reg`, `flags_reg`, and `fsm_result_reg`."
+    },
+    {
+      "name": "start",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high start pulse from `FPU` initiating fast-path completion or multi-cycle FSM execution."
+    },
+    {
+      "name": "fmt",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Precision format indicator (`0` = Single, `1` = Double)."
+    },
+    {
+      "name": "opA",
+      "direction": "input",
+      "type": "fp_data_t",
+      "width": "fp_data_t",
+      "description": "Unpacked 65-bit floating-point operand A (`fp_data_t`)."
+    },
+    {
+      "name": "opB",
+      "direction": "input",
+      "type": "fp_data_t",
+      "width": "fp_data_t",
+      "description": "Unpacked 65-bit floating-point operand B (`fp_data_t`)."
+    },
+    {
+      "name": "rs1_int",
+      "direction": "input",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": "64-bit integer operand (`rs1_int[31:0]`) used during `FCVT.S.W` (`is_cvt_i2f`) integer-to-FP conversion."
+    },
+    {
+      "name": "FPUCtrl",
+      "direction": "input",
+      "type": "logic",
+      "width": "[4:0]",
+      "description": "5-bit FPU control code (`00000`=FADD, `00001`=FSUB, `00100`=FSGNJ*, `00101`=FMIN/MAX, `10100`=FCMP, `11000`=FCVT.F2I, `11010`=FCVT.I2F, `11100`=FMV.X.W/FCLASS, `11110`=FMV.W.X)."
+    },
+    {
+      "name": "Funct3",
+      "direction": "input",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "3-bit sub-operation selector (`FSGNJ`/`N`/`X`, `FMIN`/`FMAX`, or `FLE`/`FLT`/`FEQ`)."
+    },
+    {
+      "name": "result",
+      "direction": "output",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": "64-bit output multiplexed between `fast_result` (when `fast_path_active`) and `fsm_result_reg`."
+    },
+    {
+      "name": "fflags",
+      "direction": "output",
+      "type": "logic",
+      "width": "[4:0]",
+      "description": "5-bit IEEE-754 exception flag vector `{NV, DZ, OF, UF, NX}`."
+    },
+    {
+      "name": "done",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high completion strobe (`start` for fast-path ops, `fsm_done_reg` for FSM ops)."
+    }
+  ],
+  "state_machines": [
+    {
+      "name": "state_t",
+      "state_enum": "enum logic [2:0] { IDLE, ALIGN, EXEC, ROUND, PACK }",
+      "summary": "5-state IEEE-754 execution FSM handling exponent alignment, mantissa add/sub, comparisons, int/FP conversions, LZC normalization, and RNE rounding.",
+      "states": [
+        {
+          "name": "IDLE",
+          "encoding": "0",
+          "behavior": "Clears `flags_reg <= 5'b0`. Fast-path operations (`is_sgnj || is_min_max`) complete combinationally in `IDLE` with `done = start`.",
+          "transitions": "If `start && !fast_path_active`, transitions to `ALIGN`; otherwise remains in `IDLE`."
+        },
+        {
+          "name": "ALIGN",
+          "encoding": "1",
+          "behavior": "For `is_add_sub`, compares operand magnitudes (`a_mag_gt_b`), selects the larger exponent `algn_exp` and result sign `algn_sign`, and right-shifts the smaller mantissa by `shift_amt = min(exp_diff, 55)`.",
+          "transitions": "Unconditionally transitions to `EXEC` on the next clock edge."
+        },
+        {
+          "name": "EXEC",
+          "encoding": "2",
+          "behavior": "Executes the core operation: (1) `is_compare` evaluates `FEQ`/`FLT`/`FLE` and sets `NV` on NaN; (2) `is_add_sub` handles NaN/Infinity special cases or computes `algn_frac_a +/- algn_frac_b` into `exec_frac_res`; (3) `is_cvt_i2f` converts signed 32-bit `rs1_int[31:0]` to IEEE-754 double format; (4) `is_cvt_f2i` converts `opA` to a sign-extended 32-bit integer with saturation and `NV` flag on overflow/NaN.",
+          "transitions": "If `is_compare || is_cvt_f2i || is_cvt_i2f || addsub_early_done`, asserts `fsm_done_reg` and returns to `IDLE`; otherwise transitions to `ROUND`."
+        },
+        {
+          "name": "ROUND",
+          "encoding": "3",
+          "behavior": "Normalizes `exec_frac_res` using `LZC_64` (`norm_lzc`) and rounds via `FPU_Rounding_Unit` (`round_unit`). Handles exact cancellation (`!lzc_valid`), exponent overflow (`>= 2047` -> Infinity + `OF`/`NX`), underflow (`<= 0` -> zero + `UF`/`NX`), and normal IEEE-754 packing into `fsm_result_reg`.",
+          "transitions": "Unconditionally transitions to `PACK` on the next clock edge (asserting `fsm_done_reg`)."
+        },
+        {
+          "name": "PACK",
+          "encoding": "4",
+          "behavior": "Presents the final rounded `fsm_result_reg` and `flags_reg` on `result` and `fflags` with `done` asserted.",
+          "transitions": "Unconditionally returns to `IDLE` on the next clock edge."
+        }
+      ]
+    }
+  ],
+  "datapath_and_logic": [
+    {
+      "section": "Single-Cycle Combinational Fast Path (`FSGNJ*`, `FMIN`/`FMAX`, `FMV*`, `FCLASS`)",
+      "description": "Executes sign-injection (`FSGNJ`, `FSGNJN`, `FSGNJX`), `FMIN`/`FMAX` (with IEEE-754 canonical NaN propagation `64'h7FF8_0000_0000_0000`), bitwise moves (`FMV.X.W`, `FMV.W.X`), and 10-bit floating-point classification (`FCLASS`) combinationally, bypassing the FSM and asserting `done = start` in a single cycle."
+    },
+    {
+      "section": "Shared Floating-Point Magnitude & Sign Comparator",
+      "description": "Detects NaNs (`exp == 11'h7FF && frac[51:0] != 0`), Infinities (`exp == 11'h7FF && frac[51:0] == 0`), and signed zero equality (`both_zero`), computing `a_eq_b`, `a_lt_b`, `a_mag_gt_b`, and `a_mag_ge_b` for reuse across `FMIN`/`FMAX`, `FEQ`/`FLT`/`FLE`, and `FADD`/`FSUB` alignment."
+    },
+    {
+      "section": "Post-Addition Normalization & RNE Rounding",
+      "description": "Left-shifts `{exec_frac_res, 8'b0}` by `lzc_count` from `LZC_64`, extracts the 53-bit significand `[63:11]` along with `guard` (`[10]`), `round` (`[9]`), and `sticky` (`|[8:0]`) bits, and passes them to `FPU_Rounding_Unit`."
+    }
+  ]
+}

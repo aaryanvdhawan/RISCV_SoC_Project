@@ -1,0 +1,428 @@
+{
+  "module_name": "L1D_Cache_64",
+  "unit_kind": "module",
+  "category": "Memory",
+  "source_file": "rtl/Memory/L1D_Cache_64.sv",
+  "file_sha256": "d8bc22fd928448ee2f552d89449601feab911295668b57f785fc34ef6e471b80",
+  "module_sha256": "53668d749d68122a103b2b5040775140d0382efd4ebc794d29531b9f0b02d7a5",
+  "last_updated": "2026-11-15 01:53 UTC",
+  "overview": "Parameterized 4KB 4-way set-associative write-back, write-allocate L1 Data Cache (64 sets x 4 ways x 16-byte lines) with a 64-bit CPU data interface and a 64-bit AXI4 burst manager interface. Resolves read and write hits in a single cycle using byte-enable strobes (`cpu_write_strb`) and tree-based Pseudo-LRU (`plru`) replacement, and sequences dirty-victim write-back bursts (`AW`/`W`/`B`) followed by line refill bursts (`AR`/`R`) via a 7-state FSM on cache misses.",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_Core",
+        "instance_name": "l1_dcache_inst"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [
+    {
+      "name": "ADDR_WIDTH",
+      "kind": "parameter",
+      "type": "int/untyped",
+      "default": "32",
+      "description": "Width of the CPU and AXI4 byte address buses (default `32`)."
+    },
+    {
+      "name": "DATA_WIDTH",
+      "kind": "parameter",
+      "type": "int/untyped",
+      "default": "64",
+      "description": "Width of the CPU and AXI4 read/write data buses in bits (default `64`)."
+    },
+    {
+      "name": "SETS",
+      "kind": "parameter",
+      "type": "int/untyped",
+      "default": "64",
+      "description": "Number of associative cache sets (default `64`, yielding 4KB total capacity)."
+    },
+    {
+      "name": "WAYS",
+      "kind": "parameter",
+      "type": "int/untyped",
+      "default": "4",
+      "description": "Number of associative ways per set (default `4`)."
+    },
+    {
+      "name": "LINE_SIZE_BITS",
+      "kind": "localparam",
+      "type": "implicit",
+      "default": "128",
+      "description": "Cache line size in bits (`128` bits = 16 bytes)."
+    },
+    {
+      "name": "DATA_BYTES",
+      "kind": "localparam",
+      "type": "implicit",
+      "default": "DATA_WIDTH / 8",
+      "description": "Number of bytes per data word (`DATA_WIDTH / 8` = 8 bytes)."
+    },
+    {
+      "name": "OFFSET_BITS",
+      "kind": "localparam",
+      "type": "implicit",
+      "default": "$clog2(LINE_SIZE_BITS / 8)",
+      "description": "Number of byte-offset bits within a 16-byte cache line (`$clog2(16)` = 4 bits)."
+    },
+    {
+      "name": "INDEX_BITS",
+      "kind": "localparam",
+      "type": "implicit",
+      "default": "$clog2(SETS)",
+      "description": "Number of set-index bits (`$clog2(SETS)` = 6 bits)."
+    },
+    {
+      "name": "TAG_BITS",
+      "kind": "localparam",
+      "type": "implicit",
+      "default": "ADDR_WIDTH - INDEX_BITS - OFFSET_BITS",
+      "description": "Number of address tag bits (`ADDR_WIDTH - INDEX_BITS - OFFSET_BITS` = 22 bits)."
+    },
+    {
+      "name": "WORD_BITS",
+      "kind": "localparam",
+      "type": "implicit",
+      "default": "$clog2(DATA_BYTES)",
+      "description": "Number of byte-offset bits within a single `DATA_WIDTH` word (`$clog2(DATA_BYTES)` = 3 bits)."
+    },
+    {
+      "name": "WORDS_PER_LINE",
+      "kind": "localparam",
+      "type": "implicit",
+      "default": "LINE_SIZE_BITS / DATA_WIDTH",
+      "description": "Number of `DATA_WIDTH` words per 128-bit cache line (`128 / 64` = 2 words)."
+    },
+    {
+      "name": "OFFSET_W_BITS",
+      "kind": "localparam",
+      "type": "implicit",
+      "default": "(WORDS_PER_LINE > 1) ? $clog2(WORDS_PER_LINE) : 1",
+      "description": "Bit width of the word selector offset within a cache line (`1` bit)."
+    },
+    {
+      "name": "AXI_BEATS",
+      "kind": "localparam",
+      "type": "implicit",
+      "default": "LINE_SIZE_BITS / DATA_WIDTH",
+      "description": "Number of AXI4 burst beats per cache line transfer (`LINE_SIZE_BITS / DATA_WIDTH` = 2 beats)."
+    },
+    {
+      "name": "BEAT_BITS",
+      "kind": "localparam",
+      "type": "implicit",
+      "default": "(AXI_BEATS > 1) ? $clog2(AXI_BEATS) : 1",
+      "description": "Bit width of the AXI burst beat counter (`1` bit)."
+    }
+  ],
+  "custom_types": [
+    {
+      "name": "state_t",
+      "kind": "enum",
+      "definition": "enum logic [2:0] { IDLE, AXI_AW_START, AXI_W_WAIT, AXI_B_WAIT, AXI_AR_START, AXI_R_WAIT, ALLOCATE }",
+      "description": "3-bit cache controller FSM state enumeration (`IDLE`, `AXI_AW_START`, `AXI_W_WAIT`, `AXI_B_WAIT`, `AXI_AR_START`, `AXI_R_WAIT`, `ALLOCATE`)."
+    }
+  ],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock driving cache data/tag/valid/dirty/PLRU arrays, burst counters, and the 7-state FSM."
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high synchronous reset invalidating all cache ways (`valid=0`, `dirty=0`), zeroing `plru`, and setting `state <= IDLE`."
+    },
+    {
+      "name": "cpu_req_addr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[ADDR_WIDTH-1:0]",
+      "description": "32-bit byte address from the MEM stage (`alu_result_MEM`)."
+    },
+    {
+      "name": "cpu_req_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high memory access request asserted for load or store instructions in MEM."
+    },
+    {
+      "name": "cpu_write_en",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high store enable (`MemWrite_MEM`)."
+    },
+    {
+      "name": "cpu_write_strb",
+      "direction": "input",
+      "type": "logic",
+      "width": "[(DATA_WIDTH/8)-1:0]",
+      "description": "8-bit byte-lane write enable mask (`cpu_write_strb_MEM`) supporting `SB`, `SH`, `SW`/`FSW`, and `SD`/`FSD`."
+    },
+    {
+      "name": "cpu_write_data",
+      "direction": "input",
+      "type": "logic",
+      "width": "[DATA_WIDTH-1:0]",
+      "description": "64-bit store data from the MEM stage (`Write_data_MEM`)."
+    },
+    {
+      "name": "cpu_read_data",
+      "direction": "output",
+      "type": "logic",
+      "width": "[DATA_WIDTH-1:0]",
+      "description": "64-bit combinational read data returned to the CPU on a cache hit."
+    },
+    {
+      "name": "dcache_stall",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high pipeline stall output asserted on a cache miss or while the FSM is non-idle (`(cpu_req_valid && !hit) || (state != IDLE)`)."
+    },
+    {
+      "name": "m_axi_awaddr",
+      "direction": "output",
+      "type": "logic",
+      "width": "[ADDR_WIDTH-1:0]",
+      "description": "AXI4 Write Address aligned to 16-byte line boundary constructed from the dirty victim's tag and index (`{tags[victim_way][index], index, 4'b0000}`)."
+    },
+    {
+      "name": "m_axi_awvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 Write Address valid asserted in `AXI_AW_START`."
+    },
+    {
+      "name": "m_axi_awready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 Write Address ready input from interconnect."
+    },
+    {
+      "name": "m_axi_awlen",
+      "direction": "output",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": "AXI4 write burst length (`AXI_BEATS - 1`)."
+    },
+    {
+      "name": "m_axi_awsize",
+      "direction": "output",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "AXI4 write beat size (`$clog2(DATA_BYTES)` = `3'b011` for 8 bytes)."
+    },
+    {
+      "name": "m_axi_awburst",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "AXI4 write burst type (`2'b01` = `INCR`)."
+    },
+    {
+      "name": "m_axi_wdata",
+      "direction": "output",
+      "type": "logic",
+      "width": "[DATA_WIDTH-1:0]",
+      "description": "64-bit AXI4 write data beat multiplexed from `data[victim_way][index]` by `beat_count`."
+    },
+    {
+      "name": "m_axi_wstrb",
+      "direction": "output",
+      "type": "logic",
+      "width": "[(DATA_WIDTH/8)-1:0]",
+      "description": "AXI4 write strobe mask asserted across all bytes (`{DATA_BYTES{1'b1}}`)."
+    },
+    {
+      "name": "m_axi_wlast",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 write last-beat indicator asserted on the final write-back beat (`state == AXI_W_WAIT && beat_count == AXI_BEATS - 1`)."
+    },
+    {
+      "name": "m_axi_wvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 write data valid asserted in `AXI_W_WAIT`."
+    },
+    {
+      "name": "m_axi_wready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 write data ready input from interconnect."
+    },
+    {
+      "name": "m_axi_bresp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "2-bit AXI4 write response status."
+    },
+    {
+      "name": "m_axi_bvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 write response valid input."
+    },
+    {
+      "name": "m_axi_bready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 write response ready asserted in `AXI_B_WAIT`."
+    },
+    {
+      "name": "m_axi_araddr",
+      "direction": "output",
+      "type": "logic",
+      "width": "[ADDR_WIDTH-1:0]",
+      "description": "16-byte aligned AXI4 Read Address (`{cpu_req_addr[31:4], 4'b0000}`)."
+    },
+    {
+      "name": "m_axi_arvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 Read Address valid asserted in `AXI_AR_START`."
+    },
+    {
+      "name": "m_axi_arready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 Read Address ready input from interconnect."
+    },
+    {
+      "name": "m_axi_arlen",
+      "direction": "output",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": "AXI4 read burst length (`AXI_BEATS - 1`)."
+    },
+    {
+      "name": "m_axi_arsize",
+      "direction": "output",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "AXI4 read beat size (`$clog2(DATA_BYTES)`)."
+    },
+    {
+      "name": "m_axi_arburst",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "AXI4 read burst type (`2'b01` = `INCR`)."
+    },
+    {
+      "name": "m_axi_rdata",
+      "direction": "input",
+      "type": "logic",
+      "width": "[DATA_WIDTH-1:0]",
+      "description": "64-bit AXI4 read data beat captured into `line_buffer`."
+    },
+    {
+      "name": "m_axi_rresp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "2-bit AXI4 read response status."
+    },
+    {
+      "name": "m_axi_rlast",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 read last-beat indicator triggering transition to `ALLOCATE`."
+    },
+    {
+      "name": "m_axi_rvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 read data valid input."
+    },
+    {
+      "name": "m_axi_rready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 read data ready asserted in `AXI_R_WAIT`."
+    }
+  ],
+  "state_machines": [
+    {
+      "name": "state_t",
+      "state_enum": "enum logic [2:0] { IDLE, AXI_AW_START, AXI_W_WAIT, AXI_B_WAIT, AXI_AR_START, AXI_R_WAIT, ALLOCATE }",
+      "summary": "7-state write-back / write-allocate cache controller managing hit updates, dirty victim eviction over AXI4 AW/W/B channels, and line refills over AXI4 AR/R channels.",
+      "states": [
+        {
+          "name": "IDLE",
+          "encoding": "0",
+          "behavior": "Evaluates 4-way tag comparison (`hit`, `hit_way_idx`) and selects `victim_way` via invalid-way priority or 3-bit PLRU tree. On `cpu_req_valid && hit`, services reads combinationally, applies byte-masked writes (`cpu_write_strb`) while setting `dirty[hit_way_idx][index] <= 1'b1`, and updates `plru[index]`.",
+          "transitions": "On `cpu_req_valid && !hit`: transitions to `AXI_AW_START` if the selected victim line is dirty (`valid[victim_way][index] && dirty[victim_way][index]`), or directly to `AXI_AR_START` if clean/invalid."
+        },
+        {
+          "name": "AXI_AW_START",
+          "encoding": "1",
+          "behavior": "Asserts `m_axi_awvalid = 1'b1` with victim line address `{tags[victim_way][index], index, 4'b0000}` to initiate dirty line write-back.",
+          "transitions": "When `m_axi_awready` is asserted, resets `beat_count <= 0` and transitions to `AXI_W_WAIT`."
+        },
+        {
+          "name": "AXI_W_WAIT",
+          "encoding": "2",
+          "behavior": "Asserts `m_axi_wvalid = 1'b1`, streaming `DATA_WIDTH` beats from `data[victim_way][index]` and asserting `m_axi_wlast` on beat `AXI_BEATS - 1`.",
+          "transitions": "On `m_axi_wready`: if `beat_count == AXI_BEATS - 1`, transitions to `AXI_B_WAIT`; otherwise increments `beat_count`."
+        },
+        {
+          "name": "AXI_B_WAIT",
+          "encoding": "3",
+          "behavior": "Asserts `m_axi_bready = 1'b1` and waits for the slave write response confirming eviction completion.",
+          "transitions": "When `m_axi_bvalid` is asserted, transitions to `AXI_AR_START` to refill the requested cache line."
+        },
+        {
+          "name": "AXI_AR_START",
+          "encoding": "4",
+          "behavior": "Asserts `m_axi_arvalid = 1'b1` with aligned target address `{cpu_req_addr[31:4], 4'b0000}`.",
+          "transitions": "When `m_axi_arready` is asserted, resets `beat_count <= 0` and transitions to `AXI_R_WAIT`."
+        },
+        {
+          "name": "AXI_R_WAIT",
+          "encoding": "5",
+          "behavior": "Asserts `m_axi_rready = 1'b1` and captures incoming `m_axi_rdata` beats into `line_buffer[beat_count*DATA_WIDTH +: DATA_WIDTH]`.",
+          "transitions": "On `m_axi_rvalid`: if `m_axi_rlast` is asserted, transitions to `ALLOCATE`; otherwise increments `beat_count`."
+        },
+        {
+          "name": "ALLOCATE",
+          "encoding": "6",
+          "behavior": "Installs `line_buffer` and `tag` into `victim_way` at `index`, sets `valid <= 1'b1` and `dirty <= 1'b0`, and updates the 3-bit `plru[index]` tree to point away from `victim_way`.",
+          "transitions": "Unconditionally returns to `IDLE` on the next clock edge, where the stalled CPU access hits immediately."
+        }
+      ]
+    }
+  ],
+  "datapath_and_logic": [
+    {
+      "section": "Tree-Based Pseudo-LRU (PLRU) Victim Selection",
+      "description": "Maintains a 3-bit binary PLRU tree (`plru[SETS]`) per set: bit 0 selects left (ways 0/1) vs. right (ways 2/3) subtree, bit 1 selects between ways 0 and 1, and bit 2 selects between ways 2 and 3. Prioritizes any invalid way (`!valid[w][index]`) before consulting the PLRU bits."
+    },
+    {
+      "section": "Byte-Granular Write Hit Multiplexing",
+      "description": "On a store hit in `IDLE`, iterates across `DATA_BYTES` (8 byte lanes) and updates `data[hit_way_idx][index][offset*DATA_WIDTH + b*8 +: 8]` for each asserted bit in `cpu_write_strb`, marking the line dirty (`dirty <= 1'b1`)."
+    }
+  ]
+}

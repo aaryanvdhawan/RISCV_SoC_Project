@@ -1,0 +1,79 @@
+{
+  "module_name": "Dummy_AXI_RAM",
+  "unit_kind": "module",
+  "category": "Other",
+  "source_file": "rtl/Other/Dummy_AXI_RAM.sv",
+  "file_sha256": "d23949f62f2764797776fdca3554430699c83b1d4d191eb9a5bb91045d634f3c",
+  "module_sha256": "d37d4732ace85b6465fbc18e40f2603f8c3e5f7b5f3eeb6061de4666fc50f91b",
+  "last_updated": "2026-11-15 01:53 UTC",
+  "overview": "Behavioral AXI4 slave main memory model (`8192 x 32-bit` words = 32KB storage array mapped at `0x8000_0000`) used for simulation and verification of `RISCV_Core`. Implements an independent burst read controller (`r_active`, `r_addr`, `r_beats_left`) with zero-latency combinational `rdata` output and a 3-state burst write FSM (`W_IDLE`, `W_DATA`, `W_RESP`) handling cache line evictions.",
+  "hierarchy": {
+    "instantiated_by": [],
+    "submodules": []
+  },
+  "parameters": [],
+  "custom_types": [
+    {
+      "name": "wstate_t",
+      "kind": "enum",
+      "definition": "enum logic [1:0] { W_IDLE, W_DATA, W_RESP }",
+      "description": "2-bit AXI4 write burst FSM state enumeration (`W_IDLE`, `W_DATA`, `W_RESP`)."
+    }
+  ],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock driving the AXI4 read burst tracker, write FSM, and synchronous memory array updates."
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high synchronous reset clearing `r_active`, `bus.rvalid`, `bus.rlast`, and returning `wstate` to `W_IDLE`."
+    },
+    {
+      "name": "bus",
+      "direction": "interface",
+      "type": "axi4_if.slave",
+      "width": "bus",
+      "description": "AXI4 slave interface (`axi4_if.slave`) connected to `ext_mainmem_bus`."
+    }
+  ],
+  "state_machines": [
+    {
+      "name": "wstate_t",
+      "state_enum": "enum logic [1:0] { W_IDLE, W_DATA, W_RESP }",
+      "summary": "3-state AXI4 Write channel (`AW`, `W`, `B`) slave FSM servicing cache line write-back bursts.",
+      "states": [
+        {
+          "name": "W_IDLE",
+          "encoding": "0",
+          "behavior": "Asserts `bus.awready = 1'b1` while waiting for a write burst request on the `AW` channel.",
+          "transitions": "When `bus.awvalid && bus.awready`, latches `write_addr_reg <= bus.awaddr` and transitions to `W_DATA`."
+        },
+        {
+          "name": "W_DATA",
+          "encoding": "1",
+          "behavior": "Asserts `bus.wready = 1'b1`. On each `bus.wvalid && bus.wready` beat, writes `bus.wdata` into `memory[(write_addr_reg & 32'h0FFF_FFFF) >> 2]` and increments `write_addr_reg` by 4.",
+          "transitions": "When `bus.wvalid && bus.wready && bus.wlast`, transitions to `W_RESP`; otherwise remains in `W_DATA`."
+        },
+        {
+          "name": "W_RESP",
+          "encoding": "2",
+          "behavior": "Asserts `bus.bvalid = 1'b1` with `bus.bresp = 2'b00` (`OKAY`).",
+          "transitions": "When `bus.bready && bus.bvalid`, returns to `W_IDLE`."
+        }
+      ]
+    }
+  ],
+  "datapath_and_logic": [
+    {
+      "section": "AXI4 Burst Read Channel (`r_active`)",
+      "description": "Masks the upper base nibble (`(bus.araddr & 32'h0FFF_FFFF) >> 2`) on `arvalid && arready`, asserts `r_active` and `bus.rvalid`, drives `bus.rdata = memory[r_addr]` combinationally, and increments `r_addr` while decrementing `r_beats_left` on each `rready` handshake until `rlast` completes."
+    }
+  ]
+}

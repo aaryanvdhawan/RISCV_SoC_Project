@@ -1,0 +1,58 @@
+{
+  "module_name": "LZC_64",
+  "unit_kind": "module",
+  "category": "Execute",
+  "source_file": "rtl/Execute/ACU_Core.sv",
+  "file_sha256": "c723169cdf8956f06823a93d7b9301083a66161f21bade00d25890b49b30f277",
+  "module_sha256": "29e1eac514e8fc387563a906cf5d7bf5b2ddc03cbcb0c55e34b1b8932907e7b1",
+  "last_updated": "2026-11-15 01:53 UTC",
+  "overview": "Purely combinational 64-bit Leading Zero Counter (`LZC_64`) submodule instantiated by `ACU_Core` (`norm_lzc`). Scans a 64-bit unnormalized mantissa vector (`in`) to determine the number of leading zeros (`cnt`) from MSB bit 63 down to 0, while asserting `valid` if at least one bit in `in` is non-zero.",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "ACU_Core",
+        "instance_name": "norm_lzc"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [],
+  "custom_types": [
+    {
+      "name": "fp_data_t",
+      "kind": "struct",
+      "definition": "struct packed { logic sign; logic [10:0] exp; logic [52:0] frac; }",
+      "description": "Unpacked 65-bit floating-point struct defined in the shared `ACU_Core.sv` compilation unit."
+    }
+  ],
+  "ports": [
+    {
+      "name": "in",
+      "direction": "input",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": "64-bit unnormalized fixed-point mantissa input (`{exec_frac_res, 8'b0}`)."
+    },
+    {
+      "name": "cnt",
+      "direction": "output",
+      "type": "logic",
+      "width": "[5:0]",
+      "description": "6-bit leading zero count (`6'd63 - msb_index`), indicating the left-shift amount required to normalize the MSB to bit 63."
+    },
+    {
+      "name": "valid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high non-zero input indicator (`|in`). When `0`, indicates exact zero cancellation."
+    }
+  ],
+  "state_machines": [],
+  "datapath_and_logic": [
+    {
+      "section": "Priority Leading-Zero Encoder",
+      "description": "Iterates from bit 0 to bit 63 so the highest set bit index `i` wins, computing `cnt = 6'd63 - 6'(i)` and `valid = |in`."
+    }
+  ]
+}

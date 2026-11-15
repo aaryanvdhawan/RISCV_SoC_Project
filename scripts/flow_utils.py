@@ -1,7 +1,38 @@
 #!/usr/bin/env python3
 """
-flow_utils.py - Shared utilities for RISC-V SoC ASIC Automation Tools
-Handles project root detection, environment setup, gitignore tracking, and synthesis metric parsing.
+flow_utils.py - Shared Utilities for RISC-V SoC ASIC Automation Tools
+Handles project root detection, environment variable configuration, .gitignore
+validation, terminal formatting, and Yosys synthesis metric parsing.
+
+================================================================================
+USAGE & MODULE FUNCTIONS
+================================================================================
+This module is imported by automation scripts in `scripts/` (such as `run_librelane.py`):
+
+  from flow_utils import (
+      find_project_root,
+      setup_environment,
+      ensure_gitignore,
+      parse_synthesis_stats,
+  )
+
+Key Functions & Arguments:
+  - find_project_root(start_dir: Optional[Path] = None) -> Path
+      Locates the root directory of `RISCV_SoC_Project` starting from `start_dir`
+      (or current working directory if omitted).
+
+  - setup_environment(project_root: Optional[Path] = None) -> Dict[str, str]
+      Configures PATH, PDK_ROOT, OPENRAM_HOME, OPENRAM_TECH, and PYTHONPATH
+      required by LibreLane, Yosys, and OpenRAM, returning the env dictionary.
+
+  - ensure_gitignore(project_root: Path) -> bool
+      Ensures `LibreLane/**/test_run/` and `OpenRAM/**/test_run/` are present
+      in `<project_root>/.gitignore` so test runs are never committed to git.
+
+  - parse_synthesis_stats(stat_json_path: Path) -> Optional[Dict[str, Any]]
+      Reads Yosys `stat.json` report and extracts cell count, chip area (µm²),
+      wire count, port count, and cell breakdown.
+================================================================================
 """
 
 import os
@@ -57,7 +88,7 @@ def find_project_root(start_dir: Optional[Path] = None) -> Path:
 
     # Search upward
     for parent in [curr] + list(curr.parents):
-        if (parent / "Verilog Modules").is_dir() or (parent / "env.sh").is_file():
+        if (parent / "rtl").is_dir() or (parent / "Verilog Modules").is_dir() or (parent / "env.sh").is_file():
             return parent
         if parent.name == "RISCV_SoC_Project":
             return parent

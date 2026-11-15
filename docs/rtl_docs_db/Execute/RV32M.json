@@ -1,0 +1,103 @@
+{
+  "module_name": "RV32M",
+  "unit_kind": "module",
+  "category": "Execute",
+  "source_file": "rtl/Execute/RV32M.sv",
+  "file_sha256": "ba1555bf56aa0bf8142c553730b04ae77303167c3d585c58beed111b05bc8c58",
+  "module_sha256": "ba1555bf56aa0bf8142c553730b04ae77303167c3d585c58beed111b05bc8c58",
+  "last_updated": "2026-11-15 01:53 UTC",
+  "overview": "RV32M Standard Extension execution unit for integer multiplication and division in the EX stage. Executes `MUL`, `MULH`, `MULHSU`, and `MULHU` in a single combinational cycle (`valid = start`, `busy = 0`), and delegates `DIV`, `DIVU`, `REM`, and `REMU` (`funct3[2] == 1'b1`) to the multi-cycle `SRT_Radix4_Divider` submodule while asserting `busy` to stall the upstream pipeline.",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_Core",
+        "instance_name": "rv32m_unit"
+      }
+    ],
+    "submodules": [
+      {
+        "module_type": "SRT_Radix4_Divider",
+        "instance_name": "u_divider",
+        "description": "Multi-cycle radix-4 division/remainder engine invoked when `start && funct3[2]`."
+      }
+    ]
+  },
+  "parameters": [],
+  "custom_types": [],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock passed to `SRT_Radix4_Divider`."
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high reset passed to `SRT_Radix4_Divider`."
+    },
+    {
+      "name": "start",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high execution request asserted when an RV32M instruction (`opcode == 7'b0110011 && funct7 == 7'b0000001`) is in EX."
+    },
+    {
+      "name": "funct3",
+      "direction": "input",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "3-bit RV32M operation code (`000`=MUL, `001`=MULH, `010`=MULHSU, `011`=MULHU, `100`=DIV, `101`=DIVU, `110`=REM, `111`=REMU)."
+    },
+    {
+      "name": "rs1",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "32-bit multiplicand / dividend (`OperandA`)."
+    },
+    {
+      "name": "rs2",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "32-bit multiplier / divisor (`OperandB`)."
+    },
+    {
+      "name": "result",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "32-bit selected output (`mul_res[31:0]`, `mul_res[63:32]`, `div_res`, or `rem_res`)."
+    },
+    {
+      "name": "busy",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high pipeline stall flag asserted during multi-cycle division (`div_busy || (div_start && !div_valid)`)."
+    },
+    {
+      "name": "valid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high completion flag (`div_valid` for division/remainder, `start` for single-cycle multiplication)."
+    }
+  ],
+  "state_machines": [],
+  "datapath_and_logic": [
+    {
+      "section": "Single-Cycle 64-Bit Multiplier Datapath",
+      "description": "Computes a 64-bit product `mul_res` using signed/unsigned casts based on `funct3` (`$signed(rs1) * $signed(rs2)` for `MUL`/`MULH`, `$signed(rs1) * $signed({1'b0, rs2})` for `MULHSU`, and `{1'b0, rs1} * {1'b0, rs2}` for `MULHU`), returning bits `[31:0]` for `MUL` and `[63:32]` for `MULH*`."
+    },
+    {
+      "section": "Multi-Cycle Divider Integration",
+      "description": "Triggers `u_divider` via `div_start = start && funct3[2]` with `is_signed = ~funct3[0]`, routing `rem_res` when `funct3[1]` is high (`REM`/`REMU`) and `div_res` otherwise (`DIV`/`DIVU`)."
+    }
+  ]
+}

@@ -1,0 +1,93 @@
+{
+  "module_name": "FPU_Rounding_Unit",
+  "unit_kind": "module",
+  "category": "Execute",
+  "source_file": "rtl/Execute/ACU_Core.sv",
+  "file_sha256": "c723169cdf8956f06823a93d7b9301083a66161f21bade00d25890b49b30f277",
+  "module_sha256": "ba24bb7be9deafddbe99d11a950ebc8af67eba35273a53925bb6102e8ad864a3",
+  "last_updated": "2026-11-15 01:53 UTC",
+  "overview": "Purely combinational IEEE-754 Round-to-Nearest-Even (`RNE`) rounding unit instantiated by `ACU_Core` (`round_unit`). Rounds a normalized 53-bit significand (`frac_in`) and 12-bit signed/biased exponent (`exp_in`) using `guard`, `round`, and `sticky` bits, automatically re-normalizing and incrementing the exponent on mantissa carry-out.",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "ACU_Core",
+        "instance_name": "round_unit"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [],
+  "custom_types": [
+    {
+      "name": "fp_data_t",
+      "kind": "struct",
+      "definition": "struct packed { logic sign; logic [10:0] exp; logic [52:0] frac; }",
+      "description": "Unpacked 65-bit floating-point struct defined in the shared `ACU_Core.sv` compilation unit."
+    }
+  ],
+  "ports": [
+    {
+      "name": "exp_in",
+      "direction": "input",
+      "type": "logic",
+      "width": "[11:0]",
+      "description": "12-bit post-normalization exponent input (`algn_exp + 1 - lzc_count`)."
+    },
+    {
+      "name": "frac_in",
+      "direction": "input",
+      "type": "logic",
+      "width": "[52:0]",
+      "description": "53-bit normalized significand input (`shifted_frac[63:11]`, including hidden bit)."
+    },
+    {
+      "name": "guard",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Guard bit (`shifted_frac[10]`, first bit below LSB)."
+    },
+    {
+      "name": "round",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Round bit (`shifted_frac[9]`, second bit below LSB)."
+    },
+    {
+      "name": "sticky",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Sticky bit (`|shifted_frac[8:0]`, OR-reduction of all remaining trailing bits)."
+    },
+    {
+      "name": "exp_out",
+      "direction": "output",
+      "type": "logic",
+      "width": "[11:0]",
+      "description": "12-bit rounded exponent output (incremented by 1 if mantissa rounding overflows bit 53)."
+    },
+    {
+      "name": "frac_out",
+      "direction": "output",
+      "type": "logic",
+      "width": "[52:0]",
+      "description": "53-bit rounded significand output (`frac_rounded[53:1]` on carry-out, else `frac_rounded[52:0]`)."
+    },
+    {
+      "name": "inexact_flag",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high IEEE-754 Inexact (`NX`) exception flag (`guard | round | sticky`)."
+    }
+  ],
+  "state_machines": [],
+  "datapath_and_logic": [
+    {
+      "section": "Round-to-Nearest-Even (RNE) & Carry-Out Renormalization",
+      "description": "Computes `round_up = guard & (round | sticky | frac_in[0])` and adds it to `{1'b0, frac_in}`. If `frac_rounded[53]` is set (mantissa overflow), right-shifts the significand (`frac_rounded[53:1]`) and increments `exp_out = exp_in + 12'd1`."
+    }
+  ]
+}

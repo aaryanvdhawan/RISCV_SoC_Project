@@ -1,0 +1,108 @@
+{
+  "module_name": "RegFile",
+  "unit_kind": "module",
+  "category": "Decode",
+  "source_file": "rtl/Decode/RegFile.sv",
+  "file_sha256": "d64217c5e9a9f941a5d40ac057ba018fa65b4a7b5fd2be7bf78c4ade4993a193",
+  "module_sha256": "d64217c5e9a9f941a5d40ac057ba018fa65b4a7b5fd2be7bf78c4ade4993a193",
+  "last_updated": "2026-11-15 01:53 UTC",
+  "overview": "Parameterized 32-entry by 32-bit general-purpose integer register file (`x0`\u2013`x31`) for the ID/WB stages. Features two combinational (asynchronous) read ports (`rs1_data`, `rs2_data`) and one rising-edge synchronous write port (`rd_addr`, `rd_data`, `rd_we`), with register `x0` (`5'd0`) hardwired to read zero and ignore writes.",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_Core",
+        "instance_name": "reg_file"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [
+    {
+      "name": "ADDR_WIDTH",
+      "kind": "parameter",
+      "type": "int/untyped",
+      "default": "5",
+      "description": "Register index bit width (default `5`, addressing `2^5 = 32` registers)."
+    },
+    {
+      "name": "DATA_WIDTH",
+      "kind": "parameter",
+      "type": "int/untyped",
+      "default": "32",
+      "description": "Register data bit width (default `32` bits)."
+    }
+  ],
+  "custom_types": [],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock triggering synchronous register writes on the rising edge."
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high synchronous reset clearing all 32 integer registers (`regs[0..31]`) to zero."
+    },
+    {
+      "name": "rs1_addr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[ADDR_WIDTH-1:0]",
+      "description": "5-bit source register 1 read address from ID stage (`instr_ID[19:15]`)."
+    },
+    {
+      "name": "rs2_addr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[ADDR_WIDTH-1:0]",
+      "description": "5-bit source register 2 read address from ID stage (`instr_ID[24:20]`)."
+    },
+    {
+      "name": "rd_addr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[ADDR_WIDTH-1:0]",
+      "description": "5-bit destination register write address from WB stage (`rd_WB`)."
+    },
+    {
+      "name": "rd_data",
+      "direction": "input",
+      "type": "logic",
+      "width": "[DATA_WIDTH-1:0]",
+      "description": "32-bit write-back data from WB stage (`ResultWB`)."
+    },
+    {
+      "name": "rd_we",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high write enable from WB stage (`RegWrite_WB`)."
+    },
+    {
+      "name": "rs1_data",
+      "direction": "output",
+      "type": "logic",
+      "width": "[DATA_WIDTH-1:0]",
+      "description": "32-bit asynchronous read data for source register 1 (`0` if `rs1_addr == 5'd0`)."
+    },
+    {
+      "name": "rs2_data",
+      "direction": "output",
+      "type": "logic",
+      "width": "[DATA_WIDTH-1:0]",
+      "description": "32-bit asynchronous read data for source register 2 (`0` if `rs2_addr == 5'd0`)."
+    }
+  ],
+  "state_machines": [],
+  "datapath_and_logic": [
+    {
+      "section": "Hardwired x0 Zero Register",
+      "description": "Both read ports multiplex `'0` whenever the address is `5'd0`, and the synchronous write block guards updates with `rd_we && (rd_addr != 5'd0)`."
+    }
+  ]
+}

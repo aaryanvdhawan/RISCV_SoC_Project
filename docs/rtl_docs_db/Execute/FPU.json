@@ -1,0 +1,165 @@
+{
+  "module_name": "FPU",
+  "unit_kind": "module",
+  "category": "Execute",
+  "source_file": "rtl/Execute/FPU.sv",
+  "file_sha256": "63ba63fb5a65c666de820ddd5dc1b137aa5a7358996a84594eaa09559d7bc836",
+  "module_sha256": "dc1936aa23b7343bf45ed25655ae981be368c442c4a84afaacdedd909f8cd20d",
+  "last_updated": "2026-11-15 01:53 UTC",
+  "overview": "Top-level IEEE-754 Single/Double-Precision (RV32FD) Floating-Point Unit in the EX stage. Unpacks 64-bit operands (`SR_A_fp_EX`, `SR_B_fp_EX`, `SR_C_fp_EX`) into an internal 65-bit `fp_data_t` representation with hardware NaN-boxing validation for single-precision inputs, dispatches operations across `ACU_Core`, `FMA_Core`, and `DIV_SQRT_Core` via a 3-state coordinator FSM (`IDLE`, `BUSY`, `WRITE_BACK`), and applies IEEE-754 single-precision NaN-boxing (`{32'hFFFF_FFFF, raw_result[31:0]}`) on output.",
+  "hierarchy": {
+    "instantiated_by": [],
+    "submodules": [
+      {
+        "module_type": "ACU_Core",
+        "instance_name": "acu_inst",
+        "description": "Arithmetic, Comparison, Sign-Injection, Min/Max, and Int/FP Conversion Core (`ACU_Core`)."
+      }
+    ]
+  },
+  "parameters": [],
+  "custom_types": [
+    {
+      "name": "fp_data_t",
+      "kind": "struct",
+      "definition": "struct packed { logic sign; logic [10:0] exp; logic [52:0] frac; }",
+      "description": "65-bit packed struct (`{logic sign; logic [10:0] exp; logic [52:0] frac;}`) representing unpacked floating-point numbers with an explicit hidden bit."
+    },
+    {
+      "name": "state_t",
+      "kind": "enum",
+      "definition": "enum logic [1:0] { IDLE, BUSY, WRITE_BACK }",
+      "description": "2-bit top-level FPU dispatcher FSM state enumeration (`IDLE`, `BUSY`, `WRITE_BACK`)."
+    }
+  ],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock driving the FPU dispatcher FSM and internal execution cores."
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high reset returning `State` to `IDLE` and `active_core` to `2'b00`."
+    },
+    {
+      "name": "SR_A_fp_EX",
+      "direction": "input",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": "64-bit forwarded floating-point source operand A (`rs1`)."
+    },
+    {
+      "name": "SR_B_fp_EX",
+      "direction": "input",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": "64-bit forwarded floating-point source operand B (`rs2`)."
+    },
+    {
+      "name": "SR_C_fp_EX",
+      "direction": "input",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": "64-bit forwarded floating-point source operand C (`rs3`) for fused multiply-add instructions."
+    },
+    {
+      "name": "rs1_int_EX",
+      "direction": "input",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": "64-bit integer operand from the integer datapath for `FCVT.S.W` / `FCVT.D.W` conversions."
+    },
+    {
+      "name": "FPUCtrl",
+      "direction": "input",
+      "type": "logic",
+      "width": "[4:0]",
+      "description": "5-bit FPU operation code from `ALUControl` (`5'b11111` when idle)."
+    },
+    {
+      "name": "Funct3_EX",
+      "direction": "input",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "3-bit instruction `funct3` field selecting rounding mode or sub-operation (`FSGNJ*`, `FMIN`/`FMAX`, `FEQ`/`FLT`/`FLE`)."
+    },
+    {
+      "name": "fmt_EX",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Precision format selector (`0` = 32-bit Single Precision RV32F, `1` = 64-bit Double Precision RV32D)."
+    },
+    {
+      "name": "fpu_result_EX",
+      "direction": "output",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": "64-bit floating-point or integer-comparison/conversion output (NaN-boxed when `!fmt_EX`)."
+    },
+    {
+      "name": "fpu_stall",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high pipeline stall output asserted in `IDLE` (upon valid `FPUCtrl`) and `BUSY`."
+    },
+    {
+      "name": "fpu_valid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high result valid strobe asserted for one cycle in `WRITE_BACK`."
+    },
+    {
+      "name": "fpu_flags_EX",
+      "direction": "output",
+      "type": "logic",
+      "width": "[4:0]",
+      "description": "5-bit IEEE-754 exception flags (`{NV, DZ, OF, UF, NX}`)."
+    }
+  ],
+  "state_machines": [
+    {
+      "name": "state_t",
+      "state_enum": "enum logic [1:0] { IDLE, BUSY, WRITE_BACK }",
+      "summary": "Coordinates sub-core start pulses, pipeline stall assertion (`fpu_stall`), and result multiplexing across `ACU_Core`, `FMA_Core`, and `DIV_SQRT_Core`.",
+      "states": [
+        {
+          "name": "IDLE",
+          "encoding": "0",
+          "behavior": "Monitors `FPUCtrl`. When `FPUCtrl != 5'b11111`, combinationally asserts `fpu_stall = 1'b1`, fires a 1-cycle start pulse (`start_fma`, `start_div`, or `start_acu`), and latches `active_core` (`01` for `FMUL` `00010` or `FMA` `10000..10011`, `10` for `FDIV` `00011` or `FSQRT` `01011`, `00` for `ACU_Core`).",
+          "transitions": "Transitions to `BUSY` when `FPUCtrl != 5'b11111`; otherwise remains in `IDLE`."
+        },
+        {
+          "name": "BUSY",
+          "encoding": "1",
+          "behavior": "Holds `fpu_stall = 1'b1` while waiting for the selected execution unit (`active_core`) to assert its completion signal (`acu_done`, `fma_done`, or `div_done`).",
+          "transitions": "Transitions to `WRITE_BACK` when the active core asserts `*_done`; otherwise stays in `BUSY`."
+        },
+        {
+          "name": "WRITE_BACK",
+          "encoding": "2",
+          "behavior": "Deasserts `fpu_stall = 1'b0` and asserts `fpu_valid = 1'b1` while routing `raw_result` from `active_core` through the output NaN-boxer to `fpu_result_EX`.",
+          "transitions": "Unconditionally returns to `IDLE` on the next clock edge."
+        }
+      ]
+    }
+  ],
+  "datapath_and_logic": [
+    {
+      "section": "NaN-Boxing Check & Operand Unpacking (`opA`, `opB`, `opC`)",
+      "description": "In single-precision mode (`!fmt_EX`), checks whether bits `[63:32]` equal `32'hFFFF_FFFF`. Validly boxed single-precision values are unpacked with explicit hidden bit `{29'b0, 1'b1, [22:0]}`; improperly boxed inputs are converted into canonical NaNs (`exp = 11'h7FF`, `frac = 0`). In double-precision mode (`fmt_EX`), unpacks `[63]`, `{1'b0, [62:52]}`, and `{1'b1, [51:0]}`."
+    },
+    {
+      "section": "Output Multiplexing & Single-Precision NaN-Boxing",
+      "description": "Selects `raw_result` from `acu_res` (`2'b00`), `fma_res` (`2'b01`), or `div_res` (`2'b10`) based on `active_core`, and formats `fpu_result_EX = (!fmt_EX) ? {32'hFFFF_FFFF, raw_result[31:0]} : raw_result`."
+    }
+  ]
+}

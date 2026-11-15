@@ -13,37 +13,48 @@ module ALUControl (
         ALUCtrl = 5'b11111; // Invalid code
         FPUCtrl = 5'b11111; // Invalid code
         if (fpuOp) begin
-            if(opcode == 7'b1010011) begin // OP-FP
+            if(opcode == 7'b1010011) begin // OP-FP (FPUCtrl aligned with RISC-V funct5 = funct7[6:2])
                 case(funct7[6:2])
                     5'b00000: FPUCtrl = 5'b00000; // FADD
                     5'b00001: FPUCtrl = 5'b00001; // FSUB
                     5'b00010: FPUCtrl = 5'b00010; // FMUL
                     5'b00011: FPUCtrl = 5'b00011; // FDIV
-                    5'b01011: FPUCtrl = 5'b00100; // FSQRT
-                    5'b00100: begin
+                    5'b01011: FPUCtrl = 5'b01011; // FSQRT
+                    5'b00100: begin               // FSGNJ / FSGNJN / FSGNJX (sub-op via funct3)
                         case (funct3)
-                            3'b000: FPUCtrl = 5'b00101; // FSGNJ
-                            3'b001: FPUCtrl = 5'b00110; // FSGNJN
-                            3'b010: FPUCtrl = 5'b00111; // FSGNJX
+                            3'b000,
+                            3'b001,
+                            3'b010:  FPUCtrl = 5'b00100;
                             default: FPUCtrl = 5'b11111;
                         endcase
                     end
-                    5'b00101: begin
+                    5'b00101: begin               // FMIN / FMAX (sub-op via funct3)
                         case (funct3)
-                            3'b000: FPUCtrl = 5'b01000; // FMIN
-                            3'b001: FPUCtrl = 5'b01001; // FMAX
+                            3'b000,
+                            3'b001:  FPUCtrl = 5'b00101;
                             default: FPUCtrl = 5'b11111;
                         endcase
                     end
-                    5'b11000: FPUCtrl = 5'b01010; // FCVT.W.S (FP to Int)
-                    5'b11010: FPUCtrl = 5'b01011; // FCVT.S.W (Int to FP)
-                    5'b10100: begin
+                    5'b10100: begin               // FLE / FLT / FEQ (sub-op via funct3)
                         case(funct3)
-                            3'b000: FPUCtrl = 5'b01110; // FLE
-                            3'b001: FPUCtrl = 5'b01101; // FLT
-                            3'b010: FPUCtrl = 5'b01100; // FEQ
+                            3'b000,
+                            3'b001,
+                            3'b010:  FPUCtrl = 5'b10100;
                             default: FPUCtrl = 5'b11111;
                         endcase
+                    end
+                    5'b11000: FPUCtrl = 5'b11000; // FCVT.W.S / FCVT.WU.S (FP to Int)
+                    5'b11010: FPUCtrl = 5'b11010; // FCVT.S.W / FCVT.S.WU (Int to FP)
+                    5'b11100: begin               // FMV.X.W (000) / FCLASS (001)
+                        case (funct3)
+                            3'b000,
+                            3'b001:  FPUCtrl = 5'b11100;
+                            default: FPUCtrl = 5'b11111;
+                        endcase
+                    end
+                    5'b11110: begin               // FMV.W.X (000)
+                        if (funct3 == 3'b000) FPUCtrl = 5'b11110;
+                        else                  FPUCtrl = 5'b11111;
                     end
                     default:  FPUCtrl = 5'b11111; // Invalid
                 endcase

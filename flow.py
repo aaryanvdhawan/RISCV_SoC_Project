@@ -1,7 +1,58 @@
 #!/usr/bin/env python3
 """
 flow.py - Unified RISC-V SoC Toolchain Automation CLI
-Automates LibreLane, Verilator, and OpenRAM workflows.
+Top-level dispatcher that routes commands to LibreLane, Verilator, and OpenRAM scripts.
+
+================================================================================
+SUBCOMMANDS & ARGUMENTS
+================================================================================
+Subcommands:
+  librelane <files...> [opts]  Invoke the LibreLane ASIC implementation flow
+                               (forwards all arguments to scripts/run_librelane.py).
+  <verilog_file> [opts]        Shorthand: passing a .sv/.v file directly routes
+                               to the 'librelane' subcommand automatically.
+  verilator [opts]             Invoke the Verilator lint/simulation workflow (planned).
+  openram [opts]               Invoke the OpenRAM macro compiler workflow (planned).
+  -h, --help                   Display help message and usage examples.
+
+Common LibreLane Options (forwarded to scripts/run_librelane.py):
+  -f, --file <PATH>            Primary Verilog/SystemVerilog file path.
+  -m, --module, --top <NAME>   Explicit top-level module name (defaults to file stem).
+  --test, --test-run           Mark as test run -> LibreLane/<module>/test_run/ (git-ignored).
+  --no-test, --prod            Mark as production run -> LibreLane/<module>/run/ (git-tracked).
+  --synth, --synthesis         Run synthesis only (stops after Yosys.Synthesis).
+  --full, --entire             Run full RTL-to-GDSII flow (Synthesis, PnR, DRC, LVS).
+  --clock, --clock-port <PORT> Specify clock port name (e.g., --clock clk).
+  --no-clock                   Specify purely combinational module (CLOCK_PORT: null).
+  --clock-period <FLOAT>       Clock period in nanoseconds (default: 10.0).
+  --core-util <INT>            Core utilization percentage, FP_CORE_UTIL (default: 40).
+  --density <FLOAT>            Target placement density, PL_TARGET_DENSITY (default: 0.50).
+  --run-dir <PATH>             Override output run directory path.
+  --tag <TAG_NAME>             Custom LibreLane run tag (--run-tag).
+  --dry-run                    Generate config.yaml and run folder without executing LibreLane.
+
+================================================================================
+EXAMPLE CLI USAGE
+================================================================================
+1. Interactive Run (shorthand syntax, prompts for Test/Prod, Clock, and Flow Mode):
+   ./flow.py rtl/Execute/ALU.sv
+
+2. Explicit Subcommand Syntax:
+   ./flow.py librelane rtl/Execute/ALU.sv --test --synth --no-clock
+
+3. Combinational Module - Test Run & Synthesis Only (git-ignored):
+   ./flow.py rtl/Decode/ControlUnit.sv --test --synth --no-clock
+
+4. Sequential Module - Production Run & Full RTL-to-GDSII Flow (git-tracked):
+   ./flow.py rtl/Decode/RegFile.sv --prod --full --clock clk --clock-period 10.0
+
+5. Multi-File Module with Explicit Top Module Name:
+   ./flow.py rtl/Execute/RV32M.sv rtl/Execute/SRT_Radix4_Divider.sv \
+       -m RV32M --test --synth --clock clk
+
+6. Dry Run to Verify Generated LibreLane Configuration:
+   ./flow.py rtl/Execute/ALU.sv --test --synth --no-clock --dry-run
+================================================================================
 """
 
 import sys
@@ -27,18 +78,27 @@ Run Types:
   --test, --test-run   Mark as test run -> outputs to LibreLane/<module>/test_run/ (ignored by git)
   --no-test, --prod    Mark as production run -> outputs to LibreLane/<module>/run/ (tracked by git)
 
+Flow Modes & Clock Options:
+  --synth, --synthesis Run synthesis only (stops at Yosys.Synthesis)
+  --full, --entire     Run complete RTL-to-GDSII flow
+  --clock <PORT>       Clock port name for sequential designs (e.g., --clock clk)
+  --no-clock           Combinational design (no clock port)
+  --clock-period <NS>  Target clock period in ns (default: 10.0)
+  -m, --module <NAME>  Explicit top-level module name
+  --dry-run            Create directory and config.yaml without running LibreLane
+
 LibreLane Examples:
   # Interactively choose test run vs production, clock, and synthesis vs full flow:
-  ./flow.py "Verilog Modules/ALU.sv"
+  ./flow.py rtl/Execute/ALU.sv
 
   # Explicit test run (git-ignored), synthesis only:
-  ./flow.py "Verilog Modules/ALU.sv" --test --synth --no-clock
+  ./flow.py rtl/Execute/ALU.sv --test --synth --no-clock
 
   # Explicit production run (tracked by git), full flow:
-  ./flow.py "Verilog Modules/RegFile.sv" --prod --clock clk --full
+  ./flow.py rtl/Decode/RegFile.sv --prod --clock clk --full
 
   # Multiple modules with explicit top:
-  ./flow.py "Verilog Modules/RV32M.sv" "Verilog Modules/SRT_Radix4_Divider.sv" -m RV32M --test --clock clk
+  ./flow.py rtl/Execute/RV32M.sv rtl/Execute/SRT_Radix4_Divider.sv -m RV32M --test --clock clk
 """
     )
 

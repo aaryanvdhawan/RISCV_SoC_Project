@@ -1,0 +1,207 @@
+{
+  "module_name": "L1I_Cache",
+  "unit_kind": "module",
+  "category": "Fetch",
+  "source_file": "rtl/Fetch/L1_Instr_cache.sv",
+  "file_sha256": "5fc1b93a4477f32c36ff40174e35e94d3f0094066938162cdbfaaa9122b8ee90",
+  "module_sha256": "2d2dfb0b86d6b823f808e400fce45cd466b324f312edad07fbc2f2d73ec52313",
+  "last_updated": "2026-11-15 01:53 UTC",
+  "overview": "1KB 2-way set-associative L1 Instruction Cache (32 sets x 2 ways x 16-byte cache lines) with a combinational hit read path and a 4-state AXI4 burst refill controller (`COMPARE`, `AXI_AR_REQ`, `AXI_R_WAIT`, `ALLOCATE`). Delivers 32-bit instructions in zero stall cycles on a cache hit and fetches 16-byte cache lines via 4-beat 32-bit `INCR` AXI4 read bursts on a cache miss.",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_Core",
+        "instance_name": "l1_icache_inst"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [
+    {
+      "name": "SETS",
+      "kind": "localparam",
+      "type": "implicit",
+      "default": "32",
+      "description": "Number of associative sets in the cache (fixed at `32`, indexed by `cpu_pc[8:4]`)."
+    },
+    {
+      "name": "WAYS",
+      "kind": "localparam",
+      "type": "implicit",
+      "default": "2",
+      "description": "Number of ways per set (fixed at `2`, managed via a toggle replacement pointer `target_way`)."
+    }
+  ],
+  "custom_types": [
+    {
+      "name": "state_t",
+      "kind": "enum",
+      "definition": "enum logic [1:0] { COMPARE, AXI_AR_REQ, AXI_R_WAIT, ALLOCATE }",
+      "description": "2-bit cache refill FSM state enumeration (`COMPARE`, `AXI_AR_REQ`, `AXI_R_WAIT`, `ALLOCATE`)."
+    }
+  ],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock driving cache array allocation, replacement way toggle, line buffer assembly, and FSM state."
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high asynchronous/synchronous reset clearing all `valid` bits and initializing `state <= COMPARE`."
+    },
+    {
+      "name": "cpu_pc",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "32-bit byte program counter from IF stage sliced into `tag[31:9]`, `index[8:4]`, and `offset[3:0]`."
+    },
+    {
+      "name": "cpu_req_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high instruction fetch request indicator from the CPU (tied high in `RISCV_Core`)."
+    },
+    {
+      "name": "cpu_instr_out",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "32-bit instruction word selected from the hitting 128-bit cache line using `offset[3:2]`."
+    },
+    {
+      "name": "cpu_stall",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high pipeline stall output asserted whenever `cpu_req_valid && (!cache_hit || state != COMPARE)`."
+    },
+    {
+      "name": "m_axi_araddr",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "16-byte aligned AXI4 read address (`{cpu_pc[31:4], 4'b0000}`)."
+    },
+    {
+      "name": "m_axi_arvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 Read Address valid flag asserted in `AXI_AR_REQ`."
+    },
+    {
+      "name": "m_axi_arready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 Read Address ready handshake input from `AXI_Interconnect`."
+    },
+    {
+      "name": "m_axi_arlen",
+      "direction": "output",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": "AXI4 burst length fixed at `8'd3` (4 beats per 16-byte cache line)."
+    },
+    {
+      "name": "m_axi_arsize",
+      "direction": "output",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "AXI4 beat size fixed at `3'b010` (4 bytes / 32 bits per beat)."
+    },
+    {
+      "name": "m_axi_arburst",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "AXI4 burst mode fixed at `2'b01` (`INCR` incrementing burst)."
+    },
+    {
+      "name": "m_axi_rdata",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "32-bit AXI4 read data beat shifted into the 128-bit `line_buffer`."
+    },
+    {
+      "name": "m_axi_rresp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "2-bit AXI4 read response status."
+    },
+    {
+      "name": "m_axi_rlast",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 read last-beat flag triggering transition from `AXI_R_WAIT` to `ALLOCATE`."
+    },
+    {
+      "name": "m_axi_rvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 read data valid flag enabling `line_buffer` capture and `beat_count` increment."
+    },
+    {
+      "name": "m_axi_rready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 read data ready flag asserted in `AXI_R_WAIT`."
+    }
+  ],
+  "state_machines": [
+    {
+      "name": "state_t",
+      "state_enum": "enum logic [1:0] { COMPARE, AXI_AR_REQ, AXI_R_WAIT, ALLOCATE }",
+      "summary": "4-state cache controller managing tag comparison, 4-beat AXI4 read burst line refills, and cache line allocation.",
+      "states": [
+        {
+          "name": "COMPARE",
+          "encoding": "0",
+          "behavior": "Performs combinational tag lookup across both ways (`hit_ways[0:1]`). On `cache_hit`, toggles `target_way <= ~target_way` and outputs `cpu_instr_out` with `cpu_stall = 0`.",
+          "transitions": "If `cache_miss` (`hit_ways == 2'b00 && cpu_req_valid`), transitions to `AXI_AR_REQ`; otherwise remains in `COMPARE`."
+        },
+        {
+          "name": "AXI_AR_REQ",
+          "encoding": "1",
+          "behavior": "Asserts `m_axi_arvalid = 1'b1` with aligned line address `{cpu_pc[31:4], 4'b0000}`, `arlen = 3`, `arsize = 3'b010`, and `arburst = 2'b01` while holding `cpu_stall = 1'b1`.",
+          "transitions": "When `m_axi_arready` is asserted, resets `beat_count <= 2'b00` and transitions to `AXI_R_WAIT`."
+        },
+        {
+          "name": "AXI_R_WAIT",
+          "encoding": "2",
+          "behavior": "Asserts `m_axi_rready = 1'b1`. On each `m_axi_rvalid` beat, writes `m_axi_rdata` into `line_buffer[beat_count*32 +: 32]` and increments `beat_count`.",
+          "transitions": "When `m_axi_rvalid && m_axi_rlast`, transitions to `ALLOCATE`; otherwise stays in `AXI_R_WAIT`."
+        },
+        {
+          "name": "ALLOCATE",
+          "encoding": "3",
+          "behavior": "Writes the assembled 128-bit `line_buffer`, 23-bit `tag`, and `valid = 1'b1` into `target_way` at `index`.",
+          "transitions": "Unconditionally transitions back to `COMPARE` on the next clock edge to resolve the CPU hit."
+        }
+      ]
+    }
+  ],
+  "datapath_and_logic": [
+    {
+      "section": "Address Slicing & 2-Way Tag Comparison",
+      "description": "Splits `cpu_pc` into a 23-bit tag (`[31:9]`), 5-bit set index (`[8:4]`), and 4-bit byte offset (`[3:0]`). Compares both ways in parallel (`hit_ways[w] = valid[w][index] && (tags[w][index] == tag)`) and selects the 32-bit word via `hit_data[offset[3:2]*32 +: 32]`."
+    },
+    {
+      "section": "Toggle Replacement Policy",
+      "description": "Maintains a 1-bit `target_way` pointer that toggles on every `cache_hit` in `COMPARE`, providing pseudo-random way selection when allocating a refilled line."
+    }
+  ]
+}

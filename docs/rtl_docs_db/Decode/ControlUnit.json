@@ -1,0 +1,125 @@
+{
+  "module_name": "ControlUnit",
+  "unit_kind": "module",
+  "category": "Decode",
+  "source_file": "rtl/Decode/ControlUnit.sv",
+  "file_sha256": "3767edbd770094ed4c32d2b404a1cbc379b761bd793fd9566fe89d013d11c23a",
+  "module_sha256": "3767edbd770094ed4c32d2b404a1cbc379b761bd793fd9566fe89d013d11c23a",
+  "last_updated": "2026-11-15 01:53 UTC",
+  "overview": "Purely combinational primary instruction decoder in the ID stage. Decodes the 7-bit `opcode` and 7-bit `funct7` fields of the current instruction to generate integer and floating-point register write enables (`regWrite`, `FpRegWrite`), memory write enable (`memWrite`), branch/jump flags (`branch`, `jump`), operand/immediate mux selectors (`aluSrc`, `ImmSrc`, `ResultSrc`), `aluOp`, `fpuOp`, and single/double precision select (`fpPrecision`).",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_Core",
+        "instance_name": "control_unit"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [],
+  "custom_types": [],
+  "ports": [
+    {
+      "name": "opcode",
+      "direction": "input",
+      "type": "logic",
+      "width": "[6:0]",
+      "description": "7-bit instruction opcode (`instr_ID[6:0]`) selecting the instruction class (R-type, I-type, Load, Store, Branch, JAL, JALR, LUI, AUIPC, LOAD-FP, STORE-FP, OP-FP, R4-FP)."
+    },
+    {
+      "name": "funct7",
+      "direction": "input",
+      "type": "logic",
+      "width": "[6:0]",
+      "description": "7-bit instruction function field (`instr_ID[31:25]`) used to distinguish FP comparisons/conversions targeting integer `rd` and single vs. double FP precision (`funct7[1:0]`)."
+    },
+    {
+      "name": "regWrite",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high write enable for the 32-bit integer `RegFile`."
+    },
+    {
+      "name": "memWrite",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high write enable for the L1 Data Cache (`Store` and `STORE-FP` opcodes)."
+    },
+    {
+      "name": "branch",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high conditional branch indicator (`7'b1100011`)."
+    },
+    {
+      "name": "aluOp",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "2-bit high-level ALU operation category (`00`=ADD for address/AUIPC, `01`=Branch compare, `10`=R/I-type decode)."
+    },
+    {
+      "name": "aluSrc",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "ALU operand B source selector (`0`=register `SR_B_EX`, `1`=sign-extended immediate `imm_EX`)."
+    },
+    {
+      "name": "ImmSrc",
+      "direction": "output",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "3-bit immediate format selector (`000`=I-type, `001`=S-type, `010`=B-type, `011`=J-type, `100`=U-type)."
+    },
+    {
+      "name": "ResultSrc",
+      "direction": "output",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "3-bit write-back result multiplexer selector (`000`=ALU, `001`=Memory read data, `010`=`PC+4`, `011`=`imm` for LUI, `100`=FPU result)."
+    },
+    {
+      "name": "jump",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high unconditional jump indicator (`JAL` `7'b1101111` and `JALR` `7'b1100111`)."
+    },
+    {
+      "name": "FpRegWrite",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high write enable for the 64-bit `FP_RegFile`."
+    },
+    {
+      "name": "fpuOp",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high flag activating floating-point decode in `ALUControl` (`OP-FP` and `FMADD`/`FMSUB`/`FNMSUB`/`FNMADD`)."
+    },
+    {
+      "name": "fpPrecision",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Floating-point format selector (`0` = RV32F Single Precision when `funct7[1:0] == 2'b00`, `1` = RV32D Double Precision)."
+    }
+  ],
+  "state_machines": [],
+  "datapath_and_logic": [
+    {
+      "section": "RV32I Base Integer Opcode Decoding",
+      "description": "Decodes R-type (`0110011`), I-type ALU (`0010011`), Load (`0000011`), Store (`0100011`), Branch (`1100011`), JAL (`1101111`), JALR (`1100111`), LUI (`0110111`), and AUIPC (`0010111`) with latch-free default zero assignments."
+    },
+    {
+      "section": "RV32FD Floating-Point Routing",
+      "description": "Supports `LOAD-FP` (`0000111`), `STORE-FP` (`0100111`), `OP-FP` (`1010011`), and R4-type fused multiply-add instructions (`1000011`, `1000111`, `1001011`, `1001111`). For `OP-FP` comparison (`funct7[6:2] == 5'b10100`), float-to-int conversion (`5'b11000`), and move/classify (`5'b11100`), asserts integer `regWrite` instead of `FpRegWrite`."
+    }
+  ]
+}

@@ -1,0 +1,83 @@
+{
+  "module_name": "ALUControl",
+  "unit_kind": "module",
+  "category": "Decode",
+  "source_file": "rtl/Decode/ALUControl.sv",
+  "file_sha256": "84fe071c72cada2f167ee3533ec769192d998ce7762e99fcfce7a8de19a90e5f",
+  "module_sha256": "84fe071c72cada2f167ee3533ec769192d998ce7762e99fcfce7a8de19a90e5f",
+  "last_updated": "2026-11-15 01:53 UTC",
+  "overview": "Purely combinational second-level instruction decoder translating `ALUOp`, `fpuOp`, `opcode`, `funct3`, and `funct7` into a 5-bit integer/RV32M operation code (`ALUCtrl`) and a 5-bit floating-point operation code (`FPUCtrl`) aligned with the RISC-V Reference Card `funct5` (`funct7[6:2]`) encodings. Defaults both outputs to `5'b11111` (invalid/idle) when inactive.",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_Core",
+        "instance_name": "alu_control"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [],
+  "custom_types": [],
+  "ports": [
+    {
+      "name": "funct7",
+      "direction": "input",
+      "type": "logic",
+      "width": "[6:0]",
+      "description": "7-bit function field (`instr_ID[31:25]`) selecting `SUB`/`SRA` (`funct7[5]`), `RV32M` (`7'b0000001`), or `OP-FP` `funct5` operation (`funct7[6:2]`)."
+    },
+    {
+      "name": "funct3",
+      "direction": "input",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "3-bit function field (`instr_ID[14:12]`) selecting ALU/branch sub-operations, RV32M operation, or validating FP sign-injection, min/max, comparison, move, and classify sub-modes."
+    },
+    {
+      "name": "ALUOp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "2-bit category code from `ControlUnit` (`00`=ADD, `01`=Branch comparison, `10`=R-type/I-type/M-ext)."
+    },
+    {
+      "name": "opcode",
+      "direction": "input",
+      "type": "logic",
+      "width": "[6:0]",
+      "description": "7-bit instruction opcode distinguishing R-type (`opcode[5] == 1`) from I-type (`opcode[5] == 0`) and identifying R4-type FMA instructions."
+    },
+    {
+      "name": "fpuOp",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high floating-point instruction indicator from `ControlUnit`."
+    },
+    {
+      "name": "ALUCtrl",
+      "direction": "output",
+      "type": "logic",
+      "width": "[4:0]",
+      "description": "5-bit integer execution control code: bit 4 flags RV32M (`{2'b10, funct3}`), while bits `[3:0]` encode standard ALU operations (`00000`=AND, `00001`=OR, `00010`=ADD, `00011`=SLT, `00100`=SLTU, `00101`=SLL, `00110`=XOR, `00111`=SRA, `01000`=SRL, `01100`=SUB)."
+    },
+    {
+      "name": "FPUCtrl",
+      "direction": "output",
+      "type": "logic",
+      "width": "[4:0]",
+      "description": "5-bit FPU operation selector aligned with `funct5` (`00000`=FADD, `00001`=FSUB, `00010`=FMUL, `00011`=FDIV, `00100`=FSGNJ/N/X, `00101`=FMIN/FMAX, `01011`=FSQRT, `10000`..`10011`=FMADD/FMSUB/FNMSUB/FNMADD, `10100`=FEQ/FLT/FLE, `11000`=FCVT.W.S/WU.S, `11010`=FCVT.S.W/S.WU, `11100`=FMV.X.W/FCLASS, `11110`=FMV.W.X, `11111`=NOP)."
+    }
+  ],
+  "state_machines": [],
+  "datapath_and_logic": [
+    {
+      "section": "Integer & Branch ALU Decoding",
+      "description": "Maps `ALUOp == 2'b00` (Loads, Stores, JALR, AUIPC) to `ADD` (`5'b00010`), `ALUOp == 2'b01` (Branches) to `SUB` (`BEQ`/`BNE`), `SLT` (`BLT`/`BGE`), or `SLTU` (`BLTU`/`BGEU`), and `ALUOp == 2'b10` to the full RV32I/RV32M arithmetic set. Only selects `SUB` when both `opcode[5]` (R-type) and `funct7[5]` are high so `ADDI` with negative immediates is never misdecoded as `SUB`."
+    },
+    {
+      "section": "RV32M & Floating-Point Control Generation",
+      "description": "Detects `RV32M` instructions via `opcode == 7'b0110011 && funct7 == 7'b0000001` and encodes `ALUCtrl = {2'b10, funct3}`. When `fpuOp` is high, maps `OP-FP` (`7'b1010011`) directly to its 5-bit `funct5 = funct7[6:2]` code (validating legal `funct3` sub-functions) and R4-type FMA opcodes (`7'b1000011`..`7'b1001111`) to `5'b10000`..`5'b10011`."
+    }
+  ]
+}

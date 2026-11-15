@@ -1,0 +1,137 @@
+{
+  "module_name": "SRT_Radix4_Divider",
+  "unit_kind": "module",
+  "category": "Execute",
+  "source_file": "rtl/Execute/SRT_Radix4_Divider.sv",
+  "file_sha256": "64c2ce1596d9b6a92ce84a3a650a0a779f3e082dcf98a30448a15601dd80a12f",
+  "module_sha256": "64c2ce1596d9b6a92ce84a3a650a0a779f3e082dcf98a30448a15601dd80a12f",
+  "last_updated": "2026-11-15 01:53 UTC",
+  "overview": "Multi-cycle 32-bit integer divider and remainder unit implementing radix-4 (2 bits per cycle) iterative shift-subtract division across 16 clock cycles in `DIVIDING`. Supports both signed two's-complement (`DIV`, `REM`) and unsigned (`DIVU`, `REMU`) operations, with single-cycle hardware bypass for division by zero per the RISC-V ISA specification.",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "RV32M",
+        "instance_name": "u_divider"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [],
+  "custom_types": [
+    {
+      "name": "state_t",
+      "kind": "enum",
+      "definition": "enum logic [1:0] { IDLE, DIVIDING, FINISH }",
+      "description": "2-bit divider FSM state enumeration (`IDLE`, `DIVIDING`, `FINISH`)."
+    }
+  ],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock driving the divider FSM, iteration counter (`count`), and partial remainder/quotient registers (`R`, `Q`)."
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high asynchronous/synchronous reset returning the FSM to `IDLE` and clearing `busy`, `valid`, and `count`."
+    },
+    {
+      "name": "start",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high start request from `RV32M` (`start && funct3[2]`)."
+    },
+    {
+      "name": "is_signed",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high signed operation selector (`1` for `DIV`/`REM`, `0` for `DIVU`/`REMU`)."
+    },
+    {
+      "name": "dividend",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "32-bit dividend input (`rs1`)."
+    },
+    {
+      "name": "divisor",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "32-bit divisor input (`rs2`)."
+    },
+    {
+      "name": "quotient",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "32-bit signed or unsigned quotient output (`32'hFFFF_FFFF` on divide-by-zero)."
+    },
+    {
+      "name": "remainder",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "32-bit remainder output with sign matching the dividend (`dividend` on divide-by-zero)."
+    },
+    {
+      "name": "busy",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high busy flag stalling the EX stage while division is in progress."
+    },
+    {
+      "name": "valid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Single-cycle active-high completion flag indicating `quotient` and `remainder` are ready."
+    }
+  ],
+  "state_machines": [
+    {
+      "name": "state_t",
+      "state_enum": "enum logic [1:0] { IDLE, DIVIDING, FINISH }",
+      "summary": "3-state iterative radix-4 division controller retiring 2 quotient bits per clock cycle over 16 cycles.",
+      "states": [
+        {
+          "name": "IDLE",
+          "encoding": "0",
+          "behavior": "Clears `valid <= 0`. When `start && !valid`: if `divisor == 0`, immediately outputs `quotient <= 32'hFFFF_FFFF`, `remainder <= dividend`, and `valid <= 1`. Otherwise converts inputs to magnitudes (`abs_dividend`, `abs_divisor`), records target signs (`sign_q`, `sign_r`), sets `busy <= 1`, initializes `count <= 16`, and latches `Q <= abs_dividend`, `R <= 0`, `D <= abs_divisor`.",
+          "transitions": "If `start && !valid && divisor != 0`, transitions to `DIVIDING`; otherwise remains in `IDLE`."
+        },
+        {
+          "name": "DIVIDING",
+          "encoding": "1",
+          "behavior": "Executes two cascaded radix-2 shift-and-subtract steps per cycle (`repeat (2)`) in combinational logic (`next_R`, `next_Q`), latching two new quotient bits into `Q` and decrementing `count` each cycle.",
+          "transitions": "When `count == 1`, transitions to `FINISH`; otherwise remains in `DIVIDING`."
+        },
+        {
+          "name": "FINISH",
+          "encoding": "2",
+          "behavior": "Applies final two's-complement sign correction (`quotient <= sign_q ? -Q : Q`, `remainder <= sign_r ? -R : R`), clears `busy <= 0`, and asserts `valid <= 1`.",
+          "transitions": "Unconditionally returns to `IDLE` on the next clock edge."
+        }
+      ]
+    }
+  ],
+  "datapath_and_logic": [
+    {
+      "section": "Radix-4 (2-Bit/Cycle) Combinational Step",
+      "description": "Uses a `repeat (2)` combinational block in `always_comb` to left-shift `{next_R, next_Q}` by 1 bit and compare `next_R >= D` twice per clock cycle, completing 32-bit division in 16 `DIVIDING` cycles."
+    },
+    {
+      "section": "Divide-by-Zero & Signed Magnitude Handling",
+      "description": "Pre-computes `abs_dividend` and `abs_divisor` before iteration and restores `sign_q = is_signed && (dividend[31] ^ divisor[31])` and `sign_r = is_signed && dividend[31]` in `FINISH`. Division by zero completes in 1 cycle returning `quotient = -1` (`0xFFFF_FFFF`) and `remainder = dividend`."
+    }
+  ]
+}

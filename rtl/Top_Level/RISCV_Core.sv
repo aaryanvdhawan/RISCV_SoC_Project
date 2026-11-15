@@ -60,6 +60,7 @@ module RISCV_Core (
     logic [1:0]  aluOp_ID;
     
     logic [4:0]  ALUCtrl_ID, ALUCtrl_EX;
+    logic [4:0]  FPUCtrl_ID, FPUCtrl_EX;
 
     logic [31:0] SR_A_EX, SR_B_EX, 
                  
@@ -288,6 +289,7 @@ module RISCV_Core (
             aluSrc_EX       <= 1'b0;
             jump_EX         <= 1'b0;
             ALUCtrl_EX      <= 5'b00000;
+            FPUCtrl_EX      <= 5'b11111;
             ResultSrc_EX    <= 3'b000;
             funct3_EX       <= 3'b000;
             opcode_EX       <= 7'b0000000;
@@ -315,7 +317,8 @@ module RISCV_Core (
             aluSrc_EX       <= 1'b0;
             jump_EX         <= 1'b0;
             ALUCtrl_EX      <= 5'b00000;
-            ResultSrc_EX    <= 2'b00;
+            FPUCtrl_EX      <= 5'b11111;
+            ResultSrc_EX    <= 3'b000;
             funct3_EX       <= 3'b000;
             opcode_EX       <= 7'b0000000;
             funct7_EX       <= 7'b0000000;
@@ -345,16 +348,17 @@ module RISCV_Core (
             aluSrc_EX       <= aluSrc_ID;
             jump_EX         <= jump_ID;
             ALUCtrl_EX      <= ALUCtrl_ID;
+            FPUCtrl_EX      <= FPUCtrl_ID;
             ResultSrc_EX    <= ResultSrc_ID;
             funct3_EX       <= funct3;
             opcode_EX       <= opcode;
             funct7_EX       <= funct7;
             // FPU/FP Register Pipeline
-            fpRegWrite_EX   <= fpRegWrite_ID;
+            fpRegWrite_EX   <= FpRegWrite_ID;
             fpuOp_EX        <= fpuOp_ID;
-            rs1_data_fp_EX  <= rs1_data_fp_ID;
-            rs2_data_fp_EX  <= rs2_data_fp_ID;
-            rs3_data_fp_EX  <= rs3_data_fp_ID;
+            rs1_data_fp_EX  <= fpu_rs1_data_ID;
+            rs2_data_fp_EX  <= fpu_rs2_data_ID;
+            rs3_data_fp_EX  <= fpu_rs3_data_ID;
             fpPrecision_EX  <= fpPrecision_ID;
         end
     end
@@ -362,7 +366,8 @@ module RISCV_Core (
     // EX Stage
     
     // Branch/Jump Target Calculation
-    assign pc_target_EX = pc_EX + imm_EX;
+    // JALR (7'b1100111) sets PC = (rs1 + imm) & ~1 via alu_result_EX; Branches and JAL set PC = pc_EX + imm_EX
+    assign pc_target_EX = (opcode_EX == 7'b1100111) ? {alu_result_EX[31:1], 1'b0} : (pc_EX + imm_EX);
 
     // MEM Stage
     logic [31:0] Forward_Data_MEM;

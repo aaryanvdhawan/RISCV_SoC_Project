@@ -24,8 +24,9 @@ module ControlUnit (
         ImmSrc     = 3'b000;
         ResultSrc  = 3'b000;
         jump       = 1'b0;
-        FpRegWrite = 1'b0;
-        fpuOp      = 1'b0;
+        FpRegWrite  = 1'b0;
+        fpuOp       = 1'b0;
+        fpPrecision = 1'b0;
         case (opcode)
             7'b0110011: begin // R-type
                 regWrite = 1'b1;
@@ -76,7 +77,7 @@ module ControlUnit (
                 ImmSrc = 3'b100; // U-type, ResultSrc 000 (ALU)
             end
             7'b0000111: begin // LOAD-FP (FLW, FLD)
-                fpRegWrite = 1'b1;
+                FpRegWrite = 1'b1;
                 aluSrc = 1'b1;     // Use ALU to calculate memory address (rs1 + imm)
                 ImmSrc = 3'b000;   // I-type immediate
                 ResultSrc = 3'b001;// Read from Memory
@@ -89,15 +90,15 @@ module ControlUnit (
             7'b1010011: begin // OP-FP (FADD, FSUB, FMUL, etc.)
                 fpuOp = 1'b1;      // Signal to use FPU control logic
                 ResultSrc = 3'b100; // Route FPU result to RegFile
-                if (funct7[6:2] == 5'b10100 || funct7[6:2] == 5'b11000) begin
-                    regWrite = 1'b1;   // Route to Integer Register File
-                    fpRegWrite = 1'b0;
-                    // Single vs Double Precision is determined by funct7[1:0] (0 = Single, 1 = Double)
-                    fpPrecision = (funct7[1:0] == 2'b00) ? 1'b0 : 1'b1;
+                // Single vs Double Precision is determined by funct7[1:0] (0 = Single, 1 = Double)
+                fpPrecision = (funct7[1:0] == 2'b00) ? 1'b0 : 1'b1;
+                if (funct7[6:2] == 5'b10100 || funct7[6:2] == 5'b11000 || funct7[6:2] == 5'b11100) begin
+                    regWrite = 1'b1;   // Route to Integer Register File (FCMP, FCVT.W.S, FMV.X.W, FCLASS)
+                    FpRegWrite = 1'b0;
                 end 
                 else begin
                     regWrite = 1'b0;
-                    fpRegWrite = 1'b1; // Route to FP Register File
+                    FpRegWrite = 1'b1; // Route to FP Register File
                 end
             end
             7'b1000011, // FMADD
@@ -105,11 +106,10 @@ module ControlUnit (
             7'b1001011, // FNMSUB
             7'b1001111: begin // FNMADD
                 fpuOp = 1'b1;
-                fpRegWrite = 1'b1;
+                FpRegWrite = 1'b1;
                 ResultSrc = 3'b100; // Route FPU result
                 // Single vs Double Precision is determined by funct7[1:0] (0 = Single, 1 = Double)
                 fpPrecision = (funct7[1:0] == 2'b00) ? 1'b0 : 1'b1;
-
             end
             default: ; // Defaults handled above
         endcase
