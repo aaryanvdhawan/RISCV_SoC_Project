@@ -611,9 +611,15 @@ int main(int argc, char** argv) {{
     Verilated::commandArgs(argc, argv);
     uint32_t seed = 0;
     bool seed_provided = false;
+    bool vcd_trace = false;
+    std::string trace_file_path = "../{mod_name}.trace";
     for (int i = 1; i < argc; ++i) {{
         std::string arg = argv[i];
-        if (arg == "--seed" && i + 1 < argc) {{
+        if (arg == "--trace" || arg == "--vcd") {{
+            vcd_trace = true;
+        }} else if (arg == "--trace-file" && i + 1 < argc) {{
+            trace_file_path = argv[++i];
+        }} else if (arg == "--seed" && i + 1 < argc) {{
             seed = static_cast<uint32_t>(std::stoul(argv[++i], nullptr, 0));
             seed_provided = true;
         }}
@@ -623,6 +629,26 @@ int main(int argc, char** argv) {{
         seed = rd();
         if (seed == 0) seed = 1;
     }}
+
+    V{mod_name}_dv* dut = new V{mod_name}_dv;
+    VerilatedVcdC* tfp = nullptr;
+    if (vcd_trace) {{
+        Verilated::traceEverOn(true);
+        tfp = new VerilatedVcdC;
+        dut->trace(tfp, 99);
+        tfp->open("{mod_name}_waveform.vcd");
+    }}
+
+    (void)trace_file_path;
+    // TODO: Drive DUT cycles, call dut->eval() and (if (tfp) tfp->dump(sim_time)), and log trace_file_path.
+    if (tfp) {{
+        dut->eval();
+        tfp->dump(0);
+        tfp->close();
+        delete tfp;
+    }}
+    delete dut;
+
     std::cout << "========================================================\\n";
     std::cout << " {mod_name} Layered Black-Box DV Summary\\n";
     std::cout << "--------------------------------------------------------\\n";
@@ -768,9 +794,19 @@ def cmd_run(args):
         print(f"[DV-TRACE-LOG] Cycle-by-cycle I/O trace saved to: {trace_file_path.relative_to(PROJECT_ROOT)}")
     print(f"[DV-LOG] Simulation log saved to: {sim_log_path.relative_to(PROJECT_ROOT)}")
     if args.trace:
-        vcds = list(build_dir.glob("*.vcd"))
+        vcds = sorted(build_dir.glob("*.vcd"))
         if vcds:
-            print(f"[DV-VCD] Waveform saved to: {vcds[0].relative_to(PROJECT_ROOT)}")
+            vcd_src = vcds[0]
+            rel_vcd = vcd_src.relative_to(PROJECT_ROOT) if vcd_src.is_relative_to(PROJECT_ROOT) else vcd_src
+            print(f"[DV-VCD] Waveform saved to: {rel_vcd}")
+            if getattr(args, "vcd_out", None):
+                dest = Path(args.vcd_out).expanduser().resolve()
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(vcd_src, dest)
+                rel_dest = dest.relative_to(PROJECT_ROOT) if dest.is_relative_to(PROJECT_ROOT) else dest
+                print(f"[DV-VCD] Waveform copied to: {rel_dest}")
+        else:
+            print(f"[DV-VCD] Warning: --trace was enabled, but no .vcd file was generated in {build_dir.relative_to(PROJECT_ROOT)}.", file=sys.stderr)
 
     sys.exit(sim_proc.returncode)
 
@@ -796,7 +832,8 @@ def main():
     p_run.add_argument("module", help="Target module name")
     p_run.add_argument("--tb", help="Path to C++ testbench file (default: verif/<Stage>/<Module>/<Module>_tb.cpp)")
     p_run.add_argument("--seed", help="32-bit random seed (decimal or 0x hex) for reproducible instruction sequences")
-    p_run.add_argument("--trace", action="store_true", help="Enable VCD waveform generation (--trace)")
+    p_run.add_argument("--trace", "--vcd", dest="trace", action="store_true", help="Enable VCD waveform generation (--trace / --vcd)")
+    p_run.add_argument("--vcd-out", default=None, help="Optional destination path to copy the generated .vcd waveform")
     p_run.add_argument("--timeout", type=int, default=30, help="Simulation runtime timeout in seconds (default: 30)")
 
     args = parser.parse_args()

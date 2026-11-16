@@ -62,13 +62,19 @@ source ./env.sh             # Load PATH, PDK_ROOT, OPENRAM_HOME, and PYTHONPATH 
 |---|---|---|
 | `librelane <files...>` *(or `./flow.py <file.sv>` shorthand)* | `scripts/run_librelane.py` | Generates `config.yaml` and run directories (`LibreLane/<module>/test_run/` for `--test` or `LibreLane/<module>/run/` for `--prod`), configures clocks (`--clock`, `--no-clock`, `--clock-period`) and floorplan density/utilization (`--core-util`, `--density`), supports multi-file tops (`-m`) and `--dry-run`, and runs Yosys synthesis (`--synth`) or full RTL-to-GDSII (`--full`). |
 | `pathfinder` *(alias: `ide`)* | `scripts/setup_sv_pathfinder.py` | Scans `rtl/**/*.sv`, topologically sorts dependencies, writes `.vscode/rtl.f` (leaving `--top` unset so every independent RTL root elaborates together), configures `.slang/server.json`, `.vscode/extensions.json`, and `.vscode/settings.json`, and auto-detects `Yosys` (`read_slang`) for `sv-pathfinder.schematicRuntimePath` (with optional `--install-oss-cad`, `--include-tb`, `--top`, and `--compiler`). |
-| `verilator` / `openram` | *(planned in `flow.py`)* | Reserved unified entry points in `flow.py`. Black-box Verilator DV currently runs via `.agents/skills/verilator-dv/scripts/dv_manager.py`. |
+| `verilator` | `scripts/run_verilator.py` | Runs documented C++ DV testbenches (via `dv_manager.py`), standalone `.sv` testbenches (`verilator --binary --trace`), or RTL lint (`lint`) with **VCD waveform generation enabled by default** (`verif/<Stage>/<Module>/build/<Module>_waveform.vcd` or `obj_dir/<tb>/<name>.vcd`; disable with `--no-vcd` or copy via `--vcd-out`). |
+| `openram` | *(planned in `flow.py`)* | Reserved unified entry point in `flow.py` for OpenRAM SRAM macro generation. |
 
 ```bash
 # LibreLane: interactive prompt, synthesis-only test run, or full production RTL-to-GDSII
 ./flow.py rtl/Execute/ALU.sv
 ./flow.py rtl/Execute/ALU.sv --test --synth --no-clock
 ./flow.py rtl/Execute/RV32M.sv rtl/Execute/SRT_Radix4_Divider.sv -m RV32M --prod --full --clock clk
+
+# Verilator: run simulation with VCD waveform generation (for VaporView) or lint
+./flow.py verilator RV32M --seed 0xCAFE1234
+./flow.py verilator Testbenches/RISCV_Core_InOrder_tb.sv
+./flow.py verilator lint
 
 # VS Code / sv-pathfinder: regenerate .vscode/rtl.f, .slang/server.json, and settings after RTL changes
 ./flow.py pathfinder

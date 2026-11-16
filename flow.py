@@ -11,7 +11,8 @@ Subcommands:
                                (forwards all arguments to scripts/run_librelane.py).
   <verilog_file> [opts]        Shorthand: passing a .sv/.v file directly routes
                                to the 'librelane' subcommand automatically.
-  verilator [opts]             Invoke the Verilator lint/simulation workflow (planned).
+  verilator [opts]             Run Verilator simulation (VCD enabled by default),
+                               black-box DV flows, or RTL lint (scripts/run_verilator.py).
   openram [opts]               Invoke the OpenRAM macro compiler workflow (planned).
   pathfinder [opts]            Generate .vscode/rtl.f, .slang/server.json, and
                                sv-pathfinder VS Code settings (alias: ide).
@@ -77,7 +78,7 @@ RISC-V SoC ASIC Flow Manager
 Usage:
   ./flow.py librelane <verilog_file(s)> [options]
   ./flow.py <verilog_file> [options]                (shorthand for librelane)
-  ./flow.py verilator [options]                     (planned next step)
+  ./flow.py verilator <module|tb.sv> [options]      (simulate with VCD waveform dump, DV, or lint)
   ./flow.py openram [options]                       (planned next step)
   ./flow.py pathfinder [options]                    (generate .vscode/rtl.f & sv-pathfinder config)
 
@@ -122,6 +123,7 @@ def main():
 
     librelane_script = SCRIPTS_DIR / "run_librelane.py"
     pathfinder_script = SCRIPTS_DIR / "setup_sv_pathfinder.py"
+    verilator_script = SCRIPTS_DIR / "run_verilator.py"
 
     if cmd == "librelane":
         proc = subprocess.run([sys.executable, str(librelane_script)] + args)
@@ -130,8 +132,8 @@ def main():
         proc = subprocess.run([sys.executable, str(pathfinder_script)] + args)
         sys.exit(proc.returncode)
     elif cmd == "verilator":
-        print("\n[Verilator Automation] Ready for implementation in the next step.\n")
-        sys.exit(0)
+        proc = subprocess.run([sys.executable, str(verilator_script)] + args)
+        sys.exit(proc.returncode)
     elif cmd == "openram":
         print("\n[OpenRAM Automation] Ready for implementation in the next step.\n")
         sys.exit(0)
