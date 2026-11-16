@@ -1,0 +1,8 @@
+{
+  "sv-pathfinder.compiler": "slang-server",
+  "sv-pathfinder.showModulesView": true,
+  "sv-pathfinder.valueAnnotationFormat": "hexadecimal",
+  "sv-pathfinder.schematicElaborationMode": "full",
+  "sv-pathfinder.schematicRuntimePath": "/nix/store/nrl23hi2vivafszjckjqpk9wibfw1qww-yosys-0.70",
+  "antigravity.enableInlineDiff": true
+}

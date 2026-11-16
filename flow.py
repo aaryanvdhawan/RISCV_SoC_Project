@@ -13,6 +13,8 @@ Subcommands:
                                to the 'librelane' subcommand automatically.
   verilator [opts]             Invoke the Verilator lint/simulation workflow (planned).
   openram [opts]               Invoke the OpenRAM macro compiler workflow (planned).
+  pathfinder [opts]            Generate .vscode/rtl.f, .slang/server.json, and
+                               sv-pathfinder VS Code settings (alias: ide).
   -h, --help                   Display help message and usage examples.
 
 Common LibreLane Options (forwarded to scripts/run_librelane.py):
@@ -77,6 +79,7 @@ Usage:
   ./flow.py <verilog_file> [options]                (shorthand for librelane)
   ./flow.py verilator [options]                     (planned next step)
   ./flow.py openram [options]                       (planned next step)
+  ./flow.py pathfinder [options]                    (generate .vscode/rtl.f & sv-pathfinder config)
 
 Run Types:
   --test, --test-run   Mark as test run -> outputs to LibreLane/<module>/test_run/ (ignored by git)
@@ -118,9 +121,13 @@ def main():
     args = sys.argv[2:]
 
     librelane_script = SCRIPTS_DIR / "run_librelane.py"
+    pathfinder_script = SCRIPTS_DIR / "setup_sv_pathfinder.py"
 
     if cmd == "librelane":
         proc = subprocess.run([sys.executable, str(librelane_script)] + args)
+        sys.exit(proc.returncode)
+    elif cmd in ("pathfinder", "ide"):
+        proc = subprocess.run([sys.executable, str(pathfinder_script)] + args)
         sys.exit(proc.returncode)
     elif cmd == "verilator":
         print("\n[Verilator Automation] Ready for implementation in the next step.\n")

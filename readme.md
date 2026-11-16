@@ -22,6 +22,14 @@ This project is/was being developed using Google Gemini IE Generative AI. I am u
 - **OpenRAM**: For compiling custom SRAM macros to be integrated into the SoC caches and register files.
 - **Google Gemini / Antigravity**: For assisting in RTL documentation, black-box C++ testbench generation, and toolchain automation via workspace skills.
 
+### VS Code RTL & Debug Extensions (`.vscode/extensions.json`)
+
+For Remote/WSL VS Code development, install these three extensions on the **Remote (WSL)** extension host:
+
+- **`sv-pathfinder` (`heyfey.sv-pathfinder`)**: SystemVerilog design navigation, elaborated hierarchy and **Modules** view, driver/load RTL tracing, Yosys-backed interactive schematic viewer (`sv-pathfinder.schematicRuntimePath` pointed at Nix **Yosys** with `read_slang`), and inline waveform annotations.
+- **`slang-server` (`Hudson-River-Trading.vscode-slang`)**: SystemVerilog Language Server Protocol (LSP) engine powered by `slang`. Provides live syntax/elaboration diagnostics, go-to-definition, and serves as `sv-pathfinder`'s default `.f` filelist backend via `.slang/server.json`.
+- **`VaporView` (`lramseyer.vaporview`)**: Native VS Code VCD/FST waveform viewer. Connects with `sv-pathfinder` to show signal values at the active marker inline in source files and schematics, and lets you push signals or entire scopes directly into waveforms.
+
 ---
 
 ## Toolchain Setup (Linux / WSL2)
@@ -46,12 +54,38 @@ source ./env.sh             # Load PATH, PDK_ROOT, OPENRAM_HOME, and PYTHONPATH 
 
 ---
 
+## Unified Automation CLI (`flow.py`)
+
+[`flow.py`](flow.py) is the top-level CLI dispatcher for the repository's EDA and IDE tooling. On every invocation, it automatically calls `setup_environment()` ([`scripts/flow_utils.py`](scripts/flow_utils.py)) to source `env.sh` and enforce `PATH`, `PDK_ROOT`, `OPENRAM_HOME`, `OPENRAM_TECH`, and `PYTHONPATH` before routing to the target backend:
+
+| Subcommand | Backend Script | What It Automates |
+|---|---|---|
+| `librelane <files...>` *(or `./flow.py <file.sv>` shorthand)* | `scripts/run_librelane.py` | Generates `config.yaml` and run directories (`LibreLane/<module>/test_run/` for `--test` or `LibreLane/<module>/run/` for `--prod`), configures clocks (`--clock`, `--no-clock`, `--clock-period`) and floorplan density/utilization (`--core-util`, `--density`), supports multi-file tops (`-m`) and `--dry-run`, and runs Yosys synthesis (`--synth`) or full RTL-to-GDSII (`--full`). |
+| `pathfinder` *(alias: `ide`)* | `scripts/setup_sv_pathfinder.py` | Scans `rtl/**/*.sv`, topologically sorts dependencies, writes `.vscode/rtl.f` (leaving `--top` unset so every independent RTL root elaborates together), configures `.slang/server.json`, `.vscode/extensions.json`, and `.vscode/settings.json`, and auto-detects `Yosys` (`read_slang`) for `sv-pathfinder.schematicRuntimePath` (with optional `--install-oss-cad`, `--include-tb`, `--top`, and `--compiler`). |
+| `verilator` / `openram` | *(planned in `flow.py`)* | Reserved unified entry points in `flow.py`. Black-box Verilator DV currently runs via `.agents/skills/verilator-dv/scripts/dv_manager.py`. |
+
+```bash
+# LibreLane: interactive prompt, synthesis-only test run, or full production RTL-to-GDSII
+./flow.py rtl/Execute/ALU.sv
+./flow.py rtl/Execute/ALU.sv --test --synth --no-clock
+./flow.py rtl/Execute/RV32M.sv rtl/Execute/SRT_Radix4_Divider.sv -m RV32M --prod --full --clock clk
+
+# VS Code / sv-pathfinder: regenerate .vscode/rtl.f, .slang/server.json, and settings after RTL changes
+./flow.py pathfinder
+./flow.py pathfinder --include-tb        # Also include Testbenches/*.sv
+./flow.py pathfinder --install-oss-cad   # Optional: download OSS CAD Suite into ~/oss-cad-suite
+```
+
+---
+
 ## Repository Directory Structure
 
 ```text
 RISCV_SoC_Project/
+├── .slang/                     # slang-server configuration (server.json pointing to .vscode/rtl.f)
+├── .vscode/                    # Auto-generated IDE config (rtl.f, settings.json, extensions.json)
 ├── rtl/                        # SystemVerilog (.sv) RTL source modules grouped by pipeline stage
-│   ├── Top_Level/              # RISCV_Core, AXI_Interconnect, HazardUnit, BootROM_AXI, axi4_if
+│   ├── Top_Level/              # RISCV_SoC_Top, RISCV_Core, AXI_Interconnect, HazardUnit, BootROM_AXI, axi4_if
 │   ├── Fetch/                  # L1I_Cache (2-way set-associative instruction cache)
 │   ├── Decode/                 # ControlUnit, ALUControl, RegFile, FP_RegFile, SignExtend
 │   ├── Execute/                # ALU, RV32M, SRT_Radix4_Divider, FPU, ACU_Core, LZC_64, FPU_Rounding_Unit
@@ -73,10 +107,10 @@ RISCV_SoC_Project/
 │   └── verilator-dv/           # Strict black-box Verilator C++ Design Verification skill
 ├── LibreLane/                  # Per-module ASIC implementation runs (config.yaml, synthesis, PnR)
 ├── OpenRAM/                    # OpenRAM macro configurations and generated SRAM outputs
-├── scripts/                    # Python automation backends (run_librelane.py, flow_utils.py)
+├── scripts/                    # Python automation backends (run_librelane.py, setup_sv_pathfinder.py, flow_utils.py)
 ├── Testbenches/                # Legacy standalone SystemVerilog testbenches (.sv)
 ├── TestCode/                   # RISC-V assembly and machine-code test programs
-├── flow.py                     # Unified top-level CLI dispatcher for LibreLane, Verilator, & OpenRAM
+├── flow.py                     # Unified top-level CLI dispatcher for LibreLane, sv-pathfinder, Verilator, & OpenRAM
 ├── sram_config.py              # Central SRAM macro configuration registry
 ├── setup.sh                    # Clean WSL2/Linux toolchain installer & smoke-test runner (logs to setup.log)
 └── env.sh                      # Shell environment setup for Sky130 PDK, Yosys, LibreLane, & OpenRAM

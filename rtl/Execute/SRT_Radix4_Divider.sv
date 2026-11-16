@@ -79,7 +79,7 @@ module SRT_Radix4_Divider (
         next_R = R;
         next_Q = Q;
         if (state == DIVIDING) begin 
-            repeat (2) begin
+            for (int i = 0; i < 2; i = i + 1) begin
                 {next_R, next_Q} = {next_R[30:0], next_Q, 1'b0};
                 if (next_R >= D) begin
                     next_R = next_R - D;

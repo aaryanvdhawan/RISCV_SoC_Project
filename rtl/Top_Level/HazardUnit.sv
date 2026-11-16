@@ -19,7 +19,7 @@ module HazardUnit (
     output logic        stall_WB,
     output logic        flush_ID,
     output logic        flush_EX,
-    // output logic        flush_MEM,
+    output logic        flush_MEM,
     output logic [1:0]  forwardA_EX,
     output logic [1:0]  forwardB_EX,
     output logic [1:0]  forwardA_fp_EX,

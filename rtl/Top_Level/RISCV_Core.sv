@@ -1,3 +1,4 @@
+`timescale 1ns/1ps
 module RISCV_Core (
     input  logic         clk,
     input  logic         reset,
@@ -83,7 +84,7 @@ module RISCV_Core (
     logic        mult_div_start; // New signal for RV32M mult/div unit
     logic        lt_unsigned_EX; // New signal for unsigned comparison result from ALU
     logic        lt_signed_EX; // New signal for signed comparison result from ALU
-
+    logic branch_taken_EX;
     logic [7:0] cpu_write_strb_MEM; // Pipeline register for write strobe
     logic [63:0] fpu_result_MEM; // Pipeline register for FPU result
     logic [63:0] fpu_ResultWB; // Pipeline register for FPU result in WB stage
@@ -248,7 +249,7 @@ module RISCV_Core (
     );
     
     logic [63:0] fpu_rs1_data_ID, fpu_rs2_data_ID, fpu_rs3_data_ID;
-    logic [63:0] fpu_ResultWB;
+    // logic [63:0] fpu_ResultWB;
     logic        fpuRegWrite_WB;
 
     FP_RegFile fp_reg_file (
@@ -485,7 +486,7 @@ module RISCV_Core (
         end
     end
     
-    logic branch_taken_EX;
+    
     always_comb begin
         case (funct3_EX)
             3'b000:  branch_taken_EX = zero_EX;           // BEQ
@@ -500,6 +501,7 @@ module RISCV_Core (
 
     // EX/MEM Pipeline Register
     logic fpRegWrite_MEM; // Pipeline register for FPU reg write enable in MEM stage
+    logic fpPrecision_MEM;
     always_ff @(posedge clk) begin
         if (reset) begin
             RegWrite_MEM   <= 1'b0;
@@ -551,7 +553,7 @@ module RISCV_Core (
 
 
     // L1 Data Cache
-    L1D_cache_64 l1_dcache_inst (
+    L1D_Cache_64 l1_dcache_inst (
         .clk            (clk),
         .reset          (reset),
         
