@@ -3,10 +3,12 @@ __pycache__/
 *.pyc
 *.pyo
 *.pyd
-env.sh
 
 # LibreLane, OpenRAM, and Verilator automated run/build artifacts
 LibreLane/**/test_run/
 OpenRAM/**/test_run/
 verif/**/build/
+obj_dir/
 scripts/__pycache__/
+setup.log
+docs/Digital Design & Computer Architecture RISC-V Edition.pdf

@@ -29,14 +29,15 @@ from typing import Any, Dict, List, Optional, Tuple
 # ============================================================================
 
 def find_project_root() -> Path:
-    """Locate RISCV_SoC_Project root containing rtl/."""
+    """Dynamically locate repository root containing `rtl/`."""
+    script_path = Path(__file__).resolve()
     cwd = Path.cwd().resolve()
-    for candidate in [
-        cwd,
-        cwd / "RISCV_SoC_Project",
-        Path(__file__).resolve().parents[3],
-        Path(__file__).resolve().parents[3] / "RISCV_SoC_Project",
-    ]:
+    candidates = [cwd, *script_path.parents, *cwd.parents]
+    for base in [cwd, *script_path.parents]:
+        for sub in (base, *([p for p in base.iterdir() if p.is_dir() and not p.name.startswith(".")] if base.exists() else [])):
+            if sub not in candidates:
+                candidates.append(sub)
+    for candidate in candidates:
         if (candidate / "rtl").is_dir():
             return candidate
     return cwd

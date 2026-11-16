@@ -6,7 +6,7 @@ Provides a strict guardrail between the DV Engineer agent and RTL source files:
 1. Reads ONLY from `docs/rtl_docs_db/<Category>/<ModuleName>.json` to display
    module specifications and C++ Verilator port mappings.
 2. Organizes all verification assets using the Hybrid Stage -> Module hierarchy:
-   `RISCV_SoC_Project/verif/<Category>/<ModuleName>/`
+   `verif/<Category>/<ModuleName>/`
      ├── <ModuleName>_tb.cpp         (Tracked: Layered C++ Verilator testbench: Gen/Drv/Mon/Chk)
      ├── <ModuleName>.trace          (Tracked: Cycle-by-cycle I/O & Sequence ID trace file)
      ├── <ModuleName>_dv_report.md   (Tracked: Black-box verification report & coverage summary)
@@ -25,12 +25,28 @@ import glob
 import json
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-SCRIPT_DIR = Path(__file__).resolve().parent
-PROJECT_ROOT = SCRIPT_DIR.parents[3]  # RISCV_SoC_Project
+
+def find_project_root() -> Path:
+    """Dynamically locate the repository root containing `rtl/` and `docs/`."""
+    script_path = Path(__file__).resolve()
+    cwd = Path.cwd().resolve()
+    candidates = [cwd, *script_path.parents, *cwd.parents]
+    for base in [cwd, *script_path.parents]:
+        for sub in (base, *([p for p in base.iterdir() if p.is_dir() and not p.name.startswith(".")] if base.exists() else [])):
+            if sub not in candidates:
+                candidates.append(sub)
+    for candidate in candidates:
+        if (candidate / "rtl").is_dir() or (candidate / "docs" / "rtl_docs_db").is_dir():
+            return candidate
+    return script_path.parents[3]
+
+
+PROJECT_ROOT = find_project_root()
 DOCS_DB_DIR = PROJECT_ROOT / "docs" / "rtl_docs_db"
 PDF_DOC_PATH = PROJECT_ROOT / "docs" / "RTL_Documentation.pdf"
 VERIF_ROOT = PROJECT_ROOT / "verif"
@@ -53,7 +69,7 @@ def load_all_docs() -> dict[str, dict]:
 
 
 def get_module_verif_dir(doc: dict) -> Path:
-    """Return `RISCV_SoC_Project/verif/<Category>/<ModuleName>`."""
+    """Return `verif/<Category>/<ModuleName>`."""
     cat = doc.get("category", "Other")
     mname = doc["module_name"]
     return VERIF_ROOT / cat / mname
@@ -631,7 +647,15 @@ def cmd_run(args):
         sys.exit(1)
 
     build_dir = mod_dir / "build"
+    verilator_bin = shutil.which("verilator") or "verilator"
+    ver_res = subprocess.run([verilator_bin, "--version"], capture_output=True, text=True)
+    verilator_sig = f"{verilator_bin}\n{ver_res.stdout.strip()}\n"
+    sig_file = build_dir / ".verilator_sig"
+    if build_dir.exists() and (not sig_file.exists() or sig_file.read_text(encoding="utf-8", errors="ignore") != verilator_sig):
+        # Wipe stale object/.d files left by an earlier Verilator prefix or version
+        shutil.rmtree(build_dir, ignore_errors=True)
     build_dir.mkdir(parents=True, exist_ok=True)
+    sig_file.write_text(verilator_sig, encoding="utf-8")
     VERIF_COMMON_DIR.mkdir(parents=True, exist_ok=True)
 
     sv_sources = resolve_sv_sources(mod_name, all_docs)

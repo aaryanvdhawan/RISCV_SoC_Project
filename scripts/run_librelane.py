@@ -167,14 +167,10 @@ def resolve_file(path_str: str, project_root: Path) -> Path:
     if p_proj.is_file():
         return p_proj.resolve()
 
-    # Check inside 'rtl' or 'Verilog Modules'
+    # Check inside 'rtl'
     p_rtl = project_root / "rtl" / path_str
     if p_rtl.is_file():
         return p_rtl.resolve()
-
-    p_vm = project_root / "Verilog Modules" / path_str
-    if p_vm.is_file():
-        return p_vm.resolve()
 
     raise FileNotFoundError(f"Verilog file not found: '{path_str}'")
 
@@ -188,15 +184,30 @@ def generate_config_yaml(
     density: float,
     pdk: str,
     scl: str,
+    run_dir: Optional[Path] = None,
+    project_root: Optional[Path] = None,
 ) -> dict:
     """Creates the dictionary configuration for LibreLane."""
+    verilog_entries: List[str] = []
+    for p in rtl_files:
+        resolved = p.resolve()
+        if run_dir is not None and (project_root is None or resolved.is_relative_to(project_root.resolve())):
+            try:
+                verilog_entries.append(Path(os.path.relpath(resolved, start=run_dir.resolve())).as_posix())
+                continue
+            except ValueError:
+                pass
+        verilog_entries.append(str(resolved))
+
+    density_pct = int(round(density * 100)) if float(density) <= 1.0 else int(round(density))
+
     config = {
         "DESIGN_NAME": design_name,
-        "VERILOG_FILES": [str(p.resolve()) for p in rtl_files],
+        "VERILOG_FILES": verilog_entries,
         "CLOCK_PERIOD": float(clock_period),
         "CLOCK_PORT": clock_port if clock_port else None,
         "FP_CORE_UTIL": int(core_util),
-        "PL_TARGET_DENSITY": float(density),
+        "PL_TARGET_DENSITY_PCT": density_pct,
         f"pdk::{pdk}*": {
             f"scl::{scl}": {
                 "FP_CORE_UTIL": int(core_util),
@@ -302,6 +313,8 @@ def run_librelane(
         density=density,
         pdk=pdk,
         scl=scl,
+        run_dir=module_run_dir,
+        project_root=project_root,
     )
 
     config_path = module_run_dir / "config.yaml"
@@ -335,7 +348,7 @@ def run_librelane(
     librelane_bin = shutil.which("librelane", path=env.get("PATH"))
     if not librelane_bin:
         print_error("LibreLane executable 'librelane' not found in PATH.")
-        print("Please verify RISCV_SoC_Project/env.sh is sourced or exists.")
+        print("Please verify ./env.sh is sourced or exists.")
         return 1
 
     # 9. Construct LibreLane command
@@ -388,8 +401,10 @@ def run_librelane(
         print_info("Run Output Directory", f"{latest_run}")
         print_info("Flow Log", f"{flow_log}")
 
-        stat_json = latest_run / "01-yosys-synthesis" / "reports" / "stat.json"
-        netlist = latest_run / "01-yosys-synthesis" / f"{design_name}.nl.v"
+        synth_dirs = sorted(latest_run.glob("*-yosys-synthesis"))
+        synth_dir = synth_dirs[-1] if synth_dirs else (latest_run / "01-yosys-synthesis")
+        stat_json = synth_dir / "reports" / "stat.json"
+        netlist = synth_dir / f"{design_name}.nl.v"
         stats = parse_synthesis_stats(stat_json)
 
         if stats:
@@ -522,7 +537,7 @@ Examples:
         "--density",
         type=float,
         default=0.50,
-        help="PL_TARGET_DENSITY target placement density (default: 0.50).",
+        help="PL_TARGET_DENSITY_PCT target placement density (fraction 0.0-1.0 or percentage 1-100, default: 0.50 -> 50%%).",
     )
     parser.add_argument(
         "--run-dir",

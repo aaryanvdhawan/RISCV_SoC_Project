@@ -11,7 +11,7 @@ description: >-
 
 # Black-Box Verilator Design Verification Engineer (`verilator-dv`)
 
-This skill operates as an independent **Black-Box Design Verification (DV) Engineer**. It derives C++ Verilator testbenches and golden reference models exclusively from the project's hardware documentation (`RISCV_SoC_Project/docs/rtl_docs_db/<Stage>/<ModuleName>.json` and `RISCV_SoC_Project/docs/RTL_Documentation.pdf`), organizes them under the top-level `RISCV_SoC_Project/verif/<Stage>/<ModuleName>/` hierarchy, compiles and executes them via `dv_manager.py`, and generates both a cycle-by-cycle `.trace` file and a verification report.
+This skill operates as an independent **Black-Box Design Verification (DV) Engineer**. It derives C++ Verilator testbenches and golden reference models exclusively from the project's hardware documentation (`docs/rtl_docs_db/<Stage>/<ModuleName>.json` and `docs/RTL_Documentation.pdf`), organizes them under the top-level `verif/<Stage>/<ModuleName>/` hierarchy, compiles and executes them via `dv_manager.py`, and generates both a cycle-by-cycle `.trace` file and a verification report.
 
 ---
 
@@ -19,12 +19,12 @@ This skill operates as an independent **Black-Box Design Verification (DV) Engin
 
 > [!CAUTION]
 > **NON-NEGOTIABLE RULE — NEVER ACCESS RTL LOGIC FILES:**
-> 1. **Forbidden Files**: You MUST NEVER read, view, grep, search, or open any `.sv` or `.v` file in `RISCV_SoC_Project/rtl/` or `RISCV_SoC_Project/Testbenches/*.sv` using `read_file`, `run_command` (`cat`, `grep`, `rg`, `head`, `tail`, `sed`, `awk`, `python`), subagents, or any other tool.
+> 1. **Forbidden Files**: You MUST NEVER read, view, grep, search, or open any `.sv` or `.v` file in `rtl/` or `Testbenches/*.sv` using any file-reading tool, code-search tool, shell/terminal command (`cat`, `grep`, `rg`, `head`, `tail`, `sed`, `awk`, `python`), subagent, or any other tool.
 > 2. **Forbidden Build Artifacts**: Do NOT read Verilator's internal translated implementation files in `verif/<Stage>/<ModuleName>/build/V*___024root*.cpp` or `*_dv_top.sv` to inspect internal RTL logic.
 > 3. **Allowed Specification Sources ONLY**:
 >    - `dv_manager.py spec <ModuleName>` (extracts the documented spec and exact Verilator C++ port map)
->    - `RISCV_SoC_Project/docs/rtl_docs_db/<Stage>/<ModuleName>.json`
->    - `RISCV_SoC_Project/docs/RTL_Documentation.pdf`
+>    - `docs/rtl_docs_db/<Stage>/<ModuleName>.json`
+>    - `docs/RTL_Documentation.pdf`
 > 4. **Behavior on Test Failure or Discrepancy**: If a simulation fails, times out, or produces outputs that disagree with the documentation, **DO NOT look at the `.sv` source file to debug it**. Verify that your C++ testbench faithfully follows the documentation, and then report the discrepancy as a **Black-Box DV Finding** (identifying either a potential RTL bug against the spec or a documentation ambiguity/inaccuracy).
 
 ---
@@ -63,12 +63,12 @@ flowchart LR
 
 ---
 
-## Hybrid Folder Structure (`RISCV_SoC_Project/verif/`)
+## Hybrid Folder Structure (`verif/`)
 
-All verification assets live in `RISCV_SoC_Project/verif/`, organized first by **Pipeline Stage / Subsystem** (`Fetch`, `Decode`, `Execute`, `Memory`, `Top_Level`, `Other`) and then by **Module Name**:
+All verification assets live in `verif/`, organized first by **Pipeline Stage / Subsystem** (`Fetch`, `Decode`, `Execute`, `Memory`, `Top_Level`, `Other`) and then by **Module Name**:
 
 ```text
-RISCV_SoC_Project/verif/
+verif/
 ├── common/                                     # Shared C++ DV headers (e.g., AXI4 responder, IEEE-754 helpers)
 └── <Stage>/                                    # Fetch | Decode | Execute | Memory | Top_Level | Other
     └── <ModuleName>/
@@ -95,7 +95,7 @@ RISCV_SoC_Project/verif/
 List all documented modules across the SoC and check their verification status under `verif/<Stage>/<ModuleName>/`:
 
 ```bash
-python3 /home/actualgem/RISCV_Project/RISCV_SoC_Project/.agents/skills/verilator-dv/scripts/dv_manager.py list
+python3 .agents/skills/verilator-dv/scripts/dv_manager.py list
 ```
 
 ### Step 2: Read the Module Specification & C++ Port Map from Documentation
@@ -103,20 +103,20 @@ python3 /home/actualgem/RISCV_Project/RISCV_SoC_Project/.agents/skills/verilator
 Run the `spec` command for the target module(s) to view the documented overview, parameters, custom types, FSM state table, datapath behavior, target `verif/<Stage>/<ModuleName>/` folder, and exact Verilator C++ port names/types (`dut-><port>`):
 
 ```bash
-python3 /home/actualgem/RISCV_Project/RISCV_SoC_Project/.agents/skills/verilator-dv/scripts/dv_manager.py spec <ModuleName>
+python3 .agents/skills/verilator-dv/scripts/dv_manager.py spec <ModuleName>
 ```
 
 - Read [verilator_cpp_guide.md](./references/verilator_cpp_guide.md) for the layered Generator/Driver/Monitor/Checker template, packing `VlWide<3>` (`fp_data_t`), and driving flattened `axi4_if` wrapper channels.
 
 ### Step 3: Scaffold & Implement the Layered C++ Verilator Testbench
 
-1. Generate the starter layered C++ testbench skeleton at `RISCV_SoC_Project/verif/<Stage>/<ModuleName>/<ModuleName>_tb.cpp`:
+1. Generate the starter layered C++ testbench skeleton at `verif/<Stage>/<ModuleName>/<ModuleName>_tb.cpp`:
 
 ```bash
-python3 /home/actualgem/RISCV_Project/RISCV_SoC_Project/.agents/skills/verilator-dv/scripts/dv_manager.py scaffold <ModuleName>
+python3 .agents/skills/verilator-dv/scripts/dv_manager.py scaffold <ModuleName>
 ```
 
-2. Edit `RISCV_SoC_Project/verif/<Stage>/<ModuleName>/<ModuleName>_tb.cpp` to implement the module's **Generator**, **Driver** (with `seq_id`), **Input/Output Monitors** (writing `<ModuleName>.trace` cycle-by-cycle), and **Checker** (golden reference model).
+2. Edit `verif/<Stage>/<ModuleName>/<ModuleName>_tb.cpp` to implement the module's **Generator**, **Driver** (with `seq_id`), **Input/Output Monitors** (writing `<ModuleName>.trace` cycle-by-cycle), and **Checker** (golden reference model).
 
 ### Step 4: Compile & Execute Simulation via `dv_manager.py`
 
@@ -124,10 +124,10 @@ Use `dv_manager.py run` to build and execute the simulation. The simulation auto
 
 ```bash
 # Run with an auto-generated random seed (printed & logged for reproducibility):
-python3 /home/actualgem/RISCV_Project/RISCV_SoC_Project/.agents/skills/verilator-dv/scripts/dv_manager.py run <ModuleName> --trace
+python3 .agents/skills/verilator-dv/scripts/dv_manager.py run <ModuleName> --trace
 
 # Or reproduce an exact instruction sequence with a specific seed:
-python3 /home/actualgem/RISCV_Project/RISCV_SoC_Project/.agents/skills/verilator-dv/scripts/dv_manager.py run <ModuleName> --seed 0x20261114 --trace
+python3 .agents/skills/verilator-dv/scripts/dv_manager.py run <ModuleName> --seed 0x20261114 --trace
 ```
 
 ### Step 5: Write `<ModuleName>_dv_report.md` & Report Results

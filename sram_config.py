@@ -12,7 +12,7 @@
 #   python3 $OPENRAM_HOME/../sram_compiler.py sram_config.py
 #
 #   # Override output directory or flags via OpenRAM CLI arguments:
-#   python3 $OPENRAM_HOME/../sram_compiler.py -o OpenRAM/sram_1kb/test_run sram_config.py
+#   python3 $OPENRAM_HOME/../sram_compiler.py -p OpenRAM/test_run/sram_1kb sram_config.py
 #
 # CONFIGURATION PARAMETERS:
 #   word_size (int)            Width of each memory word in bits (32 bits)
@@ -46,5 +46,5 @@ nominal_corner_only = True
 check_lvsdrc = False
 route_supplies = False  # Let LibreLane handle the top-level PDN
 
-output_path = "macro_sram_1kb"
+output_path = "OpenRAM/test_run/macro_sram_1kb"
 output_name = "sky130_sram_1kbyte_1rw_32x256"

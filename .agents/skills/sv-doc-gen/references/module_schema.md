@@ -1,7 +1,7 @@
 # Per-Module Documentation JSON Schema & Quality Guide
 
 Each SystemVerilog `module` or `interface` in `rtl/` is persisted as an individual JSON file at:
-`RISCV_SoC_Project/docs/rtl_docs_db/<Category>/<ModuleName>.json`
+`docs/rtl_docs_db/<Category>/<ModuleName>.json`
 
 When `sv_doc_manager.py sync <ModuleOrFile>` runs, it automatically populates and updates the structural fields (`module_name`, `unit_kind`, `category`, `source_file`, `file_sha256`, `module_sha256`, `hierarchy.instantiated_by`, `hierarchy.submodules`, `parameters`, `custom_types`, `ports`, and `state_machines` enum skeletons) while preserving all existing semantic descriptions.
 

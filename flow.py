@@ -123,7 +123,7 @@ def main():
         print("\n[OpenRAM Automation] Ready for implementation in the next step.\n")
         sys.exit(0)
     elif cmd.endswith(".sv") or cmd.endswith(".v") or "/" in cmd or "\\" in cmd:
-        # Shorthand: ./flow.py "Verilog Modules/ALU.sv" -> forwards directly to librelane
+        # Shorthand: ./flow.py rtl/Execute/ALU.sv -> forwards directly to librelane
         proc = subprocess.run([sys.executable, str(librelane_script), cmd] + args)
         sys.exit(proc.returncode)
     else:

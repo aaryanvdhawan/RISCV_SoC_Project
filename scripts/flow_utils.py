@@ -77,31 +77,33 @@ def print_error(msg: str):
 
 
 def find_project_root(start_dir: Optional[Path] = None) -> Path:
-    """Finds the root of RISCV_SoC_Project."""
+    """Finds the repository root directory containing `rtl/`."""
     if start_dir is None:
         start_dir = Path.cwd()
 
     curr = start_dir.resolve()
-    # If currently in RISCV_Project and RISCV_SoC_Project is a subdirectory
-    if (curr / "RISCV_SoC_Project").is_dir():
-        return curr / "RISCV_SoC_Project"
 
-    # Search upward
+    # Search upward from start_dir for the repository root
     for parent in [curr] + list(curr.parents):
-        if (parent / "rtl").is_dir() or (parent / "Verilog Modules").is_dir() or (parent / "env.sh").is_file():
-            return parent
-        if parent.name == "RISCV_SoC_Project":
+        if (parent / "rtl").is_dir() and (
+            (parent / "flow.py").is_file()
+            or (parent / ".git").exists()
+            or (parent / "env.sh").is_file()
+        ):
             return parent
 
-    # Fallback to standard location
-    standard_path = Path("/home/actualgem/RISCV_Project/RISCV_SoC_Project")
-    if standard_path.is_dir():
-        return standard_path
+    # Fall back to the directory containing scripts/ (the repository root)
+    repo_root = Path(__file__).resolve().parent.parent
+    if (repo_root / "rtl").is_dir():
+        return repo_root
 
     return curr
 
 
-def setup_environment(project_root: Optional[Path] = None) -> Dict[str, str]:
+def setup_environment(
+    project_root: Optional[Path] = None,
+    include_openram_pythonpath: bool = False,
+) -> Dict[str, str]:
     """Configures environment variables for LibreLane, Yosys, and OpenRAM."""
     if project_root is None:
         project_root = find_project_root()
@@ -109,18 +111,18 @@ def setup_environment(project_root: Optional[Path] = None) -> Dict[str, str]:
     env = os.environ.copy()
     home = Path.home()
 
-    # Prepend required binary paths to PATH
+    # Prepend required binary paths to PATH (Nix EDA profile & /usr/local ahead of ~/.local and /usr)
     bin_paths = [
-        str(home / ".local/bin"),
         str(home / ".nix-profile/bin"),
         "/nix/var/nix/profiles/default/bin",
+        str(home / ".local/bin"),
         "/usr/local/bin",
         "/usr/bin",
     ]
     current_path = env.get("PATH", "")
-    for p in reversed(bin_paths):
-        if p not in current_path.split(":"):
-            current_path = f"{p}:{current_path}"
+    path_parts = [p for p in current_path.split(":") if p and p not in bin_paths]
+    path_parts = bin_paths + path_parts
+    current_path = ":".join(path_parts)
     env["PATH"] = current_path
     os.environ["PATH"] = current_path
 
@@ -137,18 +139,21 @@ def setup_environment(project_root: Optional[Path] = None) -> Dict[str, str]:
     os.environ["OPENRAM_HOME"] = openram_home
     os.environ["OPENRAM_TECH"] = openram_tech
 
-    # Python Path
-    python_paths = [
-        openram_home,
-        str(home / ".local/lib/python3.14/site-packages"),
-        str(project_root),
-    ]
+    # Python Path (keep user site-packages out of PYTHONPATH so stdlib is never shadowed)
+    python_paths = [str(project_root)]
+    if include_openram_pythonpath:
+        python_paths = [
+            openram_home,
+            str(project_root),
+        ]
     curr_pythonpath = env.get("PYTHONPATH", "")
-    for p in python_paths:
-        if p not in curr_pythonpath.split(":"):
-            curr_pythonpath = f"{p}:{curr_pythonpath}"
+    py_parts = [p for p in curr_pythonpath.split(":") if p]
+    for p in reversed(python_paths):
+        if p not in py_parts:
+            py_parts.insert(0, p)
         if p not in sys.path:
             sys.path.insert(0, p)
+    curr_pythonpath = ":".join(py_parts)
     env["PYTHONPATH"] = curr_pythonpath
     os.environ["PYTHONPATH"] = curr_pythonpath
 

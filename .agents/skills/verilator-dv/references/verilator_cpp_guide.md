@@ -90,7 +90,7 @@ Whenever a documented module (`BootROM_AXI`, `Dummy_AXI_RAM`, `AXI_Interconnect`
 ### Repo-Relative File Reference Rule
 In all generated files — including `<ModuleName>_dv_report.md`, `<ModuleName>.trace`, and C++ simulation summary output — **ONLY use relative paths from the top-level directory of the git repository**:
 - Good: `docs/rtl_docs_db/<Stage>/<ModuleName>.json`, `docs/RTL_Documentation.pdf`, `verif/<Stage>/<ModuleName>/<ModuleName>_tb.cpp`, `verif/<Stage>/<ModuleName>/<ModuleName>.trace`
-- Forbidden: Full filesystem paths (`/home/actualgem/...`) or outer workspace prefixes (`RISCV_SoC_Project/...`).
+- Forbidden: Full filesystem paths (`/home/<user>/...`) or outer workspace prefixes.
 
 ### Handling Verification Failures (Strict Black-Box Rule)
 If the Checker detects a mismatch on `seq_id`:
