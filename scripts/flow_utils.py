@@ -38,6 +38,8 @@ Key Functions & Arguments:
 import os
 import sys
 import json
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Dict, Optional, Any
 
@@ -100,16 +102,55 @@ def find_project_root(start_dir: Optional[Path] = None) -> Path:
     return curr
 
 
+def _source_env_sh(env_sh: Path, base_env: Dict[str, str]) -> Dict[str, str]:
+    """Source repo env.sh in a quiet subshell and return merged environment variables."""
+    if not env_sh.is_file():
+        return base_env
+
+    bash_bin = shutil.which("bash") or "/bin/bash"
+    if not Path(bash_bin).exists():
+        return base_env
+
+    try:
+        res = subprocess.run(
+            [bash_bin, "-c", 'set -e; source "$1" >/dev/null 2>&1; env -0', "_", str(env_sh)],
+            cwd=str(env_sh.parent),
+            env=base_env,
+            capture_output=True,
+            check=False,
+        )
+    except OSError:
+        return base_env
+
+    if res.returncode != 0 or not res.stdout:
+        return base_env
+
+    merged = base_env.copy()
+    for entry in res.stdout.split(b"\x00"):
+        if not entry or b"=" not in entry:
+            continue
+        key_b, val_b = entry.split(b"=", 1)
+        key = key_b.decode("utf-8", errors="surrogateescape")
+        if key in ("PWD", "OLDPWD", "SHLVL", "_"):
+            continue
+        merged[key] = val_b.decode("utf-8", errors="surrogateescape")
+    return merged
+
+
 def setup_environment(
     project_root: Optional[Path] = None,
     include_openram_pythonpath: bool = False,
 ) -> Dict[str, str]:
-    """Configures environment variables for LibreLane, Yosys, and OpenRAM."""
+    """Loads repo env.sh (if present) and enforces tool PATH/PYTHONPATH order."""
     if project_root is None:
         project_root = find_project_root()
 
-    env = os.environ.copy()
+    env = _source_env_sh(project_root / "env.sh", os.environ.copy())
     home = Path.home()
+
+    # Sync any variables loaded from env.sh (Nix, PDK_ROOT, OPENRAM_*, etc.) into os.environ
+    for key, val in env.items():
+        os.environ[key] = val
 
     # Prepend required binary paths to PATH (Nix EDA profile & /usr/local ahead of ~/.local and /usr)
     bin_paths = [

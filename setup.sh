@@ -24,6 +24,37 @@
 #   --openram-dir <PATH>      Target OpenRAM directory (default: $HOME/.openram)
 #   -h, --help                Show this help message
 # ==============================================================================
+#
+# REQUIRED PACKAGES & INSTALL SOURCES:
+# ------------------------------------------------------------------------------
+#   1. System / Build Prerequisites (Debian/Ubuntu apt):
+#      - Core toolchain : git, curl, xz-utils, ca-certificates, build-essential,
+#                         autoconf, flex, bison, ccache, help2man, pkg-config
+#      - Perl / Python  : perl, perl-doc, python3, python3-pip, python3-dev,
+#                         python3-venv
+#      - Perf / libs    : libgoogle-perftools-dev, numactl, zlib1g, zlib1g-dev,
+#                         liblz4-dev, plus optional libfl2, libfl-dev,
+#                         libjemalloc-dev (depending on distro release)
+#   2. Verilator (compiled from source -> /usr/local/bin/verilator*):
+#      - Source         : https://github.com/verilator/verilator.git
+#                         (checks out latest release tag 'v*', or --verilator-tag)
+#   3. Nix, LibreLane & Standalone EDA Tools (~/.nix-profile, /nix):
+#      - Nix Installer  : https://artifacts.nixos.org/nix-installer
+#      - Binary Cache   : https://nix-cache.fossi-foundation.org (FOSSi)
+#      - LibreLane      : github:librelane/librelane (latest GitHub release tag,
+#                         or --librelane-ref; fallback overlay disables iverilog
+#                         check suite if local sandbox/WSL tests fail)
+#      - Extra EDA tools: github:fossi-foundation/nix-eda#{yosys,magic,netgen}
+#   4. OpenRAM & Sky130 PDK Collateral ($OPENRAM_DIR, $PDK_ROOT):
+#      - OpenRAM Source : https://github.com/VLSIDA/OpenRAM.git (depth=1)
+#                         (creates its own Nix devShell venv at
+#                          $OPENRAM_DIR/compiler/.venv)
+#      - Repo Python    : pyyaml (pip --user; PyPI 'argparse' is stripped out so
+#                         Python 3 stdlib argparse is never shadowed)
+#      - Sky130 PDK     : OpenRAM `make sky130-pdk sky130-install` (clones
+#                         skywater-pdk + sky130_fd_bd_sram and fetches Ciel Sky130)
+#                         + LibreLane Ciel Sky130 download during first run.
+# ==============================================================================
 
 set -euo pipefail
 
@@ -166,6 +197,7 @@ pip_uninstall() {
     fi
 }
 
+# Locate the Nix daemon/single-user profile script and prepend Nix profile binaries to PATH.
 source_nix_env() {
     if [[ -f /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh ]]; then
         # shellcheck disable=SC1091
@@ -181,6 +213,7 @@ source_nix_env() {
     export PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH"
 }
 
+# Restart Nix background daemon (systemd or non-systemd WSL) so nix.conf changes take effect.
 ensure_nix_daemon() {
     # Single-user Nix has no daemon socket; multi-user / Determinate Nix uses nix-daemon or determinate-nixd
     if command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
@@ -202,6 +235,7 @@ ensure_nix_daemon() {
     fi
 }
 
+# Idempotently append a configuration directive to a Nix config file (user or system-wide).
 append_nix_conf_line() {
     local conf_file="$1"
     local line="$2"
@@ -219,6 +253,9 @@ append_nix_conf_line() {
     fi
 }
 
+# Register nix-command/flakes and the FOSSi Foundation binary cache so LibreLane
+# and EDA tools download prebuilt binaries instead of compiling LLVM/OpenROAD locally.
+# Adding the invoking user to extra-trusted-users lets the Nix daemon accept flake substituters.
 configure_nix_cache() {
     local current_user
     current_user="$(id -un)"
@@ -478,12 +515,16 @@ success "System prerequisites installed."
 # ------------------------------------------------------------------------------
 # Step 3: Build & Install Verilator from Source
 # ------------------------------------------------------------------------------
+# Temporary working directory under /tmp for Verilator source build, Nix
+# installer download, and optional flake wrapper (auto-deleted by EXIT trap).
 BUILD_TMP="$(mktemp -d /tmp/riscv_soc_setup.XXXXXX)"
 
 if [[ "$SKIP_VERILATOR" -eq 0 ]]; then
     info "Step 3/6: Building Verilator from upstream source..."
     VERILATOR_SRC="$BUILD_TMP/verilator"
 
+    # Clone upstream Verilator and check out either the requested --verilator-tag
+    # or the newest stable semantic release tag ('vX.Y' / 'vX.Y.Z').
     git clone https://github.com/verilator/verilator.git "$VERILATOR_SRC"
     pushd "$VERILATOR_SRC" >/dev/null
 
@@ -497,6 +538,8 @@ if [[ "$SKIP_VERILATOR" -eq 0 ]]; then
         warn "No release tag found; building default branch."
     fi
 
+    # Clear VERILATOR_ROOT so configure targets /usr/local instead of a stale install,
+    # then compile with the RAM-safe $JOBS cap and wipe old DV build/ caches.
     unset VERILATOR_ROOT
     autoconf
     ./configure
@@ -518,6 +561,7 @@ fi
 info "Step 4/6: Configuring Nix + FOSSi binary cache and installing LibreLane..."
 source_nix_env
 
+# Bootstrap Nix via the Determinate/NixOS installer with flakes & FOSSi substituter enabled.
 if ! command -v nix >/dev/null 2>&1; then
     info "Nix not found; installing Nix via Determinate/NixOS installer..."
     curl --proto '=https' --tlsv1.2 -fsSL https://artifacts.nixos.org/nix-installer -o "$BUILD_TMP/nix-installer"
@@ -531,6 +575,7 @@ fi
 
 configure_nix_cache
 
+# Resolve the latest tagged LibreLane release from GitHub unless --librelane-ref was provided.
 if [[ -z "$LIBRELANE_REF" ]]; then
     LIBRELANE_REF="$(curl -fsSL https://api.github.com/repos/librelane/librelane/releases/latest 2>/dev/null | python3 -c '
 import json, sys
@@ -544,6 +589,9 @@ fi
 LIBRELANE_FLAKE="github:librelane/librelane${LIBRELANE_REF:+/$LIBRELANE_REF}"
 info "Installing LibreLane from ${LIBRELANE_FLAKE} into Nix profile (cores=${JOBS}, max-jobs=1)..."
 
+# Install LibreLane (max-jobs=1 keeps Nix memory bounded on WSL2). If upstream
+# iverilog's check phase fails inside the local Nix sandbox, retry with an inline
+# flake overlay that sets iverilog.doCheck = false.
 if ! nix profile add --accept-flake-config --cores "$JOBS" --max-jobs 1 "$LIBRELANE_FLAKE"; then
     warn "Direct install of ${LIBRELANE_FLAKE} failed (e.g. local iverilog check failure)."
     warn "Retrying via local flake wrapper with iverilog.doCheck = false..."
@@ -587,6 +635,8 @@ EOF
     nix profile add --accept-flake-config --cores "$JOBS" --max-jobs 1 "path:${OVERRIDE_FLAKE_DIR}#default"
 fi
 
+# Expose standalone Yosys, Magic, and Netgen directly on PATH via FOSSi's nix-eda
+# flake (LibreLane bundles its own copies, while env.sh and manual flows use these).
 info "Installing standalone Yosys, Magic, and Netgen into Nix profile for env.sh..."
 for eda_pkg in yosys magic netgen; do
     nix profile add --accept-flake-config --cores "$JOBS" --max-jobs 1 "github:fossi-foundation/nix-eda#${eda_pkg}" || \
@@ -600,6 +650,7 @@ success "LibreLane installed: $(librelane --version 2>/dev/null || which librela
 # Step 5: Install OpenRAM (~/.openram) & Repo Python Dependencies
 # ------------------------------------------------------------------------------
 info "Step 5/6: Installing OpenRAM into $OPENRAM_DIR..."
+# Shallow-clone upstream VLSIDA/OpenRAM into $OPENRAM_DIR (outside the repo).
 git clone --depth 1 https://github.com/VLSIDA/OpenRAM.git "$OPENRAM_DIR"
 
 # Repo automation scripts require PyYAML; OpenRAM manages its own dependencies inside
@@ -611,6 +662,8 @@ pip_user_install pyyaml
 pip_uninstall argparse
 rm -rf "$HOME"/.local/lib/python*/site-packages/argparse*
 
+# Populate Sky130 PDK & OpenRAM SRAM bitcell collateral (sky130_fd_bd_sram) under $PDK_ROOT
+# and link SPICE/GDS/MAGLEF libraries into $OPENRAM_DIR/technology/sky130/.
 if [[ ! -d "$PDK_ROOT/sky130_fd_bd_sram" ]] || [[ ! -f "$OPENRAM_DIR/technology/sky130/sp_lib/sky130_fd_bd_sram__sram_sp_cell_opt1.sp" ]]; then
     if [[ -f "$OPENRAM_DIR/Makefile" ]]; then
         mkdir -p "$PDK_ROOT"
@@ -627,6 +680,8 @@ success "OpenRAM installed at $OPENRAM_DIR"
 # ------------------------------------------------------------------------------
 # Step 6: Generate env.sh in Repository Root
 # ------------------------------------------------------------------------------
+# Write env.sh so users and automation scripts share consistent PATH, PDK_ROOT,
+# OPENRAM_HOME/OPENRAM_TECH, and PYTHONPATH ordering (Nix -> ~/.local/bin -> /usr/local/bin).
 info "Step 6/6: Generating $REPO_ROOT/env.sh..."
 cat > "$REPO_ROOT/env.sh" <<EOF
 #!/bin/bash
@@ -666,20 +721,26 @@ success "Generated $REPO_ROOT/env.sh"
 # ------------------------------------------------------------------------------
 # Verification / Smoke Tests
 # ------------------------------------------------------------------------------
+# Validate end-to-end health across Python stdlib, Verilator DV, LibreLane PnR/GDSII,
+# and OpenRAM macro generation (smoke outputs go to git-ignored test_run directories).
 if [[ "$SKIP_SMOKE" -eq 0 ]]; then
     info "Running post-install smoke checks..."
     # shellcheck disable=SC1091
     source "$REPO_ROOT/env.sh"
 
+    # Confirm stdlib argparse is loaded rather than a ~/.local PyPI backport
     info "Checking Python stdlib argparse integrity..."
     python3 -c 'import argparse, yaml; p = argparse.__file__; assert ".local" not in p, f"Shadowed argparse: {p}"; print("  argparse:", p)'
 
+    # Compile and simulate the RV32M black-box Verilator C++ testbench
     info "Smoke-testing Verilator DV (RV32M)..."
     python3 "$REPO_ROOT/.agents/skills/verilator-dv/scripts/dv_manager.py" run RV32M --seed 0xCAFE1234
 
+    # Run a full combinational RTL-to-GDSII LibreLane pass on ALU.sv
     info "Smoke-testing LibreLane full RTL-to-GDSII flow (ALU -> LibreLane/test_run/smoke_alu)..."
     "$REPO_ROOT/flow.py" rtl/Execute/ALU.sv --test --full --no-clock --run-dir "$REPO_ROOT/LibreLane/test_run/smoke_alu"
 
+    # Compile a 1KB single-port Sky130 SRAM macro using OpenRAM + sram_config.py
     info "Smoke-testing OpenRAM compiler (1KB Sky130 SRAM)..."
     mkdir -p "$REPO_ROOT/OpenRAM/test_run/smoke_sram_1kb"
     (cd "$REPO_ROOT" && python3 "$OPENRAM_HOME/../sram_compiler.py" -p OpenRAM/test_run/smoke_sram_1kb sram_config.py)

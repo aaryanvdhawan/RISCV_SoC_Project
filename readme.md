@@ -24,6 +24,28 @@ This project is/was being developed using Google Gemini IE Generative AI. I am u
 
 ---
 
+## Toolchain Setup (Linux / WSL2)
+
+Run `./setup.sh` from the repository root on Debian/Ubuntu Linux or WSL2 to perform a clean install (or upgrade via `--skip-uninstall`) of the full open-source RTL, ASIC, and SRAM toolchain:
+
+1. **Pre-flight & Disk Estimate**: Detects Linux/WSL2, sets a RAM-safe build job limit, reports an itemized calibrated disk-space estimate (~17.1 GiB persistent + ~2.0 GiB temporary `/tmp` scratch) alongside live `df` free space, and asks for confirmation before uninstalling any previous copies.
+2. **Clean Uninstall & System Prerequisites**: Optionally removes prior Verilator, Nix/LibreLane, pip EDA/OpenRAM packages, `~/.openram`, `$PDK_ROOT`, and previous smoke-test outputs, then installs `apt` build dependencies.
+3. **Verilator (Source Build)**: Clones upstream `verilator/verilator`, builds the latest release tag into `/usr/local`, and clears stale DV build caches.
+4. **Nix, LibreLane & EDA Tools**: Bootstraps Nix, configures the FOSSi binary cache, and installs LibreLane plus standalone `yosys`, `magic`, and `netgen`.
+5. **OpenRAM & Sky130 PDK**: Shallow-clones `VLSIDA/OpenRAM` into `~/.openram`, installs `pyyaml` for repo scripts (keeping PyPI `argparse` out of `~/.local`), and pulls Sky130 SRAM collateral into `$PDK_ROOT` (`~/pdk`).
+6. **Environment & Smoke Tests**: Generates `env.sh` in the repo root and runs end-to-end checks for Python stdlib `argparse`, `RV32M` Verilator DV, `ALU` LibreLane RTL-to-GDSII (`LibreLane/test_run/smoke_alu`), and a 1KB Sky130 OpenRAM macro (`OpenRAM/test_run/smoke_sram_1kb`). Full output is saved to `setup.log` (git-ignored).
+
+Common options:
+```bash
+./setup.sh                  # Full clean install + smoke tests (prompts before uninstalling)
+./setup.sh --skip-uninstall # Upgrade/repair without wiping existing installations
+./setup.sh --keep-nix       # Refresh EDA tools without removing Nix
+./setup.sh -h               # Show all flags (--yes, --skip-verilator, --skip-smoke, --jobs, etc.)
+source ./env.sh             # Load PATH, PDK_ROOT, OPENRAM_HOME, and PYTHONPATH in a new shell
+```
+
+---
+
 ## Repository Directory Structure
 
 ```text
@@ -56,6 +78,7 @@ RISCV_SoC_Project/
 ├── TestCode/                   # RISC-V assembly and machine-code test programs
 ├── flow.py                     # Unified top-level CLI dispatcher for LibreLane, Verilator, & OpenRAM
 ├── sram_config.py              # Central SRAM macro configuration registry
+├── setup.sh                    # Clean WSL2/Linux toolchain installer & smoke-test runner (logs to setup.log)
 └── env.sh                      # Shell environment setup for Sky130 PDK, Yosys, LibreLane, & OpenRAM
 ```
 

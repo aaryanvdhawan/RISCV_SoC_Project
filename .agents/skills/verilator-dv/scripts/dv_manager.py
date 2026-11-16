@@ -53,6 +53,16 @@ VERIF_ROOT = PROJECT_ROOT / "verif"
 VERIF_COMMON_DIR = VERIF_ROOT / "common"
 
 
+def ensure_repo_env() -> None:
+    """Auto-load repo env.sh via scripts/flow_utils.setup_environment when available."""
+    scripts_dir = PROJECT_ROOT / "scripts"
+    if (scripts_dir / "flow_utils.py").is_file():
+        if str(scripts_dir) not in sys.path:
+            sys.path.insert(0, str(scripts_dir))
+        from flow_utils import setup_environment
+        setup_environment(PROJECT_ROOT)
+
+
 def load_all_docs() -> dict[str, dict]:
     """Load all module documentation JSON records indexed by module_name."""
     docs = {}
@@ -766,6 +776,7 @@ def cmd_run(args):
 
 
 def main():
+    ensure_repo_env()
     parser = argparse.ArgumentParser(
         description="Black-Box Design Verification (DV) & Verilator Testbench Manager"
     )
