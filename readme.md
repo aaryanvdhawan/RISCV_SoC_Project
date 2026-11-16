@@ -44,6 +44,7 @@ Run `./setup.sh` from the repository root on Debian/Ubuntu Linux or WSL2 to perf
 6. **Environment & Smoke Tests**: Generates `env.sh` in the repo root and runs end-to-end checks for Python stdlib `argparse`, `RV32M` Verilator DV, `ALU` LibreLane RTL-to-GDSII (`LibreLane/test_run/smoke_alu`), and a 1KB Sky130 OpenRAM macro (`OpenRAM/test_run/smoke_sram_1kb`). Full output is saved to `setup.log` (git-ignored).
 
 Common options:
+
 ```bash
 ./setup.sh                  # Full clean install + smoke tests (prompts before uninstalling)
 ./setup.sh --skip-uninstall # Upgrade/repair without wiping existing installations
@@ -59,7 +60,7 @@ source ./env.sh             # Load PATH, PDK_ROOT, OPENRAM_HOME, and PYTHONPATH 
 [`flow.py`](flow.py) is the top-level CLI dispatcher for the repository's EDA and IDE tooling. On every invocation, it automatically calls `setup_environment()` ([`scripts/flow_utils.py`](scripts/flow_utils.py)) to source `env.sh` and enforce `PATH`, `PDK_ROOT`, `OPENRAM_HOME`, `OPENRAM_TECH`, and `PYTHONPATH` before routing to the target backend:
 
 | Subcommand | Backend Script | What It Automates |
-|---|---|---|
+| --- | --- | --- |
 | `librelane <files...>` *(or `./flow.py <file.sv>` shorthand)* | `scripts/run_librelane.py` | Generates `config.yaml` and run directories (`LibreLane/<module>/test_run/` for `--test` or `LibreLane/<module>/run/` for `--prod`), configures clocks (`--clock`, `--no-clock`, `--clock-period`) and floorplan density/utilization (`--core-util`, `--density`), supports multi-file tops (`-m`) and `--dry-run`, and runs Yosys synthesis (`--synth`) or full RTL-to-GDSII (`--full`). |
 | `pathfinder` *(alias: `ide`)* | `scripts/setup_sv_pathfinder.py` | Scans `rtl/**/*.sv`, topologically sorts dependencies, writes `.vscode/rtl.f` (leaving `--top` unset so every independent RTL root elaborates together), configures `.slang/server.json`, `.vscode/extensions.json`, and `.vscode/settings.json`, and auto-detects `Yosys` (`read_slang`) for `sv-pathfinder.schematicRuntimePath` (with optional `--install-oss-cad`, `--include-tb`, `--top`, and `--compiler`). |
 | `verilator` | `scripts/run_verilator.py` | Runs documented C++ DV testbenches (via `dv_manager.py`), standalone `.sv` testbenches (`verilator --binary --trace`), or RTL lint (`lint`) with **VCD waveform generation enabled by default** (`verif/<Stage>/<Module>/build/<Module>_waveform.vcd` or `obj_dir/<tb>/<name>.vcd`; disable with `--no-vcd` or copy via `--vcd-out`). |
@@ -129,10 +130,12 @@ RISCV_SoC_Project/
 This repository defines two specialized Antigravity skills that separate **RTL Documentation** from **Independent Black-Box Design Verification**:
 
 ### 1. SystemVerilog Documentation Generator (`sv-doc-gen`)
+
 - **Location**: `.agents/skills/sv-doc-gen/`
 - **Helper CLI**: `.agents/skills/sv-doc-gen/scripts/sv_doc_manager.py`
 - **Purpose**: Tracks SHA-256 hashes of every `.sv` file and module block in `rtl/`. Extracts structural metadata (ports, parameters, `localparam`s, `typedef struct`/`enum` definitions, FSM state skeletons, and parent/submodule hierarchy) into `docs/rtl_docs_db/<Stage>/<ModuleName>.json`, and compiles all documented modules into a single bookmarked PDF at `docs/RTL_Documentation.pdf`.
 - **Key Commands**:
+
   ```bash
   python3 .agents/skills/sv-doc-gen/scripts/sv_doc_manager.py status
   python3 .agents/skills/sv-doc-gen/scripts/sv_doc_manager.py sync --all
@@ -140,6 +143,7 @@ This repository defines two specialized Antigravity skills that separate **RTL D
   ```
 
 ### 2. Black-Box Verilator Design Verification Engineer (`verilator-dv`)
+
 - **Location**: `.agents/skills/verilator-dv/`
 - **Helper CLI**: `.agents/skills/verilator-dv/scripts/dv_manager.py`
 - **Hard Guardrail (Strict Black-Box Isolation)**:
@@ -147,6 +151,7 @@ This repository defines two specialized Antigravity skills that separate **RTL D
   - All testbenches and golden reference models must be derived **exclusively** from the hardware documentation (`docs/rtl_docs_db/<Stage>/<ModuleName>.json` and `docs/RTL_Documentation.pdf`).
   - `dv_manager.py` resolves RTL source dependencies from the documentation database, automatically wraps modules that use SystemVerilog `axi4_if` interfaces, compiles and runs the Verilator binary, and redacts any raw `.sv` source snippets from compiler diagnostics.
 - **Key Commands**:
+
   ```bash
   # List all documented modules and their C++ testbench status:
   python3 .agents/skills/verilator-dv/scripts/dv_manager.py list
@@ -183,6 +188,7 @@ flowchart LR
 ```
 
 ### Layered Testbench Components
+
 1. **Generator (`<Module>_Generator`)**:
    - Produces a queue of stimulus transactions combining directed functional tests (every documented opcode/control encoding), boundary/corner cases (`0`, `-1`, `INT32_MIN`, divide-by-zero, overflow, NaN-boxing, cache conflict evictions), and constrained-random vectors.
    - **Deterministic Seed Reproducibility**: Every test run uses a 32-bit seed (`--seed 0xXXXXXXXX`). If no seed is supplied, a random seed is generated and recorded in both the console output and `<ModuleName>.trace`; passing that `--seed` reproduces the exact same instruction sequence cycle-for-cycle.

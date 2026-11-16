@@ -126,6 +126,7 @@ module L1I_Cache (
                     
                     state <= COMPARE; // Return to resolve CPU request
                 end
+                default: state <= COMPARE;
             endcase
         end
     end

@@ -1,3 +1,4 @@
+`timescale 1ns/1ps
 module RegFile #(
     parameter ADDR_WIDTH = 5,
     parameter DATA_WIDTH = 32

@@ -229,6 +229,8 @@ module L1D_Cache_64 #(
                     
                     state <= IDLE;
                 end
+
+                default: state <= IDLE;
             endcase
         end
     end

@@ -1,3 +1,4 @@
+`timescale 1ns/1ps
 module FP_RegFile (
     input  logic        clk,
     input  logic        reset,

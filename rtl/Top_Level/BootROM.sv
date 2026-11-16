@@ -1,3 +1,4 @@
+`timescale 1ns/1ps
 module BootROM_AXI #(
     parameter DEPTH = 64, // 64 Words = 256 Bytes
     parameter ADDR_WIDTH = 32,
@@ -68,6 +69,8 @@ module BootROM_AXI #(
                         end
                     end
                 end
+
+                default: state <= IDLE;
             endcase
         end
     end

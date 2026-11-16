@@ -1,3 +1,4 @@
+`timescale 1ns/1ps
 module AXI_Interconnect (
     input logic clk,
     input logic reset,
@@ -64,6 +65,8 @@ module AXI_Interconnect (
                     ar_next_state = IDLE;
                 end
             end
+
+            default: ar_next_state = IDLE;
         endcase
     end
 

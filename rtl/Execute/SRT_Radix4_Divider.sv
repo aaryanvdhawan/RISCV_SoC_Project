@@ -1,3 +1,4 @@
+`timescale 1ns/1ps
 module SRT_Radix4_Divider (
     input  logic        clk, reset, start,
     input  logic        is_signed,

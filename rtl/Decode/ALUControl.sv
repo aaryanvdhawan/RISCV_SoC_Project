@@ -1,3 +1,4 @@
+`timescale 1ns/1ps
 module ALUControl (
     input  logic [6:0] funct7,
     input  logic [2:0] funct3,

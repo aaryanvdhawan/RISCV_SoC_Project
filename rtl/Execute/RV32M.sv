@@ -1,3 +1,4 @@
+`timescale 1ns/1ps
 module RV32M (
     input  logic        clk, reset, start,
     input  logic [2:0]  funct3,

@@ -1,3 +1,4 @@
+`timescale 1ns/1ps
 interface axi4_if #(
     parameter ADDR_WIDTH = 32,
     parameter DATA_WIDTH = 32

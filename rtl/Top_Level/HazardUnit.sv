@@ -1,3 +1,4 @@
+`timescale 1ns/1ps
 module HazardUnit (
     input  logic [4:0]  rs1_ID, rs2_ID,
     input  logic [4:0]  rd_EX, rs1_EX, rs2_EX,

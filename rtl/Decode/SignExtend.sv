@@ -1,3 +1,4 @@
+`timescale 1ns/1ps
 module SignExtend #(
     parameter OUT_WIDTH = 32      // Output width (e.g., 32 bits)
 ) (

@@ -1,3 +1,4 @@
+`timescale 1ns/1ps
 // --- Internal FPU Data Structure ---
 typedef struct packed {
     logic        sign;
@@ -142,6 +143,11 @@ module FPU (
             WRITE_BACK: begin
                 fpu_stall = 1'b0; // Release pipeline
                 fpu_valid = 1'b1; // Signal valid data to write-back
+            end
+
+            default: begin
+                fpu_stall = 1'b0;
+                fpu_valid = 1'b0;
             end
         endcase
     end
