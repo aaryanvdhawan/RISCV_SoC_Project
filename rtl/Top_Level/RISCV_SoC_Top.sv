@@ -2,7 +2,7 @@
 
 // ============================================================================
 // RISCV_SoC_Top - Synthesizable Top-Level Wrapper for RISCV_Core
-// Flattens the `axi4_if.master` external main-memory interface into standard
+// Flattens the `axi4_if.master` external main-memory bus to standard
 // top-level AXI4 ports so Yosys (`read_slang` / schematic viewer) and ASIC
 // synthesis tools (LibreLane) can elaborate `RISCV_Core` as a child scope.
 // ============================================================================
@@ -34,11 +34,11 @@ module RISCV_SoC_Top #(
     input  logic                  m_axi_awready,
 
     // AXI4 Write Data Channel (W)
-    output logic [DATA_WIDTH-1:0] m_axi_wdata,
-    output logic                  m_axi_wlast,
-    output logic                  m_axi_wvalid,
-    input  logic                  m_axi_wready,
-    output logic [3:0]            m_axi_wstrb,
+    output logic [DATA_WIDTH-1:0]     m_axi_wdata,
+    output logic                      m_axi_wlast,
+    output logic                      m_axi_wvalid,
+    input  logic                      m_axi_wready,
+    output logic [(DATA_WIDTH/8)-1:0] m_axi_wstrb,
 
     // AXI4 Write Response Channel (B)
     input  logic [1:0]            m_axi_bresp,
@@ -81,6 +81,88 @@ module RISCV_SoC_Top #(
         .reset           (reset),
         .start           (start),
         .ext_mainmem_bus (ext_mainmem_bus.master)
+    );
+
+endmodule
+
+// ============================================================================
+// Dummy_AXI_RAM_Top - Flat-Port Wrapper for Dummy_AXI_RAM
+// Connects `axi4_if.slave` so `Dummy_AXI_RAM` elaborates as an instantiated
+// child scope without an unconnected top-level interface port in slang.
+// ============================================================================
+module Dummy_AXI_RAM_Top #(
+    parameter int ADDR_WIDTH = 32,
+    parameter int DATA_WIDTH = 32
+) (
+    input  logic                      clk,
+    input  logic                      reset,
+
+    // AXI4 Read Address Channel (AR)
+    input  logic [ADDR_WIDTH-1:0]     s_axi_araddr,
+    input  logic [7:0]                s_axi_arlen,
+    input  logic                      s_axi_arvalid,
+    output logic                      s_axi_arready,
+
+    // AXI4 Read Data Channel (R)
+    output logic [DATA_WIDTH-1:0]     s_axi_rdata,
+    output logic                      s_axi_rlast,
+    output logic                      s_axi_rvalid,
+    input  logic                      s_axi_rready,
+    output logic [1:0]                s_axi_rresp,
+
+    // AXI4 Write Address Channel (AW)
+    input  logic [ADDR_WIDTH-1:0]     s_axi_awaddr,
+    input  logic [7:0]                s_axi_awlen,
+    input  logic                      s_axi_awvalid,
+    output logic                      s_axi_awready,
+
+    // AXI4 Write Data Channel (W)
+    input  logic [DATA_WIDTH-1:0]     s_axi_wdata,
+    input  logic                      s_axi_wlast,
+    input  logic                      s_axi_wvalid,
+    output logic                      s_axi_wready,
+    input  logic [(DATA_WIDTH/8)-1:0] s_axi_wstrb,
+
+    // AXI4 Write Response Channel (B)
+    output logic [1:0]                s_axi_bresp,
+    output logic                      s_axi_bvalid,
+    input  logic                      s_axi_bready
+);
+
+    axi4_if #(
+        .ADDR_WIDTH(ADDR_WIDTH),
+        .DATA_WIDTH(DATA_WIDTH)
+    ) s_axi_bus();
+
+    // External AXI4 inputs -> Slave bus
+    assign s_axi_bus.araddr  = s_axi_araddr;
+    assign s_axi_bus.arlen   = s_axi_arlen;
+    assign s_axi_bus.arvalid = s_axi_arvalid;
+    assign s_axi_bus.rready  = s_axi_rready;
+    assign s_axi_bus.awaddr  = s_axi_awaddr;
+    assign s_axi_bus.awlen   = s_axi_awlen;
+    assign s_axi_bus.awvalid = s_axi_awvalid;
+    assign s_axi_bus.wdata   = s_axi_wdata;
+    assign s_axi_bus.wlast   = s_axi_wlast;
+    assign s_axi_bus.wvalid  = s_axi_wvalid;
+    assign s_axi_bus.bready  = s_axi_bready;
+    assign s_axi_bus.wstrb   = s_axi_wstrb;
+
+    // Slave bus -> External AXI4 outputs
+    assign s_axi_arready = s_axi_bus.arready;
+    assign s_axi_rdata   = s_axi_bus.rdata;
+    assign s_axi_rlast   = s_axi_bus.rlast;
+    assign s_axi_rvalid  = s_axi_bus.rvalid;
+    assign s_axi_rresp   = s_axi_bus.rresp;
+    assign s_axi_awready = s_axi_bus.awready;
+    assign s_axi_wready  = s_axi_bus.wready;
+    assign s_axi_bresp   = s_axi_bus.bresp;
+    assign s_axi_bvalid  = s_axi_bus.bvalid;
+
+    Dummy_AXI_RAM u_dummy_axi_ram (
+        .clk   (clk),
+        .reset (reset),
+        .bus   (s_axi_bus.slave)
     );
 
 endmodule

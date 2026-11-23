@@ -71,7 +71,7 @@ module L1I_Cache (
     end
 
     // Select the correct 32-bit word from the 128-bit cache line based on offset[3:2]
-    assign cpu_instr_out = hit_data[offset[3:2]*32 +: 32];
+    assign cpu_instr_out = hit_data[{offset[3:2], 5'b0} +: 32];
     
     // Stall CPU if there is a miss and we aren't done allocating
     assign cpu_stall = cpu_req_valid && (!cache_hit || state != COMPARE);
@@ -79,9 +79,10 @@ module L1I_Cache (
     // --- Consolidated Control & Memory Logic ---
     always_ff @(posedge clk or posedge reset) begin
         if (reset) begin
-            state      <= COMPARE;
-            beat_count <= 2'b00;
-            target_way <= 1'b0;
+            state       <= COMPARE;
+            beat_count  <= 2'b00;
+            target_way  <= 1'b0;
+            line_buffer <= {126'b0, m_axi_rresp};
             
             // Clear Valid Bits on Reset
             for (int w = 0; w < WAYS; w++) begin
@@ -109,8 +110,8 @@ module L1I_Cache (
                 AXI_R_WAIT: begin
                     if (m_axi_rvalid) begin
                         // Assemble the line buffer dynamically based on beat count
-                        line_buffer[beat_count*32 +: 32] <= m_axi_rdata; 
-                        beat_count <= beat_count + 1'b1;
+                        line_buffer[{beat_count, 5'b0} +: 32] <= m_axi_rdata; 
+                        beat_count <= beat_count + 2'd1;
                         
                         if (m_axi_rlast) begin 
                             state <= ALLOCATE;

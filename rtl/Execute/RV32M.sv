@@ -14,10 +14,10 @@ module RV32M (
     // --- Multiplier Logic (Existing) [cite: 4, 5, 6] ---
     always_comb begin
         case (funct3)
-            3'b000:  mul_res = 64'($signed(rs1) * $signed(rs2)); // MUL
-            3'b001:  mul_res = 64'($signed(rs1) * $signed(rs2)); // MULH
-            3'b010:  mul_res = 64'($signed(rs1) * $signed({1'b0, rs2})); // MULHSU
-            3'b011:  mul_res = 64'({1'b0, rs1} * {1'b0, rs2}); // MULHU
+            3'b000:  mul_res = $unsigned($signed({{32{rs1[31]}}, rs1}) * $signed({{32{rs2[31]}}, rs2})); // MUL
+            3'b001:  mul_res = $unsigned($signed({{32{rs1[31]}}, rs1}) * $signed({{32{rs2[31]}}, rs2})); // MULH
+            3'b010:  mul_res = $unsigned($signed({{32{rs1[31]}}, rs1}) * $signed({32'b0, rs2}));         // MULHSU
+            3'b011:  mul_res = {32'b0, rs1} * {32'b0, rs2};                                              // MULHU
             default: mul_res = 64'd0;
         endcase
     end

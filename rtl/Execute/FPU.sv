@@ -46,9 +46,9 @@ module FPU (
             opC.frac = (SR_C_fp_EX[63:32] == 32'hFFFFFFFF) ? {29'b0, 1'b1, SR_C_fp_EX[22:0]} : 53'h0;
         end else begin
             // Double Precision: Pass through
-            opA = '{SR_A_fp_EX[63], {1'b0, SR_A_fp_EX[62:52]}, {1'b1, SR_A_fp_EX[51:0]}};
-            opB = '{SR_B_fp_EX[63], {1'b0, SR_B_fp_EX[62:52]}, {1'b1, SR_B_fp_EX[51:0]}};
-            opC = '{SR_C_fp_EX[63], {1'b0, SR_C_fp_EX[62:52]}, {1'b1, SR_C_fp_EX[51:0]}};
+            opA = '{SR_A_fp_EX[63], SR_A_fp_EX[62:52], {1'b1, SR_A_fp_EX[51:0]}};
+            opB = '{SR_B_fp_EX[63], SR_B_fp_EX[62:52], {1'b1, SR_B_fp_EX[51:0]}};
+            opC = '{SR_C_fp_EX[63], SR_C_fp_EX[62:52], {1'b1, SR_C_fp_EX[51:0]}};
         end
     end
 

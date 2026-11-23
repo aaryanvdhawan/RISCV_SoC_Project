@@ -164,7 +164,8 @@ module AXI_Interconnect (
 
     // Write Data (W)
     assign s_mainmem.wvalid  = m_l1d.wvalid;
-    assign s_mainmem.wdata   = m_l1d.wdata;
+    assign s_mainmem.wdata   = m_l1d.wdata[31:0];
+    assign s_mainmem.wstrb   = m_l1d.wstrb[3:0];
     assign s_mainmem.wlast   = m_l1d.wlast;
     assign m_l1d.wready      = s_mainmem.wready;
 
@@ -173,9 +174,20 @@ module AXI_Interconnect (
     assign m_l1d.bresp       = s_mainmem.bresp;
     assign s_mainmem.bready  = m_l1d.bready;
 
+    // Tie off L1I write channels (Read-Only Master)
+    assign m_l1i.awready     = 1'b0;
+    assign m_l1i.wready      = 1'b0;
+    assign m_l1i.bvalid      = 1'b0;
+    assign m_l1i.bresp       = 2'b00;
+
     // Tie off BootROM write ports (Safety)
     assign s_bootrom.awvalid = 1'b0;
+    assign s_bootrom.awaddr  = '0;
+    assign s_bootrom.awlen   = '0;
     assign s_bootrom.wvalid  = 1'b0;
+    assign s_bootrom.wdata   = '0;
+    assign s_bootrom.wstrb   = '0;
+    assign s_bootrom.wlast   = 1'b0;
     assign s_bootrom.bready  = 1'b1; // Always ready to absorb accidental responses
 
 endmodule

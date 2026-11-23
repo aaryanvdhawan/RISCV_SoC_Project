@@ -23,11 +23,11 @@ interface axi4_if #(
     logic                  awready;
 
     // Write Data Channel (W)
-    logic [DATA_WIDTH-1:0] wdata;
-    logic                  wlast;
-    logic                  wvalid;
-    logic                  wready;
-    logic [3:0]            wstrb;
+    logic [DATA_WIDTH-1:0]     wdata;
+    logic                      wlast;
+    logic                      wvalid;
+    logic                      wready;
+    logic [(DATA_WIDTH/8)-1:0] wstrb;
 
     // Write Response Channel (B)
     logic [1:0]            bresp;

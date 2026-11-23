@@ -44,13 +44,14 @@ module HazardUnit (
     assign flush_ID   = PCSrc_EX && !l1_stall;
     
     // Clear EX/MEM for branch OR to insert a bubble for Load-Use
-    assign flush_EX   = (PCSrc_EX || load_use_hazard) && !l1_stall && !busy_EX;;
+    assign flush_EX   = (PCSrc_EX || load_use_hazard) && !l1_stall && !busy_EX;
+    assign flush_MEM  = 1'b0;
 
     // Forwarding logic for Intger ALU
     always_comb begin
-        if(rs1_EX == rd_MEM && RegWrite_MEM && (rs1_EX != 0)) begin
+        if(rs1_EX == rd_MEM && RegWrite_MEM && (rs1_EX != 5'd0)) begin
             forwardA_EX = 2'b10;
-        end else if(rs1_EX == rd_WB && RegWrite_WB && (rs1_EX != 0)) begin
+        end else if(rs1_EX == rd_WB && RegWrite_WB && (rs1_EX != 5'd0)) begin
             forwardA_EX = 2'b01; // Forward from WB stage
         end else begin
             forwardA_EX = 2'b00; // No forwarding
@@ -58,9 +59,9 @@ module HazardUnit (
     end
 
     always_comb begin
-        if(rs2_EX == rd_MEM && RegWrite_MEM && (rs2_EX != 0)) begin
+        if(rs2_EX == rd_MEM && RegWrite_MEM && (rs2_EX != 5'd0)) begin
             forwardB_EX = 2'b10;
-        end else if(rs2_EX == rd_WB && RegWrite_WB && (rs2_EX != 0)) begin
+        end else if(rs2_EX == rd_WB && RegWrite_WB && (rs2_EX != 5'd0)) begin
             forwardB_EX = 2'b01; // Forward from WB stage
         end else begin
             forwardB_EX = 2'b00; // No forwarding
@@ -69,9 +70,9 @@ module HazardUnit (
 
     // Forwarding logic for FPU
     always_comb begin
-        if(rs1_EX == rd_MEM && fpRegWrite_MEM && (rs1_EX != 0)) begin
+        if(rs1_EX == rd_MEM && fpRegWrite_MEM && (rs1_EX != 5'd0)) begin
             forwardA_fp_EX = 2'b10;
-        end else if(rs1_EX == rd_WB && fpRegWrite_WB && (rs1_EX != 0)) begin
+        end else if(rs1_EX == rd_WB && fpRegWrite_WB && (rs1_EX != 5'd0)) begin
             forwardA_fp_EX = 2'b01; // Forward from WB stage
         end else begin
             forwardA_fp_EX = 2'b00; // No forwarding
@@ -79,9 +80,9 @@ module HazardUnit (
     end
 
     always_comb begin
-        if(rs2_EX == rd_MEM && fpRegWrite_MEM && (rs2_EX != 0)) begin
+        if(rs2_EX == rd_MEM && fpRegWrite_MEM && (rs2_EX != 5'd0)) begin
             forwardB_fp_EX = 2'b10;
-        end else if(rs2_EX == rd_WB && fpRegWrite_WB && (rs2_EX != 0)) begin
+        end else if(rs2_EX == rd_WB && fpRegWrite_WB && (rs2_EX != 5'd0)) begin
             forwardB_fp_EX = 2'b01; // Forward from WB stage
         end else begin
             forwardB_fp_EX = 2'b00; // No forwarding
@@ -89,9 +90,9 @@ module HazardUnit (
     end
 
     always_comb begin
-        if(rs3_EX == rd_MEM && fpRegWrite_MEM && (rs3_EX != 0)) begin
+        if(rs3_EX == rd_MEM && fpRegWrite_MEM && (rs3_EX != 5'd0)) begin
             forwardC_fp_EX = 2'b10;
-        end else if(rs3_EX == rd_WB && fpRegWrite_WB && (rs3_EX != 0)) begin
+        end else if(rs3_EX == rd_WB && fpRegWrite_WB && (rs3_EX != 5'd0)) begin
             forwardC_fp_EX = 2'b01; // Forward from WB stage
         end else begin
             forwardC_fp_EX = 2'b00; // No forwarding

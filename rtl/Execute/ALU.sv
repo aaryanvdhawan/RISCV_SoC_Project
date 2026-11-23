@@ -42,8 +42,8 @@ module ALU #(
             ALU_XOR:  result = a ^ b;
             ALU_SLL:  result = a << b[4:0];
             ALU_SRL:  result = a >> b[4:0];
-            ALU_SUB:  result = a - b;
-            ALU_SRA:  result = $signed(a) >>> b[4:0];
+            ALU_SUB:  result = sub_res;
+            ALU_SRA:  result = $unsigned($signed(a) >>> b[4:0]);
             
             // Reusing the flags calculated above for SLT/SLTU results
             ALU_SLT:  result = {31'b0, lt_signed};   

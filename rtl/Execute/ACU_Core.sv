@@ -216,17 +216,17 @@ module ACU_Core (
                         end
                         end
                     end else if (is_cvt_i2f) begin
-                        logic signed [31:0] int_val;
+                        logic [31:0] int_val;
                         logic [31:0] abs_val;
                         logic [5:0] msb_idx;
                         logic found_one;
                         logic [52:0] norm_frac;
 
                         int_val = rs1_int[31:0];
-                        if (int_val == 32'sd0) begin
+                        if (int_val == 32'd0) begin
                             fsm_result_reg <= 64'd0;
                         end else begin
-                            abs_val = int_val[31] ? (~int_val + 32'd1) : int_val[31:0];
+                            abs_val = int_val[31] ? (~int_val + 32'd1) : int_val;
                             msb_idx = 6'd0;
                             found_one = 1'b0;
 
@@ -305,6 +305,7 @@ module ACU_Core (
                         end
                     end
                 end
+                PACK: ;
                 default: ;
             endcase
         end
@@ -344,7 +345,7 @@ module LZC_64 (
         valid = |in; 
         
         for (int i = 0; i < 64; i++) begin
-            if (in[i]) cnt = 6'd63 - 6'(i);
+            if (in[i]) cnt = 6'd63 - i[5:0];
         end
     end
 endmodule
@@ -367,7 +368,7 @@ module FPU_Rounding_Unit (
     logic [53:0] frac_rounded; 
 
     assign round_up = guard & (round | sticky | frac_in[0]);
-    assign frac_rounded = {1'b0, frac_in} + round_up;
+    assign frac_rounded = {1'b0, frac_in} + {53'b0, round_up};
     assign inexact_flag = guard | round | sticky;
 
     always_comb begin

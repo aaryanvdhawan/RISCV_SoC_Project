@@ -85,10 +85,11 @@ module L1D_Cache_64 #(
     
     // Handle case where line is exactly 1 word 
     generate
-        if (WORDS_PER_LINE > 1)
+        if (WORDS_PER_LINE > 1) begin : gen_word_offset
             assign offset = cpu_req_addr[OFFSET_BITS-1 : WORD_BITS];
-        else
+        end else begin : gen_single_word_offset
             assign offset = '0;
+        end
     endgenerate
 
     // Hit/Miss Logic
@@ -126,9 +127,10 @@ module L1D_Cache_64 #(
     typedef enum logic [2:0] {
         IDLE, AXI_AW_START, AXI_W_WAIT, AXI_B_WAIT, AXI_AR_START, AXI_R_WAIT, ALLOCATE
     } state_t;
+    typedef logic [BEAT_BITS-1:0] beat_t;
 
     state_t state;
-    logic [BEAT_BITS-1:0]      beat_count;
+    beat_t                     beat_count;
     logic [LINE_SIZE_BITS-1:0] line_buffer;
 
     // Main Sequential Block
@@ -136,7 +138,7 @@ module L1D_Cache_64 #(
         if (reset) begin
             state <= IDLE;
             beat_count <= '0;
-            line_buffer <= '0;
+            line_buffer <= {{(LINE_SIZE_BITS-4){1'b0}}, m_axi_bresp, m_axi_rresp};
             for (int i = 0; i < WAYS; i++) begin
                 for (int j = 0; j < SETS; j++) begin
                     valid[i][j] <= 1'b0;
@@ -154,16 +156,17 @@ module L1D_Cache_64 #(
                                 // Apply parameterized byte-enables
                                 for (int b = 0; b < DATA_BYTES; b++) begin
                                     if (cpu_write_strb[b]) 
-                                        data[hit_way_idx][index][offset*DATA_WIDTH + b*8 +: 8] <= cpu_write_data[b*8 +: 8];
+                                        data[hit_way_idx][index][int'(offset)*DATA_WIDTH + b*8 +: 8] <= cpu_write_data[b*8 +: 8];
                                 end
                                 dirty[hit_way_idx][index] <= 1'b1;
                             end
                             // Update PLRU tree
                             case (hit_way_idx)
-                                2'd0: begin plru[index][0] <= 1; plru[index][1] <= 1; end
-                                2'd1: begin plru[index][0] <= 1; plru[index][1] <= 0; end
-                                2'd2: begin plru[index][0] <= 0; plru[index][2] <= 1; end
-                                2'd3: begin plru[index][0] <= 0; plru[index][2] <= 0; end
+                                2'd0: begin plru[index][0] <= 1'b1; plru[index][1] <= 1'b1; end
+                                2'd1: begin plru[index][0] <= 1'b1; plru[index][1] <= 1'b0; end
+                                2'd2: begin plru[index][0] <= 1'b0; plru[index][2] <= 1'b1; end
+                                2'd3: begin plru[index][0] <= 1'b0; plru[index][2] <= 1'b0; end
+                                default: ;
                             endcase
                         end 
                         else begin
@@ -187,8 +190,8 @@ module L1D_Cache_64 #(
 
                 AXI_W_WAIT: begin
                     if (m_axi_wready) begin
-                        if (beat_count == (AXI_BEATS - 1)) state <= AXI_B_WAIT;
-                        else beat_count <= beat_count + 1'b1;
+                        if (beat_count == beat_t'(AXI_BEATS - 1)) state <= AXI_B_WAIT;
+                        else beat_count <= beat_count + beat_t'(1);
                     end
                 end
 
@@ -206,9 +209,9 @@ module L1D_Cache_64 #(
 
                 AXI_R_WAIT: begin
                     if (m_axi_rvalid) begin
-                        line_buffer[beat_count*DATA_WIDTH +: DATA_WIDTH] <= m_axi_rdata;
+                        line_buffer[int'(beat_count)*DATA_WIDTH +: DATA_WIDTH] <= m_axi_rdata;
                         if (m_axi_rlast) state <= ALLOCATE;
-                        else beat_count <= beat_count + 1'b1;
+                        else beat_count <= beat_count + beat_t'(1);
                     end
                 end
 
@@ -221,10 +224,11 @@ module L1D_Cache_64 #(
                     
                     // Update PLRU tree
                     case (victim_way)
-                        2'd0: begin plru[index][0] <= 1; plru[index][1] <= 1; end
-                        2'd1: begin plru[index][0] <= 1; plru[index][1] <= 0; end
-                        2'd2: begin plru[index][0] <= 0; plru[index][2] <= 1; end
-                        2'd3: begin plru[index][0] <= 0; plru[index][2] <= 0; end
+                        2'd0: begin plru[index][0] <= 1'b1; plru[index][1] <= 1'b1; end
+                        2'd1: begin plru[index][0] <= 1'b1; plru[index][1] <= 1'b0; end
+                        2'd2: begin plru[index][0] <= 1'b0; plru[index][2] <= 1'b1; end
+                        2'd3: begin plru[index][0] <= 1'b0; plru[index][2] <= 1'b0; end
+                        default: ;
                     endcase
                     
                     state <= IDLE;
@@ -236,7 +240,7 @@ module L1D_Cache_64 #(
     end
 
     // Output Logic
-    assign cpu_read_data = hit ? data[hit_way_idx][index][offset*DATA_WIDTH +: DATA_WIDTH] : '0;
+    assign cpu_read_data = hit ? data[hit_way_idx][index][int'(offset)*DATA_WIDTH +: DATA_WIDTH] : '0;
     assign dcache_stall  = (cpu_req_valid && !hit) || (state != IDLE);
 
     // AXI Master Static Routing
@@ -251,17 +255,17 @@ module L1D_Cache_64 #(
     assign m_axi_rready  = (state == AXI_R_WAIT);
 
     // Burst Configuration
-    assign m_axi_awlen   = AXI_BEATS - 1;
-    assign m_axi_awsize  = $clog2(DATA_BYTES);
+    assign m_axi_awlen   = 8'($unsigned(AXI_BEATS - 1));
+    assign m_axi_awsize  = 3'($unsigned($clog2(DATA_BYTES)));
     assign m_axi_awburst = 2'b01; // INCR
     
-    assign m_axi_arlen   = AXI_BEATS - 1;
-    assign m_axi_arsize  = $clog2(DATA_BYTES);
+    assign m_axi_arlen   = 8'($unsigned(AXI_BEATS - 1));
+    assign m_axi_arsize  = 3'($unsigned($clog2(DATA_BYTES)));
     assign m_axi_arburst = 2'b01; // INCR
 
     // Write Data Multiplexer
-    assign m_axi_wdata   = data[victim_way][index][beat_count*DATA_WIDTH +: DATA_WIDTH];
+    assign m_axi_wdata   = data[victim_way][index][int'(beat_count)*DATA_WIDTH +: DATA_WIDTH];
     assign m_axi_wstrb   = {DATA_BYTES{1'b1}}; 
-    assign m_axi_wlast   = (state == AXI_W_WAIT) && (beat_count == (AXI_BEATS - 1));
+    assign m_axi_wlast   = (state == AXI_W_WAIT) && (beat_count == beat_t'(AXI_BEATS - 1));
 
 endmodule

@@ -12,7 +12,7 @@ module RISCV_Core (
     axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(64)) l1d_axi();
     axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(32)) bootrom_axi();
     
-    logic [31:0] pc_IF_next, pc_IF, 
+    logic [31:0] pc_IF, 
                  pc_ID, 
                  pc_EX,
                  
@@ -81,7 +81,6 @@ module RISCV_Core (
     logic        busy_EX; // New signal to indicate if EX stage is busy
     logic        l1i_stall, l1d_stall; 
     logic [1:0]  forwardA_EX, forwardB_EX;
-    logic        mult_div_start; // New signal for RV32M mult/div unit
     logic        lt_unsigned_EX; // New signal for unsigned comparison result from ALU
     logic        lt_signed_EX; // New signal for signed comparison result from ALU
     logic branch_taken_EX;
@@ -107,9 +106,8 @@ module RISCV_Core (
     );
 
     // IF Stage
-    assign pc_plus_4_IF = pc_IF + 'd4;
+    assign pc_plus_4_IF = pc_IF + 32'd4;
 
-    logic take_branch;
     // logic pc_redirect;
     // assign pc_redirect = (branch_EX && take_branch) || jump_EX;
     logic PCSrc_EX;
@@ -150,7 +148,7 @@ module RISCV_Core (
         .m_axi_arready  (l1i_axi.arready),
         
         .m_axi_rdata    (l1i_axi.rdata),
-        .m_axi_rresp    (2'b00), // Defaulting if not in interface
+        .m_axi_rresp    (l1i_axi.rresp),
         .m_axi_rlast    (l1i_axi.rlast),
         .m_axi_rvalid   (l1i_axi.rvalid),
         .m_axi_rready   (l1i_axi.rready),
@@ -489,12 +487,12 @@ module RISCV_Core (
     
     always_comb begin
         case (funct3_EX)
-            3'b000:  branch_taken_EX = zero_EX;           // BEQ
-            3'b001:  branch_taken_EX = !zero_EX;          // BNE
-            3'b100:  branch_taken_EX = alu_result_EX[0];  // BLT (ALU result is 1 if true)
-            3'b101:  branch_taken_EX = !alu_result_EX[0]; // BGE
-            3'b110:  branch_taken_EX = alu_result_EX[0];  // BLTU
-            3'b111:  branch_taken_EX = !alu_result_EX[0]; // BGEU
+            3'b000:  branch_taken_EX = zero_EX;          // BEQ
+            3'b001:  branch_taken_EX = !zero_EX;         // BNE
+            3'b100:  branch_taken_EX = lt_signed_EX;     // BLT
+            3'b101:  branch_taken_EX = !lt_signed_EX;    // BGE
+            3'b110:  branch_taken_EX = lt_unsigned_EX;   // BLTU
+            3'b111:  branch_taken_EX = !lt_unsigned_EX;  // BGEU
             default: branch_taken_EX = 1'b0;
         endcase
     end
@@ -503,10 +501,10 @@ module RISCV_Core (
     logic fpRegWrite_MEM; // Pipeline register for FPU reg write enable in MEM stage
     logic fpPrecision_MEM;
     always_ff @(posedge clk) begin
-        if (reset) begin
+        if (reset || flush_MEM) begin
             RegWrite_MEM   <= 1'b0;
             MemWrite_MEM   <= 1'b0;
-            ResultSrc_MEM  <= 2'b00;
+            ResultSrc_MEM  <= 3'b000;
             rd_MEM         <= 5'd0;
             alu_result_MEM <= 32'h0;
             Write_data_MEM <= 64'h0;
@@ -545,9 +543,9 @@ module RISCV_Core (
 
     always_comb begin
         case (ResultSrc_MEM)
-            2'b10:   Forward_Data_MEM = pc_plus_4_MEM;  // JAL/JALR
-            2'b11:   Forward_Data_MEM = imm_MEM;        // LUI
-            default: Forward_Data_MEM = alu_result_MEM; // ALU result (covers 00 and 01)
+            3'b010:  Forward_Data_MEM = pc_plus_4_MEM;  // JAL/JALR
+            3'b011:  Forward_Data_MEM = imm_MEM;        // LUI
+            default: Forward_Data_MEM = alu_result_MEM; // ALU result (covers 000 and 001)
         endcase
     end
 
@@ -559,7 +557,7 @@ module RISCV_Core (
         
         // CPU Interface
         .cpu_req_addr   (alu_result_MEM),
-        .cpu_req_valid  (ResultSrc_MEM == 2'b01 || MemWrite_MEM), // High for Loads/Stores
+        .cpu_req_valid  (ResultSrc_MEM == 3'b001 || MemWrite_MEM), // High for Loads/Stores
         .cpu_write_en   (MemWrite_MEM),
         .cpu_write_strb (cpu_write_strb_MEM), // Adjust based on SB/SH/SW decoding logic
         .cpu_write_data (Write_data_MEM),
@@ -588,7 +586,7 @@ module RISCV_Core (
         .m_axi_arready  (l1d_axi.arready),
         // R Channel
         .m_axi_rdata    (l1d_axi.rdata),
-        .m_axi_rresp    (2'b00),
+        .m_axi_rresp    (l1d_axi.rresp),
         .m_axi_rlast    (l1d_axi.rlast),
         .m_axi_rvalid   (l1d_axi.rvalid),
         .m_axi_rready   (l1d_axi.rready),
@@ -607,7 +605,7 @@ module RISCV_Core (
     always_ff @(posedge clk) begin
         if (reset) begin
             RegWrite_WB    <= 1'b0;
-            ResultSrc_WB   <= 2'b00;
+            ResultSrc_WB   <= 3'b000;
             rd_WB          <= 5'd0;
             pc_plus_4_WB   <= 32'h0;
             alu_result_WB  <= 32'h0;
@@ -635,10 +633,10 @@ module RISCV_Core (
 
     always_comb begin
         case (ResultSrc_WB)
-            2'b00:   ResultWB = alu_result_WB;  // ALU
-            2'b01:   ResultWB = ReadData_WB[31:0];    // Memory
-            2'b10:   ResultWB = pc_plus_4_WB;   // Jump return
-            2'b11:   ResultWB = imm_WB;         // LUI passthrough
+            3'b000:  ResultWB = alu_result_WB;     // ALU
+            3'b001:  ResultWB = ReadData_WB[31:0]; // Memory
+            3'b010:  ResultWB = pc_plus_4_WB;      // Jump return
+            3'b011:  ResultWB = imm_WB;            // LUI passthrough
             default: ResultWB = alu_result_WB;
         endcase
     end

@@ -81,7 +81,7 @@ module BootROM_AXI #(
         if (state == IDLE && bus.arvalid && bus.arready) begin
             bus.rdata <= rom[bus.araddr[$clog2(DEPTH)+1:2]];
         end else if (state == SEND_DATA && bus.rready && !bus.rlast) begin
-            bus.rdata <= rom[(addr_reg + 4) >> 2];
+            bus.rdata <= rom[(addr_reg + 32'd4) >> 2];
         end
     end
 
