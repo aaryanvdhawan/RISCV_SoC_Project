@@ -25,9 +25,14 @@
 #   -h, --help                Show this help message
 # ==============================================================================
 #
-# REQUIRED PACKAGES & INSTALL SOURCES:
+# PRE-SETUP WSL BOOTSTRAP & AUTOMATICALLY INSTALLED PACKAGES:
 # ------------------------------------------------------------------------------
-#   1. System / Build Prerequisites (Debian/Ubuntu apt):
+#   0. Pre-Clone WSL Bootstrap (install manually in WSL before cloning this repo):
+#      - To clone and authenticate with GitHub before running ./setup.sh:
+#          sudo apt-get update && sudo apt-get install -y git gh
+#          gh auth login
+#
+#   1. System / Build Prerequisites (auto-installed by Step 2 via Debian/Ubuntu apt):
 #      - Core toolchain : git, curl, xz-utils, ca-certificates, build-essential,
 #                         autoconf, flex, bison, ccache, help2man, pkg-config
 #      - Perl / Python  : perl, perl-doc, python3, python3-pip, python3-dev,
