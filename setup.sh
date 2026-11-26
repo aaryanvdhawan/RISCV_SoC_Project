@@ -52,8 +52,8 @@
 #      - Extra EDA tools: github:fossi-foundation/nix-eda#{yosys,magic,netgen}
 #   4. OpenRAM & Sky130 PDK Collateral ($OPENRAM_DIR, $PDK_ROOT):
 #      - OpenRAM Source : https://github.com/VLSIDA/OpenRAM.git (depth=1)
-#                         (creates its own Nix devShell venv at
-#                          $OPENRAM_DIR/compiler/.venv)
+#                         (populates its Nix devShell venv at
+#                          $OPENRAM_DIR/compiler/.venv with requirements.txt)
 #      - Repo Python    : pyyaml (pip --user; PyPI 'argparse' is stripped out so
 #                         Python 3 stdlib argparse is never shadowed)
 #      - Sky130 PDK     : OpenRAM `make sky130-pdk sky130-install` (clones
@@ -592,17 +592,20 @@ except Exception:
 fi
 
 LIBRELANE_FLAKE="github:librelane/librelane${LIBRELANE_REF:+/$LIBRELANE_REF}"
-info "Installing LibreLane from ${LIBRELANE_FLAKE} into Nix profile (cores=${JOBS}, max-jobs=1)..."
+if [[ "$SKIP_UNINSTALL" -eq 1 ]] && command -v librelane >/dev/null 2>&1; then
+    info "Existing LibreLane installation found ($(command -v librelane)); skipping Nix profile add (--skip-uninstall)."
+else
+    info "Installing LibreLane from ${LIBRELANE_FLAKE} into Nix profile (cores=${JOBS}, max-jobs=1)..."
 
-# Install LibreLane (max-jobs=1 keeps Nix memory bounded on WSL2). If upstream
-# iverilog's check phase fails inside the local Nix sandbox, retry with an inline
-# flake overlay that sets iverilog.doCheck = false.
-if ! nix profile add --accept-flake-config --cores "$JOBS" --max-jobs 1 "$LIBRELANE_FLAKE"; then
-    warn "Direct install of ${LIBRELANE_FLAKE} failed (e.g. local iverilog check failure)."
-    warn "Retrying via local flake wrapper with iverilog.doCheck = false..."
-    OVERRIDE_FLAKE_DIR="$BUILD_TMP/librelane-override"
-    mkdir -p "$OVERRIDE_FLAKE_DIR"
-    cat > "$OVERRIDE_FLAKE_DIR/flake.nix" <<EOF
+    # Install LibreLane (max-jobs=1 keeps Nix memory bounded on WSL2). If upstream
+    # iverilog's check phase fails inside the local Nix sandbox, retry with an inline
+    # flake overlay that sets iverilog.doCheck = false.
+    if ! nix profile add --accept-flake-config --cores "$JOBS" --max-jobs 1 "$LIBRELANE_FLAKE"; then
+        warn "Direct install of ${LIBRELANE_FLAKE} failed (e.g. local iverilog check failure)."
+        warn "Retrying via local flake wrapper with iverilog.doCheck = false..."
+        OVERRIDE_FLAKE_DIR="$BUILD_TMP/librelane-override"
+        mkdir -p "$OVERRIDE_FLAKE_DIR"
+        cat > "$OVERRIDE_FLAKE_DIR/flake.nix" <<EOF
 {
   description = "LibreLane wrapper with iverilog check disabled";
   inputs.librelane.url = "${LIBRELANE_FLAKE}";
@@ -637,13 +640,18 @@ if ! nix profile add --accept-flake-config --cores "$JOBS" --max-jobs 1 "$LIBREL
     };
 }
 EOF
-    nix profile add --accept-flake-config --cores "$JOBS" --max-jobs 1 "path:${OVERRIDE_FLAKE_DIR}#default"
+        nix profile add --accept-flake-config --cores "$JOBS" --max-jobs 1 "path:${OVERRIDE_FLAKE_DIR}#default"
+    fi
 fi
 
 # Expose standalone Yosys, Magic, and Netgen directly on PATH via FOSSi's nix-eda
 # flake (LibreLane bundles its own copies, while env.sh and manual flows use these).
 info "Installing standalone Yosys, Magic, and Netgen into Nix profile for env.sh..."
 for eda_pkg in yosys magic netgen; do
+    if [[ "$SKIP_UNINSTALL" -eq 1 ]] && command -v "$eda_pkg" >/dev/null 2>&1; then
+        info "Existing '${eda_pkg}' found ($(command -v "$eda_pkg")); skipping Nix profile add (--skip-uninstall)."
+        continue
+    fi
     nix profile add --accept-flake-config --cores "$JOBS" --max-jobs 1 "github:fossi-foundation/nix-eda#${eda_pkg}" || \
         warn "Optional nix-eda package '${eda_pkg}' failed to install; LibreLane still bundles its own tools."
 done
@@ -656,11 +664,17 @@ success "LibreLane installed: $(librelane --version 2>/dev/null || which librela
 # ------------------------------------------------------------------------------
 info "Step 5/6: Installing OpenRAM into $OPENRAM_DIR..."
 # Shallow-clone upstream VLSIDA/OpenRAM into $OPENRAM_DIR (outside the repo).
-git clone --depth 1 https://github.com/VLSIDA/OpenRAM.git "$OPENRAM_DIR"
+if [[ -d "$OPENRAM_DIR/.git" ]]; then
+    info "Existing OpenRAM repository found at $OPENRAM_DIR; keeping current checkout."
+else
+    rm -rf "$OPENRAM_DIR"
+    git clone --depth 1 https://github.com/VLSIDA/OpenRAM.git "$OPENRAM_DIR"
+fi
 
-# Repo automation scripts require PyYAML; OpenRAM manages its own dependencies inside
-# $OPENRAM_DIR/compiler/.venv via Nix devShell, so we avoid polluting ~/.local with
-# OpenRAM's requirements (which transitively pull legacy PyPI 'argparse' via unittest2).
+# Repo automation scripts require PyYAML; OpenRAM's own Python dependencies are
+# installed below inside its isolated Nix devShell venv ($OPENRAM_DIR/compiler/.venv),
+# so we avoid polluting ~/.local with OpenRAM's requirements (which transitively
+# pull legacy PyPI 'argparse' via unittest2).
 pip_user_install pyyaml
 
 # Ensure no PyPI argparse backport shadows Python 3 stdlib in ~/.local
@@ -679,6 +693,21 @@ if [[ ! -d "$PDK_ROOT/sky130_fd_bd_sram" ]] || [[ ! -f "$OPENRAM_DIR/technology/
             make -C "$OPENRAM_DIR" sky130-pdk sky130-install || warn "OpenRAM sky130 setup returned non-zero; check $OPENRAM_DIR/technology."
     fi
 fi
+
+# OpenRAM's Nix devShell creates an empty venv at $OPENRAM_DIR/compiler/.venv
+# but does not install requirements.txt automatically. Install them inside the
+# devShell so numpy/scipy/scikit-learn/coverage live in the isolated venv (with
+# Nix LD_LIBRARY_PATH), and strip any legacy PyPI argparse backport pulled in
+# transitively by unittest2 so Python stdlib argparse is never shadowed.
+info "Installing OpenRAM Python dependencies into $OPENRAM_DIR/compiler/.venv (via Nix devShell)..."
+OPENRAM_HOME="$OPENRAM_DIR/compiler" \
+OPENRAM_TECH="$OPENRAM_DIR/technology" \
+nix --extra-experimental-features 'nix-command flakes' develop "$OPENRAM_DIR" --command bash -c '
+    set -euo pipefail
+    python3 -m pip install --upgrade pip
+    python3 -m pip install -r "$1/requirements.txt"
+    python3 -m pip uninstall -y argparse >/dev/null 2>&1 || true
+' _ "$OPENRAM_DIR"
 
 success "OpenRAM installed at $OPENRAM_DIR"
 
@@ -713,6 +742,13 @@ export OPENRAM_TECH="\${OPENRAM_TECH:-$OPENRAM_DIR/technology}"
 # keeping it out of PYTHONPATH prevents user packages from shadowing stdlib modules.
 export PYTHONPATH="\$OPENRAM_HOME\${PYTHONPATH:+:\$PYTHONPATH}"
 
+# Run OpenRAM inside its Nix devShell so \$OPENRAM_HOME/.venv (numpy, scipy,
+# scikit-learn, coverage), Nix LD_LIBRARY_PATH, and EDA tools are active.
+openram() {
+    nix --extra-experimental-features 'nix-command flakes' develop "\$(cd "\$OPENRAM_HOME/.." && pwd)" --command \\
+        python3 "\$OPENRAM_HOME/../sram_compiler.py" "\$@"
+}
+
 echo "RISC-V SoC ASIC Environment Loaded:"
 echo "  PDK_ROOT     = \$PDK_ROOT"
 echo "  OPENRAM_HOME = \$OPENRAM_HOME"
@@ -745,10 +781,10 @@ if [[ "$SKIP_SMOKE" -eq 0 ]]; then
     info "Smoke-testing LibreLane full RTL-to-GDSII flow (ALU -> LibreLane/test_run/smoke_alu)..."
     "$REPO_ROOT/flow.py" rtl/Execute/ALU.sv --test --full --no-clock --run-dir "$REPO_ROOT/LibreLane/test_run/smoke_alu"
 
-    # Compile a 1KB single-port Sky130 SRAM macro using OpenRAM + sram_config.py
+    # Compile a 1KB single-port Sky130 SRAM macro using OpenRAM inside its Nix devShell + sram_config.py
     info "Smoke-testing OpenRAM compiler (1KB Sky130 SRAM)..."
     mkdir -p "$REPO_ROOT/OpenRAM/test_run/smoke_sram_1kb"
-    (cd "$REPO_ROOT" && python3 "$OPENRAM_HOME/../sram_compiler.py" -p OpenRAM/test_run/smoke_sram_1kb sram_config.py)
+    (cd "$REPO_ROOT" && openram -p OpenRAM/test_run/smoke_sram_1kb sram_config.py)
 
     success "All Verilator, LibreLane, and OpenRAM smoke tests passed!"
 else

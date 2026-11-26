@@ -22,6 +22,13 @@ export OPENRAM_TECH="${OPENRAM_TECH:-/home/actualgem/.openram/technology}"
 # keeping it out of PYTHONPATH prevents user packages from shadowing stdlib modules.
 export PYTHONPATH="$OPENRAM_HOME${PYTHONPATH:+:$PYTHONPATH}"
 
+# Run OpenRAM inside its Nix devShell so $OPENRAM_HOME/.venv (numpy, scipy,
+# scikit-learn, coverage), Nix LD_LIBRARY_PATH, and EDA tools are active.
+openram() {
+    nix --extra-experimental-features 'nix-command flakes' develop "$(cd "$OPENRAM_HOME/.." && pwd)" --command \
+        python3 "$OPENRAM_HOME/../sram_compiler.py" "$@"
+}
+
 echo "RISC-V SoC ASIC Environment Loaded:"
 echo "  PDK_ROOT     = $PDK_ROOT"
 echo "  OPENRAM_HOME = $OPENRAM_HOME"

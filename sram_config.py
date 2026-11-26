@@ -8,11 +8,11 @@
 #   # First ensure environment variables (OPENRAM_HOME, OPENRAM_TECH, PDK_ROOT) are loaded:
 #   source ./env.sh
 #
-#   # Run OpenRAM compiler with this configuration file:
-#   python3 $OPENRAM_HOME/../sram_compiler.py sram_config.py
+#   # Run OpenRAM compiler inside its Nix devShell (via env.sh 'openram' helper):
+#   openram sram_config.py
 #
 #   # Override output directory or flags via OpenRAM CLI arguments:
-#   python3 $OPENRAM_HOME/../sram_compiler.py -p OpenRAM/test_run/sram_1kb sram_config.py
+#   openram -p OpenRAM/test_run/sram_1kb sram_config.py
 #
 # CONFIGURATION PARAMETERS:
 #   word_size (int)            Width of each memory word in bits (32 bits)
