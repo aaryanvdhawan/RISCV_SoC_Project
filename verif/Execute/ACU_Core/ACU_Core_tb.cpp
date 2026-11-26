@@ -143,8 +143,9 @@ static FpUnpacked fp_from_double(double d) {
 }
 
 static uint64_t fp_to_ieee64(const FpUnpacked& fp) {
+    uint16_t exp_pack = fp.is_sub ? 0U : (fp.exp & 0x7FFU);
     return ((uint64_t)(fp.sign & 1U) << 63) |
-           ((uint64_t)(fp.exp & 0x7FFU) << 52) |
+           ((uint64_t)exp_pack << 52) |
            (fp.frac & 0x000FFFFFFFFFFFFFULL);
 }
 
@@ -152,9 +153,20 @@ static bool vlwide3_eq(const VlWide<3>& a, const VlWide<3>& b) {
     return a[0] == b[0] && a[1] == b[1] && a[2] == b[2];
 }
 
-static bool is_fast_path(uint8_t ctrl) {
-    return ctrl == CTRL_FSGNJ || ctrl == CTRL_FMINMAX ||
-           ctrl == CTRL_FMV_CLASS || ctrl == CTRL_FMV_I2F;
+// Combinational 1-cycle fast-path classification (ACU_Core.json):
+//   FSGNJ*, FMIN/FMAX, FEQ/FLT/FLE, FMV.X.W/FCLASS, FMV.W.X,
+//   and FADD/FSUB NaN/Inf special cases (addsub_early_done).
+static bool is_fast_path(uint8_t ctrl, const FpUnpacked& a, const FpUnpacked& b) {
+    uint8_t c = ctrl & 0x1FU;
+    if (c == CTRL_FSGNJ || c == CTRL_FMINMAX || c == CTRL_FCMP ||
+        c == CTRL_FMV_CLASS || c == CTRL_FMV_I2F) {
+        return true;
+    }
+    if (c == CTRL_FADD || c == CTRL_FSUB) {
+        return (a.is_nan != 0) || (b.is_nan != 0) ||
+               (a.is_inf != 0) || (b.is_inf != 0);
+    }
+    return false;
 }
 
 // Fixed 7-character mnemonic for trace alignment
@@ -278,20 +290,18 @@ public:
         const FpUnpacked fp_qnan2  = fp_from_ieee64(0xFFF8000000000001ULL); // -qNaN w/ payload
         const FpUnpacked fp_snan   = fp_from_ieee64(0x7FF0000000000001ULL); // +sNaN
         const FpUnpacked fp_snan2  = fp_from_ieee64(0xFFF0000000001234ULL); // -sNaN
-        const FpUnpacked fp_psub   = fp_from_ieee64(0x0000000000000001ULL); // +min subnormal
-        const FpUnpacked fp_nsub   = fp_from_ieee64(0x8008000000000000ULL); // -subnormal
+        const FpUnpacked fp_psub   = fp_from_ieee64(0x0000000000000001ULL); // +min subnormal (raw exp=0)
+        const FpUnpacked fp_nsub   = fp_from_ieee64(0x8008000000000000ULL); // -subnormal (raw exp=0)
+        FpUnpacked fp_psub_exp1    = fp_psub;
+        fp_psub_exp1.exp           = 1;                                     // +min subnormal (fp_pkg::unpack_fp exp=1)
         const FpUnpacked fp_pmax   = fp_from_ieee64(0x7FEFFFFFFFFFFFFFULL); // +DBL_MAX
         const FpUnpacked fp_nmax   = fp_from_ieee64(0xFFEFFFFFFFFFFFFFULL); // -DBL_MAX
         const FpUnpacked fp_pmin_n = fp_from_ieee64(0x0010000000000000ULL); // +min normal (2^-1022)
         const FpUnpacked fp_nmin_n = fp_from_ieee64(0x8010000000000000ULL); // -min normal
 
         // ====================================================================
-        // 1. Fast Path: FSGNJ / FSGNJN / FSGNJX (All sign pairs & specials)
+        // 1. Fast Path (1c): FSGNJ / FSGNJN / FSGNJX (All sign pairs & specials)
         // ====================================================================
-        const std::vector<std::pair<FpUnpacked, std::string>> sgn_ops = {
-            {fp_p3_25, "+3.25"}, {fp_n7_5, "-7.5"}, {fp_p0, "+0.0"}, {fp_n0, "-0.0"},
-            {fp_pinf, "+Inf"}, {fp_ninf, "-Inf"}, {fp_qnan, "qNaN"}
-        };
         for (uint8_t f3 = 0; f3 <= 2; ++f3) {
             push_tx("FSGNJ", "FSGNJ* (+,+)", CTRL_FSGNJ, f3, fp_p3_25, fp_p2);
             push_tx("FSGNJ", "FSGNJ* (+,-)", CTRL_FSGNJ, f3, fp_p3_25, fp_n7_5);
@@ -299,10 +309,11 @@ public:
             push_tx("FSGNJ", "FSGNJ* (-,-)", CTRL_FSGNJ, f3, fp_n7_5,  fp_n1_5);
             push_tx("FSGNJ", "FSGNJ* (+0,-0)", CTRL_FSGNJ, f3, fp_p0, fp_n0);
             push_tx("FSGNJ", "FSGNJ* (qNaN,-Inf)", CTRL_FSGNJ, f3, fp_qnan, fp_ninf);
+            push_tx("FSGNJ", "FSGNJ* (+sub_exp1,-1.0)", CTRL_FSGNJ, f3, fp_psub_exp1, fp_n1);
         }
 
         // ====================================================================
-        // 2. Fast Path: FMIN / FMAX
+        // 2. Fast Path (1c): FMIN / FMAX (with signed-zero ordering & sNaN NV)
         // ====================================================================
         for (uint8_t f3 = 0; f3 <= 1; ++f3) {
             const std::string op = (f3 == 0) ? "FMIN" : "FMAX";
@@ -315,35 +326,41 @@ public:
             push_tx("FMINMAX", op + " (+1.5, +1.5)",    CTRL_FMINMAX, f3, fp_p1_5, fp_p1_5);
             push_tx("FMINMAX", op + " (-0.0, +0.0)",    CTRL_FMINMAX, f3, fp_n0, fp_p0);
             push_tx("FMINMAX", op + " (+0.0, -0.0)",    CTRL_FMINMAX, f3, fp_p0, fp_n0);
+            push_tx("FMINMAX", op + " (-0.0, -0.0)",    CTRL_FMINMAX, f3, fp_n0, fp_n0);
+            push_tx("FMINMAX", op + " (+0.0, +0.0)",    CTRL_FMINMAX, f3, fp_p0, fp_p0);
+            push_tx("FMINMAX", op + " (+sub_exp1, +min_n)", CTRL_FMINMAX, f3, fp_psub_exp1, fp_pmin_n);
             push_tx("FMINMAX", op + " (-Inf, +Inf)",    CTRL_FMINMAX, f3, fp_ninf, fp_pinf);
             push_tx("FMINMAX", op + " (qNaN, 1.5)",     CTRL_FMINMAX, f3, fp_qnan, fp_p1_5);
             push_tx("FMINMAX", op + " (1.5, qNaN)",     CTRL_FMINMAX, f3, fp_p1_5, fp_qnan);
             push_tx("FMINMAX", op + " (sNaN, -7.5)",    CTRL_FMINMAX, f3, fp_snan, fp_n7_5);
+            push_tx("FMINMAX", op + " (1.5, sNaN)",     CTRL_FMINMAX, f3, fp_p1_5, fp_snan);
             push_tx("FMINMAX", op + " (qNaN, qNaN2)",   CTRL_FMINMAX, f3, fp_qnan, fp_qnan2);
             push_tx("FMINMAX", op + " (sNaN, sNaN2)",   CTRL_FMINMAX, f3, fp_snan, fp_snan2);
         }
 
         // ====================================================================
-        // 3. Fast Path: FMV.X.W (fmt=0 & fmt=1), FCLASS (all 10 classes), FMV.W.X
+        // 3. Fast Path (1c): FMV.X.W (fmt=0 & fmt=1), FCLASS (all 10), FMV.W.X
         // ====================================================================
         push_tx("FMV_CLASS", "FMV.X.W fmt=1 (+3.25)",       CTRL_FMV_CLASS, 0, fp_p3_25, fp_p0, 0, 1, 0, 0, 0xDEADBEEFU);
         push_tx("FMV_CLASS", "FMV.X.W fmt=1 (-7.5)",        CTRL_FMV_CLASS, 0, fp_n7_5,  fp_p0, 0, 1, 0, 0, 0xCAFEBABEU);
+        push_tx("FMV_CLASS", "FMV.X.W fmt=1 (+sub_exp1)",   CTRL_FMV_CLASS, 0, fp_psub_exp1, fp_p0, 0, 1, 0, 0, 0x00000001U);
         push_tx("FMV_CLASS", "FMV.X.W fmt=0 (+val, s=0)",   CTRL_FMV_CLASS, 0, fp_from_ieee64(0x3FF0000000123456ULL), fp_p0, 0, 0, 0, 0, 0x11223344U);
         push_tx("FMV_CLASS", "FMV.X.W fmt=0 (-val, s=1)",   CTRL_FMV_CLASS, 0, fp_from_ieee64(0xBFF0000000654321ULL), fp_p0, 0, 0, 0, 0, 0x55667788U);
 
         // FCLASS all 10 IEEE-754 classes (bits 0..9)
-        push_tx("FMV_CLASS", "FCLASS -Inf (0x001)",  CTRL_FMV_CLASS, 1, fp_ninf,  fp_p0);
-        push_tx("FMV_CLASS", "FCLASS -Norm (0x002)", CTRL_FMV_CLASS, 1, fp_n7_5,  fp_p0);
-        push_tx("FMV_CLASS", "FCLASS -Sub (0x004)",  CTRL_FMV_CLASS, 1, fp_nsub,  fp_p0);
-        push_tx("FMV_CLASS", "FCLASS -0 (0x008)",    CTRL_FMV_CLASS, 1, fp_n0,    fp_p0);
-        push_tx("FMV_CLASS", "FCLASS +0 (0x010)",    CTRL_FMV_CLASS, 1, fp_p0,    fp_p0);
-        push_tx("FMV_CLASS", "FCLASS +Sub (0x020)",  CTRL_FMV_CLASS, 1, fp_psub,  fp_p0);
-        push_tx("FMV_CLASS", "FCLASS +Norm (0x040)", CTRL_FMV_CLASS, 1, fp_p3_25, fp_p0);
-        push_tx("FMV_CLASS", "FCLASS +Inf (0x080)",  CTRL_FMV_CLASS, 1, fp_pinf,  fp_p0);
-        push_tx("FMV_CLASS", "FCLASS sNaN (0x100)",  CTRL_FMV_CLASS, 1, fp_snan,  fp_p0);
-        push_tx("FMV_CLASS", "FCLASS qNaN (0x200)",  CTRL_FMV_CLASS, 1, fp_qnan,  fp_p0);
-        push_tx("FMV_CLASS", "FCLASS -sNaN (0x100)", CTRL_FMV_CLASS, 1, fp_snan2, fp_p0);
-        push_tx("FMV_CLASS", "FCLASS -qNaN (0x200)", CTRL_FMV_CLASS, 1, fp_qnan2, fp_p0);
+        push_tx("FMV_CLASS", "FCLASS -Inf (0x001)",     CTRL_FMV_CLASS, 1, fp_ninf,      fp_p0);
+        push_tx("FMV_CLASS", "FCLASS -Norm (0x002)",    CTRL_FMV_CLASS, 1, fp_n7_5,      fp_p0);
+        push_tx("FMV_CLASS", "FCLASS -Sub (0x004)",     CTRL_FMV_CLASS, 1, fp_nsub,      fp_p0);
+        push_tx("FMV_CLASS", "FCLASS -0 (0x008)",       CTRL_FMV_CLASS, 1, fp_n0,        fp_p0);
+        push_tx("FMV_CLASS", "FCLASS +0 (0x010)",       CTRL_FMV_CLASS, 1, fp_p0,        fp_p0);
+        push_tx("FMV_CLASS", "FCLASS +Sub (0x020)",     CTRL_FMV_CLASS, 1, fp_psub,      fp_p0);
+        push_tx("FMV_CLASS", "FCLASS +Sub exp1 (0x020)",CTRL_FMV_CLASS, 1, fp_psub_exp1, fp_p0);
+        push_tx("FMV_CLASS", "FCLASS +Norm (0x040)",    CTRL_FMV_CLASS, 1, fp_p3_25,     fp_p0);
+        push_tx("FMV_CLASS", "FCLASS +Inf (0x080)",     CTRL_FMV_CLASS, 1, fp_pinf,      fp_p0);
+        push_tx("FMV_CLASS", "FCLASS sNaN (0x100)",     CTRL_FMV_CLASS, 1, fp_snan,      fp_p0);
+        push_tx("FMV_CLASS", "FCLASS qNaN (0x200)",     CTRL_FMV_CLASS, 1, fp_qnan,      fp_p0);
+        push_tx("FMV_CLASS", "FCLASS -sNaN (0x100)",    CTRL_FMV_CLASS, 1, fp_snan2,     fp_p0);
+        push_tx("FMV_CLASS", "FCLASS -qNaN (0x200)",    CTRL_FMV_CLASS, 1, fp_qnan2,     fp_p0);
 
         // FMV.W.X (NaN-boxing)
         push_tx("FMV_I2F", "FMV.W.X 0x00000000", CTRL_FMV_I2F, 0, fp_p0, fp_p0, 0x00000000U, 0);
@@ -352,31 +369,34 @@ public:
         push_tx("FMV_I2F", "FMV.W.X 0x80000000", CTRL_FMV_I2F, 0, fp_p0, fp_p0, 0x80000000U, 0);
         push_tx("FMV_I2F", "FMV.W.X 0xFFFFFFFF", CTRL_FMV_I2F, 0, fp_p0, fp_p0, 0xFFFFFFFFU, 0);
 
-        push_idle("Idle between fast-path and multi-cycle tests");
-
         // ====================================================================
-        // 4. Multi-Cycle (3-edge): FCMP (FLE=000, FLT=001, FEQ=010)
+        // 4. Fast Path (1c): FCMP (FLE=000, FLT=001, FEQ=010)
         // ====================================================================
         for (uint8_t f3 = 0; f3 <= 2; ++f3) {
             const std::string op = (f3 == 0) ? "FLE" : (f3 == 1 ? "FLT" : "FEQ");
-            push_tx("FCMP", op + " (1.5, 3.25)",   CTRL_FCMP, f3, fp_p1_5, fp_p3_25);
-            push_tx("FCMP", op + " (3.25, 1.5)",   CTRL_FCMP, f3, fp_p3_25, fp_p1_5);
-            push_tx("FCMP", op + " (1.5, 1.5)",    CTRL_FCMP, f3, fp_p1_5, fp_p1_5);
-            push_tx("FCMP", op + " (-7.5, -1.5)",  CTRL_FCMP, f3, fp_n7_5, fp_n1_5);
-            push_tx("FCMP", op + " (-1.5, -7.5)",  CTRL_FCMP, f3, fp_n1_5, fp_n7_5);
-            push_tx("FCMP", op + " (-1.5, +1.5)",  CTRL_FCMP, f3, fp_n1_5, fp_p1_5);
-            push_tx("FCMP", op + " (+0.0, -0.0)",  CTRL_FCMP, f3, fp_p0, fp_n0);
-            push_tx("FCMP", op + " (-0.0, +0.0)",  CTRL_FCMP, f3, fp_n0, fp_p0);
-            push_tx("FCMP", op + " (-Inf, +Inf)",  CTRL_FCMP, f3, fp_ninf, fp_pinf);
-            push_tx("FCMP", op + " (+Inf, +Inf)",  CTRL_FCMP, f3, fp_pinf, fp_pinf);
-            push_tx("FCMP", op + " (qNaN, 1.5)",   CTRL_FCMP, f3, fp_qnan, fp_p1_5);
-            push_tx("FCMP", op + " (1.5, qNaN)",   CTRL_FCMP, f3, fp_p1_5, fp_qnan);
-            push_tx("FCMP", op + " (sNaN, 1.5)",   CTRL_FCMP, f3, fp_snan, fp_p1_5);
-            push_tx("FCMP", op + " (qNaN, qNaN)",  CTRL_FCMP, f3, fp_qnan, fp_qnan);
+            push_tx("FCMP", op + " (1.5, 3.25)",       CTRL_FCMP, f3, fp_p1_5, fp_p3_25);
+            push_tx("FCMP", op + " (3.25, 1.5)",       CTRL_FCMP, f3, fp_p3_25, fp_p1_5);
+            push_tx("FCMP", op + " (1.5, 1.5)",        CTRL_FCMP, f3, fp_p1_5, fp_p1_5);
+            push_tx("FCMP", op + " (-7.5, -1.5)",      CTRL_FCMP, f3, fp_n7_5, fp_n1_5);
+            push_tx("FCMP", op + " (-1.5, -7.5)",      CTRL_FCMP, f3, fp_n1_5, fp_n7_5);
+            push_tx("FCMP", op + " (-1.5, +1.5)",      CTRL_FCMP, f3, fp_n1_5, fp_p1_5);
+            push_tx("FCMP", op + " (+0.0, -0.0)",      CTRL_FCMP, f3, fp_p0, fp_n0);
+            push_tx("FCMP", op + " (-0.0, +0.0)",      CTRL_FCMP, f3, fp_n0, fp_p0);
+            push_tx("FCMP", op + " (+sub_exp1, +sub)", CTRL_FCMP, f3, fp_psub_exp1, fp_psub);
+            push_tx("FCMP", op + " (+sub_exp1, +min)", CTRL_FCMP, f3, fp_psub_exp1, fp_pmin_n);
+            push_tx("FCMP", op + " (-Inf, +Inf)",      CTRL_FCMP, f3, fp_ninf, fp_pinf);
+            push_tx("FCMP", op + " (+Inf, +Inf)",      CTRL_FCMP, f3, fp_pinf, fp_pinf);
+            push_tx("FCMP", op + " (qNaN, 1.5)",       CTRL_FCMP, f3, fp_qnan, fp_p1_5);
+            push_tx("FCMP", op + " (1.5, qNaN)",       CTRL_FCMP, f3, fp_p1_5, fp_qnan);
+            push_tx("FCMP", op + " (sNaN, 1.5)",       CTRL_FCMP, f3, fp_snan, fp_p1_5);
+            push_tx("FCMP", op + " (1.5, sNaN)",       CTRL_FCMP, f3, fp_p1_5, fp_snan);
+            push_tx("FCMP", op + " (qNaN, qNaN)",      CTRL_FCMP, f3, fp_qnan, fp_qnan);
         }
 
+        push_idle("Idle between fast-path and registered/FSM tests");
+
         // ====================================================================
-        // 5. Multi-Cycle (3-edge): FCVT.I2F (signed 32-bit int -> IEEE-754 double)
+        // 5. Registered IDLE Path (1-edge = 2c): FCVT.I2F (int32 -> double)
         // ====================================================================
         const std::vector<std::pair<uint32_t, std::string>> i2f_cases = {
             {0x00000000U, "0"},
@@ -399,11 +419,13 @@ public:
         }
 
         // ====================================================================
-        // 6. Multi-Cycle (3-edge): FCVT.F2I (IEEE-754 double -> sign-ext int32)
+        // 6. Registered IDLE Path (1-edge = 2c): FCVT.F2I (double -> int32)
         // ====================================================================
         const std::vector<std::pair<FpUnpacked, std::string>> f2i_cases = {
             {fp_p0, "+0.0"},
             {fp_n0, "-0.0"},
+            {fp_psub, "+min_sub"},
+            {fp_psub_exp1, "+min_sub (exp=1)"},
             {fp_from_double(0.25), "+0.25"},
             {fp_from_double(-0.25), "-0.25"},
             {fp_from_double(0.5), "+0.5"},
@@ -417,9 +439,10 @@ public:
             {fp_from_double(-1048575.5), "-1048575.5"},
             {fp_from_double(2147483647.0), "+INT32_MAX (2^31-1)"},
             {fp_from_double(-2147483647.0), "-2147483647.0"},
-            {fp_from_double(-2147483648.0), "-2^31 (exp_unbias=31 boundary)"},
-            {fp_from_double(2147483648.0), "+2^31 (overflow)"},
-            {fp_from_double(-2147483649.0), "-2^31-1 (underflow)"},
+            {fp_from_double(-2147483648.0), "-2^31 (exact INT32_MIN, NV=0)"},
+            {fp_from_double(-2147483648.5), "-2^31-0.5 (frac[51:21]==0, NV=0)"},
+            {fp_from_double(2147483648.0), "+2^31 (overflow, NV=1)"},
+            {fp_from_double(-2147483649.0), "-2^31-1 (underflow, NV=1)"},
             {fp_from_double(1e20), "+1e20 (overflow)"},
             {fp_from_double(-1e20), "-1e20 (underflow)"},
             {fp_pinf, "+Inf"},
@@ -434,11 +457,15 @@ public:
         push_idle("Idle before FADD/FSUB directed suite");
 
         // ====================================================================
-        // 7. Multi-Cycle: FADD & FSUB (Special Early-Done, Normal, Rounding, OF/UF)
+        // 7. FADD & FSUB (Fast-Path Special 1c, 3-edge 4c Normal/Round/OF/Sub)
         // ====================================================================
-        // 7a. Special Cases (Early Done: 3 edges)
-        push_tx("FADD_SPECIAL", "FADD qNaN + 1.0",        CTRL_FADD, 0, fp_qnan, fp_p1);
-        push_tx("FADD_SPECIAL", "FADD 1.0 + sNaN",        CTRL_FADD, 0, fp_p1, fp_snan);
+        // 7a. Special Cases (Combinational Fast Path: 1c)
+        push_tx("FADD_SPECIAL", "FADD qNaN + 1.0 (NV=0)", CTRL_FADD, 0, fp_qnan, fp_p1);
+        push_tx("FADD_SPECIAL", "FADD 1.0 + qNaN (NV=0)", CTRL_FADD, 0, fp_p1, fp_qnan);
+        push_tx("FADD_SPECIAL", "FADD 1.0 + sNaN (NV=1)", CTRL_FADD, 0, fp_p1, fp_snan);
+        push_tx("FADD_SPECIAL", "FADD sNaN + 1.0 (NV=1)", CTRL_FADD, 0, fp_snan, fp_p1);
+        push_tx("FADD_SPECIAL", "FADD qNaN + qNaN (NV=0)", CTRL_FADD, 0, fp_qnan, fp_qnan2);
+        push_tx("FADD_SPECIAL", "FADD sNaN + qNaN (NV=1)", CTRL_FADD, 0, fp_snan, fp_qnan);
         push_tx("FADD_SPECIAL", "FADD +Inf + +Inf",       CTRL_FADD, 0, fp_pinf, fp_pinf);
         push_tx("FADD_SPECIAL", "FADD -Inf + -Inf",       CTRL_FADD, 0, fp_ninf, fp_ninf);
         push_tx("FADD_SPECIAL", "FADD +Inf + -Inf (NV)",  CTRL_FADD, 0, fp_pinf, fp_ninf);
@@ -448,7 +475,7 @@ public:
         push_tx("FADD_SPECIAL", "FADD 3.25 + -Inf",       CTRL_FADD, 0, fp_p3_25, fp_ninf);
         push_tx("FADD_SPECIAL", "FSUB 3.25 - +Inf",       CTRL_FSUB, 0, fp_p3_25, fp_pinf);
 
-        // 7b. Normal FADD/FSUB (Full 4-edge pipeline)
+        // 7b. Normal FADD/FSUB (3-edge FSM: IDLE -> EXEC -> ROUND -> IDLE = 4c)
         push_tx("FADD_NORM", "FADD 1.5 + 3.25 = 4.75",       CTRL_FADD, 0, fp_p1_5, fp_p3_25);
         push_tx("FADD_NORM", "FADD 3.25 + 1.5 = 4.75",       CTRL_FADD, 0, fp_p3_25, fp_p1_5);
         push_tx("FADD_NORM", "FADD -1.5 + -7.5 = -9.0",      CTRL_FADD, 0, fp_n1_5, fp_n7_5);
@@ -459,19 +486,23 @@ public:
         push_tx("FADD_NORM", "FSUB -1.5 - -7.5 = +6.0",      CTRL_FSUB, 0, fp_n1_5, fp_n7_5);
         push_tx("FADD_NORM", "FSUB 1.5 - -7.5 = +9.0",       CTRL_FSUB, 0, fp_p1_5, fp_n7_5);
 
-        // 7c. Exact Cancellation & Signed Zeros
-        push_tx("FADD_CANCEL", "FSUB +1.5 - +1.5",           CTRL_FSUB, 0, fp_p1_5, fp_p1_5);
-        push_tx("FADD_CANCEL", "FSUB -1.5 - -1.5",           CTRL_FSUB, 0, fp_n1_5, fp_n1_5);
-        push_tx("FADD_CANCEL", "FADD +1.5 + -1.5",           CTRL_FADD, 0, fp_p1_5, fp_n1_5);
-        push_tx("FADD_CANCEL", "FADD -1.5 + +1.5",           CTRL_FADD, 0, fp_n1_5, fp_p1_5);
-        push_tx("FADD_CANCEL", "FADD +0.0 + +0.0",           CTRL_FADD, 0, fp_p0, fp_p0);
-        push_tx("FADD_CANCEL", "FADD -0.0 + -0.0",           CTRL_FADD, 0, fp_n0, fp_n0);
-        push_tx("FADD_CANCEL", "FADD +0.0 + -0.0",           CTRL_FADD, 0, fp_p0, fp_n0);
-        push_tx("FADD_CANCEL", "FADD -0.0 + +0.0",           CTRL_FADD, 0, fp_n0, fp_p0);
+        // 7c. Exact Cancellation & Signed Zeros (IEEE-754 RNE rules)
+        push_tx("FADD_CANCEL", "FSUB +1.5 - +1.5 (+0.0)",    CTRL_FSUB, 0, fp_p1_5, fp_p1_5);
+        push_tx("FADD_CANCEL", "FSUB -1.5 - -1.5 (+0.0)",    CTRL_FSUB, 0, fp_n1_5, fp_n1_5);
+        push_tx("FADD_CANCEL", "FADD +1.5 + -1.5 (+0.0)",    CTRL_FADD, 0, fp_p1_5, fp_n1_5);
+        push_tx("FADD_CANCEL", "FADD -1.5 + +1.5 (+0.0)",    CTRL_FADD, 0, fp_n1_5, fp_p1_5);
+        push_tx("FADD_CANCEL", "FADD +0.0 + +0.0 (+0.0)",    CTRL_FADD, 0, fp_p0, fp_p0);
+        push_tx("FADD_CANCEL", "FADD -0.0 + -0.0 (-0.0)",    CTRL_FADD, 0, fp_n0, fp_n0);
+        push_tx("FADD_CANCEL", "FADD +0.0 + -0.0 (+0.0)",    CTRL_FADD, 0, fp_p0, fp_n0);
+        push_tx("FADD_CANCEL", "FADD -0.0 + +0.0 (+0.0)",    CTRL_FADD, 0, fp_n0, fp_p0);
+        push_tx("FADD_CANCEL", "FSUB +0.0 - +0.0 (+0.0)",    CTRL_FSUB, 0, fp_p0, fp_p0);
+        push_tx("FADD_CANCEL", "FSUB -0.0 - +0.0 (-0.0)",    CTRL_FSUB, 0, fp_n0, fp_p0);
+        push_tx("FADD_CANCEL", "FSUB +0.0 - -0.0 (+0.0)",    CTRL_FSUB, 0, fp_p0, fp_n0);
+        push_tx("FADD_CANCEL", "FSUB -0.0 - -0.0 (+0.0)",    CTRL_FSUB, 0, fp_n0, fp_n0);
         push_tx("FADD_CANCEL", "FADD +3.25 + +0.0",          CTRL_FADD, 0, fp_p3_25, fp_p0);
         push_tx("FADD_CANCEL", "FSUB +0.0 - +3.25",          CTRL_FSUB, 0, fp_p0, fp_p3_25);
 
-        // 7d. RNE Rounding, Carry-Out Renormalization, Large Exp Diff, Overflow & Underflow
+        // 7d. RNE Rounding, Alignment Sticky Preservation, Carry-Out Renorm, OF & Gradual Underflow
         // Tie-to-even (LSB=0 -> round down, LSB=1 -> round up)
         push_tx("FADD_ROUND", "RNE tie LSB=0: 1.0 + 2^-53",
                 CTRL_FADD, 0, fp_from_ieee64(0x3FF0000000000000ULL), fp_from_ieee64(0x3CA0000000000000ULL));
@@ -480,14 +511,21 @@ public:
         // Tie broken by round bit (G=1, R=1)
         push_tx("FADD_ROUND", "RNE >half: 1.0 + (2^-53 + 2^-54)",
                 CTRL_FADD, 0, fp_from_ieee64(0x3FF0000000000000ULL), fp_from_ieee64(0x3CA8000000000000ULL));
-        // Alignment shift > 2 with trailing bit (1.0 + 2^-53 + 2^-60)
+        // Alignment sticky-bit preservation breaking tie upward (1.0 + 2^-53 + 2^-60)
         push_tx("FADD_ROUND", "RNE sticky-after-shift: 1.0 + (2^-53 + 2^-60)",
                 CTRL_FADD, 0, fp_from_ieee64(0x3FF0000000000000ULL), fp_from_ieee64(0x3CA0200000000000ULL));
-        // Very large exponent diff (shift >= 55)
-        push_tx("FADD_ROUND", "Large shift diff=60: 1.0 + 2^-60",
+        // Very large exponent diff (shift >= 55/56): sticky sets NX=1
+        push_tx("FADD_ROUND", "Large shift diff=60: 1.0 + 2^-60 (NX=1)",
                 CTRL_FADD, 0, fp_from_ieee64(0x3FF0000000000000ULL), fp_from_ieee64(0x3C30000000000000ULL));
-        push_tx("FADD_ROUND", "Large shift diff=55: 1.0 + 2^-55",
+        push_tx("FADD_ROUND", "Large shift diff=55: 1.0 + 2^-55 (NX=1)",
                 CTRL_FADD, 0, fp_from_ieee64(0x3FF0000000000000ULL), fp_from_ieee64(0x3C80000000000000ULL));
+        // Effective subtraction with sticky bits (diff=60, diff=54 tie, diff=54 >half)
+        push_tx("FADD_ROUND", "Eff-sub large shift diff=60: 1.0 - 2^-60",
+                CTRL_FSUB, 0, fp_from_ieee64(0x3FF0000000000000ULL), fp_from_ieee64(0x3C30000000000000ULL));
+        push_tx("FADD_ROUND", "Eff-sub RNE tie: 1.0 - 2^-54",
+                CTRL_FSUB, 0, fp_from_ieee64(0x3FF0000000000000ULL), fp_from_ieee64(0x3C90000000000000ULL));
+        push_tx("FADD_ROUND", "Eff-sub sticky breaks tie: 1.0 - (2^-54 + 2^-60)",
+                CTRL_FSUB, 0, fp_from_ieee64(0x3FF0000000000000ULL), fp_from_ieee64(0x3C90400000000000ULL));
         // Mantissa carry-out renormalization during RNE rounding: (2 - 2^-52) + 2^-53 -> 2.0
         push_tx("FADD_ROUND", "Rounding carry-out renorm: (2-ulp) + half-ulp",
                 CTRL_FADD, 0, fp_from_ieee64(0x3FFFFFFFFFFFFFFFULL), fp_from_ieee64(0x3CA0000000000000ULL));
@@ -504,13 +542,21 @@ public:
         push_tx("FADD_OF_UF", "Rounding-induced Overflow (exp 2046->2047)",
                 CTRL_FADD, 0, fp_pmax, fp_from_ieee64(0x7C90000000000000ULL));
 
-        // Underflow -> +-0 + UF|NX: min_normal (exp=1) - (min_normal * (1 - 2^-4)) -> exp_out <= 0
-        push_tx("FADD_OF_UF", "Underflow +min_norm - near_min_norm",
+        // Gradual Underflow & Subnormal Arithmetic (no flush-to-zero)
+        push_tx("FADD_OF_UF", "Gradual UF +1.5*min_norm - +min_norm -> +0.5*min_norm",
                 CTRL_FSUB, 0, fp_from_ieee64(0x0018000000000000ULL), fp_from_ieee64(0x0010000000000000ULL));
-        push_tx("FADD_OF_UF", "Underflow -min_norm + near_min_norm",
+        push_tx("FADD_OF_UF", "Gradual UF -near_min_norm + +min_norm -> -4*min_sub",
                 CTRL_FADD, 0, fp_from_ieee64(0x8010000000000004ULL), fp_from_ieee64(0x0010000000000000ULL));
-        push_tx("FADD_OF_UF", "Subnormal + Subnormal (exp=0)",
+        push_tx("FADD_OF_UF", "Gradual UF +min_norm + -(min_norm+1ulp) -> -min_sub",
+                CTRL_FADD, 0, fp_pmin_n, fp_from_ieee64(0x8010000000000001ULL));
+        push_tx("FADD_OF_UF", "Exact cancellation -min_norm + +min_norm -> +0.0",
+                CTRL_FADD, 0, fp_nmin_n, fp_pmin_n);
+        push_tx("FADD_OF_UF", "Subnormal + Subnormal (raw exp=0)",
                 CTRL_FADD, 0, fp_psub, fp_psub);
+        push_tx("FADD_OF_UF", "Subnormal + Subnormal (fp_pkg exp=1)",
+                CTRL_FADD, 0, fp_psub_exp1, fp_psub_exp1);
+        push_tx("FADD_OF_UF", "Subnormal -> Min Normal carry (max_sub + min_sub)",
+                CTRL_FADD, 0, fp_from_ieee64(0x000FFFFFFFFFFFFFULL), fp_psub);
 
         // Unused sink inputs check (varying rm and rs2_subop should not affect result)
         push_tx("FADD_NORM", "FADD with rm=3 (RTZ sink check) & rs2_subop=1",
@@ -606,7 +652,7 @@ public:
 struct GoldenResult {
     uint64_t result = 0;
     uint8_t  fflags = 0;
-    uint64_t expected_latency = 1; // Inclusive cycles: 1=comb, 4=3-edge FSM, 5=4-edge FSM
+    uint64_t expected_latency = 1; // Inclusive cycles: 1=comb fast path, 2=1-edge IDLE reg, 4=3-edge FSM
 };
 
 struct ArchDiffRecord {
@@ -664,46 +710,61 @@ public:
         uint64_t a_frac53 = a.frac & 0x001FFFFFFFFFFFFFULL;
         uint64_t b_frac53 = b.frac & 0x001FFFFFFFFFFFFFULL;
 
-        // Shared comparator (ACU_Core.json -> Shared Floating-Point Magnitude & Sign Comparator)
-        bool a_is_nan  = (a.exp == 0x7FF) && (a_frac52 != 0);
-        bool b_is_nan  = (b.exp == 0x7FF) && (b_frac52 != 0);
-        bool a_is_inf  = (a.exp == 0x7FF) && (a_frac52 == 0);
-        bool b_is_inf  = (b.exp == 0x7FF) && (b_frac52 == 0);
-        bool both_zero = (a.exp == 0 && a_frac53 == 0) && (b.exp == 0 && b_frac53 == 0);
+        // Directly consume pre-decoded fp_data_t flags & normalize subnormal exponents
+        // (ACU_Core.json -> custom_types & Consolidated Operand-Isolated Comparator)
+        bool a_is_zero = (a.is_zero != 0);
+        bool b_is_zero = (b.is_zero != 0);
+        bool a_is_sub  = (a.is_sub  != 0);
+        bool b_is_sub  = (b.is_sub  != 0);
+        bool a_is_inf  = (a.is_inf  != 0);
+        bool b_is_inf  = (b.is_inf  != 0);
+        bool a_is_nan  = (a.is_nan  != 0);
+        bool b_is_nan  = (b.is_nan  != 0);
+        bool a_is_snan = (a.is_snan != 0);
+        bool b_is_snan = (b.is_snan != 0);
+        bool both_zero = a_is_zero && b_is_zero;
 
-        uint64_t mag_a = ((uint64_t)a.exp << 53) | a_frac53;
-        uint64_t mag_b = ((uint64_t)b.exp << 53) | b_frac53;
-        bool a_mag_gt_b = (mag_a > mag_b);
+        uint16_t a_exp_eff  = (a_is_sub && (a.exp & 0x7FFU) == 0U) ? 1U : (a.exp & 0x7FFU);
+        uint16_t b_exp_eff  = (b_is_sub && (b.exp & 0x7FFU) == 0U) ? 1U : (b.exp & 0x7FFU);
+        uint16_t a_exp_pack = a_is_sub ? 0U : (a.exp & 0x7FFU);
+        uint16_t b_exp_pack = b_is_sub ? 0U : (b.exp & 0x7FFU);
+
+        // Single 64-bit magnitude comparator on {exp_eff[10:0], frac[52:0]}
+        uint64_t mag_a = ((uint64_t)a_exp_eff << 53) | a_frac53;
+        uint64_t mag_b = ((uint64_t)b_exp_eff << 53) | b_frac53;
+        bool a_mag_lt_b = (mag_a < mag_b);
+        bool a_mag_eq_b = (mag_a == mag_b);
+        bool a_mag_gt_b = (!a_mag_lt_b && !a_mag_eq_b);
 
         bool a_eq_b = (!a_is_nan && !b_is_nan) &&
-                      (both_zero || (a.sign == b.sign && mag_a == mag_b));
+                      (both_zero || (a.sign == b.sign && a_mag_eq_b));
         bool a_lt_b = false;
         if (!a_is_nan && !b_is_nan && !both_zero) {
             if (a.sign != b.sign) {
                 a_lt_b = (a.sign == 1);
             } else if (a.sign == 0) {
-                a_lt_b = (mag_a < mag_b);
+                a_lt_b = a_mag_lt_b;
             } else {
-                a_lt_b = (mag_a > mag_b);
+                a_lt_b = a_mag_gt_b;
             }
         }
 
-        uint64_t pack_a = fp_to_ieee64(a);
-        uint64_t pack_b = fp_to_ieee64(b);
+        uint64_t pack_a = ((uint64_t)(a.sign & 1U) << 63) | ((uint64_t)a_exp_pack << 52) | a_frac52;
+        uint64_t pack_b = ((uint64_t)(b.sign & 1U) << 63) | ((uint64_t)b_exp_pack << 52) | b_frac52;
 
         switch (tx.FPUCtrl & 0x1F) {
-            // --- FAST PATH: FSGNJ* (1 cycle combinational) ---
+            // --- FAST PATH (1c): FSGNJ / FSGNJN / FSGNJX ---
             case CTRL_FSGNJ: {
                 uint8_t s = a.sign;
                 if (tx.Funct3 == 0)      s = b.sign;
                 else if (tx.Funct3 == 1) s = b.sign ^ 1U;
                 else if (tx.Funct3 == 2) s = a.sign ^ b.sign;
-                g.result = ((uint64_t)s << 63) | ((uint64_t)a.exp << 52) | a_frac52;
+                g.result = ((uint64_t)s << 63) | ((uint64_t)a_exp_pack << 52) | a_frac52;
                 g.fflags = 0;
                 g.expected_latency = 1;
                 break;
             }
-            // --- FAST PATH: FMIN / FMAX (1 cycle combinational) ---
+            // --- FAST PATH (1c): FMIN / FMAX (with -0.0 < +0.0 & sNaN NV) ---
             case CTRL_FMINMAX: {
                 if (a_is_nan && b_is_nan) {
                     g.result = CANONICAL_QNAN64;
@@ -711,16 +772,22 @@ public:
                     g.result = pack_b;
                 } else if (b_is_nan) {
                     g.result = pack_a;
+                } else if (both_zero) {
+                    if (tx.Funct3 == 0) { // FMIN: -0.0 < +0.0
+                        g.result = (a.sign || b.sign) ? 0x8000000000000000ULL : 0x0000000000000000ULL;
+                    } else { // FMAX: +0.0 > -0.0
+                        g.result = (a.sign && b.sign) ? 0x8000000000000000ULL : 0x0000000000000000ULL;
+                    }
                 } else if (tx.Funct3 == 0) { // FMIN
                     g.result = a_lt_b ? pack_a : pack_b;
                 } else { // FMAX
                     g.result = a_lt_b ? pack_b : pack_a;
                 }
-                g.fflags = 0;
+                g.fflags = (a_is_snan || b_is_snan) ? FLAG_NV : 0;
                 g.expected_latency = 1;
                 break;
             }
-            // --- FAST PATH: FMV.X.W / FCLASS (1 cycle combinational) ---
+            // --- FAST PATH (1c): FMV.X.W / FCLASS ---
             case CTRL_FMV_CLASS: {
                 if (tx.Funct3 == 0) { // FMV.X.W
                     if (tx.fmt) {
@@ -731,16 +798,15 @@ public:
                                      ((uint32_t)(a.frac & 0x7FFFFFU));
                         g.result = (a.sign ? 0xFFFFFFFF00000000ULL : 0ULL) | (uint64_t)w;
                     }
-                } else { // FCLASS
+                } else { // FCLASS (uses pre-decoded opA.is_* flags)
                     uint64_t cls = 0;
                     if (a_is_nan) {
-                        bool is_qnan = ((a_frac52 >> 51) & 1ULL) != 0;
-                        cls = is_qnan ? 0x200ULL : 0x100ULL;
+                        cls = a_is_snan ? 0x100ULL : 0x200ULL;
                     } else if (a_is_inf) {
                         cls = a.sign ? 0x001ULL : 0x080ULL;
-                    } else if (a.exp == 0 && a_frac52 == 0) {
+                    } else if (a_is_zero) {
                         cls = a.sign ? 0x008ULL : 0x010ULL;
-                    } else if (a.exp == 0 && a_frac52 != 0) {
+                    } else if (a_is_sub) {
                         cls = a.sign ? 0x004ULL : 0x020ULL;
                     } else {
                         cls = a.sign ? 0x002ULL : 0x040ULL;
@@ -751,19 +817,25 @@ public:
                 g.expected_latency = 1;
                 break;
             }
-            // --- FAST PATH: FMV.W.X (1 cycle combinational) ---
+            // --- FAST PATH (1c): FMV.W.X ---
             case CTRL_FMV_I2F: {
                 g.result = 0xFFFFFFFF00000000ULL | (uint64_t)tx.rs1_int;
                 g.fflags = 0;
                 g.expected_latency = 1;
                 break;
             }
-            // --- MULTI-CYCLE (3 edges = 4c): FCMP (FLE/FLT/FEQ) ---
+            // --- FAST PATH (1c): FCMP (FLE/FLT/FEQ) ---
             case CTRL_FCMP: {
-                g.expected_latency = 4; // IDLE->ALIGN->EXEC->IDLE(done)
+                g.expected_latency = 1; // 1-cycle combinational fast path
                 if (a_is_nan || b_is_nan) {
                     g.result = 0;
-                    g.fflags = (tx.Funct3 == 0 || tx.Funct3 == 1) ? FLAG_NV : 0;
+                    if (tx.Funct3 == 0 || tx.Funct3 == 1) { // FLE / FLT: NV on any NaN
+                        g.fflags = FLAG_NV;
+                    } else if (tx.Funct3 == 2) { // FEQ: NV only on sNaN
+                        g.fflags = (a_is_snan || b_is_snan) ? FLAG_NV : 0;
+                    } else {
+                        g.fflags = 0;
+                    }
                 } else {
                     if (tx.Funct3 == 0)      g.result = (a_lt_b || a_eq_b) ? 1ULL : 0ULL;
                     else if (tx.Funct3 == 1) g.result = a_lt_b ? 1ULL : 0ULL;
@@ -772,27 +844,30 @@ public:
                 }
                 break;
             }
-            // --- MULTI-CYCLE (3 edges = 4c): FCVT.I2F ---
+            // --- REGISTERED IDLE PATH (1 edge = 2c): FCVT.I2F ---
             case CTRL_FCVT_I2F: {
-                g.expected_latency = 4;
-                if (tx.rs1_int == 0) {
+                g.expected_latency = 2; // Registered in IDLE -> done next cycle
+                uint8_t  i2f_sign = (uint8_t)((tx.rs1_int >> 31) & 1U);
+                uint32_t i2f_abs  = i2f_sign ? (0U - tx.rs1_int) : tx.rs1_int;
+                uint64_t lzc_in   = ((uint64_t)i2f_abs) << 32;
+                if (lzc_in == 0) {
                     g.result = 0;
                     g.fflags = 0;
                 } else {
-                    uint8_t s = (uint8_t)((tx.rs1_int >> 31) & 1U);
-                    uint32_t abs_v = s ? (0U - tx.rs1_int) : tx.rs1_int;
-                    int msb = 31;
-                    while (msb > 0 && (((abs_v >> msb) & 1U) == 0)) msb--;
-                    uint16_t exp11 = (uint16_t)(1023 + msb);
-                    uint64_t norm_frac = ((uint64_t)abs_v << (52 - msb)) & 0x000FFFFFFFFFFFFFULL;
-                    g.result = ((uint64_t)s << 63) | ((uint64_t)exp11 << 52) | norm_frac;
+                    uint32_t lzc_cnt = 0;
+                    while (((lzc_in >> (63U - lzc_cnt)) & 1ULL) == 0) lzc_cnt++;
+                    uint64_t shifted_frac = lzc_in << lzc_cnt;
+                    uint16_t exp11 = (uint16_t)(1054U - lzc_cnt);
+                    g.result = ((uint64_t)i2f_sign << 63) |
+                               ((uint64_t)(exp11 & 0x7FFU) << 52) |
+                               ((shifted_frac >> 11) & 0x000FFFFFFFFFFFFFULL);
                     g.fflags = 0;
                 }
                 break;
             }
-            // --- MULTI-CYCLE (3 edges = 4c): FCVT.F2I ---
+            // --- REGISTERED IDLE PATH (1 edge = 2c): FCVT.F2I ---
             case CTRL_FCVT_F2I: {
-                g.expected_latency = 4;
+                g.expected_latency = 2; // Registered in IDLE -> done next cycle
                 if (a_is_nan) {
                     g.result = 0x000000007FFFFFFFULL;
                     g.fflags = FLAG_NV;
@@ -800,15 +875,21 @@ public:
                     g.result = a.sign ? 0xFFFFFFFF80000000ULL : 0x000000007FFFFFFFULL;
                     g.fflags = FLAG_NV;
                 } else {
-                    int exp_unbias = (int)a.exp - 1023;
-                    if (exp_unbias > 30) {
-                        g.result = a.sign ? 0xFFFFFFFF80000000ULL : 0x000000007FFFFFFFULL;
-                        g.fflags = FLAG_NV;
-                    } else if (exp_unbias < 0) {
+                    int exp_unbias = (int)a_exp_eff - 1023;
+                    bool exact_int32_min = (a.sign != 0) && (exp_unbias == 31) &&
+                                           (((a_frac53 >> 21) & 0x7FFFFFFFULL) == 0ULL);
+                    if (a_is_zero || exp_unbias < 0) {
                         g.result = 0;
                         g.fflags = 0;
+                    } else if (exact_int32_min) {
+                        g.result = 0xFFFFFFFF80000000ULL;
+                        g.fflags = 0;
+                    } else if (exp_unbias > 30) {
+                        g.result = a.sign ? 0xFFFFFFFF80000000ULL : 0x000000007FFFFFFFULL;
+                        g.fflags = FLAG_NV;
                     } else {
-                        uint32_t mag = (uint32_t)(a_frac53 >> (52 - exp_unbias));
+                        uint32_t frac_top32 = (uint32_t)((a_frac53 >> 21) & 0xFFFFFFFFULL);
+                        uint32_t mag = frac_top32 >> (31 - exp_unbias);
                         int32_t out_i32 = a.sign ? -(int32_t)mag : (int32_t)mag;
                         g.result = (uint64_t)(int64_t)out_i32;
                         g.fflags = 0;
@@ -816,111 +897,119 @@ public:
                 }
                 break;
             }
-            // --- MULTI-CYCLE: FADD / FSUB ---
+            // --- FADD / FSUB (1c fast-path special cases, 4c / 3-edge normal FSM) ---
             case CTRL_FADD:
             case CTRL_FSUB: {
                 uint8_t b_eff_sign = (tx.FPUCtrl == CTRL_FSUB) ? (b.sign ^ 1U) : b.sign;
 
-                // Special cases (early done in EXEC -> 3 edges = 4c)
-                if (a_is_nan || b_is_nan) {
-                    g.result = CANONICAL_QNAN64;
-                    g.fflags = FLAG_NV;
-                    g.expected_latency = 4;
-                    break;
-                }
-                if (a_is_inf && b_is_inf) {
-                    if (a.sign != b_eff_sign) {
+                // Special cases (addsub_early_done: 1c combinational fast path)
+                if (is_fast_path(tx.FPUCtrl, a, b)) {
+                    g.expected_latency = 1;
+                    if (a_is_nan || b_is_nan) {
                         g.result = CANONICAL_QNAN64;
-                        g.fflags = FLAG_NV;
-                    } else {
+                        g.fflags = (a_is_snan || b_is_snan) ? FLAG_NV : 0;
+                    } else if (a_is_inf && b_is_inf) {
+                        if (a.sign != b_eff_sign) {
+                            g.result = CANONICAL_QNAN64;
+                            g.fflags = FLAG_NV;
+                        } else {
+                            g.result = ((uint64_t)a.sign << 63) | (0x7FFULL << 52);
+                            g.fflags = 0;
+                        }
+                    } else if (a_is_inf) {
                         g.result = ((uint64_t)a.sign << 63) | (0x7FFULL << 52);
                         g.fflags = 0;
+                    } else { // b_is_inf
+                        g.result = ((uint64_t)b_eff_sign << 63) | (0x7FFULL << 52);
+                        g.fflags = 0;
                     }
-                    g.expected_latency = 4;
-                    break;
-                }
-                if (a_is_inf) {
-                    g.result = ((uint64_t)a.sign << 63) | (0x7FFULL << 52);
-                    g.fflags = 0;
-                    g.expected_latency = 4;
-                    break;
-                }
-                if (b_is_inf) {
-                    g.result = ((uint64_t)b_eff_sign << 63) | (0x7FFULL << 52);
-                    g.fflags = 0;
-                    g.expected_latency = 4;
                     break;
                 }
 
-                // Normal 4-edge path (IDLE->ALIGN->EXEC->ROUND->PACK = 5c inclusive)
-                g.expected_latency = 5;
+                // Normal 3-edge FSM path (IDLE -> EXEC -> ROUND -> IDLE = 4c inclusive)
+                g.expected_latency = 4;
 
-                // ALIGN stage
-                uint16_t algn_exp;
-                uint8_t  algn_sign;
-                uint64_t algn_frac_big, algn_frac_small;
-                if (a_mag_gt_b) {
-                    algn_exp  = a.exp;
-                    algn_sign = a.sign;
-                    uint32_t diff = (a.exp >= b.exp) ? (uint32_t)(a.exp - b.exp) : 0U;
-                    uint32_t sh   = (diff > 55U) ? 55U : diff;
-                    algn_frac_big   = a_frac53 << 2;
-                    algn_frac_small = (b_frac53 << 2) >> sh;
+                // IDLE stage: decoupled sticky-preserving 56-bit alignment
+                bool     swap_ab        = a_mag_lt_b;
+                uint16_t algn_exp       = swap_ab ? b_exp_eff : a_exp_eff;
+                uint16_t small_exp_eff  = swap_ab ? a_exp_eff : b_exp_eff;
+                uint8_t  algn_sign      = swap_ab ? b_eff_sign : a.sign;
+                uint8_t  algn_zero_sign = both_zero ? (a.sign & b_eff_sign) : 0U;
+                bool     algn_eff_sub   = (a.sign != b_eff_sign);
+
+                uint64_t algn_frac_big   = (swap_ab ? b_frac53 : a_frac53) << 3; // 56 bits
+                uint64_t align_shift_src = (swap_ab ? a_frac53 : b_frac53) << 3; // 56 bits
+                uint32_t exp_diff_abs    = (algn_exp >= small_exp_eff)
+                                               ? (uint32_t)(algn_exp - small_exp_eff)
+                                               : 0U;
+
+                uint64_t algn_frac_small = 0;
+                if (exp_diff_abs == 0U) {
+                    algn_frac_small = align_shift_src;
+                } else if (exp_diff_abs >= 56U) {
+                    algn_frac_small = (align_shift_src != 0ULL) ? 1ULL : 0ULL;
                 } else {
-                    algn_exp  = b.exp;
-                    algn_sign = b_eff_sign;
-                    uint32_t diff = (b.exp >= a.exp) ? (uint32_t)(b.exp - a.exp) : 0U;
-                    uint32_t sh   = (diff > 55U) ? 55U : diff;
-                    algn_frac_big   = b_frac53 << 2;
-                    algn_frac_small = (a_frac53 << 2) >> sh;
+                    uint64_t shifted    = align_shift_src >> exp_diff_abs;
+                    uint64_t lost_mask  = (1ULL << exp_diff_abs) - 1ULL;
+                    uint64_t sticky_bit = ((align_shift_src & lost_mask) != 0ULL) ? 1ULL : 0ULL;
+                    algn_frac_small     = shifted | sticky_bit;
                 }
 
-                // EXEC stage
-                bool eff_sub = (a.sign != b_eff_sign);
-                uint64_t exec_frac_res = eff_sub
-                    ? ((algn_frac_big - algn_frac_small) & 0x00FFFFFFFFFFFFFFULL)
-                    : ((algn_frac_big + algn_frac_small) & 0x00FFFFFFFFFFFFFFULL);
+                // EXEC stage: single 57-bit add/subtract (algn_frac_big >= algn_frac_small)
+                uint64_t exec_frac_res = algn_eff_sub
+                    ? ((algn_frac_big - algn_frac_small) & 0x01FFFFFFFFFFFFFFULL)
+                    : ((algn_frac_big + algn_frac_small) & 0x01FFFFFFFFFFFFFFULL);
 
-                // ROUND stage (LZC_64 + FPU_Rounding_Unit)
-                uint64_t lzc_in = exec_frac_res << 8;
-                if (lzc_in == 0) {
-                    g.result = ((uint64_t)algn_sign << 63);
+                // ROUND stage: LZC_64 normalization, gradual underflow clamp, FPU_Rounding_Unit
+                uint64_t lzc_in = exec_frac_res << 7; // {exec_frac_res[56:0], 7'b0}
+                if (lzc_in == 0ULL) {
+                    // !lzc_valid -> IEEE-754 RNE signed-zero / exact cancellation (+0.0)
+                    g.result = ((uint64_t)algn_zero_sign << 63);
                     g.fflags = 0;
                 } else {
-                    uint8_t lzc_cnt = 0;
-                    while (((lzc_in >> (63 - lzc_cnt)) & 1ULL) == 0) lzc_cnt++;
-                    uint64_t shifted_frac = lzc_in << lzc_cnt;
+                    uint32_t lzc_cnt = 0;
+                    while (((lzc_in >> (63U - lzc_cnt)) & 1ULL) == 0ULL) lzc_cnt++;
 
-                    int32_t exp_in12 = ((int32_t)algn_exp + 1 - (int32_t)lzc_cnt) & 0xFFF;
+                    bool     subnormal_path = (lzc_cnt > (uint32_t)algn_exp);
+                    uint32_t norm_shift_amt = subnormal_path ? (uint32_t)algn_exp : lzc_cnt;
+                    uint64_t shifted_frac   = lzc_in << norm_shift_amt;
+
+                    uint16_t exp_in12 = subnormal_path
+                        ? 1U
+                        : (uint16_t)(((uint32_t)algn_exp + 1U - lzc_cnt) & 0xFFFU);
+
                     uint64_t frac_in = (shifted_frac >> 11) & 0x001FFFFFFFFFFFFFULL;
-                    uint8_t guard    = (uint8_t)((shifted_frac >> 10) & 1ULL);
-                    uint8_t round_b  = (uint8_t)((shifted_frac >> 9) & 1ULL);
-                    uint8_t sticky   = ((shifted_frac & 0x1FFULL) != 0) ? 1U : 0U;
+                    uint8_t  guard   = (uint8_t)((shifted_frac >> 10) & 1ULL);
+                    uint8_t  round_b = (uint8_t)((shifted_frac >> 9) & 1ULL);
+                    uint8_t  sticky  = ((shifted_frac & 0x180ULL) != 0ULL) ? 1U : 0U; // |shifted_frac[8:7]
 
-                    uint8_t round_up = guard & (round_b | sticky | (uint8_t)(frac_in & 1ULL));
-                    uint64_t frac_rounded = frac_in + round_up;
+                    // FPU_Rounding_Unit (RNE with speculative exponent increment)
+                    uint8_t  round_up = guard & (round_b | sticky | (uint8_t)(frac_in & 1ULL));
+                    uint8_t  round_nx = (guard | round_b | sticky) ? 1U : 0U;
+                    bool     mant_ovf = (frac_in == 0x001FFFFFFFFFFFFFULL) && (round_up != 0U);
+                    uint64_t round_frac_out = mant_ovf
+                        ? (1ULL << 52)
+                        : ((frac_in + (uint64_t)round_up) & 0x001FFFFFFFFFFFFFULL);
+                    uint16_t round_exp_out = mant_ovf
+                        ? (uint16_t)((exp_in12 + 1U) & 0xFFFU)
+                        : exp_in12;
 
-                    int32_t round_exp12 = exp_in12;
-                    uint64_t round_frac_out;
-                    if ((frac_rounded >> 53) & 1ULL) {
-                        round_frac_out = (frac_rounded >> 1) & 0x001FFFFFFFFFFFFFULL;
-                        round_exp12 = (exp_in12 + 1) & 0xFFF;
-                    } else {
-                        round_frac_out = frac_rounded & 0x001FFFFFFFFFFFFFULL;
-                    }
-                    uint8_t round_nx = (guard | round_b | sticky) ? 1U : 0U;
-
-                    // 12-bit signed interpretation ($signed(round_exp_out))
-                    int32_t exp_signed = (round_exp12 & 0x800) ? (round_exp12 | ~0xFFF) : round_exp12;
-                    if (exp_signed >= 2047) {
+                    if (subnormal_path) {
+                        if ((round_frac_out >> 52) & 1ULL) {
+                            // Rounded up to minimum normal (tininess after rounding -> UF=0)
+                            g.result = ((uint64_t)algn_sign << 63) | (1ULL << 52);
+                            g.fflags = round_nx ? FLAG_NX : 0;
+                        } else {
+                            g.result = ((uint64_t)algn_sign << 63) |
+                                       (round_frac_out & 0x000FFFFFFFFFFFFFULL);
+                            g.fflags = round_nx ? (FLAG_UF | FLAG_NX) : 0;
+                        }
+                    } else if (round_exp_out >= 2047U) {
                         g.result = ((uint64_t)algn_sign << 63) | (0x7FFULL << 52);
                         g.fflags = FLAG_OF | FLAG_NX;
-                    } else if (exp_signed <= 0) {
-                        g.result = ((uint64_t)algn_sign << 63);
-                        g.fflags = FLAG_UF | FLAG_NX;
                     } else {
                         g.result = ((uint64_t)algn_sign << 63) |
-                                   ((uint64_t)(exp_signed & 0x7FF) << 52) |
+                                   ((uint64_t)(round_exp_out & 0x7FFU) << 52) |
                                    (round_frac_out & 0x000FFFFFFFFFFFFFULL);
                         g.fflags = round_nx ? FLAG_NX : 0;
                     }
@@ -966,20 +1055,20 @@ public:
             if (out.result != rbits || out.fflags != ifl) {
                 std::string why;
                 if ((a.is_nan && !a.is_snan) || (b.is_nan && !b.is_snan)) {
-                    why = "qNaN raises NV in ACU_Core (IEEE-754: quiet NaN does not raise NV)";
+                    why = "qNaN NV flag differs from IEEE-754";
                 } else if (a.is_sub || b.is_sub) {
-                    why = "Subnormal operand handling (ACU_Core flushes/treats exp=0 without subnormal rebias)";
+                    why = "Subnormal operand result/flags differ from IEEE-754";
                 } else if ((out.result & 0x7FFFFFFFFFFFFFFFULL) == 0 && (rbits & 0x7FFFFFFFFFFFFFFFULL) == 0 && out.result != rbits) {
-                    why = "Signed-zero cancellation sign differs from IEEE-754 RNE (+0.0)";
+                    why = "Signed-zero sign differs from IEEE-754 RNE";
                 } else if ((out.result != rbits) && ((rbits >> 52) & 0x7FF) == 0 && (rbits & 0x000FFFFFFFFFFFFFULL) != 0) {
-                    why = "Gradual underflow (subnormal result) flushed to zero in ACU_Core";
+                    why = "Gradual underflow subnormal result differs from IEEE-754";
                 } else {
-                    why = "Alignment sticky bit / RNE tie-break / NX difference vs full IEEE-754";
+                    why = "Rounding / sticky / flags differ from IEEE-754 RNE";
                 }
                 record(why, rbits, ifl);
             }
         } else if (tx.FPUCtrl == CTRL_FMINMAX) {
-            bool both_zero = a.is_zero && b.is_zero;
+            bool both_zero = (a.is_zero != 0) && (b.is_zero != 0);
             if (both_zero && a.sign != b.sign) {
                 uint64_t exp_rv = (tx.Funct3 == 0) ? 0x8000000000000000ULL : 0x0000000000000000ULL;
                 if (out.result != exp_rv) {
@@ -988,16 +1077,17 @@ public:
             }
             if (a.is_snan || b.is_snan) {
                 if ((out.fflags & FLAG_NV) == 0) {
-                    record("FMIN/FMAX with sNaN does not raise NV (fast-path fflags=0)", out.result, FLAG_NV);
+                    record("FMIN/FMAX with sNaN did not raise NV", out.result, FLAG_NV);
                 }
             }
         } else if (tx.FPUCtrl == CTRL_FCMP && tx.Funct3 == 2) { // FEQ
             if ((a.is_snan || b.is_snan) && (out.fflags & FLAG_NV) == 0) {
-                record("FEQ with sNaN does not raise NV (ACU_Core only sets NV on FLT/FLE)", 0, FLAG_NV);
+                record("FEQ with sNaN did not raise NV", 0, FLAG_NV);
             }
         } else if (tx.FPUCtrl == CTRL_FCVT_F2I) {
-            if (!a.is_nan && !a.is_inf && da == -2147483648.0 && (out.fflags & FLAG_NV)) {
-                record("FCVT.F2I(-2^31) sets NV due to exp_unbias > 30 check (RISC-V: exact INT32_MIN, fflags=0)",
+            if (!a.is_nan && !a.is_inf && da == -2147483648.0 &&
+                (out.result != 0xFFFFFFFF80000000ULL || (out.fflags & FLAG_NV))) {
+                record("FCVT.F2I(-2^31) differs from exact RISC-V INT32_MIN (NV=0)",
                        0xFFFFFFFF80000000ULL, 0);
             }
         }
@@ -1284,7 +1374,7 @@ public:
         } else {
             if (out.done != 0 || out.fflags != 0 || out.result != 0) {
                 // Note: During reset, fsm_done_reg/flags_reg/fsm_result_reg are cleared;
-                // fast_path is inactive when FPUCtrl=0.
+                // fast_path_active is 0 when start=0.
                 checker.fail_count++;
                 checker.protocol_fail_count++;
                 out_verdict = "FAIL(Non-zero output during reset)";
@@ -1301,17 +1391,62 @@ class TraceLogger {
 public:
     std::ofstream ofs;
 
+    struct PendingRun {
+        bool active = false;
+        uint64_t start_cycle = 0;
+        uint64_t end_cycle = 0;
+        std::string key;
+        std::string cols;
+        std::string base_event;
+    } pending;
+
+    static std::string fmt_cycle(uint64_t s, uint64_t e) {
+        std::string txt = (s == e) ? std::to_string(s) : (std::to_string(s) + ".." + std::to_string(e));
+        std::ostringstream oss;
+        oss << std::setw(9) << std::setfill(' ') << txt;
+        return oss.str();
+    }
+
+    static std::string fmt_hex64(uint64_t v) {
+        std::ostringstream oss;
+        oss << "0x" << std::hex << std::uppercase << std::setw(16) << std::setfill('0') << v;
+        return oss.str();
+    }
+
+    static std::string fmt_rs1(uint32_t v) {
+        std::ostringstream oss;
+        oss << "  rs1=0x" << std::hex << std::uppercase << std::setw(8) << std::setfill('0') << v << "  ";
+        return oss.str();
+    }
+
+    static std::string strip_pass_details(const std::string& verdict) {
+        if (verdict.rfind("PASS", 0) == 0) return "PASS";
+        return verdict;
+    }
+
+    void flush_pending() {
+        if (!pending.active || !ofs.is_open()) return;
+        uint64_t count = pending.end_cycle - pending.start_cycle + 1;
+        ofs << " " << fmt_cycle(pending.start_cycle, pending.end_cycle) << " |"
+            << pending.cols << " " << pending.base_event;
+        if (count > 1) {
+            ofs << " (" << count << "c)";
+        }
+        ofs << "\n";
+        pending.active = false;
+    }
+
     bool open(const std::string& path, uint32_t seed) {
         ofs.open(path, std::ios::out | std::ios::trunc);
         if (!ofs.is_open()) return false;
 
-        ofs << "======================================================================================================================================================================================\n";
-        ofs << " ACU_Core CYCLE-BY-CYCLE I/O & SEQUENCE TRACE LOG (Black-Box DV) | Test Seed: 0x"
+        ofs << "=================================================================================================================================================\n";
+        ofs << " ACU_Core CYCLE-COLLAPSED I/O & SEQUENCE TRACE LOG (Black-Box DV) | Test Seed: 0x"
             << std::hex << std::uppercase << std::setw(8) << std::setfill('0') << seed
             << std::dec << std::nouppercase << " (" << seed << ")\n";
-        ofs << "======================================================================================================================================================================================\n";
-        ofs << " Cycle |  SeqID   | Rst | St | Fmt |  Op (Ctrl/F3)  |   opA (IEEE-64)    |   opB (IEEE-64)    |  rs1_int   ||   result (Hex64)   | Flags | Done | Cycle Event & Verdict\n";
-        ofs << "-------+----------+-----+----+-----+----------------+--------------------+--------------------+------------++--------------------+-------+------+----------------------------------\n";
+        ofs << "=================================================================================================================================================\n";
+        ofs << "   Cycle   |  SeqID   | Fmt |   Op    |    opA (Hex64)     |     opB / rs1      ||   result (Hex64)   | Flags | Event & Verdict\n";
+        ofs << "-----------+----------+-----+---------+--------------------+--------------------++--------------------+-------+--------------------------------\n";
         return true;
     }
 
@@ -1331,52 +1466,85 @@ public:
 
         uint8_t active = (!rst && in_s.seq_id > 0) ? 1 : 0;
         const char* mnem = op_mnemonic_7(in_s.FPUCtrl, in_s.Funct3, active);
+        const char* fmt_col = active ? (in_s.fmt ? "  D  " : "  S  ") : "  -  ";
 
-        std::ostringstream op_col;
-        op_col << " " << mnem << " ("
-               << std::hex << std::uppercase << std::setw(2) << std::setfill('0') << int(in_s.FPUCtrl)
-               << "/" << std::dec << int(in_s.Funct3 & 7) << ") ";
+        uint8_t ctrl = in_s.FPUCtrl & 0x1FU;
+        bool uses_opA = active && (ctrl != CTRL_FMV_I2F && ctrl != CTRL_FCVT_I2F);
+        bool uses_opB = active && (ctrl == CTRL_FADD || ctrl == CTRL_FSUB ||
+                                   ctrl == CTRL_FSGNJ || ctrl == CTRL_FMINMAX || ctrl == CTRL_FCMP);
+        bool uses_rs1 = active && (ctrl == CTRL_FMV_I2F || ctrl == CTRL_FCVT_I2F);
 
-        uint64_t opA_hex = fp_to_ieee64(unpack_fp_data_t(in_s.opA));
-        uint64_t opB_hex = fp_to_ieee64(unpack_fp_data_t(in_s.opB));
+        const std::string dash18 = "        -         ";
+        std::string col_a = uses_opA ? fmt_hex64(fp_to_ieee64(unpack_fp_data_t(in_s.opA))) : dash18;
+        std::string col_b = uses_opB ? fmt_hex64(fp_to_ieee64(unpack_fp_data_t(in_s.opB)))
+                          : (uses_rs1 ? fmt_rs1(in_s.rs1_int) : dash18);
+        std::string col_r = (!rst && active && out_s.done) ? fmt_hex64(out_s.result) : dash18;
+        std::string col_f = (!rst && active && out_s.done) ? flags_to_bin5(out_s.fflags) : "  -  ";
 
-        std::ostringstream event_str;
-        if (rst) {
-            event_str << "DUT Reset asserted";
-            if (!verdict.empty()) event_str << " -> " << verdict;
-        } else if (in_s.seq_id == 0) {
-            event_str << "Idle bubble (start=0)";
-            if (!verdict.empty()) event_str << " -> " << verdict;
-        } else if (out_s.done) {
-            if (new_launch) {
-                event_str << "LAUNCH + COMPLETE (fast-path 1c) -> " << verdict;
-            } else {
-                event_str << "COMPLETE (cyc " << out_s.latency_cycles << ") -> " << verdict;
-            }
-        } else if (new_launch) {
-            event_str << "LAUNCH (multi-cycle FSM -> ALIGN)";
+        std::ostringstream cols_ss;
+        cols_ss << seq_str.str() << "|" << fmt_col << "| " << mnem << " | "
+                << col_a << " | " << col_b << " || " << col_r << " | " << col_f << " |";
+        std::string cols = cols_ss.str();
+
+        bool is_fail = (!verdict.empty() && verdict.rfind("PASS", 0) != 0);
+        bool collapsible = false;
+        std::string collapse_key;
+        std::string event_str;
+
+        if (rst && !is_fail) {
+            collapsible = true;
+            collapse_key = "RESET";
+            event_str = "DUT Reset asserted";
+        } else if (in_s.seq_id == 0 && !is_fail) {
+            collapsible = true;
+            collapse_key = "IDLE";
+            event_str = "Idle bubble";
+        } else if (!rst && !out_s.done && !new_launch && !is_fail) {
+            collapsible = true;
+            collapse_key = "STALL#" + std::to_string(in_s.seq_id);
+            event_str = "STALLED (in-flight FSM)";
         } else {
-            event_str << "IN-FLIGHT FSM (cyc " << out_s.latency_cycles << ")";
+            std::string short_v = strip_pass_details(verdict);
+            if (rst) {
+                event_str = "DUT Reset asserted -> " + short_v;
+            } else if (in_s.seq_id == 0) {
+                event_str = "Idle bubble -> " + short_v;
+            } else if (out_s.done) {
+                if (new_launch) {
+                    event_str = short_v + " (1c)";
+                } else {
+                    event_str = "COMPLETE (" + std::to_string(out_s.latency_cycles) + "c) -> " + short_v;
+                }
+            } else {
+                event_str = (ctrl == CTRL_FCVT_I2F || ctrl == CTRL_FCVT_F2I)
+                                ? "LAUNCH (2c reg)"
+                                : "LAUNCH (IDLE -> EXEC)";
+            }
         }
 
-        ofs << std::setw(6) << std::setfill(' ') << cycle << " |"
-            << seq_str.str() << "|  "
-            << int(rst) << "  |  "
-            << int(in_s.start) << " |  "
-            << int(in_s.fmt) << "  |"
-            << op_col.str() << "| "
-            << "0x" << std::hex << std::uppercase << std::setw(16) << std::setfill('0') << opA_hex << " | "
-            << "0x" << std::setw(16) << std::setfill('0') << opB_hex << " | "
-            << "0x" << std::setw(8) << std::setfill('0') << in_s.rs1_int << " || "
-            << "0x" << std::setw(16) << std::setfill('0') << out_s.result << std::dec << std::nouppercase << " | "
-            << flags_to_bin5(out_s.fflags) << " |  "
-            << int(out_s.done) << "   | "
-            << event_str.str() << "\n";
+        if (collapsible) {
+            if (pending.active && pending.key == collapse_key && pending.end_cycle + 1 == cycle) {
+                pending.end_cycle = cycle;
+                return;
+            }
+            flush_pending();
+            pending.active = true;
+            pending.start_cycle = cycle;
+            pending.end_cycle = cycle;
+            pending.key = collapse_key;
+            pending.cols = cols;
+            pending.base_event = event_str;
+            return;
+        }
+
+        flush_pending();
+        ofs << " " << fmt_cycle(cycle, cycle) << " |" << cols << " " << event_str << "\n";
     }
 
     void log_footer(const ACU_Core_Checker& chk, uint64_t total_cycles, uint32_t seed) {
         if (!ofs.is_open()) return;
-        ofs << "======================================================================================================================================================================================\n";
+        flush_pending();
+        ofs << "=================================================================================================================================================\n";
         ofs << " TRACE SUMMARY: Seed=0x" << std::hex << std::uppercase << std::setw(8) << std::setfill('0') << seed
             << std::dec << std::nouppercase
             << " | Total Cycles=" << total_cycles
@@ -1384,7 +1552,7 @@ public:
             << " | Passed=" << chk.pass_count
             << " | Failed=" << chk.fail_count
             << " | Protocol Fails=" << chk.protocol_fail_count << "\n";
-        ofs << "======================================================================================================================================================================================\n";
+        ofs << "=================================================================================================================================================\n";
         ofs.flush();
     }
 };
@@ -1511,12 +1679,12 @@ int main(int argc, char** argv) {
     }
 
     // 4. Mid-flight asynchronous reset recovery test:
-    //    Launch multi-cycle FADD -> advance to ALIGN -> assert reset -> verify clean recovery
+    //    Launch multi-cycle FADD -> advance IDLE->EXEC -> assert reset -> verify clean recovery
     {
         ACU_Core_Generator reset_gen;
         reset_gen.push_tx("RESET_ABORT", "Mid-flight aborted FADD", CTRL_FADD, 0,
                           fp_from_double(1.5), fp_from_double(2.5));
-        // Cycle A: Launch FADD (IDLE -> ALIGN on posedge)
+        // Cycle A: Launch FADD (align in IDLE, transitions IDLE -> EXEC on posedge)
         driver.drive_cycle(reset_gen, cycle);
         dut->eval();
         std::string verdict;
@@ -1528,7 +1696,7 @@ int main(int argc, char** argv) {
         posedge_clk();
         cycle++;
 
-        // Cycle B & C: Assert async reset while FSM is in ALIGN
+        // Cycle B & C: Assert async reset while FSM is in EXEC
         for (int r = 0; r < 2; ++r) {
             driver.drive_reset();
             dut->eval();

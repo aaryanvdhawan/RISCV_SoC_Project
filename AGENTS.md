@@ -35,7 +35,7 @@ Whenever a task matches one of the workflows below, **you MUST read the correspo
 ### B. Black-Box Verilator Design Verification Engineer (`verilator-dv`)
 - **Skill Definition**: `.agents/skills/verilator-dv/SKILL.md`
 - **C++ DV Guide**: `.agents/skills/verilator-dv/references/verilator_cpp_guide.md`
-- **Helper CLI**: `python3 .agents/skills/verilator-dv/scripts/dv_manager.py {list|spec|scaffold|run}`
+- **Helper CLI**: `python3 .agents/skills/verilator-dv/scripts/dv_manager.py {list|spec|scaffold|run|regress}`
 - **When to Use**: Activate whenever the user asks to verify a hardware module, create or run a C++ Verilator testbench in `verif/<Stage>/<ModuleName>/`, or perform black-box design verification.
 
 ---
@@ -47,6 +47,6 @@ Whenever a task matches one of the workflows below, **you MUST read the correspo
    - Derive all C++ testbenches and golden reference models strictly from `dv_manager.py spec <ModuleName>`, `docs/rtl_docs_db/<Stage>/<ModuleName>.json`, and `docs/RTL_Documentation.pdf`.
    - If a test fails or disagrees with the documentation, report it as a **Black-Box DV Finding** without inspecting the RTL source.
 2. **Layered C++ Testbench Architecture**:
-   - Every Verilator testbench (`<ModuleName>_tb.cpp`) must implement a decoupled **Generator** (reproducible `--seed`), **Driver** (assigning `seq_id`), **Passive Pin-Level Input & Output Monitors** (`const V<Module>_dv* dut` only), and **Checker/Scoreboard**, logging cycle-by-cycle activity to `<ModuleName>.trace`.
+   - Every Verilator testbench (`<ModuleName>_tb.cpp`) must implement a decoupled **Generator** (reproducible `--seed`), **Driver** (assigning `seq_id`), **Passive Pin-Level Input & Output Monitors** (`const V<Module>_dv* dut` only), and **Checker/Scoreboard**, logging cycle-collapsed activity to `<ModuleName>.trace`.
 3. **Repository-Relative Paths Only**:
    - In all generated documentation, `.trace` headers, and `*_dv_report.md` files, use only paths relative to the git repository root (e.g., `verif/<Stage>/<ModuleName>/<ModuleName>_tb.cpp`, `docs/rtl_docs_db/<Stage>/<ModuleName>.json`). Never write machine-specific absolute paths (`/home/...`).

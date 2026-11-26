@@ -473,23 +473,62 @@ public:
 };
 
 // ============================================================================
-// Trace Logger: Writes Cycle-by-Cycle I/O Table to `RV32M.trace`
+// Trace Logger: Writes Cycle-Collapsed I/O Table to `RV32M.trace`
 // ============================================================================
 class TraceLogger {
 public:
     std::ofstream ofs;
 
+    struct PendingRun {
+        bool active = false;
+        uint64_t start_cycle = 0;
+        uint64_t end_cycle = 0;
+        std::string key;
+        std::string cols;
+        std::string base_event;
+    } pending;
+
+    static std::string fmt_cycle(uint64_t s, uint64_t e) {
+        std::string txt = (s == e) ? std::to_string(s) : (std::to_string(s) + ".." + std::to_string(e));
+        std::ostringstream oss;
+        oss << std::setw(9) << std::setfill(' ') << txt;
+        return oss.str();
+    }
+
+    static std::string fmt_hex32(uint32_t v) {
+        std::ostringstream oss;
+        oss << "0x" << std::hex << std::uppercase << std::setw(8) << std::setfill('0') << v;
+        return oss.str();
+    }
+
+    static std::string strip_pass_details(const std::string& verdict) {
+        if (verdict.rfind("PASS", 0) == 0) return "PASS";
+        return verdict;
+    }
+
+    void flush_pending() {
+        if (!pending.active || !ofs.is_open()) return;
+        uint64_t count = pending.end_cycle - pending.start_cycle + 1;
+        ofs << " " << fmt_cycle(pending.start_cycle, pending.end_cycle) << " |"
+            << pending.cols << " " << pending.base_event;
+        if (count > 1) {
+            ofs << " (" << count << "c)";
+        }
+        ofs << "\n";
+        pending.active = false;
+    }
+
     bool open(const std::string& path, uint32_t seed) {
         ofs.open(path, std::ios::out | std::ios::trunc);
         if (!ofs.is_open()) return false;
 
-        ofs << "====================================================================================================================================\n";
-        ofs << " RV32M CYCLE-BY-CYCLE I/O & SEQUENCE TRACE LOG (Black-Box DV) | Test Seed: 0x"
+        ofs << "=====================================================================================================\n";
+        ofs << " RV32M CYCLE-COLLAPSED I/O & SEQUENCE TRACE LOG (Black-Box DV) | Test Seed: 0x"
             << std::hex << std::uppercase << std::setw(8) << std::setfill('0') << seed
             << std::dec << std::nouppercase << " (" << seed << ")\n";
-        ofs << "====================================================================================================================================\n";
-        ofs << " Cycle |  SeqID   | Rst | Start | Funct3 (Op)  |  rs1 (Hex) |  rs2 (Hex) || result (Hex) | Busy | Valid | Cycle Event & Verdict\n";
-        ofs << "-------+----------+-----+-------+--------------+------------+------------++--------------+------+-------+---------------------------\n";
+        ofs << "=====================================================================================================\n";
+        ofs << "   Cycle   |  SeqID   |   Op   |  rs1 (Hex) |  rs2 (Hex) || result (Hex) | Event & Verdict\n";
+        ofs << "-----------+----------+--------+------------+------------++--------------+---------------------------\n";
         return true;
     }
 
@@ -498,56 +537,87 @@ public:
                    const std::string& verdict) {
         if (!ofs.is_open()) return;
 
-        std::ostringstream seq_str;
+        std::string seq_str;
         if (rst) {
-            seq_str << "  RESET ";
+            seq_str = "  RESET   ";
         } else if (in_tx.seq_id == 0) {
-            seq_str << "   IDLE ";
+            seq_str = "   IDLE   ";
         } else {
-            seq_str << "SEQ#" << std::setw(4) << std::setfill('0') << in_tx.seq_id;
+            std::ostringstream ss;
+            ss << " SEQ#" << std::setw(4) << std::setfill('0') << in_tx.seq_id << " ";
+            seq_str = ss.str();
         }
 
-        std::ostringstream event_str;
-        if (rst) {
-            event_str << "DUT Reset asserted";
-        } else if (!in_tx.start) {
-            event_str << "Idle bubble (start=0)";
-        } else if (out_tx.valid) {
-            if (new_launch) {
-                event_str << "LAUNCH + COMPLETE (1-cyc) -> " << verdict;
+        bool active = (!rst && in_tx.start);
+        std::string col_rs1 = active ? fmt_hex32(in_tx.rs1) : "    -     ";
+        std::string col_rs2 = active ? fmt_hex32(in_tx.rs2) : "    -     ";
+        std::string col_res = (active && out_tx.valid) ? (" " + fmt_hex32(out_tx.result) + " ") : "     -      ";
+
+        std::ostringstream cols_ss;
+        cols_ss << seq_str << "| " << op_mnemonic(in_tx.funct3, active ? 1 : 0)
+                << " | " << col_rs1 << " | " << col_rs2 << " || " << col_res << " |";
+        std::string cols = cols_ss.str();
+
+        bool is_fail = (!verdict.empty() && verdict.rfind("PASS", 0) != 0);
+        bool collapsible = false;
+        std::string collapse_key;
+        std::string event_str;
+
+        if (rst && !is_fail) {
+            collapsible = true;
+            collapse_key = "RESET";
+            event_str = "DUT Reset asserted";
+        } else if (!active && !is_fail) {
+            collapsible = true;
+            collapse_key = "IDLE";
+            event_str = "Idle bubble";
+        } else if (active && !out_tx.valid && !new_launch && !is_fail) {
+            collapsible = true;
+            collapse_key = "STALL#" + std::to_string(in_tx.seq_id);
+            event_str = "STALLED (busy=" + std::to_string(int(out_tx.busy)) + ")";
+        } else {
+            std::string short_v = strip_pass_details(verdict);
+            if (out_tx.valid) {
+                if (new_launch) {
+                    event_str = short_v + " (1c)";
+                } else {
+                    event_str = "COMPLETE (" + std::to_string(out_tx.latency_cycles) + "c) -> " + short_v;
+                }
             } else {
-                event_str << "COMPLETE (cyc " << out_tx.latency_cycles << ") -> " << verdict;
+                event_str = "LAUNCH -> STALL (busy=" + std::to_string(int(out_tx.busy)) + ")";
             }
-        } else if (new_launch) {
-            event_str << "LAUNCH (" << in_tx.tag << ") -> STALL (busy=" << int(out_tx.busy) << ")";
-        } else {
-            event_str << "IN-FLIGHT STALL (cyc " << out_tx.latency_cycles << ", busy=" << int(out_tx.busy) << ")";
         }
 
-        ofs << std::setw(6) << std::setfill(' ') << cycle << " | "
-            << seq_str.str() << " |  "
-            << int(rst) << "  |   "
-            << int(in_tx.start) << "   | "
-            << int((in_tx.funct3 >> 2) & 1) << int((in_tx.funct3 >> 1) & 1) << int(in_tx.funct3 & 1)
-            << " (" << op_mnemonic(in_tx.funct3, in_tx.start) << ") | "
-            << "0x" << std::hex << std::uppercase << std::setw(8) << std::setfill('0') << in_tx.rs1 << " | "
-            << "0x" << std::setw(8) << std::setfill('0') << in_tx.rs2 << " ||  "
-            << "0x" << std::setw(8) << std::setfill('0') << out_tx.result << std::dec << std::nouppercase << "  |  "
-            << int(out_tx.busy) << "   |   "
-            << int(out_tx.valid) << "   | "
-            << event_str.str() << "\n";
+        if (collapsible) {
+            if (pending.active && pending.key == collapse_key && pending.end_cycle + 1 == cycle) {
+                pending.end_cycle = cycle;
+                return;
+            }
+            flush_pending();
+            pending.active = true;
+            pending.start_cycle = cycle;
+            pending.end_cycle = cycle;
+            pending.key = collapse_key;
+            pending.cols = cols;
+            pending.base_event = event_str;
+            return;
+        }
+
+        flush_pending();
+        ofs << " " << fmt_cycle(cycle, cycle) << " |" << cols << " " << event_str << "\n";
     }
 
     void log_footer(const RV32M_Checker& chk, uint64_t total_cycles, uint32_t seed) {
         if (!ofs.is_open()) return;
-        ofs << "====================================================================================================================================\n";
+        flush_pending();
+        ofs << "=====================================================================================================\n";
         ofs << " TRACE SUMMARY: Seed=0x" << std::hex << std::uppercase << std::setw(8) << std::setfill('0') << seed
             << std::dec << std::nouppercase
             << " | Total Cycles=" << total_cycles
             << " | Instructions Verified=" << chk.total_checked
             << " | Passed=" << chk.pass_count
             << " | Failed=" << chk.fail_count << "\n";
-        ofs << "====================================================================================================================================\n";
+        ofs << "=====================================================================================================\n";
         ofs.flush();
     }
 };

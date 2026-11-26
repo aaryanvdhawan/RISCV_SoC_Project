@@ -637,39 +637,99 @@ public:
 };
 
 // ============================================================================
-// Trace Logger: Writes Cycle-by-Cycle CPU + AXI4 I/O Table to `L1D_Cache_64.trace`
+// Trace Logger: Writes Cycle-Collapsed CPU + AXI4 I/O Table to `L1D_Cache_64.trace`
 // ============================================================================
 class TraceLogger {
 public:
     std::ofstream ofs;
 
+    struct PendingRun {
+        bool active = false;
+        uint64_t start_cycle = 0;
+        uint64_t end_cycle = 0;
+        std::string key;
+        std::string cols;
+        std::string base_event;
+    } pending;
+
+    static std::string fmt_cycle(uint64_t s, uint64_t e) {
+        std::string txt = (s == e) ? std::to_string(s) : (std::to_string(s) + ".." + std::to_string(e));
+        std::ostringstream oss;
+        oss << std::setw(9) << std::setfill(' ') << txt;
+        return oss.str();
+    }
+
+    static std::string fmt_hex32(uint32_t v) {
+        std::ostringstream oss;
+        oss << "0x" << std::hex << std::uppercase << std::setw(8) << std::setfill('0') << v;
+        return oss.str();
+    }
+
+    static std::string fmt_hex64(uint64_t v) {
+        std::ostringstream oss;
+        oss << "0x" << std::hex << std::uppercase << std::setw(16) << std::setfill('0') << v;
+        return oss.str();
+    }
+
+    static std::string fmt_hex8(uint8_t v) {
+        std::ostringstream oss;
+        oss << "0x" << std::hex << std::uppercase << std::setw(2) << std::setfill('0') << int(v);
+        return oss.str();
+    }
+
+    static std::string compact_verdict(const std::string& verdict) {
+        auto pos = verdict.find("-> PASS [exp=");
+        if (pos != std::string::npos) {
+            return verdict.substr(0, pos + 7); // keep "... -> PASS"
+        }
+        return verdict;
+    }
+
+    void flush_pending() {
+        if (!pending.active || !ofs.is_open()) return;
+        uint64_t count = pending.end_cycle - pending.start_cycle + 1;
+        ofs << " " << fmt_cycle(pending.start_cycle, pending.end_cycle) << " |"
+            << pending.cols << " " << pending.base_event;
+        if (count > 1) {
+            ofs << " (" << count << "c)";
+        }
+        ofs << "\n";
+        pending.active = false;
+    }
+
     bool open(const std::string& path, uint32_t seed) {
         ofs.open(path, std::ios::out | std::ios::trunc);
         if (!ofs.is_open()) return false;
 
-        ofs << "==============================================================================================================================================================================\n";
-        ofs << " L1D_Cache_64 CYCLE-BY-CYCLE I/O & SEQUENCE TRACE LOG (Black-Box DV) | Test Seed: 0x"
+        ofs << "========================================================================================================================================================================\n";
+        ofs << " L1D_Cache_64 CYCLE-COLLAPSED I/O & SEQUENCE TRACE LOG (Black-Box DV) | Test Seed: 0x"
             << std::hex << std::uppercase << std::setw(8) << std::setfill('0') << seed
             << std::dec << std::nouppercase << " (" << seed << ")\n";
-        ofs << "==============================================================================================================================================================================\n";
-        ofs << " Cycle |  SeqID   | Rst |  Op   |  CPU Addr  | Strb |     CPU WData      ||     CPU RData      | Stall | AXI4 Bus Activity            | Cycle Event & Verdict\n";
-        ofs << "-------+----------+-----+-------+------------+------+--------------------++--------------------+-------+------------------------------+----------------------------------------\n";
+        ofs << "========================================================================================================================================================================\n";
+        ofs << "   Cycle   |  SeqID   |  Op   |  CPU Addr  | Strb |     CPU WData      ||     CPU RData      | AXI4 Activity                | Event & Verdict\n";
+        ofs << "-----------+----------+-------+------------+------+--------------------++--------------------+------------------------------+----------------------------------------\n";
         return true;
     }
 
-    static std::string format_axi_activity(const VL1D_Cache_64_dv* dut) {
+    static std::string format_axi_activity(const VL1D_Cache_64_dv* dut, bool& has_bus_beat) {
+        has_bus_beat = false;
         if (dut->reset) return "-";
         std::ostringstream oss;
         if (dut->m_axi_awvalid && dut->m_axi_awready) {
+            has_bus_beat = true;
             oss << "AW[0x" << std::hex << std::uppercase << std::setw(8) << std::setfill('0') << dut->m_axi_awaddr << "]";
         } else if (dut->m_axi_wvalid && dut->m_axi_wready) {
+            has_bus_beat = true;
             oss << "W[0x" << std::hex << std::uppercase << std::setw(16) << std::setfill('0') << dut->m_axi_wdata
                 << (dut->m_axi_wlast ? ",LAST]" : "]");
         } else if (dut->m_axi_bvalid && dut->m_axi_bready) {
+            has_bus_beat = true;
             oss << "B[OKAY]";
         } else if (dut->m_axi_arvalid && dut->m_axi_arready) {
+            has_bus_beat = true;
             oss << "AR[0x" << std::hex << std::uppercase << std::setw(8) << std::setfill('0') << dut->m_axi_araddr << "]";
         } else if (dut->m_axi_rvalid && dut->m_axi_rready) {
+            has_bus_beat = true;
             oss << "R[0x" << std::hex << std::uppercase << std::setw(16) << std::setfill('0') << dut->m_axi_rdata
                 << (dut->m_axi_rlast ? ",LAST]" : "]");
         } else if (dut->dcache_stall) {
@@ -685,51 +745,85 @@ public:
         if (!ofs.is_open()) return;
 
         bool rst = dut->reset != 0;
-        std::ostringstream seq_str;
+        std::string seq_str;
         if (rst) {
-            seq_str << "  RESET ";
+            seq_str = "  RESET   ";
         } else if (in_tx.seq_id == 0) {
-            seq_str << "   IDLE ";
+            seq_str = "   IDLE   ";
         } else {
-            seq_str << "SEQ#" << std::setw(4) << std::setfill('0') << in_tx.seq_id;
+            std::ostringstream ss;
+            ss << " SEQ#" << std::setw(4) << std::setfill('0') << in_tx.seq_id << " ";
+            seq_str = ss.str();
         }
 
-        const char* op_str = "IDLE ";
-        if (!rst && in_tx.req_valid) {
-            op_str = in_tx.write_en ? "STORE" : "LOAD ";
-        }
+        bool active = (!rst && in_tx.req_valid);
+        const char* op_str = active ? (in_tx.write_en ? "STORE" : "LOAD ") : "IDLE ";
 
-        std::string axi_str = format_axi_activity(dut);
+        const std::string dash18 = "        -         ";
+        std::string col_addr = active ? fmt_hex32(in_tx.addr) : "    -     ";
+        std::string col_strb = (active && in_tx.write_en) ? fmt_hex8(in_tx.write_strb) : " -  ";
+        std::string col_wdat = (active && in_tx.write_en) ? fmt_hex64(in_tx.write_data) : dash18;
+        std::string col_rdat = (active && !in_tx.write_en && !out_tx.stall) ? fmt_hex64(out_tx.read_data) : dash18;
 
-        std::ostringstream event_str;
-        if (rst) {
-            event_str << "DUT Reset asserted (invalidating ways & clearing PLRU)";
-        } else if (!in_tx.req_valid) {
-            event_str << "Idle bubble (cpu_req_valid=0)";
-        } else if (!out_tx.stall) {
-            event_str << verdict;
-        } else if (new_launch) {
-            event_str << "MISS LAUNCH (" << in_tx.tag << ") -> STALL";
+        bool has_bus_beat = false;
+        std::string axi_str = format_axi_activity(dut, has_bus_beat);
+
+        std::ostringstream cols_ss;
+        cols_ss << seq_str << "| " << op_str << " | " << col_addr << " | " << col_strb << " | "
+                << col_wdat << " || " << col_rdat << " | "
+                << std::left << std::setw(28) << std::setfill(' ') << axi_str << std::right << " |";
+        std::string cols = cols_ss.str();
+
+        bool is_fail = (verdict.find("FAIL") != std::string::npos);
+        bool collapsible = false;
+        std::string collapse_key;
+        std::string event_str;
+
+        if (rst && !is_fail) {
+            collapsible = true;
+            collapse_key = "RESET";
+            event_str = "DUT Reset asserted";
+        } else if (!active && !has_bus_beat && !is_fail) {
+            collapsible = true;
+            collapse_key = "IDLE";
+            event_str = "Idle bubble";
+        } else if (active && out_tx.stall && !new_launch && !has_bus_beat && !is_fail) {
+            collapsible = true;
+            collapse_key = "STALL#" + std::to_string(in_tx.seq_id) + ":" + axi_str;
+            event_str = "MISS STALL";
         } else {
-            event_str << "MISS STALL (cyc " << out_tx.latency_cycles << ")";
+            if (!out_tx.stall) {
+                event_str = compact_verdict(verdict);
+            } else if (new_launch) {
+                event_str = "MISS LAUNCH (" + in_tx.tag + ") -> STALL";
+            } else {
+                event_str = "MISS STALL (cyc " + std::to_string(out_tx.latency_cycles) + ")";
+            }
         }
 
-        ofs << std::setw(6) << std::setfill(' ') << cycle << " | "
-            << seq_str.str() << " |  "
-            << int(rst) << "  | "
-            << op_str << " | "
-            << "0x" << std::hex << std::uppercase << std::setw(8) << std::setfill('0') << in_tx.addr << " | "
-            << "0x" << std::setw(2) << std::setfill('0') << int(in_tx.write_strb) << " | "
-            << "0x" << std::setw(16) << std::setfill('0') << in_tx.write_data << " || "
-            << "0x" << std::setw(16) << std::setfill('0') << out_tx.read_data << std::dec << std::nouppercase << " |   "
-            << int(out_tx.stall) << "   | "
-            << std::left << std::setw(28) << std::setfill(' ') << axi_str << std::right << " | "
-            << event_str.str() << "\n";
+        if (collapsible) {
+            if (pending.active && pending.key == collapse_key && pending.end_cycle + 1 == cycle) {
+                pending.end_cycle = cycle;
+                return;
+            }
+            flush_pending();
+            pending.active = true;
+            pending.start_cycle = cycle;
+            pending.end_cycle = cycle;
+            pending.key = collapse_key;
+            pending.cols = cols;
+            pending.base_event = event_str;
+            return;
+        }
+
+        flush_pending();
+        ofs << " " << fmt_cycle(cycle, cycle) << " |" << cols << " " << event_str << "\n";
     }
 
     void log_footer(const L1D_Cache_64_Checker& chk, uint64_t total_cycles, uint32_t seed) {
         if (!ofs.is_open()) return;
-        ofs << "==============================================================================================================================================================================\n";
+        flush_pending();
+        ofs << "========================================================================================================================================================================\n";
         ofs << " TRACE SUMMARY: Seed=0x" << std::hex << std::uppercase << std::setw(8) << std::setfill('0') << seed
             << std::dec << std::nouppercase
             << " | Total Cycles=" << total_cycles
@@ -739,7 +833,7 @@ public:
             << " | AXI AW Dirty Evictions=" << chk.axi_aw_bursts
             << " | Passed=" << chk.pass_count
             << " | Failed=" << chk.fail_count << "\n";
-        ofs << "==============================================================================================================================================================================\n";
+        ofs << "========================================================================================================================================================================\n";
         ofs.flush();
     }
 };

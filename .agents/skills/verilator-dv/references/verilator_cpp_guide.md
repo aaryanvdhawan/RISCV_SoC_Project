@@ -16,14 +16,16 @@ Each instruction/stimulus item is represented by a transaction struct carrying:
 
 ### B. Generator (`<Module>_Generator`) & Reproducible Seed
 - Builds a queue of stimulus transactions (`std::queue<Tx>`) parameterized by a 32-bit `seed`.
-- **Seed Rules**:
-  - Parse `--seed <val>` in `main()` via `std::stoul(argv[++i], nullptr, 0)`.
-  - If no `--seed` is supplied on the CLI, generate a fresh 32-bit non-zero seed using `std::random_device` (and `dv_manager.py run` also generates and passes `--seed 0x...` automatically when `--seed` is omitted).
+- **Seed & Multi-Seed Regression Rules**:
+  - Parse `--seed <val>` in `main()` via `std::stoul(argv[++i], nullptr, 0)`, `--trace-file <path>`, and `--trace` / `--vcd`.
+  - Write VCD waveforms to a **working-directory-relative filename** (e.g., `<Module>_waveform.vcd`) rather than a hardcoded parent path, so `dv_manager.py` can run many seeds concurrently in isolated `build/regress/seed_<hex>/` working directories without collisions.
+  - Print `Sequences Verified : <N>`, `Passed : <N>`, and `Failed : <N>` in the stdout summary and return `0` on full pass / non-zero on failure so `dv_manager.py regress` can aggregate per-seed counts cleanly.
+  - If no `--seed` is supplied on the CLI, generate a fresh 32-bit non-zero seed using `std::random_device` (and `dv_manager.py` also generates and passes `--seed 0x...` automatically when `--seed` is omitted).
   - Log the active `seed` (`0xXXXXXXXX`) in the `.trace` file header and stdout summary so any run can be reproduced identically with `dv_manager.py run <Module> --seed 0xXXXXXXXX`.
 - Combines:
   1. **Directed tests** covering every documented opcode/control encoding.
   2. **Boundary & corner cases** (`0`, `-1`, `INT32_MIN`, `INT32_MAX`, divide-by-zero, overflow, NaN-boxing, etc.).
-  3. **Constrained-random sequences** using `std::mt19937 rng(seed)` for deterministic reproducibility.
+  3. **Constrained-random sequences** using `std::mt19937 rng(seed)` for deterministic reproducibility across single-seed runs and parallel `--num-seeds` regressions.
 
 ### C. Driver (`<Module>_Driver`)
 - Pops the next transaction from the Generator when the DUT is ready to accept a new command (e.g., not in reset and not stalling/busy).
@@ -38,11 +40,17 @@ Each instruction/stimulus item is represented by a transaction struct carrying:
 - **`OutMonitor` (Pin-Level Output Observation)**:
   - Observes `dut-><output_port>` and handshake completion signals on every cycle.
   - When a transaction completes on the DUT pins, captures all output pin values and cycle latency (`OutTx`) and forwards them to the scoreboard via `checker.write_output(out_tx)`.
-- **Cycle-by-Cycle `.trace` Logging & Strict Column Header Alignment**:
-  - Record a formatted line per cycle into `verif/<Stage>/<ModuleName>/<ModuleName>.trace` showing `Cycle`, `SeqID` (`SEQ#0001`, `   IDLE `, or `  RESET `), `InMonitor` pin values, `OutMonitor` pin values, and `Cycle Event & Verdict`.
-  - Every column header (` Cycle |  SeqID   | ...`) and its separator bar (`-------+----------+...`) MUST have the **exact same character width** as the data printed in that column:
-    - Example: A 32-bit hex value `" 0x00000000 "` is `1 + 10 + 1 = 12` characters between `|` bars, so its header must be 12 characters (`"  rs1 (Hex) "`) and its divider must be 12 dashes (`"------------"`).
-    - Example: A 64-bit hex value `" 0x0000000000000000 "` is `1 + 18 + 1 = 20` characters between `|` bars, so its header must be 20 characters (`"     CPU WData      "`) and its divider must be 20 dashes (`"--------------------"`).
+- **Cycle-Collapsed `.trace` Logging & Strict Column Header Alignment**:
+  - Record a formatted table into `verif/<Stage>/<ModuleName>/<ModuleName>.trace` showing `Cycle` (single cycle or collapsed range `start..end`), `SeqID` (`SEQ#0001`, `   IDLE `, or `  RESET `), active `InMonitor` inputs, `OutMonitor` outputs, bus activity (when applicable), and `Event & Verdict`.
+  - **Cycle-Collapsed Rules (Keep Traces Concise & Scannable)**:
+    1. **Collapse consecutive identical non-event cycles**: Buffer consecutive identical `RESET`, `IDLE`, or `STALL` cycles (with no new bus handshake or error) and emit them as a single range row (e.g., `0..2 | RESET | ... | DUT Reset asserted (3c)` or `11..27 | SEQ#0007 | ... | STALLED 17c (busy=1)`). Always flush any pending run before printing a new event or the footer.
+    2. **Preserve all event cycles individually**: Never merge `LAUNCH`, `COMPLETE`, AXI4/bus handshake beats (`AR`, `R`, `AW`, `W`, `B`), or `FAIL`/protocol-error cycles.
+    3. **No redundant `exp=...` on `PASS`**: On passing transactions, print concise status (e.g., `PASS (1c)` or `COMPLETE (19c) -> PASS`) without duplicating expected values that already match the output columns. On `FAIL`, always print full mismatch details (`FAIL [exp=0x... got=0x... lat=...c]`).
+    4. **Omit noisy boilerplate columns & use `-` for unused fields**: Skip always-obvious `Rst`/`Start`/`Done`/`Valid` columns when already implied by `SeqID` and `Event & Verdict`, and display `-` for unused operands (e.g., `opB` on unary ops, `CPU WData` on `LOAD`, `CPU RData` while stalled).
+  - **Strict Column Alignment**: Every column header (`   Cycle   |  SeqID   | ...`) and its separator bar (`-----------+----------+...`) MUST have the **exact same character width** as the data printed in that column:
+    - Example: A 9-char `Cycle` range field `"    11..27 "` is `1 + 9 + 1 = 11` characters between `|` bars, so its header must be 11 characters (`"   Cycle   "`) and its divider 11 dashes (`"-----------"`).
+    - Example: A 32-bit hex value `" 0x00000000 "` is `1 + 10 + 1 = 12` characters between `|` bars, so its header must be 12 characters (`"  rs1 (Hex) "`) and its divider 12 dashes (`"------------"`).
+    - Example: A 64-bit hex value `" 0x0000000000000000 "` is `1 + 18 + 1 = 20` characters between `|` bars, so its header must be 20 characters (`"     CPU WData      "`) and its divider 20 dashes (`"--------------------"`).
 
 ### E. Checker / Scoreboard (`<Module>_Checker`)
 - Implements an independent **Golden Reference Model** in C++ derived strictly from `docs/rtl_docs_db/<Stage>/<ModuleName>.json` and `docs/RTL_Documentation.pdf`.

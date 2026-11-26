@@ -21,13 +21,17 @@ Provides a strict guardrail between the DV Engineer agent and RTL source files:
 """
 
 import argparse
+import concurrent.futures
 import glob
 import json
+import os
+import random
 import re
 import secrets
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 
@@ -670,25 +674,91 @@ int main(int argc, char** argv) {{
     print(f"[OK] Scaffolded layered C++ testbench at: {rel_out}")
 
 
-def cmd_run(args):
-    all_docs = load_all_docs()
-    mod_name = args.module
-    if mod_name not in all_docs:
-        print(f"[ERROR] Module '{mod_name}' not found in documentation database.", file=sys.stderr)
+def generate_seeds(num_seeds: int, user_seed: str | None) -> tuple[list[int], int | None]:
+    """
+    Generate a list of `num_seeds` distinct non-zero 32-bit seeds.
+    - When `num_seeds == 1`: returns `[parsed_seed]` or `[random_seed]`.
+    - When `num_seeds > 1` and `user_seed` is provided: treats `user_seed` as a
+      reproducible master seed (always including it first) and derives the rest
+      deterministically.
+    """
+    if num_seeds < 1:
+        print("[ERROR] --num-seeds must be >= 1.", file=sys.stderr)
         sys.exit(1)
 
-    doc = all_docs[mod_name]
-    if doc.get("unit_kind") == "interface":
-        print(f"[ERROR] '{mod_name}' is a SystemVerilog interface, not a standalone module.", file=sys.stderr)
-        sys.exit(1)
+    if user_seed is not None:
+        try:
+            base_seed = int(str(user_seed), 0) & 0xFFFFFFFF
+        except ValueError:
+            print(f"[ERROR] Invalid --seed value '{user_seed}'. Use decimal or 0x hex.", file=sys.stderr)
+            sys.exit(1)
+        if num_seeds == 1:
+            return [base_seed], None
+        rng = random.Random(base_seed)
+        seeds = [base_seed if base_seed != 0 else 1]
+        seen = set(seeds)
+        while len(seeds) < num_seeds:
+            cand = rng.getrandbits(32) or 1
+            if cand not in seen:
+                seen.add(cand)
+                seeds.append(cand)
+        return seeds, base_seed
 
+    seeds = []
+    seen = set()
+    while len(seeds) < num_seeds:
+        cand = secrets.randbits(32) or 1
+        if cand not in seen:
+            seen.add(cand)
+            seeds.append(cand)
+    return seeds, None
+
+
+def parse_sim_metrics(stdout_text: str) -> dict:
+    """Opportunistically extract summary metrics from a testbench stdout log."""
+    metrics: dict[str, int | None] = {
+        "sequences": None,
+        "passed": None,
+        "failed": None,
+        "cycles": None,
+    }
+    patterns = {
+        "sequences": r"(?:Sequences Verified|Instructions Verified|Seq Verified)\s*[:=]\s*(\d+)",
+        "passed": r"Passed(?:\s*\([^)]*\))?\s*[:=]\s*(\d+)",
+        "failed": r"Failed(?:\s*\([^)]*\))?\s*[:=]\s*(\d+)",
+        "cycles": r"(?:Total Simulation Cycles|Total Cycles)\s*[:=]\s*(\d+)",
+    }
+    for key, pat in patterns.items():
+        m = re.search(pat, stdout_text)
+        if m:
+            metrics[key] = int(m.group(1))
+    return metrics
+
+
+def compile_module(
+    mod_name: str,
+    doc: dict,
+    all_docs: dict[str, dict],
+    tb_override: str | None = None,
+    no_build: bool = False,
+) -> tuple[bool, Path | None, Path, Path, str]:
+    """
+    Compile the Verilator simulation binary for `mod_name` once.
+    Returns: (ok, exe_path, build_dir, mod_dir, error_message)
+    """
     mod_dir = get_module_verif_dir(doc)
-    tb_path = Path(args.tb).resolve() if args.tb else (mod_dir / f"{mod_name}_tb.cpp")
-    if not tb_path.exists():
-        print(f"[ERROR] Testbench file not found: {tb_path}", file=sys.stderr)
-        sys.exit(1)
-
+    tb_path = Path(tb_override).resolve() if tb_override else (mod_dir / f"{mod_name}_tb.cpp")
     build_dir = mod_dir / "build"
+    prefix = f"V{mod_name}_dv"
+    exe_path = build_dir / prefix
+
+    if not tb_path.exists():
+        return False, None, build_dir, mod_dir, f"Testbench file not found: {tb_path}"
+
+    if no_build and exe_path.exists():
+        print(f"[DV-BUILD] Reusing existing binary for '{mod_name}' (--no-build): {exe_path.relative_to(PROJECT_ROOT)}")
+        return True, exe_path, build_dir, mod_dir, ""
+
     verilator_bin = shutil.which("verilator") or "verilator"
     ver_res = subprocess.run([verilator_bin, "--version"], capture_output=True, text=True)
     verilator_sig = f"{verilator_bin}\n{ver_res.stdout.strip()}\n"
@@ -702,8 +772,7 @@ def cmd_run(args):
 
     sv_sources = resolve_sv_sources(mod_name, all_docs)
     if not sv_sources:
-        print(f"[ERROR] Could not resolve RTL sources for '{mod_name}' from documentation DB.", file=sys.stderr)
-        sys.exit(1)
+        return False, None, build_dir, mod_dir, f"Could not resolve RTL sources for '{mod_name}' from documentation DB."
 
     _, needs_wrapper = expand_effective_ports(doc)
     top_module = mod_name
@@ -713,7 +782,6 @@ def cmd_run(args):
         top_module = generate_sv_wrapper(doc, wrap_file)
         extra_sv.append(str(wrap_file))
 
-    prefix = f"V{mod_name}_dv"
     cflags = f"-std=c++17 -O2 -I{mod_dir} -I{VERIF_COMMON_DIR}"
     verilator_cmd = [
         "verilator",
@@ -733,88 +801,542 @@ def cmd_run(args):
     verilator_cmd.extend(extra_sv)
     verilator_cmd.append(str(tb_path))
 
-    print(f"[DV-BUILD] Compiling Verilator model for '{mod_name}' ({tb_path.relative_to(PROJECT_ROOT)})...")
+    rel_tb = tb_path.relative_to(PROJECT_ROOT) if tb_path.is_relative_to(PROJECT_ROOT) else tb_path
+    print(f"[DV-BUILD] Compiling Verilator model for '{mod_name}' ({rel_tb})...")
+    build_env = os.environ.copy()
+    if "CCACHE_DIR" not in build_env and "CCACHE_DISABLE" not in build_env:
+        ccache_dir = Path.home() / ".cache" / "ccache"
+        probe_dir = ccache_dir if ccache_dir.exists() else (Path.home() / ".cache")
+        cache_writable = False
+        try:
+            probe = probe_dir / f".dv_ccache_probe_{os.getpid()}"
+            probe.write_text("", encoding="utf-8")
+            probe.unlink()
+            cache_writable = True
+        except OSError:
+            cache_writable = False
+        if not cache_writable:
+            build_env["CCACHE_DISABLE"] = "1"
+            verilator_cmd.extend(["-MAKEFLAGS", "OBJCACHE="])
+
     proc = subprocess.run(
         verilator_cmd,
         cwd=str(PROJECT_ROOT),
+        env=build_env,
         capture_output=True,
         text=True,
     )
 
     if proc.returncode != 0:
-        print("[DV-BUILD] Compilation FAILED (RTL source snippets redacted per guardrail):", file=sys.stderr)
+        err_parts = ["[DV-BUILD] Compilation FAILED (RTL source snippets redacted per guardrail):"]
         if proc.stdout:
-            print(redact_rtl_snippets(proc.stdout), file=sys.stderr)
+            err_parts.append(redact_rtl_snippets(proc.stdout))
         if proc.stderr:
-            print(redact_rtl_snippets(proc.stderr), file=sys.stderr)
-        sys.exit(proc.returncode)
+            err_parts.append(redact_rtl_snippets(proc.stderr))
+        return False, None, build_dir, mod_dir, "\n".join(err_parts)
 
-    exe_path = build_dir / prefix
     if not exe_path.exists():
-        print(f"[ERROR] Expected simulation binary not found at {exe_path}", file=sys.stderr)
-        sys.exit(1)
+        return False, None, build_dir, mod_dir, f"Expected simulation binary not found at {exe_path}"
 
-    if args.seed is not None:
-        try:
-            seed_val = int(str(args.seed), 0) & 0xFFFFFFFF
-        except ValueError:
-            print(f"[ERROR] Invalid --seed value '{args.seed}'. Use decimal or 0x hex.", file=sys.stderr)
-            sys.exit(1)
-        seed_hex = f"0x{seed_val:08X}"
-        print(f"[DV-SEED] Using user-specified seed: {seed_hex} ({seed_val})")
-    else:
-        seed_val = secrets.randbits(32) or 1
-        seed_hex = f"0x{seed_val:08X}"
-        print(f"[DV-SEED] Generated random seed: {seed_hex} ({seed_val}) -> Re-run with `--seed {seed_hex}` to reproduce")
+    return True, exe_path, build_dir, mod_dir, ""
 
-    trace_file_path = mod_dir / f"{mod_name}.trace"
+
+def run_single_seed(
+    exe_path: Path,
+    run_dir: Path,
+    seed_val: int,
+    trace_file_path: Path,
+    log_path: Path,
+    enable_vcd: bool,
+    timeout: int,
+) -> dict:
+    """Execute one simulation seed inside `run_dir` and return a structured result."""
+    run_dir.mkdir(parents=True, exist_ok=True)
+    trace_file_path.parent.mkdir(parents=True, exist_ok=True)
+    seed_hex = f"0x{seed_val:08X}"
+
     sim_cmd = [str(exe_path), "--seed", seed_hex, "--trace-file", str(trace_file_path)]
-    if args.trace:
+    if enable_vcd:
         sim_cmd.append("--trace")
 
-    print(f"[DV-SIM] Running simulation for '{mod_name}' (timeout={args.timeout}s)...")
+    t0 = time.monotonic()
+    timed_out = False
     try:
         sim_proc = subprocess.run(
             sim_cmd,
-            cwd=str(build_dir),
+            cwd=str(run_dir),
             capture_output=True,
             text=True,
-            timeout=args.timeout,
+            timeout=timeout,
         )
-    except subprocess.TimeoutExpired:
-        print(f"[DV-SIM] TIMEOUT: Simulation exceeded {args.timeout} seconds (possible infinite FSM/stall loop).", file=sys.stderr)
-        sys.exit(124)
+        returncode = sim_proc.returncode
+        clean_stdout = redact_rtl_snippets(sim_proc.stdout) if sim_proc.stdout else ""
+        clean_stderr = redact_rtl_snippets(sim_proc.stderr) if sim_proc.stderr else ""
+    except subprocess.TimeoutExpired as exc:
+        timed_out = True
+        returncode = 124
+        out_raw = exc.stdout.decode("utf-8", errors="ignore") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+        err_raw = exc.stderr.decode("utf-8", errors="ignore") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+        clean_stdout = redact_rtl_snippets(out_raw)
+        clean_stderr = redact_rtl_snippets(err_raw) + f"\n[DV-SIM] TIMEOUT: Simulation exceeded {timeout} seconds (possible infinite FSM/stall loop).\n"
 
-    clean_stdout = redact_rtl_snippets(sim_proc.stdout) if sim_proc.stdout else ""
-    clean_stderr = redact_rtl_snippets(sim_proc.stderr) if sim_proc.stderr else ""
+    elapsed_s = time.monotonic() - t0
+    log_path.write_text(clean_stdout + ("\n" + clean_stderr if clean_stderr else ""), encoding="utf-8")
 
-    sim_log_path = build_dir / "sim.log"
-    sim_log_path.write_text(clean_stdout + ("\n" + clean_stderr if clean_stderr else ""), encoding="utf-8")
+    vcds = sorted(run_dir.glob("*.vcd")) if enable_vcd else []
+    vcd_path = vcds[0] if vcds else None
+    metrics = parse_sim_metrics(clean_stdout)
 
-    if clean_stdout:
-        print(clean_stdout, end="" if clean_stdout.endswith("\n") else "\n")
-    if clean_stderr:
-        print(clean_stderr, file=sys.stderr, end="" if clean_stderr.endswith("\n") else "\n")
+    return {
+        "seed": seed_val,
+        "seed_hex": seed_hex,
+        "returncode": returncode,
+        "passed": (returncode == 0 and not timed_out),
+        "timed_out": timed_out,
+        "elapsed_s": elapsed_s,
+        "stdout": clean_stdout,
+        "stderr": clean_stderr,
+        "log_path": log_path,
+        "trace_path": trace_file_path if trace_file_path.exists() else None,
+        "vcd_path": vcd_path,
+        "metrics": metrics,
+    }
 
-    if trace_file_path.exists():
-        print(f"[DV-TRACE-LOG] Cycle-by-cycle I/O trace saved to: {trace_file_path.relative_to(PROJECT_ROOT)}")
-    print(f"[DV-LOG] Simulation log saved to: {sim_log_path.relative_to(PROJECT_ROOT)}")
-    if args.trace:
-        vcds = sorted(build_dir.glob("*.vcd"))
-        if vcds:
-            vcd_src = vcds[0]
-            rel_vcd = vcd_src.relative_to(PROJECT_ROOT) if vcd_src.is_relative_to(PROJECT_ROOT) else vcd_src
-            print(f"[DV-VCD] Waveform saved to: {rel_vcd}")
-            if getattr(args, "vcd_out", None):
-                dest = Path(args.vcd_out).expanduser().resolve()
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(vcd_src, dest)
-                rel_dest = dest.relative_to(PROJECT_ROOT) if dest.is_relative_to(PROJECT_ROOT) else dest
-                print(f"[DV-VCD] Waveform copied to: {rel_dest}")
+
+def run_module_regression(
+    mod_name: str,
+    doc: dict,
+    all_docs: dict[str, dict],
+    num_seeds: int,
+    user_seed: str | None,
+    jobs: int | None,
+    enable_vcd: bool,
+    vcd_on_fail: bool,
+    vcd_out: str | None,
+    timeout: int,
+    tb_override: str | None = None,
+    keep_all_traces: bool = False,
+    fail_fast: bool = False,
+    no_build: bool = False,
+    verbose_single: bool = True,
+) -> dict:
+    """
+    Compile `mod_name` once and run 1 or N randomized seeds (in parallel when N > 1).
+    Returns a summary dictionary for single-module or multi-module reporting.
+    """
+    stage = doc.get("category", "Other")
+    t_start = time.monotonic()
+
+    ok, exe_path, build_dir, mod_dir, err_msg = compile_module(
+        mod_name, doc, all_docs, tb_override=tb_override, no_build=no_build
+    )
+    if not ok or exe_path is None:
+        print(err_msg, file=sys.stderr)
+        return {
+            "module": mod_name,
+            "stage": stage,
+            "build_ok": False,
+            "error": err_msg,
+            "num_seeds": num_seeds,
+            "seeds_run": 0,
+            "seeds_passed": 0,
+            "seeds_failed": 0,
+            "total_sequences": 0,
+            "total_failures": 0,
+            "elapsed_s": time.monotonic() - t_start,
+            "results": [],
+        }
+
+    seeds, master_seed = generate_seeds(num_seeds, user_seed)
+    canonical_trace_path = mod_dir / f"{mod_name}.trace"
+    canonical_log_path = build_dir / "sim.log"
+
+    # Single-seed path: exact direct execution in build_dir (preserves legacy UX)
+    if num_seeds == 1:
+        seed_val = seeds[0]
+        seed_hex = f"0x{seed_val:08X}"
+        if user_seed is not None:
+            print(f"[DV-SEED] Using user-specified seed: {seed_hex} ({seed_val})")
         else:
-            print(f"[DV-VCD] Warning: --trace was enabled, but no .vcd file was generated in {build_dir.relative_to(PROJECT_ROOT)}.", file=sys.stderr)
+            print(f"[DV-SEED] Generated random seed: {seed_hex} ({seed_val}) -> Re-run with `--seed {seed_hex}` to reproduce")
 
-    sys.exit(sim_proc.returncode)
+        print(f"[DV-SIM] Running simulation for '{mod_name}' (timeout={timeout}s)...")
+        res = run_single_seed(
+            exe_path=exe_path,
+            run_dir=build_dir,
+            seed_val=seed_val,
+            trace_file_path=canonical_trace_path,
+            log_path=canonical_log_path,
+            enable_vcd=enable_vcd,
+            timeout=timeout,
+        )
+
+        if verbose_single:
+            if res["stdout"]:
+                print(res["stdout"], end="" if res["stdout"].endswith("\n") else "\n")
+            if res["stderr"]:
+                print(res["stderr"], file=sys.stderr, end="" if res["stderr"].endswith("\n") else "\n")
+
+        if canonical_trace_path.exists():
+            print(f"[DV-TRACE-LOG] Cycle-by-cycle I/O trace saved to: {canonical_trace_path.relative_to(PROJECT_ROOT)}")
+        print(f"[DV-LOG] Simulation log saved to: {canonical_log_path.relative_to(PROJECT_ROOT)}")
+
+        if enable_vcd:
+            if res["vcd_path"] and res["vcd_path"].exists():
+                vcd_src = res["vcd_path"]
+                rel_vcd = vcd_src.relative_to(PROJECT_ROOT) if vcd_src.is_relative_to(PROJECT_ROOT) else vcd_src
+                print(f"[DV-VCD] Waveform saved to: {rel_vcd}")
+                if vcd_out:
+                    dest = Path(vcd_out).expanduser().resolve()
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(vcd_src, dest)
+                    rel_dest = dest.relative_to(PROJECT_ROOT) if dest.is_relative_to(PROJECT_ROOT) else dest
+                    print(f"[DV-VCD] Waveform copied to: {rel_dest}")
+            else:
+                print(f"[DV-VCD] Warning: --trace was enabled, but no .vcd file was generated in {build_dir.relative_to(PROJECT_ROOT)}.", file=sys.stderr)
+
+        seqs = res["metrics"].get("sequences") or 0
+        fails = res["metrics"].get("failed") or (0 if res["passed"] else 1)
+        return {
+            "module": mod_name,
+            "stage": stage,
+            "build_ok": True,
+            "master_seed": None,
+            "num_seeds": 1,
+            "seeds_run": 1,
+            "seeds_passed": 1 if res["passed"] else 0,
+            "seeds_failed": 0 if res["passed"] else 1,
+            "total_sequences": seqs,
+            "total_failures": fails,
+            "elapsed_s": time.monotonic() - t_start,
+            "results": [res],
+        }
+
+    # Multi-seed parallel regression path
+    effective_jobs = max(1, min(jobs if jobs is not None else (os.cpu_count() or 4), num_seeds))
+    regress_dir = build_dir / "regress"
+    if regress_dir.exists():
+        shutil.rmtree(regress_dir, ignore_errors=True)
+    regress_dir.mkdir(parents=True, exist_ok=True)
+
+    master_note = f" | Master Seed: 0x{master_seed:08X}" if master_seed is not None else ""
+    print(f"[DV-REGRESS] Launching {num_seeds} randomized seeds for '{mod_name}' across {effective_jobs} parallel worker(s) (timeout={timeout}s/seed{master_note})...")
+
+    results_by_idx: dict[int, dict] = {}
+    stop_launching = False
+
+    def _worker(idx: int, s_val: int) -> tuple[int, dict]:
+        s_hex = f"0x{s_val:08X}"
+        seed_dir = regress_dir / f"seed_{s_hex}"
+        t_path = seed_dir / f"{mod_name}.trace"
+        l_path = seed_dir / "sim.log"
+        r = run_single_seed(
+            exe_path=exe_path,
+            run_dir=seed_dir,
+            seed_val=s_val,
+            trace_file_path=t_path,
+            log_path=l_path,
+            enable_vcd=enable_vcd,
+            timeout=timeout,
+        )
+        return idx, r
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=effective_jobs) as pool:
+        future_map: dict[concurrent.futures.Future, int] = {}
+        for idx, s_val in enumerate(seeds):
+            fut = pool.submit(_worker, idx, s_val)
+            future_map[fut] = idx
+
+        for fut in concurrent.futures.as_completed(future_map):
+            if fut.cancelled():
+                continue
+            idx, res = fut.result()
+            results_by_idx[idx] = res
+            status = "PASS" if res["passed"] else ("TIMEOUT" if res["timed_out"] else f"FAIL(rc={res['returncode']})")
+            seq_val = res["metrics"].get("sequences")
+            seq_str = f" | seqs={seq_val}" if seq_val is not None else ""
+            print(f"  [{len(results_by_idx):>{len(str(num_seeds))}}/{num_seeds}] {mod_name} seed={res['seed_hex']} -> {status:<10}{seq_str} ({res['elapsed_s']:.2f}s)")
+            if fail_fast and not res["passed"] and not stop_launching:
+                stop_launching = True
+                for pending_fut in future_map:
+                    pending_fut.cancel()
+
+    ordered_results = [results_by_idx[i] for i in sorted(results_by_idx.keys())]
+
+    # Optional VCD re-run on failing seeds when --vcd-on-fail is set (and --trace wasn't already on)
+    if vcd_on_fail and not enable_vcd:
+        failed_list = [r for r in ordered_results if not r["passed"]]
+        for r in failed_list:
+            seed_dir = regress_dir / f"seed_{r['seed_hex']}"
+            print(f"[DV-VCD-ON-FAIL] Re-running failed seed {r['seed_hex']} with --trace to capture waveform...")
+            vcd_res = run_single_seed(
+                exe_path=exe_path,
+                run_dir=seed_dir,
+                seed_val=r["seed"],
+                trace_file_path=seed_dir / f"{mod_name}.trace",
+                log_path=seed_dir / "sim_vcd.log",
+                enable_vcd=True,
+                timeout=timeout,
+            )
+            r["vcd_path"] = vcd_res["vcd_path"]
+
+    # Choose representative trace: first failing seed if any failed, else first seed
+    failing_results = [r for r in ordered_results if not r["passed"]]
+    rep_res = failing_results[0] if failing_results else (ordered_results[0] if ordered_results else None)
+    if rep_res and rep_res["trace_path"] and rep_res["trace_path"].exists():
+        shutil.copy2(rep_res["trace_path"], canonical_trace_path)
+
+    # Prune passing seeds' large .trace files unless --keep-all-traces was requested
+    if not keep_all_traces:
+        for r in ordered_results:
+            if r["passed"] and r["trace_path"] and r["trace_path"].exists():
+                try:
+                    r["trace_path"].unlink()
+                    r["trace_path"] = None
+                except OSError:
+                    pass
+
+    seeds_passed = sum(1 for r in ordered_results if r["passed"])
+    seeds_failed = len(ordered_results) - seeds_passed
+    total_sequences = sum((r["metrics"].get("sequences") or 0) for r in ordered_results)
+    total_failures = sum((r["metrics"].get("failed") or (0 if r["passed"] else 1)) for r in ordered_results)
+    elapsed_total = time.monotonic() - t_start
+
+    # Write combined human-readable regression log to build/sim.log and JSON summary to build/regress/summary.json
+    log_lines = [
+        "=" * 84,
+        f" {mod_name} MULTI-SEED REGRESSION SUMMARY ({stage})",
+        "-" * 84,
+        f" Seeds Run       : {len(ordered_results)} / {num_seeds} (Workers: {effective_jobs})",
+        f" Seeds Passed    : {seeds_passed}",
+        f" Seeds Failed    : {seeds_failed}",
+        f" Total Sequences : {total_sequences}",
+        f" Wall Time       : {elapsed_total:.2f}s",
+    ]
+    if master_seed is not None:
+        log_lines.append(f" Master Seed     : 0x{master_seed:08X} (reproduce sweep with --seed 0x{master_seed:08X} --num-seeds {num_seeds})")
+    log_lines.append("-" * 84)
+    for r in ordered_results:
+        st = "PASS" if r["passed"] else ("TIMEOUT" if r["timed_out"] else f"FAIL(rc={r['returncode']})")
+        sq = r["metrics"].get("sequences")
+        log_lines.append(f"  seed={r['seed_hex']} | {st:<10} | seqs={sq if sq is not None else '-':<6} | {r['elapsed_s']:.2f}s")
+    if failing_results:
+        log_lines.append("-" * 84)
+        log_lines.append(" Failing Seed Reproduction Commands:")
+        for r in failing_results:
+            log_lines.append(f"  python3 .agents/skills/verilator-dv/scripts/dv_manager.py run {mod_name} --seed {r['seed_hex']} --trace")
+            if r["trace_path"]:
+                rel_t = r["trace_path"].relative_to(PROJECT_ROOT) if r["trace_path"].is_relative_to(PROJECT_ROOT) else r["trace_path"]
+                log_lines.append(f"    Trace : {rel_t}")
+            if r["vcd_path"]:
+                rel_v = r["vcd_path"].relative_to(PROJECT_ROOT) if r["vcd_path"].is_relative_to(PROJECT_ROOT) else r["vcd_path"]
+                log_lines.append(f"    VCD   : {rel_v}")
+    log_lines.append("=" * 84)
+    summary_text = "\n".join(log_lines) + "\n"
+    canonical_log_path.write_text(summary_text, encoding="utf-8")
+
+    json_summary = {
+        "module": mod_name,
+        "stage": stage,
+        "num_seeds_requested": num_seeds,
+        "seeds_run": len(ordered_results),
+        "seeds_passed": seeds_passed,
+        "seeds_failed": seeds_failed,
+        "master_seed": f"0x{master_seed:08X}" if master_seed is not None else None,
+        "total_sequences": total_sequences,
+        "total_failures": total_failures,
+        "elapsed_s": round(elapsed_total, 3),
+        "representative_trace": str(canonical_trace_path.relative_to(PROJECT_ROOT)) if canonical_trace_path.exists() else None,
+        "seeds": [
+            {
+                "seed": r["seed_hex"],
+                "passed": r["passed"],
+                "timed_out": r["timed_out"],
+                "returncode": r["returncode"],
+                "elapsed_s": round(r["elapsed_s"], 3),
+                "metrics": r["metrics"],
+                "log": str(r["log_path"].relative_to(PROJECT_ROOT)) if r["log_path"].is_relative_to(PROJECT_ROOT) else str(r["log_path"]),
+                "trace": (str(r["trace_path"].relative_to(PROJECT_ROOT)) if r["trace_path"] and r["trace_path"].is_relative_to(PROJECT_ROOT) else None),
+                "vcd": (str(r["vcd_path"].relative_to(PROJECT_ROOT)) if r["vcd_path"] and r["vcd_path"].is_relative_to(PROJECT_ROOT) else None),
+            }
+            for r in ordered_results
+        ],
+    }
+    json_path = regress_dir / "summary.json"
+    json_path.write_text(json.dumps(json_summary, indent=2) + "\n", encoding="utf-8")
+
+    print(summary_text, end="")
+    if canonical_trace_path.exists() and rep_res:
+        tag = "first failing seed" if failing_results else "representative seed"
+        print(f"[DV-TRACE-LOG] Saved {tag} ({rep_res['seed_hex']}) trace to: {canonical_trace_path.relative_to(PROJECT_ROOT)}")
+    print(f"[DV-REGRESS] Regression JSON saved to: {json_path.relative_to(PROJECT_ROOT)}")
+
+    return {
+        "module": mod_name,
+        "stage": stage,
+        "build_ok": True,
+        "master_seed": f"0x{master_seed:08X}" if master_seed is not None else None,
+        "num_seeds": num_seeds,
+        "seeds_run": len(ordered_results),
+        "seeds_passed": seeds_passed,
+        "seeds_failed": seeds_failed,
+        "total_sequences": total_sequences,
+        "total_failures": total_failures,
+        "elapsed_s": elapsed_total,
+        "results": ordered_results,
+    }
+
+
+def cmd_run(args):
+    all_docs = load_all_docs()
+    mod_name = args.module
+    if mod_name not in all_docs:
+        print(f"[ERROR] Module '{mod_name}' not found in documentation database.", file=sys.stderr)
+        sys.exit(1)
+
+    doc = all_docs[mod_name]
+    if doc.get("unit_kind") == "interface":
+        print(f"[ERROR] '{mod_name}' is a SystemVerilog interface, not a standalone module.", file=sys.stderr)
+        sys.exit(1)
+
+    summary = run_module_regression(
+        mod_name=mod_name,
+        doc=doc,
+        all_docs=all_docs,
+        num_seeds=args.num_seeds,
+        user_seed=args.seed,
+        jobs=args.jobs,
+        enable_vcd=args.trace,
+        vcd_on_fail=args.vcd_on_fail,
+        vcd_out=args.vcd_out,
+        timeout=args.timeout,
+        tb_override=args.tb,
+        keep_all_traces=args.keep_all_traces,
+        fail_fast=args.fail_fast,
+        no_build=args.no_build,
+        verbose_single=True,
+    )
+
+    if not summary["build_ok"]:
+        sys.exit(2)
+    if summary["seeds_failed"] > 0:
+        if summary["num_seeds"] == 1 and summary["results"]:
+            sys.exit(summary["results"][0]["returncode"] or 1)
+        sys.exit(1)
+    sys.exit(0)
+
+
+def cmd_regress(args):
+    all_docs = load_all_docs()
+    if not all_docs:
+        print("[ERROR] No module documentation found in docs/rtl_docs_db/.", file=sys.stderr)
+        sys.exit(1)
+
+    target_modules: list[str] = []
+    if args.modules:
+        for m in args.modules:
+            if m not in all_docs:
+                print(f"[ERROR] Module '{m}' not found in documentation database.", file=sys.stderr)
+                sys.exit(1)
+            if all_docs[m].get("unit_kind") == "interface":
+                print(f"[WARN] Skipping SystemVerilog interface '{m}'.", file=sys.stderr)
+                continue
+            if m not in target_modules:
+                target_modules.append(m)
+    else:
+        # Auto-discover all verified modules (optionally filtered by --stage)
+        stage_filter = args.stage.lower() if args.stage else None
+        for d in sorted(all_docs.values(), key=lambda x: (x.get("category", ""), x.get("module_name", ""))):
+            if d.get("unit_kind") == "interface":
+                continue
+            if stage_filter and d.get("category", "").lower() != stage_filter:
+                continue
+            mname = d["module_name"]
+            tb_file = get_module_verif_dir(d) / f"{mname}_tb.cpp"
+            if tb_file.exists():
+                target_modules.append(mname)
+
+    if not target_modules:
+        if args.stage:
+            print(f"[ERROR] No verified modules with testbenches found in stage '{args.stage}'.", file=sys.stderr)
+        else:
+            print("[ERROR] No modules specified and no existing testbenches found under verif/. Pass module names or --all.", file=sys.stderr)
+        sys.exit(1)
+
+    t_overall = time.monotonic()
+    summaries: list[dict] = []
+    print("=" * 96)
+    print(f" BLACK-BOX DV REGRESSION SUITE | Modules: {', '.join(target_modules)} | Seeds/Module: {args.num_seeds}")
+    print("=" * 96)
+
+    for mname in target_modules:
+        s = run_module_regression(
+            mod_name=mname,
+            doc=all_docs[mname],
+            all_docs=all_docs,
+            num_seeds=args.num_seeds,
+            user_seed=args.seed,
+            jobs=args.jobs,
+            enable_vcd=args.trace,
+            vcd_on_fail=args.vcd_on_fail,
+            vcd_out=None,
+            timeout=args.timeout,
+            tb_override=None,
+            keep_all_traces=args.keep_all_traces,
+            fail_fast=args.fail_fast,
+            no_build=args.no_build,
+            verbose_single=False,
+        )
+        summaries.append(s)
+        if args.fail_fast and (not s["build_ok"] or s["seeds_failed"] > 0):
+            print("[DV-REGRESS] --fail-fast triggered: stopping regression suite.")
+            break
+
+    total_wall = time.monotonic() - t_overall
+    any_fail = False
+    print("\n" + "=" * 96)
+    print(" OVERALL REGRESSION SUMMARY")
+    print("=" * 96)
+    print(f" {'Stage':<12} | {'Module':<20} | {'Seeds (Pass/Run)':<16} | {'Total Seqs':>10} | {'Time':>7} | {'Status'}")
+    print("-" * 96)
+    for s in summaries:
+        if not s["build_ok"]:
+            status = "BUILD_FAIL"
+            any_fail = True
+        elif s["seeds_failed"] > 0:
+            status = f"FAIL ({s['seeds_failed']} seed(s))"
+            any_fail = True
+        else:
+            status = "PASS"
+        seed_ratio = f"{s['seeds_passed']}/{s['seeds_run']}"
+        print(
+            f" {s['stage']:<12} | {s['module']:<20} | {seed_ratio:<16} | "
+            f"{s['total_sequences']:>10} | {s['elapsed_s']:>6.2f}s | {status}"
+        )
+    print("-" * 96)
+    total_seeds_pass = sum(s["seeds_passed"] for s in summaries)
+    total_seeds_run = sum(s["seeds_run"] for s in summaries)
+    total_seqs_all = sum(s["total_sequences"] for s in summaries)
+    overall_status = "FAIL" if any_fail else "PASS"
+    print(
+        f" {'TOTAL':<12} | {f'{len(summaries)} module(s)':<20} | "
+        f"{f'{total_seeds_pass}/{total_seeds_run}':<16} | {total_seqs_all:>10} | {total_wall:>6.2f}s | {overall_status}"
+    )
+    print("=" * 96)
+
+    if any_fail:
+        repro_cmds = [
+            f"  python3 .agents/skills/verilator-dv/scripts/dv_manager.py run {s['module']} --seed {r['seed_hex']} --trace"
+            for s in summaries
+            for r in s["results"]
+            if not r["passed"]
+        ]
+        if repro_cmds:
+            print("\nReproduce failing seed(s) with:")
+            for line in repro_cmds:
+                print(line)
+        sys.exit(1)
+    sys.exit(0)
 
 
 def main():
@@ -834,13 +1356,33 @@ def main():
     p_scaf.add_argument("-o", "--output", help="Custom output C++ path")
     p_scaf.add_argument("-f", "--force", action="store_true", help="Overwrite existing testbench file")
 
-    p_run = sub.add_parser("run", help="Compile and run C++ Verilator testbench for a documented module")
+    p_run = sub.add_parser("run", help="Compile and run single- or multi-seed C++ Verilator testbench for a documented module")
     p_run.add_argument("module", help="Target module name")
     p_run.add_argument("--tb", help="Path to C++ testbench file (default: verif/<Stage>/<Module>/<Module>_tb.cpp)")
-    p_run.add_argument("--seed", help="32-bit random seed (decimal or 0x hex) for reproducible instruction sequences")
+    p_run.add_argument("--seed", help="32-bit seed (decimal or 0x hex). With --num-seeds > 1, acts as reproducible master seed")
+    p_run.add_argument("-n", "--num-seeds", type=int, default=1, help="Number of randomized seeds to run in parallel (default: 1)")
+    p_run.add_argument("-j", "--jobs", type=int, default=None, help="Max parallel simulation workers for multi-seed runs (default: CPU count)")
     p_run.add_argument("--trace", "--vcd", dest="trace", action="store_true", help="Enable VCD waveform generation (--trace / --vcd)")
-    p_run.add_argument("--vcd-out", default=None, help="Optional destination path to copy the generated .vcd waveform")
-    p_run.add_argument("--timeout", type=int, default=30, help="Simulation runtime timeout in seconds (default: 30)")
+    p_run.add_argument("--vcd-on-fail", action="store_true", help="In multi-seed runs, automatically re-run any failing seed with --trace to dump a .vcd")
+    p_run.add_argument("--vcd-out", default=None, help="Optional destination path to copy the generated .vcd waveform (single-seed mode)")
+    p_run.add_argument("--keep-all-traces", action="store_true", help="Keep per-seed .trace files for passing seeds under build/regress/ (failing seeds are always kept)")
+    p_run.add_argument("--fail-fast", action="store_true", help="Cancel pending seeds on first failure")
+    p_run.add_argument("--no-build", action="store_true", help="Skip Verilator build if binary already exists")
+    p_run.add_argument("--timeout", type=int, default=30, help="Per-seed simulation runtime timeout in seconds (default: 30)")
+
+    p_reg = sub.add_parser("regress", help="Run parallel multi-seed regressions across one, several, or all verified modules")
+    p_reg.add_argument("modules", nargs="*", help="Module name(s) to regress (omit or pass --all to sweep all modules with testbenches)")
+    p_reg.add_argument("--all", action="store_true", help="Sweep all documented modules that have an existing testbench in verif/")
+    p_reg.add_argument("--stage", default=None, help="Filter auto-discovered modules by pipeline stage (e.g., Execute, Memory, Fetch)")
+    p_reg.add_argument("-n", "--num-seeds", type=int, default=10, help="Number of randomized seeds per module (default: 10)")
+    p_reg.add_argument("--seed", default=None, help="Optional 32-bit master seed for reproducible multi-seed sweeps")
+    p_reg.add_argument("-j", "--jobs", type=int, default=None, help="Max parallel simulation workers per module (default: CPU count)")
+    p_reg.add_argument("--trace", "--vcd", dest="trace", action="store_true", help="Enable VCD waveform generation for every seed")
+    p_reg.add_argument("--vcd-on-fail", action="store_true", help="Automatically re-run any failing seed with --trace to capture a .vcd waveform")
+    p_reg.add_argument("--keep-all-traces", action="store_true", help="Keep per-seed .trace files for passing seeds under build/regress/")
+    p_reg.add_argument("--fail-fast", action="store_true", help="Stop launching pending seeds/modules after the first failure")
+    p_reg.add_argument("--no-build", action="store_true", help="Skip Verilator build for modules whose binary already exists")
+    p_reg.add_argument("--timeout", type=int, default=30, help="Per-seed simulation runtime timeout in seconds (default: 30)")
 
     args = parser.parse_args()
     if args.subcommand == "list":
@@ -851,6 +1393,8 @@ def main():
         cmd_scaffold(args)
     elif args.subcommand == "run":
         cmd_run(args)
+    elif args.subcommand == "regress":
+        cmd_regress(args)
 
 
 if __name__ == "__main__":

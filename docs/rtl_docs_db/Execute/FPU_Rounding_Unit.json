@@ -3,10 +3,10 @@
   "unit_kind": "module",
   "category": "Execute",
   "source_file": "rtl/Execute/ACU_Core.sv",
-  "file_sha256": "62e3a9a24ab9e108566112049da2cbe00ff314255a98260300cad40a71da00b5",
-  "module_sha256": "4ae95ed80a4ac0b7f1d2694a2c331db6f0931a7c9ee3fb69fd51bd1283f03703",
-  "last_updated": "2026-11-26 05:30 UTC",
-  "overview": "Purely combinational IEEE-754 Round-to-Nearest-Even (`RNE`) rounding unit instantiated by `ACU_Core` (`round_unit`). Rounds a normalized 53-bit significand (`frac_in`) and 12-bit signed/biased exponent (`exp_in`) using `guard`, `round`, and `sticky` bits, automatically re-normalizing and incrementing the exponent on mantissa carry-out.",
+  "file_sha256": "093987be71f52a3464e22a3cc0332f909e645f1dda9b0c79ad3f0915ed9b4fb7",
+  "module_sha256": "7a9949a47435932e167b05138b14ac0a602a132279623c19c06420250020d545",
+  "last_updated": "2026-11-26 14:06 UTC",
+  "overview": "Purely combinational IEEE-754 Round-to-Nearest-Even (`RNE`) rounding unit instantiated by `ACU_Core` (`round_unit`). Rounds a 53-bit significand (`frac_in`) and 12-bit exponent (`exp_in`) using `guard`, `round`, and `sticky` bits, using a parallel speculative exponent increment (`exp_in + 1`) and `(&frac_in) & round_up` overflow detection to keep the 53-bit mantissa carry chain off the exponent path.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -24,14 +24,14 @@
       "direction": "input",
       "type": "logic",
       "width": "[11:0]",
-      "description": "12-bit post-normalization exponent input (`algn_exp + 1 - lzc_count`)."
+      "description": "12-bit post-normalization exponent input (`12'd1` on `subnormal_path`, otherwise `{1'b0, algn_exp} + 12'd1 - {6'b0, lzc_count}`)."
     },
     {
       "name": "frac_in",
       "direction": "input",
       "type": "logic",
       "width": "[52:0]",
-      "description": "53-bit normalized significand input (`shifted_frac[63:11]`, including hidden bit)."
+      "description": "53-bit significand input (`shifted_frac[63:11]`, including explicit hidden bit `frac_in[52]`)."
     },
     {
       "name": "guard",
@@ -52,21 +52,21 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Sticky bit (`|shifted_frac[8:0]`, OR-reduction of all remaining trailing bits)."
+      "description": "Sticky bit (`|shifted_frac[8:7]`, OR-reduction of remaining trailing/alignment sticky bits)."
     },
     {
       "name": "exp_out",
       "direction": "output",
       "type": "logic",
       "width": "[11:0]",
-      "description": "12-bit rounded exponent output (incremented by 1 if mantissa rounding overflows bit 53)."
+      "description": "12-bit rounded exponent output (`exp_in + 12'd1` when `(&frac_in) & round_up`, else `exp_in`)."
     },
     {
       "name": "frac_out",
       "direction": "output",
       "type": "logic",
       "width": "[52:0]",
-      "description": "53-bit rounded significand output (`frac_rounded[53:1]` on carry-out, else `frac_rounded[52:0]`)."
+      "description": "53-bit rounded significand output (`{1'b1, 52'd0}` on mantissa overflow `(&frac_in) & round_up`, else `frac_in + round_up`)."
     },
     {
       "name": "inexact_flag",
@@ -79,8 +79,8 @@
   "state_machines": [],
   "datapath_and_logic": [
     {
-      "section": "Round-to-Nearest-Even (RNE) & Carry-Out Renormalization",
-      "description": "Computes `round_up = guard & (round | sticky | frac_in[0])` and adds it to `{1'b0, frac_in}`. If `frac_rounded[53]` is set (mantissa overflow), right-shifts the significand (`frac_rounded[53:1]`) and increments `exp_out = exp_in + 12'd1`."
+      "section": "RNE Rounding with Speculative Exponent Increment",
+      "description": "Computes `round_up = guard & (round | sticky | frac_in[0])`, `inexact_flag = guard | round | sticky`, `mant_ovf = (&frac_in) & round_up`, `frac_inc = frac_in + {52'b0, round_up}`, and `exp_inc = exp_in + 12'd1` in parallel. Selects `frac_out = mant_ovf ? {1'b1, 52'd0} : frac_inc` and `exp_out = mant_ovf ? exp_inc : exp_in`, eliminating serial dependency from the 53-bit carry chain to exponent/overflow evaluation."
     }
   ]
 }

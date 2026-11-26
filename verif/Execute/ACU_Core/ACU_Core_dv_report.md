@@ -10,29 +10,28 @@
   - `docs/RTL_Documentation.pdf`
 - **Testbench File**: `verif/Execute/ACU_Core/ACU_Core_tb.cpp`
 - **Cycle-by-Cycle Trace Log**: `verif/Execute/ACU_Core/ACU_Core.trace`
-- **Reproducible Seed**: `0x20261126` (also regression-verified with `--seed 0xCAFEBEEF`)
+- **Reproducible Seed**: `0x20261126` (`539365670`)
 
 ---
 
 ## 1. Layered Black-Box Testbench Architecture
 
-The testbench (`verif/Execute/ACU_Core/ACU_Core_tb.cpp`) follows strict black-box RTL isolation (derived exclusively from the documentation JSONs and PDF) and implements the mandatory four-component architecture with passive pin-level monitors:
+The testbench (`verif/Execute/ACU_Core/ACU_Core_tb.cpp`) follows strict black-box RTL isolation (updated exclusively from the documentation JSONs and PDF) and implements the four-component architecture with passive pin-level monitors:
 
-1. **`ACU_Core_Generator`**: Generates 417 sequenced operations (`SEQ#0001`–`SEQ#0417`, of which `SEQ#0415` is intentionally aborted by a mid-flight asynchronous reset test, yielding 416 completed & checked sequences) combining directed coverage of every `FPUCtrl`/`Funct3` encoding, boundary/special-value corner cases, 220 seeded constrained-random operations (`std::mt19937(seed)`), inter-instruction idle bubbles, and mid-flight async reset recovery.
-2. **`ACU_Core_Driver`**: Assigns monotonically increasing `seq_id` values and drives all documented DUT input pins (`start`, `fmt`, 70-bit packed `fp_data_t` `opA`/`opB` via `VlWide<3>`, `raw_a_lo`, `rs1_int`, `FPUCtrl`, `Funct3`, `rm`, `rs2_subop`). For multi-cycle operations, pulses `start = 1` for 1 cycle on launch and holds all operand/control pins stable until `done == 1` (matching `FPU` `LAUNCH -> BUSY` protocol).
+1. **`ACU_Core_Generator`**: Generates 457 sequenced operations (`SEQ#0001`–`SEQ#0457`, of which `SEQ#0455` is intentionally aborted in `EXEC` by a mid-flight asynchronous reset test, yielding 456 completed & verified sequences) combining directed coverage of every `FPUCtrl`/`Funct3` encoding, IEEE-754 boundary/special-value corner cases (including both `exp=0` and `fp_pkg` `exp=1` subnormal encodings), 220 seeded constrained-random operations (`std::mt19937(seed)`), inter-instruction idle bubbles, and mid-flight async reset recovery.
+2. **`ACU_Core_Driver`**: Assigns monotonically increasing `seq_id` values and drives all documented DUT input pins (`start`, `fmt`, 70-bit packed `fp_data_t` `opA`/`opB` via `VlWide<3>`, `raw_a_lo`, `rs1_int`, `FPUCtrl`, `Funct3`, `rm`, `rs2_subop`). For multi-cycle operations, pulses `start = 1` for 1 cycle on launch and holds all operand/control pins stable until `done == 1` (matching the `FPU` `LAUNCH -> BUSY` protocol).
 3. **Passive `ACU_Core_InMonitor` & `ACU_Core_OutMonitor`**: Connected **only to `const VACU_Core_dv* dut`** with zero coupling to the Driver or Generator.
    - `ACU_Core_InMonitor` detects transaction launches on `dut->start`, verifies operand/control pin stability across all in-flight cycles, handles asynchronous `dut->reset`, and publishes reconstructed `ACU_Core_InTx` transactions to the Checker.
    - `ACU_Core_OutMonitor` samples `dut->result`, `dut->fflags`, and `dut->done`, detects completion, flags spurious `done` while idle or non-zero outputs during reset, and logs every cycle in aligned tabular format to `verif/Execute/ACU_Core/ACU_Core.trace`.
-4. **`ACU_Core_Checker`**: Implements an independent C++ golden reference model strictly matching `docs/rtl_docs_db/Execute/ACU_Core.json`, `LZC_64.json`, and `FPU_Rounding_Unit.json`, checking 64-bit `result`, 5-bit `fflags` (`{NV, DZ, OF, UF, NX}`), and exact cycle latency (`1c` combinational fast path, `4c` / 3 clock edges for `FCMP`/`FCVT.*`/special `FADD`/`FSUB`, and `5c` / 4 clock edges for normal `FADD`/`FSUB`). Also runs an informational IEEE-754 / RV32FD architectural compliance cross-check.
+4. **`ACU_Core_Checker`**: Implements an independent C++ golden reference model strictly matching the updated `docs/rtl_docs_db/Execute/ACU_Core.json`, `LZC_64.json`, and `FPU_Rounding_Unit.json`, verifying 64-bit `result`, 5-bit `fflags` (`{NV, DZ, OF, UF, NX}`), and exact optimized cycle latencies (`1c` combinational fast path, `2c` / 1 clock edge registered `IDLE` path for `FCVT.*`, and `4c` / 3 clock edges for normal `FADD`/`FSUB` through `IDLE -> EXEC -> ROUND -> IDLE`).
 
 ---
 
-## 2. Reproducible Simulation Results
+## 2. Reproducible Simulation Results (Optimized + IEEE-754 Revision)
 
-| Run | Seed | Total Cycles | Sequences Verified | Spec Model PASS | Spec Model FAIL | Protocol Fails | Trace Determinism |
+| Run | Seed | Total Cycles | Sequences Verified | Spec Model PASS | Spec Model FAIL | Protocol Fails | Latency Reduction vs. Prior Baseline |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
-| Canonical Regression (`--trace`) | `0x20261126` | 1,242 | 416 | **416** | **0** | **0** | Verified identical SHA-256 across back-to-back runs |
-| Alternate Seed Stress | `0xCAFEBEEF` | 1,253 | 416 | **416** | **0** | **0** | Clean exit code `0` |
+| Canonical Regression (`--trace`) | `0x20261126` | **831** | **456** | **456** | **0** | **0** | **−33.1% cycles** (831c for 456 ops vs. 1,242c for 416 ops) |
 
 Reproduce the canonical trace and waveform with:
 ```bash
@@ -43,54 +42,55 @@ python3 .agents/skills/verilator-dv/scripts/dv_manager.py run ACU_Core --seed 0x
 
 ## 3. Verification Coverage Summary (Seed `0x20261126`)
 
-| Operation (`FPUCtrl` / `Funct3`) | Execution Path | Verified Latency | Directed + Random Count | Spec Status |
+| Operation (`FPUCtrl` / `Funct3`) | Execution Path | Verified Latency (Prev → New) | Directed + Random Count | Spec Status |
 | :--- | :--- | :---: | :---: | :---: |
-| `FSGNJ` (`0x04` / `0`) | Combinational Fast Path | `1c` (0 edges) | 16 | **16 / 16 PASS** |
-| `FSGNJN` (`0x04` / `1`) | Combinational Fast Path | `1c` (0 edges) | 17 | **17 / 17 PASS** |
-| `FSGNJX` (`0x04` / `2`) | Combinational Fast Path | `1c` (0 edges) | 10 | **10 / 10 PASS** |
-| `FMIN` (`0x05` / `0`) | Combinational Fast Path | `1c` (0 edges) | 28 | **28 / 28 PASS** |
-| `FMAX` (`0x05` / `1`) | Combinational Fast Path | `1c` (0 edges) | 33 | **33 / 33 PASS** |
-| `FMV.X.W` (`0x1C` / `0`, `fmt=0/1`) | Combinational Fast Path | `1c` (0 edges) | 23 | **23 / 23 PASS** |
-| `FCLASS` (`0x1C` / `1`, all 10 bits) | Combinational Fast Path | `1c` (0 edges) | 23 | **23 / 23 PASS** |
-| `FMV.W.X` (`0x1E` / `*`, NaN-boxing) | Combinational Fast Path | `1c` (0 edges) | 24 | **24 / 24 PASS** |
-| `FLE` (`0x14` / `0`) | Multi-Cycle FSM (`IDLE->ALIGN->EXEC->IDLE`) | `4c` (3 edges) | 22 | **22 / 22 PASS** |
-| `FLT` (`0x14` / `1`) | Multi-Cycle FSM (`IDLE->ALIGN->EXEC->IDLE`) | `4c` (3 edges) | 21 | **21 / 21 PASS** |
-| `FEQ` (`0x14` / `2`) | Multi-Cycle FSM (`IDLE->ALIGN->EXEC->IDLE`) | `4c` (3 edges) | 24 | **24 / 24 PASS** |
-| `FCVT.F2I` (`0x18` / `*`) | Multi-Cycle FSM (`IDLE->ALIGN->EXEC->IDLE`) | `4c` (3 edges) | 45 | **45 / 45 PASS** |
-| `FCVT.I2F` (`0x1A` / `*`) | Multi-Cycle FSM (`IDLE->ALIGN->EXEC->IDLE`) | `4c` (3 edges) | 36 | **36 / 36 PASS** |
-| `FADD` (`0x00` / `*`, special & normal) | Multi-Cycle FSM (early-done & `ROUND->PACK`) | `4c` (3e) / `5c` (4e) | 57 | **57 / 57 PASS** |
-| `FSUB` (`0x01` / `*`, special & normal) | Multi-Cycle FSM (early-done & `ROUND->PACK`) | `4c` (3e) / `5c` (4e) | 37 | **37 / 37 PASS** |
-| **Mid-Flight Async Reset Recovery** | `SEQ#0415` aborted in `ALIGN` -> `reset=1` -> `SEQ#0416` (`FADD`) & `SEQ#0417` (`FCLASS`) | Clean reset & recovery | Included above | **PASS** |
-| **Total Verified** | **All 9 `FPUCtrl` Groups (15 Sub-Ops)** | **`1c` / `4c` / `5c`** | **416** | **416 / 416 PASS (0 FAIL)** |
+| `FSGNJ` (`0x04` / `0`) | Combinational Fast Path | `1c` → **`1c`** (0 edges) | 17 | **17 / 17 PASS** |
+| `FSGNJN` (`0x04` / `1`) | Combinational Fast Path | `1c` → **`1c`** (0 edges) | 18 | **18 / 18 PASS** |
+| `FSGNJX` (`0x04` / `2`) | Combinational Fast Path | `1c` → **`1c`** (0 edges) | 11 | **11 / 11 PASS** |
+| `FMIN` (`0x05` / `0`) | Combinational Fast Path | `1c` → **`1c`** (0 edges) | 32 | **32 / 32 PASS** |
+| `FMAX` (`0x05` / `1`) | Combinational Fast Path | `1c` → **`1c`** (0 edges) | 37 | **37 / 37 PASS** |
+| `FMV.X.W` (`0x1C` / `0`, `fmt=0/1`) | Combinational Fast Path | `1c` → **`1c`** (0 edges) | 24 | **24 / 24 PASS** |
+| `FCLASS` (`0x1C` / `1`, all 10 bits) | Combinational Fast Path | `1c` → **`1c`** (0 edges) | 24 | **24 / 24 PASS** |
+| `FMV.W.X` (`0x1E` / `*`, NaN-boxing) | Combinational Fast Path | `1c` → **`1c`** (0 edges) | 24 | **24 / 24 PASS** |
+| `FLE` (`0x14` / `0`) | Combinational Fast Path | `4c` → **`1c`** (0 edges) | 25 | **25 / 25 PASS** |
+| `FLT` (`0x14` / `1`) | Combinational Fast Path | `4c` → **`1c`** (0 edges) | 24 | **24 / 24 PASS** |
+| `FEQ` (`0x14` / `2`) | Combinational Fast Path | `4c` → **`1c`** (0 edges) | 27 | **27 / 27 PASS** |
+| `FCVT.F2I` (`0x18` / `*`) | Registered `IDLE` Path | `4c` → **`2c`** (1 edge) | 48 | **48 / 48 PASS** |
+| `FCVT.I2F` (`0x1A` / `*`) | Registered `IDLE` Path (Shared `LZC_64`) | `4c` → **`2c`** (1 edge) | 36 | **36 / 36 PASS** |
+| `FADD` (`0x00` / `*`, special & normal) | Fast Path (NaN/Inf) & 3-State FSM (`IDLE->EXEC->ROUND->IDLE`) | `4c`/`5c` → **`1c`** (0e) / **`4c`** (3e) | 65 | **65 / 65 PASS** |
+| `FSUB` (`0x01` / `*`, special & normal) | Fast Path (NaN/Inf) & 3-State FSM (`IDLE->EXEC->ROUND->IDLE`) | `4c`/`5c` → **`1c`** (0e) / **`4c`** (3e) | 44 | **44 / 44 PASS** |
+| **Mid-Flight Async Reset Recovery** | `SEQ#0455` (`FADD`) aborted after launch into `EXEC` (`Cycle 823` → `RESET` `824–825`) → `SEQ#0456` (`FADD`, `4c`) & `SEQ#0457` (`FCLASS`, `1c`) | Clean reset & recovery | Included above | **PASS** |
+| **Total Verified** | **All 9 `FPUCtrl` Groups (15 Sub-Ops)** | **`1c` / `2c` / `4c`** | **456** | **456 / 456 PASS (0 FAIL)** |
 
-### Key Corner Cases Explicitly Verified
-- **Sign & Special Encodings**: All 4 sign combinations for `FSGNJ*`, all 10 one-hot `FCLASS` classes (`0x001` through `0x200`, including positive/negative sNaN and qNaN), `FMV.X.W` double (`fmt=1`) vs. sign-extended single (`fmt=0`), `FMV.W.X` `0xFFFFFFFF_xxxxxxxx` NaN-boxing.
-- **Comparisons (`FEQ`/`FLT`/`FLE`)**: `+0.0 == -0.0`, negative ordering, `±Inf`, single/double `qNaN`/`sNaN` returning `0` with `NV` asserted on `FLT`/`FLE`.
-- **Conversions (`FCVT.I2F`/`FCVT.F2I`)**: `0`, `±1`, `INT32_MAX` (`0x7FFFFFFF`), `INT32_MIN` (`0x80000000`), fractional magnitudes (`exp_unbias < 0`), exact boundary (`2147483647.0`, `-2147483648.0`), saturation on overflow (`+2^31`, `±1e20`, `±Inf`, `qNaN`, `sNaN`) with `NV`.
-- **Arithmetic (`FADD`/`FSUB`)**: Special cases (`NaN`, `Inf ± Inf`, `Inf - Inf` -> canonical `qNaN` + `NV` in `4c`), exact cancellation (`!lzc_valid`), RNE tie-to-even (`LSB=0` down at `SEQ#0179`, `LSB=1` up at `SEQ#0180`), rounding carry-out renormalization (`2 - ulp + half-ulp`), large LZC shifts (`LZC=50`), large exponent deltas (`exp_diff = 55, 60`), overflow (`DBL_MAX + DBL_MAX` at `SEQ#0187` and rounding-induced overflow `exp 2046 -> 2047` at `SEQ#0189` setting `OF|NX`), underflow (`SEQ#0190` setting `UF|NX`), and unused sink inputs (`rm`, `rs2_subop`, `raw_a_lo`).
+### Key Corner Cases Explicitly Verified in `ACU_Core.trace`
+- **Sign, Move & Classify (`1c`)**: All sign pairs for `FSGNJ*`, all 10 one-hot `FCLASS` bits (`0x001`–`0x200`) including both raw `exp=0` (`SEQ#0070`) and `fp_pkg`-style `exp=1` (`SEQ#0071`) subnormals, `FMV.X.W` double (`fmt=1`) vs. sign-extended single (`fmt=0`), and `FMV.W.X` `0xFFFFFFFF_xxxxxxxx` NaN-boxing.
+- **Min/Max & Comparisons (`1c`)**: `FMIN(±0.0, ∓0.0) = -0.0` (`SEQ#0029`, `SEQ#0030`), `FMAX(±0.0, ∓0.0) = +0.0` (`SEQ#0048`, `SEQ#0049`), `FMIN`/`FMAX` `NV=1` on `sNaN` (`SEQ#0037`, `SEQ#0038`, `SEQ#0056`, `SEQ#0057`), `FEQ` `NV=0` on `qNaN` (`SEQ#0129`, `SEQ#0130`) vs. `NV=1` on `sNaN` (`SEQ#0131`, `SEQ#0132`), and `FLT`/`FLE` `NV=1` on any NaN.
+- **Conversions (`2c`)**: `FCVT.I2F` (`0`, `±1`, `INT32_MAX`, `INT32_MIN`) using shared `LZC_64`; `FCVT.F2I` exact `INT32_MIN` `-2^31` without `NV` (`SEQ#0165`: `0xC1E0000000000000` → `0xFFFFFFFF80000000`, `fflags=00000`), fractional zero-truncation, and saturation with `NV=1` on overflow/Inf/NaN (`SEQ#0174`).
+- **Arithmetic (`1c` special / `4c` normal)**:
+  - **Special cases (`1c`)**: `qNaN` returns canonical `qNaN` with `NV=0` (`SEQ#0175`, `SEQ#0176`), `sNaN` raises `NV=1` (`SEQ#0177`, `SEQ#0178`), `Inf - Inf` raises `NV=1`, and finite ± `Inf` returns signed `Inf` with `fflags=00000`.
+  - **Cancellation & signed zeros (`4c`)**: Exact cancellation `+1.5 - +1.5 = +0.0` (`SEQ#0198`), `+0.0 + -0.0 = +0.0` (`SEQ#0204`), `-0.0 + +0.0 = +0.0` (`SEQ#0205`), and `-0.0 + -0.0 = -0.0`.
+  - **RNE rounding & alignment sticky bit (`4c`)**: Tie-to-even (`LSB=0` down at `SEQ#0212`, `LSB=1` up at `SEQ#0213`), sticky-after-shift tie break `1.0 + (2^-53 + 2^-60)` → `0x3FF0000000000001` with `NX=1` (`SEQ#0215`), large-shift sticky `1.0 + 2^-60` → `NX=1` (`SEQ#0216`), and effective-subtraction sticky tie break (`SEQ#0220` → `0x3FEFFFFFFFFFFFFF`, `NX=1`).
+  - **Overflow & gradual underflow (`4c`)**: `DBL_MAX + DBL_MAX` (`SEQ#0223`) and rounding-induced overflow (`SEQ#0225`) setting `OF|NX` (`00101`); exact gradual underflow `0x0018000000000000 - 0x0010000000000000 = 0x0008000000000000` with `fflags=00000` (`SEQ#0226`); and max subnormal carry-to-min-normal `0x000FFFFFFFFFFFFF + 0x0000000000000001 = 0x0010000000000000` with `fflags=00000` (`SEQ#0232`).
 
 ---
 
-## 4. Black-Box DV Findings & Observations
+## 4. Black-Box DV Findings & Compliance Status
 
 ### A. Specification Conformance (`docs/rtl_docs_db/Execute/ACU_Core.json`)
-- **No RTL bugs or specification discrepancies found against `ACU_Core.json`, `LZC_64.json`, or `FPU_Rounding_Unit.json`.** All 416 sequences across seed `0x20261126` (and all 416 across seed `0xCAFEBEEF`) matched the documented 64-bit `result`, 5-bit `fflags`, FSM state latencies, and asynchronous reset behavior with zero failures.
+- **Zero RTL bugs or specification discrepancies found.** All 456 completed sequences across seed `0x20261126` matched the updated 64-bit `result`, 5-bit `fflags`, optimized FSM cycle latencies (`1c`/`2c`/`4c`), and asynchronous reset recovery behavior with `0` failures and `0` protocol errors.
 
-### B. DV Harness Issues Resolved in `.agents/skills/verilator-dv/scripts/dv_manager.py`
-Two harness issues were identified and resolved in `.agents/skills/verilator-dv/scripts/dv_manager.py` (without inspecting any `.sv` files):
-1. **SystemVerilog Package Resolution (`fp_pkg`)**: `resolve_sv_sources()` previously passed only module/interface source files listed in `docs/rtl_docs_db/`, causing Verilator to fail with `Import package not found: 'fp_pkg'`. Updated `resolve_sv_sources()` to prepend `rtl/**/*_pkg.sv` package files before module sources.
-2. **Stale Hardcoded `fp_data_t` Width**: `eval_width_bits()` previously hardcoded `65` bits for `fp_data_t`, contradicting the updated 70-bit struct definition in `docs/rtl_docs_db/Execute/ACU_Core.json`. Removed the hardcoded override so `dv_manager.py spec` and `scaffold` compute the exact 70-bit width dynamically from `custom_types`.
+### B. IEEE-754 / RISC-V RV32FD Double-Precision Compliance Resolution
+All double-precision RNE architectural divergences logged in the previous baseline (41 prior diffs) have been resolved and verified in `ACU_Core.trace`:
 
-### C. Informational IEEE-754 / RISC-V RV32FD Architectural Compliance Notes
-While `ACU_Core` conforms 100% to its documented RTL behavior in `docs/rtl_docs_db/Execute/ACU_Core.json`, the parallel IEEE-754 / RV32FD cross-check logged 41 expected architectural simplifications in the current `ACU_Core` revision (recorded here for future full RV32FD compliance work):
+| Category | Verified `SeqID` (Seed `0x20261126`) | Verified Behavior | Status |
+| :--- | :--- | :--- | :---: |
+| **Alignment Sticky-Bit Preservation** | `SEQ#0215`, `SEQ#0216`, `SEQ#0220` | 56-bit `{frac, 3'b000}` alignment preserves sticky bits for all shift amounts (including `>= 56`), breaking RNE ties and raising `NX=1`. | **RESOLVED** |
+| **`FCVT.F2I` on `-2^31` (`INT32_MIN`)** | `SEQ#0165` | Returns `0xFFFFFFFF80000000` with `fflags = 00000` (`NV=0`). | **RESOLVED** |
+| **`FMIN`/`FMAX` Signed Zeros & `sNaN`** | `SEQ#0029`, `SEQ#0030`, `SEQ#0037`, `SEQ#0048`, `SEQ#0056` | Enforces `FMIN(-0.0, +0.0) = -0.0`, `FMAX(-0.0, +0.0) = +0.0`, and raises `NV=1` on `sNaN` in `1c`. | **RESOLVED** |
+| **`FEQ` with `sNaN` vs. `qNaN`** | `SEQ#0129`–`SEQ#0132` | Returns `0` with `NV=1` on `sNaN` and `NV=0` on `qNaN` in `1c`. | **RESOLVED** |
+| **`FADD`/`FSUB` with `qNaN` vs. `sNaN`** | `SEQ#0175`–`SEQ#0178` | Returns canonical `qNaN` with `NV=0` on `qNaN` and `NV=1` on `sNaN` in `1c`. | **RESOLVED** |
+| **Exact Cancellation & Signed Zero** | `SEQ#0198`, `SEQ#0204`, `SEQ#0205` | Returns `+0.0` on exact cancellation and opposite-sign zero addition, `-0.0` only when both effective operands are `-0.0`. | **RESOLVED** |
+| **Gradual Underflow & `FCLASS` Subnormals** | `SEQ#0070`, `SEQ#0071`, `SEQ#0226`, `SEQ#0232` | Preserves subnormal outputs (no flush-to-zero), handles subnormal-to-normal carry with tininess-after-rounding, and classifies both `exp=0` and `exp=1` subnormals via `opA.is_sub`. | **RESOLVED** |
 
-| Category | Example `SeqID` (Seed `0x20261126`) | Documented & Observed `ACU_Core` Behavior | Full IEEE-754 / RISC-V RV32FD Behavior |
-| :--- | :--- | :--- | :--- |
-| **Alignment Sticky-Bit Truncation** | `SEQ#0182` (`1.0 + (2^-53 + 2^-60)`) | 55-bit right shift `{frac, 2'b00} >> shift_amt` drops bits shifted past bit 0 (`result = 0x3FF0000000000000`, `NX=1`). | Sticky bit preserved from shifted-out bits breaks tie upward (`0x3FF0000000000001`, `NX=1`); also raises `NX` for shifts `>= 55`. |
-| **`FCVT.F2I` on `-2^31` (`INT32_MIN`)** | `SEQ#0141` (`opA = 0xC1E0000000000000`) | Saturates with `NV=1` (`0xFFFFFFFF80000000`, `fflags=10000`) due to `exp_unbias > 30` check. | `-2147483648.0` is exactly representable in signed 32-bit int (`fflags=00000`). |
-| **`FMIN`/`FMAX` Signed Zeros & `sNaN`** | `SEQ#0026`, `SEQ#0041`, `SEQ#0031`, `SEQ#0046` | Selects via `a_lt_b` (`FMIN(-0.0, +0.0) = +0.0`, `FMAX(-0.0, +0.0) = -0.0`) and fast-path `fflags = 00000` on `sNaN`. | RISC-V mandates `FMIN(-0.0, +0.0) = -0.0`, `FMAX(-0.0, +0.0) = +0.0`, and `NV=1` on `sNaN`. |
-| **`FEQ` with `sNaN`** | `SEQ#0110` (`FEQ(sNaN, 1.5)`) | Returns `0` with `fflags = 00000` (`NV` only set on `FLT`/`FLE`). | IEEE-754 / RISC-V raises `NV=1` for `FEQ` on signaling NaN. |
-| **`FADD`/`FSUB` with `qNaN`** | `SEQ#0150` (`FADD(qNaN, 1.0)`) | Returns canonical `qNaN` with `NV=1`. | IEEE-754 raises `NV=1` only on `sNaN` or `Inf - Inf`, not quiet NaN. |
-| **Exact Cancellation Sign** | `SEQ#0171` (`+1.5 + -1.5`) | Returns `{algn_sign, 63'd0} = -0.0` (`0x8000000000000000`) when `a_mag_gt_b == 0`. | IEEE-754 RNE returns `+0.0` for exact cancellation of opposite-sign operands. |
-| **Subnormal Flush-to-Zero** | `SEQ#0190` (`0x0018000000000000 - 0x0010000000000000`) | Flushes `round_exp_out <= 0` to `±0.0` with `UF|NX` (`00011`); `exp=0` inputs are not rebiased as subnormals. | IEEE-754 gradual underflow produces subnormal significands when representable. |
-| **Static `rm` / `rs2_subop` / `raw_a_lo`** | Documented port sinks | Currently tied to internal unused sinks (fixed RNE rounding, signed-only `FCVT`, `opA`-packed `FMV.X.W`). | Future RV32FD support for dynamic rounding modes (`rm`), unsigned `FCVT.WU`/`FCVT.D.WU`, and unboxed `raw_a_lo` `FMV.X.W`. |
+### C. Remaining Reserved Ports (Future Full RV32FD Expansion)
+- `rm`, `rs2_subop`, and `raw_a_lo` remain tied to documented unused sinks in this revision (fixed RNE rounding, signed-only `FCVT`, `opA`-packed `FMV.X.W`, and double-precision arithmetic).

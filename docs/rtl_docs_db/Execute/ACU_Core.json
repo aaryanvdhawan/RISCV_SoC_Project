@@ -3,10 +3,10 @@
   "unit_kind": "module",
   "category": "Execute",
   "source_file": "rtl/Execute/ACU_Core.sv",
-  "file_sha256": "62e3a9a24ab9e108566112049da2cbe00ff314255a98260300cad40a71da00b5",
-  "module_sha256": "f3ab4a2358b29ad5ad2022260f406b3fb98afca4b7e1b923ce578c7a7961202b",
-  "last_updated": "2026-11-26 05:30 UTC",
-  "overview": "Floating-Point Arithmetic, Comparison, Sign-Injection, Min/Max, Move, Classify, and Conversion Core (`ACU_Core`) inside the `FPU`, importing shared types from `fp_pkg`. Implements a 1-cycle combinational fast path for `FSGNJ`/`FSGNJN`/`FSGNJX`, `FMIN`/`FMAX`, `FMV.X.W`/`FCLASS`, and `FMV.W.X`, and a 5-state multi-cycle IEEE-754 FSM (`IDLE`, `ALIGN`, `EXEC`, `ROUND`, `PACK`) for floating-point addition/subtraction (`FADD`/`FSUB`), comparisons (`FEQ`/`FLT`/`FLE`), and 32-bit signed integer/FP conversions (`FCVT.F2I`/`FCVT.I2F`).",
+  "file_sha256": "093987be71f52a3464e22a3cc0332f909e645f1dda9b0c79ad3f0915ed9b4fb7",
+  "module_sha256": "9c6bbf4cbeeba354facf8e652d23770a324526b613c80b6a4cea4501ef014b46",
+  "last_updated": "2026-11-26 14:06 UTC",
+  "overview": "Optimized IEEE-754 double-precision Floating-Point Arithmetic, Comparison, Sign-Injection, Min/Max, Move, Classify, and Conversion Core (`ACU_Core`) inside the `FPU`, importing shared types from `fp_pkg`. Implements a 1-cycle combinational fast path (`1c` inclusive, 0 clock edges) for `FSGNJ`/`FSGNJN`/`FSGNJX`, `FMIN`/`FMAX`, `FEQ`/`FLT`/`FLE`, `FMV.X.W`/`FCLASS`, `FMV.W.X`, and `FADD`/`FSUB` NaN/Inf special cases; a 1-clock-edge registered path (`2c` inclusive) in `IDLE` for 32-bit signed integer/FP conversions (`FCVT.F2I`/`FCVT.I2F`); and a streamlined 3-state (2-bit) FSM (`IDLE`, `EXEC`, `ROUND`) taking 3 clock edges (`4c` inclusive) for normal `FADD`/`FSUB` with full alignment sticky-bit preservation and IEEE-754 gradual underflow.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -18,12 +18,12 @@
       {
         "module_type": "LZC_64",
         "instance_name": "norm_lzc",
-        "description": "64-bit Leading Zero Counter (`LZC_64`) computing the normalization left-shift count (`lzc_count`) and zero detection (`lzc_valid`) from `exec_frac_res`."
+        "description": "64-bit hierarchical tree Leading Zero Counter (`LZC_64`) shared between `FADD`/`FSUB` post-addition normalization in `ROUND` (`{exec_frac_res, 7'b0}`) and `FCVT.I2F` leading-one normalization in `IDLE` (`{i2f_abs, 32'b0}`)."
       },
       {
         "module_type": "FPU_Rounding_Unit",
         "instance_name": "round_unit",
-        "description": "IEEE-754 Round-to-Nearest-Even (`RNE`) rounding unit (`FPU_Rounding_Unit`) adjusting the normalized mantissa and exponent."
+        "description": "IEEE-754 Round-to-Nearest-Even (`RNE`) rounding unit (`FPU_Rounding_Unit`) with speculative parallel exponent increment adjusting the normalized (or subnormal-clamped) mantissa and exponent."
       }
     ]
   },
@@ -33,13 +33,13 @@
       "name": "fp_data_t",
       "kind": "struct",
       "definition": "struct packed { logic sign; logic [10:0] exp; logic [52:0] frac; logic is_zero; logic is_sub; logic is_inf; logic is_nan; logic is_snan; }",
-      "description": "70-bit unpacked IEEE-754 floating-point packed structure imported from `fp_pkg` (MSB-to-LSB: `[69]` `sign`, `[68:58]` double-biased `exp[10:0]`, `[57:5]` explicit-hidden-bit `frac[52:0]`, `[4]` `is_zero`, `[3]` `is_sub`, `[2]` `is_inf`, `[1]` `is_nan`, `[0]` `is_snan`)."
+      "description": "70-bit unpacked IEEE-754 floating-point packed structure imported from `fp_pkg` (MSB-to-LSB: `[69]` `sign`, `[68:58]` double-biased `exp[10:0]`, `[57:5]` explicit-hidden-bit `frac[52:0]`, `[4]` `is_zero`, `[3]` `is_sub`, `[2]` `is_inf`, `[1]` `is_nan`, `[0]` `is_snan`). `ACU_Core` directly consumes the pre-decoded `is_*` flags and normalizes subnormal exponents (`a_exp_eff = (is_sub && exp == 0) ? 11'd1 : exp`, `a_exp_pack = is_sub ? 11'd0 : exp`) for compatibility with both `fp_pkg::unpack_fp` (`exp=1`) and raw (`exp=0`) subnormal encodings."
     },
     {
       "name": "state_t",
       "kind": "enum",
-      "definition": "enum logic [2:0] { IDLE, ALIGN, EXEC, ROUND, PACK }",
-      "description": "3-bit multi-cycle execution FSM enumeration (`IDLE`, `ALIGN`, `EXEC`, `ROUND`, `PACK`)."
+      "definition": "enum logic [1:0] { IDLE, EXEC, ROUND }",
+      "description": "2-bit, 3-state multi-cycle execution FSM enumeration (`IDLE`, `EXEC`, `ROUND`). Exponent alignment is folded into `IDLE` on `start`, and `PACK` is eliminated (`ROUND` transitions directly back to `IDLE` with `fsm_done_reg <= 1'b1`)."
     }
   ],
   "ports": [
@@ -48,7 +48,7 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "System clock driving the 5-state ACU FSM and internal pipeline registers (`algn_*`, `exec_frac_res`, `fsm_result_reg`, `flags_reg`, `fsm_done_reg`)."
+      "description": "System clock driving the 3-state ACU FSM and internal pipeline registers (`algn_*`, `exec_frac_res`, `fsm_result_reg`, `flags_reg`, `fsm_done_reg`)."
     },
     {
       "name": "reset",
@@ -62,7 +62,7 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high start strobe from `FPU` initiating 1-cycle fast-path completion (`done = start`) or transitioning the multi-cycle FSM out of `IDLE` into `ALIGN`."
+      "description": "Active-high 1-cycle start strobe from `FPU`. When `state == IDLE`, initiates 1-cycle combinational fast-path completion (`done = 1`), registers 1-edge `FCVT.I2F`/`FCVT.F2I` results (`done` asserted next cycle, `2c` inclusive), or captures aligned `FADD`/`FSUB` operands and transitions `IDLE -> EXEC` (`4c` inclusive)."
     },
     {
       "name": "fmt",
@@ -76,14 +76,14 @@
       "direction": "input",
       "type": "fp_data_t",
       "width": "fp_data_t",
-      "description": "70-bit unpacked floating-point operand A (`fp_data_t` from `fp_pkg`)."
+      "description": "70-bit unpacked floating-point operand A (`fp_data_t` from `fp_pkg`). Pre-decoded `is_zero`, `is_sub`, `is_inf`, `is_nan`, and `is_snan` flags are consumed directly."
     },
     {
       "name": "opB",
       "direction": "input",
       "type": "fp_data_t",
       "width": "fp_data_t",
-      "description": "70-bit unpacked floating-point operand B (`fp_data_t` from `fp_pkg`)."
+      "description": "70-bit unpacked floating-point operand B (`fp_data_t` from `fp_pkg`). Pre-decoded `is_zero`, `is_sub`, `is_inf`, `is_nan`, and `is_snan` flags are consumed directly."
     },
     {
       "name": "raw_a_lo",
@@ -139,67 +139,59 @@
       "direction": "output",
       "type": "logic",
       "width": "[4:0]",
-      "description": "5-bit IEEE-754 exception flag vector `{NV, DZ, OF, UF, NX}` (`5'b00000` when `fast_path_active`, otherwise `flags_reg`)."
+      "description": "5-bit IEEE-754 exception flag vector `{NV, DZ, OF, UF, NX}`, multiplexed between `fast_fflags` (when `fast_path_active`, supporting `NV` on `sNaN` / `FLT`/`FLE` NaN / `Inf - Inf`) and `flags_reg`."
     },
     {
       "name": "done",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Active-high completion strobe (`start` for combinational fast-path ops; `fsm_done_reg` pulsed for 1 cycle on FSM completion)."
+      "description": "Active-high completion strobe (`1'b1` combinationally when `fast_path_active`; otherwise `fsm_done_reg` pulsed for 1 cycle on FSM completion)."
     }
   ],
   "state_machines": [
     {
       "name": "state_t",
-      "state_enum": "enum logic [2:0] { IDLE, ALIGN, EXEC, ROUND, PACK }",
-      "summary": "5-state IEEE-754 execution FSM handling exponent alignment, mantissa add/sub, comparisons, int/FP conversions, LZC normalization, and RNE rounding. Note: inputs (`FPUCtrl`, `Funct3`, `opA`, `opB`, `rs1_int`) are assumed to remain stable across the multi-cycle execution (held by `FPU`).",
+      "state_enum": "enum logic [1:0] { IDLE, EXEC, ROUND }",
+      "summary": "3-state (2-bit) IEEE-754 execution FSM with alignment folded into `IDLE` and `PACK` eliminated. Latencies (inclusive from launch cycle to `done=1` cycle): `1c` (0 clock edges) for combinational fast-path ops (`FSGNJ*`, `FMIN`/`FMAX`, `FEQ`/`FLT`/`FLE`, `FMV.X.W`/`FCLASS`, `FMV.W.X`, and `FADD`/`FSUB` NaN/Inf special cases); `2c` (1 clock edge) for `FCVT.I2F` and `FCVT.F2I`; `4c` (3 clock edges) for normal finite `FADD`/`FSUB`. Inputs (`FPUCtrl`, `Funct3`, `opA`, `opB`, `rs1_int`) are held stable across multi-cycle execution by `FPU`.",
       "states": [
         {
           "name": "IDLE",
           "encoding": "0",
-          "behavior": "Clears `flags_reg <= 5'b0`. Fast-path operations (`fast_path_active = is_sgnj || is_min_max || is_mv_f2i_class || is_mv_i2f`) complete combinationally in `IDLE` with `done = start`, `result = fast_result`, and `fflags = 5'b00000`.",
-          "transitions": "If `start && !fast_path_active`, transitions to `ALIGN`; otherwise remains in `IDLE`."
-        },
-        {
-          "name": "ALIGN",
-          "encoding": "1",
-          "behavior": "For `is_add_sub`, compares operand magnitudes (`a_mag_gt_b = {opA.exp, opA.frac} > {opB.exp, opB.frac}`), selects the larger exponent `algn_exp` and effective sign `algn_sign` (`opA.sign` if `a_mag_gt_b` else `b_eff_sign_addsub`), and right-shifts the smaller 55-bit mantissa `{frac, 2'b00}` by `shift_amt = min(exp_diff, 55)`.",
-          "transitions": "Unconditionally transitions to `EXEC` on the next clock edge."
+          "behavior": "Clears `fsm_done_reg <= 1'b0` and `flags_reg <= 5'b0` by default (on the cycle following multi-cycle completion). When `start && is_fast_op`, `fast_path_active` asserts combinationally (`done = 1`, `result = fast_result`, `fflags = fast_fflags`) in `1c` without modifying FSM state. When `start && !is_fast_op`: (1) for finite `is_add_sub`, executes decoupled exponent alignment and latches `algn_exp[10:0]`, `algn_sign`, `algn_zero_sign` (`both_zero ? (opA.sign & b_eff_sign_addsub) : 1'b0`), `algn_eff_sub`, `algn_frac_big[55:0]`, and sticky-preserving `algn_frac_small[55:0]`; (2) for `is_cvt_i2f`, converts signed 32-bit `rs1_int` to IEEE-754 double using shared `norm_lzc` (`{i2f_abs, 32'b0}`) and `shifted_frac` (`64'd0` if `!lzc_valid`, else `{i2f_sign, 11'd1054 - lzc_count, shifted_frac[62:11]}`), registering `fsm_result_reg`, `flags_reg <= 5'b0`, and `fsm_done_reg <= 1'b1` (`2c` inclusive); (3) for `is_cvt_f2i`, converts `opA` to a sign-extended 32-bit signed integer via a 32-bit right-shifter (`opA.frac[52:21] >> (31 - exp_unbias)`), handling exact `-2^31` (`opA.sign && exp_unbias == 31 && opA.frac[51:21] == 0`) as `0xFFFFFFFF80000000` with `NV=0`, saturating with `NV=1` on NaN (`+2147483647`), Inf (`+/-max`), or out-of-range `exp_unbias > 30`, and returning `0` when `a_is_zero || exp_unbias < 0`, registering `fsm_result_reg`, `flags_reg <= {f2i_nv, 4'b0}`, and `fsm_done_reg <= 1'b1` (`2c` inclusive).",
+          "transitions": "If `start && is_add_sub && !addsub_special_case`, transitions to `EXEC`; otherwise remains in `IDLE`."
         },
         {
           "name": "EXEC",
-          "encoding": "2",
-          "behavior": "Executes the core operation: (1) `is_compare` evaluates `FEQ` (`010`), `FLT` (`001`), `FLE` (`000`) into `fsm_result_reg` (`64'd1`/`64'd0`), returning `64'd0` on NaN and setting `NV` (`flags_reg[4]`) for `FLT`/`FLE`; (2) `is_add_sub` handles special cases (`NaN` or `inf - inf` -> `64'h7FF8_0000_0000_0000` + `NV`; `a_is_inf` -> `{opA.sign, 11'h7FF, 52'd0}`; `b_is_inf` -> `{b_eff_sign_addsub, 11'h7FF, 52'd0}`) or computes `exec_frac_res` via `algn_frac_a +/- algn_frac_b`; (3) `is_cvt_i2f` converts signed 32-bit `rs1_int` to IEEE-754 double (`64'd0` if zero, else `{sign, 11'd1023 + msb_idx, norm_frac[51:0]}`); (4) `is_cvt_f2i` converts `opA` to a sign-extended 32-bit signed integer (`{{32{out_i32[31]}}, out_i32}`) saturating with `NV` on NaN (`+2147483647`), Inf (`+/-max`), or `exp_unbias > 30`, and returning `0` when `exp_unbias < 0`.",
-          "transitions": "If `is_compare || is_cvt_f2i || is_cvt_i2f || addsub_early_done`, asserts `fsm_done_reg <= 1'b1` and returns to `IDLE` (3 clock edges total from `start` in `IDLE` to `done` high in `IDLE`); otherwise transitions to `ROUND`."
+          "encoding": "1",
+          "behavior": "Clears `fsm_done_reg <= 1'b0` and executes a single 57-bit mantissa add/subtract (`exec_frac_res <= algn_eff_sub ? ({1'b0, algn_frac_big} - {1'b0, algn_frac_small}) : ({1'b0, algn_frac_big} + {1'b0, algn_frac_small})`), guaranteed non-negative because `algn_frac_big >= algn_frac_small`.",
+          "transitions": "Unconditionally transitions to `ROUND` on the next clock edge."
         },
         {
           "name": "ROUND",
-          "encoding": "3",
-          "behavior": "Normalizes `exec_frac_res` using `LZC_64` (`norm_lzc`) and rounds via `FPU_Rounding_Unit` (`round_unit`). Handles exact cancellation (`!lzc_valid` -> `{algn_sign, 63'd0}`), exponent overflow (`$signed(round_exp_out) >= 2047` -> `{algn_sign, 11'h7FF, 52'd0}` + `OF`/`NX`), underflow (`$signed(round_exp_out) <= 0` -> `{algn_sign, 11'h000, 52'd0}` + `UF`/`NX`), and normal IEEE-754 packing (`{algn_sign, round_exp_out[10:0], round_frac_out[51:0]}` + `NX = round_nx`) into `fsm_result_reg`.",
-          "transitions": "Unconditionally transitions to `PACK` on the next clock edge while asserting `fsm_done_reg <= 1'b1`."
-        },
-        {
-          "name": "PACK",
-          "encoding": "4",
-          "behavior": "Presents the final rounded `fsm_result_reg` and `flags_reg` on `result` and `fflags` with `done` (`fsm_done_reg`) asserted for one cycle.",
-          "transitions": "Unconditionally returns to `IDLE` on the next clock edge (deasserting `fsm_done_reg`)."
+          "encoding": "2",
+          "behavior": "Normalizes `{exec_frac_res, 7'b0}` using `LZC_64` (`norm_lzc`), clamps left shift at `algn_exp` when `{5'b0, lzc_count} > algn_exp` (`subnormal_path = 1`, `round_exp_in = 12'd1`) for IEEE-754 gradual underflow, and rounds via `FPU_Rounding_Unit` (`round_unit`) with `sticky = |shifted_frac[8:7]`. Asserts `fsm_done_reg <= 1'b1` and packs into `fsm_result_reg` and `flags_reg`: (1) `!lzc_valid` -> `{algn_zero_sign, 63'd0}`, `fflags = 5'b00000` (IEEE-754 RNE signed-zero and exact cancellation `+0.0`); (2) `subnormal_path` -> if `round_frac_out[52]` (rounded up to minimum normal) packs `{algn_sign, 11'd1, 52'd0}` with `fflags = {4'b0, round_nx}` (`UF=0`, tininess after rounding), else packs `{algn_sign, 11'd0, round_frac_out[51:0]}` with `fflags = {3'b0, round_nx, round_nx}`; (3) `round_exp_out >= 12'd2047` -> `{algn_sign, 11'h7FF, 52'd0}`, `fflags = 5'b00101` (`OF | NX`); (4) normal -> `{algn_sign, round_exp_out[10:0], round_frac_out[51:0]}`, `fflags = {4'b0, round_nx}`.",
+          "transitions": "Unconditionally transitions directly to `IDLE` on the next clock edge with `fsm_done_reg <= 1'b1` (3 clock edges / `4c` inclusive total from launch to `done=1` in `IDLE`)."
         }
       ]
     }
   ],
   "datapath_and_logic": [
     {
-      "section": "Single-Cycle Combinational Fast Path (`FSGNJ*`, `FMIN`/`FMAX`, `FMV*`, `FCLASS`)",
-      "description": "Active when `fast_path_active = is_sgnj || is_min_max || is_mv_f2i_class || is_mv_i2f`, bypassing the FSM (`done = start`, `fflags = 5'b00000`). `FSGNJ` (`000`), `FSGNJN` (`001`), `FSGNJX` (`010`) combine sign bits onto `{opA.exp, opA.frac[51:0]}`. `FMIN` (`000`)/`FMAX` (`001`) return `64'h7FF8_0000_0000_0000` when both inputs are NaN, the non-NaN operand if one is NaN, or select via `a_lt_b`. `FMV.X.W` (`FPUCtrl=11100, Funct3=000`) returns `fmt ? {opA.sign, opA.exp, opA.frac[51:0]} : {{32{opA.sign}}, opA.sign, opA.exp[7:0], opA.frac[22:0]}`. `FCLASS` (`FPUCtrl=11100, Funct3=001`) sets one-hot bit `0..9` (`0x001`=-inf, `0x002`=-norm, `0x004`=-sub, `0x008`=-0, `0x010`=+0, `0x020`=+sub, `0x040`=+norm, `0x080`=+inf, `0x100`=sNaN, `0x200`=qNaN). `FMV.W.X` (`FPUCtrl=11110`) outputs `{32'hFFFF_FFFF, rs1_int[31:0]}`."
+      "section": "Single-Cycle Combinational Fast Path (`FSGNJ*`, `FMIN`/`FMAX`, `FEQ`/`FLT`/`FLE`, `FMV*`, `FCLASS`, Special `FADD`/`FSUB`)",
+      "description": "Active when `fast_path_active = (state == IDLE) && start && (is_sgnj || is_min_max || is_compare || is_mv_f2i_class || is_mv_i2f || addsub_early_done)`, completing in `1c` with `done = 1'b1`, `result = fast_result`, and `fflags = fast_fflags`. `FSGNJ`/`FSGNJN`/`FSGNJX` inject `opB.sign`, `~opB.sign`, or `opA.sign ^ opB.sign` onto `{a_exp_pack, opA.frac[51:0]}` (`fflags = 0`). `FMIN`/`FMAX` raise `NV` on `opA.is_snan || opB.is_snan`, return `64'h7FF8_0000_0000_0000` if both NaN, the non-NaN operand if one is NaN, order `-0.0 < +0.0` (`FMIN(-0,+0) = -0.0`, `FMAX(-0,+0) = +0.0`), and otherwise select via `a_lt_b`. `FEQ`/`FLT`/`FLE` return `0` on NaN (`FEQ` raises `NV` only on `sNaN`; `FLT`/`FLE` raise `NV` on any NaN) and evaluate `a_eq_b`, `a_lt_b`, or `a_lt_b || a_eq_b` otherwise. `FMV.X.W` returns `fmt ? {opA.sign, a_exp_pack, opA.frac[51:0]} : {{32{opA.sign}}, opA.sign, opA.exp[7:0], opA.frac[22:0]}`. `FCLASS` uses pre-decoded `opA.is_*` flags (`0x001`=-inf, `0x002`=-norm, `0x004`=-sub, `0x008`=-0, `0x010`=+0, `0x020`=+sub, `0x040`=+norm, `0x080`=+inf, `0x100`=sNaN, `0x200`=qNaN). `FMV.W.X` outputs `{32'hFFFF_FFFF, rs1_int[31:0]}`. Special `FADD`/`FSUB` (`NaN` or `Inf`) returns `64'h7FF8_0000_0000_0000` with `NV = a_is_snan || b_is_snan` on NaN, `64'h7FF8_0000_0000_0000` with `NV = 1` on `Inf - Inf`, or the signed Infinity with `fflags = 0`."
     },
     {
-      "section": "Shared Floating-Point Magnitude & Sign Comparator",
-      "description": "Detects NaNs (`exp == 11'h7FF && frac[51:0] != 0`), Infinities (`exp == 11'h7FF && frac[51:0] == 0`), and signed zero equality (`both_zero = ({opA.exp, opA.frac} == 0 && {opB.exp, opB.frac} == 0)`), computing `a_eq_b`, `a_lt_b`, `a_mag_gt_b`, and `a_mag_ge_b` directly from `opA.{sign,exp,frac}` and `opB.{sign,exp,frac}` for reuse across `FMIN`/`FMAX`, `FEQ`/`FLT`/`FLE`, and `FADD`/`FSUB` alignment."
+      "section": "Consolidated Operand-Isolated Floating-Point Comparator",
+      "description": "Reuses pre-decoded `fp_data_t` flags (`is_nan`, `is_snan`, `is_inf`, `is_zero`, `is_sub`) and gates `{a_exp_eff, opA.frac}` / `{b_exp_eff, opB.frac}` with `acu_active = start || (state != IDLE)` to eliminate redundant comparators and prevent switching during FMA/DIV operations. Derives `a_mag_lt_b`, `a_mag_eq_b`, `a_mag_gt_b`, `a_eq_b`, and `a_lt_b` from a single 64-bit `<` and `==` comparison."
     },
     {
-      "section": "Post-Addition Normalization & RNE Rounding",
-      "description": "Left-shifts `{exec_frac_res, 8'b0}` by `lzc_count` from `LZC_64`, passes `exp_in = algn_exp + 12'd1 - {6'b0, lzc_count}`, `frac_in = shifted_frac[63:11]`, `guard = shifted_frac[10]`, `round = shifted_frac[9]`, and `sticky = |shifted_frac[8:0]` to `FPU_Rounding_Unit` for Round-to-Nearest-Even rounding."
+      "section": "Decoupled Sticky-Preserving Alignment & Single Add/Sub Datapath",
+      "description": "In `IDLE` on `start`, computes the 11-bit exponent difference independently of the 53-bit fraction comparison so a single 56-bit barrel right-shifter (`{frac, 3'b000} >> shift_amt`) runs in parallel with fraction tie-breaking (`swap_ab = a_mag_lt_b`). OR-reduces all bits shifted out past bit 0 (or `|align_shift_src` when `exp_diff_abs >= 56`) into bit 0 (`sticky`), guaranteeing `algn_frac_big >= algn_frac_small` so `EXEC` needs only one 57-bit adder/subtractor."
+    },
+    {
+      "section": "Shared LZC Normalization, Gradual Underflow & RNE Rounding",
+      "description": "Shares `LZC_64` (`norm_lzc`) and the 64-bit left-shifter (`shifted_frac`) between `FCVT.I2F` in `IDLE` and `FADD`/`FSUB` in `ROUND`. In `ROUND`, shifts `{exec_frac_res, 7'b0}` left by `min(lzc_count, algn_exp)` so subnormal results are preserved without flush-to-zero, and feeds `frac_in = shifted_frac[63:11]`, `guard = shifted_frac[10]`, `round = shifted_frac[9]`, and `sticky = |shifted_frac[8:7]` to `FPU_Rounding_Unit`."
     }
   ]
 }

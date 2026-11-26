@@ -56,7 +56,7 @@ flowchart LR
    - **Passive Pin-Level Observation**: Both `InMonitor` and `OutMonitor` take **only a `const V<Module>_dv* dut` pointer** (they must NEVER read internal state from the `Driver` or `Generator`).
    - `InMonitor` samples the DUT's input pins (`dut-><in_port>`) on every cycle, detects transaction launches and stalls from the DUT handshake pins, reconstructs the input transaction (`InTx` with `seq_id` and `start_cycle`), verifies input pin stability during stalls, and calls `checker.write_input(in_tx)`.
    - `OutMonitor` samples the DUT's output pins (`dut-><out_port>`) on every cycle, detects transaction completion on the DUT handshake pins, constructs `OutTx`, and calls `checker.write_output(out_tx)`.
-   - Together, they record every cycle's inputs, outputs, `SeqID`, and verdict into `verif/<Stage>/<ModuleName>/<ModuleName>.trace` with **strict column alignment** (header and `---+---` divider padded to the exact character width of each data column).
+   - Together, they record events, inputs, outputs, `SeqID`, and verdict into `verif/<Stage>/<ModuleName>/<ModuleName>.trace` using **Cycle-Collapsed Trace** formatting: preserve every active event cycle (`LAUNCH`, `COMPLETE`, bus handshakes, and failures), collapse consecutive identical `RESET`/`IDLE`/`STALL` cycles into a single range row (e.g., `11..27 | ... | STALLED (17c)`), omit redundant `exp=` fields on `PASS` (always print full mismatch details on `FAIL`), use `-` for unused operands, and maintain **strict column alignment** (header and `---+---` divider padded to the exact character width of each data column).
 4. **Checker / Scoreboard (`<Module>_Checker`)**:
    - Receives `write_input(InTx)` from `InMonitor` and `write_output(OutTx)` from `OutMonitor`.
    - Evaluates an independent C++ golden reference model (derived strictly from the documentation) on each monitored input transaction and compares it against the monitored DUT outputs and cycle latency.
@@ -79,8 +79,9 @@ verif/
             ├── V<ModuleName>_dv                # Compiled Verilator C++ simulation executable
             ├── V<ModuleName>_dv.h              # Generated Verilator top-level C++ header
             ├── <ModuleName>_dv_top.sv          # Auto-generated wrapper (only for modules with axi4_if ports)
-            ├── sim.log                         # Captured stdout/stderr log from latest simulation run
-            └── <ModuleName>_waveform.vcd       # VCD waveform dump (generated when run with --trace)
+            ├── sim.log                         # Captured stdout/stderr (or multi-seed regression summary)
+            ├── <ModuleName>_waveform.vcd       # VCD waveform dump (generated when run with --trace)
+            └── regress/                        # Multi-seed regression logs, failing traces/VCDs, and summary.json
 ```
 
 - **DV Helper CLI**: [dv_manager.py](./scripts/dv_manager.py)
@@ -118,22 +119,37 @@ python3 .agents/skills/verilator-dv/scripts/dv_manager.py scaffold <ModuleName>
 
 2. Edit `verif/<Stage>/<ModuleName>/<ModuleName>_tb.cpp` to implement the module's **Generator**, **Driver** (with `seq_id`), **Input/Output Monitors** (writing `<ModuleName>.trace` cycle-by-cycle), and **Checker** (golden reference model).
 
-### Step 4: Compile & Execute Simulation via `dv_manager.py`
+### Step 4: Compile & Execute Single-Seed or Multi-Seed Regressions via `dv_manager.py`
 
-Use `dv_manager.py run` to build and execute the simulation. The simulation automatically writes `<ModuleName>.trace` into `verif/<Stage>/<ModuleName>/<ModuleName>.trace` and `sim.log` into `build/sim.log`:
+Use `dv_manager.py run` for single- or multi-seed runs on one module, or `dv_manager.py regress` to sweep randomized multi-seed regressions across one, several, or all verified modules. In multi-seed mode, `dv_manager.py` compiles the Verilator model **once**, fans out `N` isolated seeds in parallel, saves a representative `<ModuleName>.trace` (preferring the first failing seed if any fails), prunes passing seeds' scratch `.trace` files by default (keeping all failing seeds' traces and logs in `build/regress/seed_<hex>/`), and prints exact single-seed reproduction commands for any failure:
 
 ```bash
-# Run with an auto-generated random seed (printed & logged for reproducibility):
+# Single-seed run with an auto-generated random seed (printed & logged for reproducibility):
 python3 .agents/skills/verilator-dv/scripts/dv_manager.py run <ModuleName> --trace
 
-# Or reproduce an exact instruction sequence with a specific seed:
+# Reproduce an exact instruction sequence with a specific seed:
 python3 .agents/skills/verilator-dv/scripts/dv_manager.py run <ModuleName> --seed 0x20261114 --trace
+
+# Multi-seed parallel run on a single module (compile once, run 20 random seeds in parallel):
+python3 .agents/skills/verilator-dv/scripts/dv_manager.py run <ModuleName> --num-seeds 20 --vcd-on-fail
+
+# Multi-seed regression across all verified modules (or filtered by --stage):
+python3 .agents/skills/verilator-dv/scripts/dv_manager.py regress --all --num-seeds 20 --jobs 8 --vcd-on-fail
+python3 .agents/skills/verilator-dv/scripts/dv_manager.py regress --stage Execute --num-seeds 25 --seed 0x20260001
 ```
+
+Key regression flags:
+- `-n, --num-seeds N`: Number of distinct 32-bit seeds to run per module (`run` defaults to `1`; `regress` defaults to `10`).
+- `--seed <val>`: Reproduces a single seed when `N=1`, or acts as a deterministic master seed to reproduce the exact same `N`-seed sweep when `N>1`.
+- `-j, --jobs J`: Max parallel simulation workers (defaults to host CPU count).
+- `--vcd-on-fail`: Runs seeds at full speed without VCDs, and automatically re-runs any failing seed with `--trace` to capture its `.vcd` waveform.
+- `--keep-all-traces`: Retains every passing seed's scratch `.trace` under `build/regress/seed_<hex>/` (failing seeds' traces are always preserved).
+- `--fail-fast` / `--no-build`: Stop launching pending seeds on first failure / reuse existing compiled binary.
 
 ### Step 5: Write `<ModuleName>_dv_report.md` & Report Results
 
 Create or update `verif/<Stage>/<ModuleName>/<ModuleName>_dv_report.md` using **only relative paths from the top-level git repository directory** (e.g., `docs/rtl_docs_db/<Stage>/<ModuleName>.json`, `verif/<Stage>/<ModuleName>/<ModuleName>_tb.cpp`, `verif/<Stage>/<ModuleName>/<ModuleName>.trace` — never include full `/home/...` system paths inside the report file) and summarize for the user:
 1. **Links**: Links to `<ModuleName>_tb.cpp`, `<ModuleName>.trace`, and `<ModuleName>_dv_report.md`.
-2. **Test Plan & Coverage Summary**: List of verified operations, FSM transitions, corner cases, and randomized sequence counts.
-3. **Simulation Result**: Total sequences verified, assertions passed vs. failed.
-4. **Black-Box DV Findings (if any failures occurred)**: Exact `seq_id`, input stimulus, expected output (quoting the documentation), and observed DUT output (without inspecting RTL source).
+2. **Test Plan & Coverage Summary**: List of verified operations, FSM transitions, corner cases, and randomized sequence/seed counts.
+3. **Simulation / Regression Result**: Total seeds run (pass/fail), total sequences verified, assertions passed vs. failed.
+4. **Black-Box DV Findings (if any failures occurred)**: Exact failing `seed`, `seq_id`, input stimulus, expected output (quoting the documentation), and observed DUT output (without inspecting RTL source).
