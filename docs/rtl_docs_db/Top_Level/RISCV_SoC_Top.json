@@ -1,0 +1,219 @@
+{
+  "module_name": "RISCV_SoC_Top",
+  "unit_kind": "module",
+  "category": "Top_Level",
+  "source_file": "rtl/Top_Level/RISCV_SoC_Top.sv",
+  "file_sha256": "5d8a8274d06e7da5870f1855efee12b4a0f98fa8cebefcfba0a99f32e6ac72b0",
+  "module_sha256": "7e483c07b46c02eee0477db1941aaf97c2f93958fb66ab39c940536a88a1bf1d",
+  "last_updated": "2026-11-26 05:30 UTC",
+  "overview": "Synthesizable flat-port top-level wrapper around `RISCV_Core` (`u_riscv_core`). Instantiates an internal `axi4_if` (`ext_mainmem_bus`) and flattens all five AXI4 master channels (AR, R, AW, W, B) to standard top-level Verilog ports so Yosys (`read_slang`) and ASIC synthesis flows (LibreLane) can elaborate `RISCV_Core` as a child scope without a top-level SystemVerilog interface port.",
+  "hierarchy": {
+    "instantiated_by": [],
+    "submodules": [
+      {
+        "module_type": "axi4_if",
+        "instance_name": "ext_mainmem_bus",
+        "description": "Internal AXI4 bus interface bridging the flattened top-level `m_axi_*` ports to `RISCV_Core.ext_mainmem_bus`."
+      },
+      {
+        "module_type": "RISCV_Core",
+        "instance_name": "u_riscv_core",
+        "description": "5-stage pipelined RV32IMFD processor core connected via `ext_mainmem_bus.master`."
+      }
+    ]
+  },
+  "parameters": [
+    {
+      "name": "ADDR_WIDTH",
+      "kind": "parameter",
+      "type": "int",
+      "default": "32",
+      "description": "External AXI4 address bus width in bits (default `32`)."
+    },
+    {
+      "name": "DATA_WIDTH",
+      "kind": "parameter",
+      "type": "int",
+      "default": "32",
+      "description": "External AXI4 data bus width in bits (default `32`)."
+    }
+  ],
+  "custom_types": [],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock routed directly to `u_riscv_core`."
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high synchronous reset routed to `u_riscv_core`."
+    },
+    {
+      "name": "start",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high core start/enable input routed to `u_riscv_core`."
+    },
+    {
+      "name": "m_axi_araddr",
+      "direction": "output",
+      "type": "logic",
+      "width": "[ADDR_WIDTH-1:0]",
+      "description": "AXI4 Read Address channel address from `ext_mainmem_bus.araddr`."
+    },
+    {
+      "name": "m_axi_arlen",
+      "direction": "output",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": "AXI4 Read Address channel burst length (`beats - 1`) from `ext_mainmem_bus.arlen`."
+    },
+    {
+      "name": "m_axi_arvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 Read Address channel valid strobe from `ext_mainmem_bus.arvalid`."
+    },
+    {
+      "name": "m_axi_arready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 Read Address channel ready handshake from external memory."
+    },
+    {
+      "name": "m_axi_rdata",
+      "direction": "input",
+      "type": "logic",
+      "width": "[DATA_WIDTH-1:0]",
+      "description": "AXI4 Read Data channel payload returned by external memory."
+    },
+    {
+      "name": "m_axi_rlast",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 Read Data channel last-beat indicator from external memory."
+    },
+    {
+      "name": "m_axi_rvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 Read Data channel valid strobe from external memory."
+    },
+    {
+      "name": "m_axi_rready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 Read Data channel ready strobe from `ext_mainmem_bus.rready`."
+    },
+    {
+      "name": "m_axi_rresp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "AXI4 Read Data channel response code from external memory."
+    },
+    {
+      "name": "m_axi_awaddr",
+      "direction": "output",
+      "type": "logic",
+      "width": "[ADDR_WIDTH-1:0]",
+      "description": "AXI4 Write Address channel address from `ext_mainmem_bus.awaddr`."
+    },
+    {
+      "name": "m_axi_awlen",
+      "direction": "output",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": "AXI4 Write Address channel burst length (`beats - 1`) from `ext_mainmem_bus.awlen`."
+    },
+    {
+      "name": "m_axi_awvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 Write Address channel valid strobe from `ext_mainmem_bus.awvalid`."
+    },
+    {
+      "name": "m_axi_awready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 Write Address channel ready handshake from external memory."
+    },
+    {
+      "name": "m_axi_wdata",
+      "direction": "output",
+      "type": "logic",
+      "width": "[DATA_WIDTH-1:0]",
+      "description": "AXI4 Write Data channel payload from `ext_mainmem_bus.wdata`."
+    },
+    {
+      "name": "m_axi_wlast",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 Write Data channel last-beat indicator from `ext_mainmem_bus.wlast`."
+    },
+    {
+      "name": "m_axi_wvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 Write Data channel valid strobe from `ext_mainmem_bus.wvalid`."
+    },
+    {
+      "name": "m_axi_wready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 Write Data channel ready handshake from external memory."
+    },
+    {
+      "name": "m_axi_wstrb",
+      "direction": "output",
+      "type": "logic",
+      "width": "[(DATA_WIDTH/8)-1:0]",
+      "description": "AXI4 Write Data channel byte-enable strobes from `ext_mainmem_bus.wstrb`."
+    },
+    {
+      "name": "m_axi_bresp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "AXI4 Write Response channel status code from external memory."
+    },
+    {
+      "name": "m_axi_bvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 Write Response channel valid strobe from external memory."
+    },
+    {
+      "name": "m_axi_bready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 Write Response channel ready strobe from `ext_mainmem_bus.bready`."
+    }
+  ],
+  "state_machines": [],
+  "datapath_and_logic": [
+    {
+      "section": "Pure Combinational AXI4 Interface Flattening",
+      "description": "Continuously maps all master-driven (`araddr`, `arlen`, `arvalid`, `rready`, `awaddr`, `awlen`, `awvalid`, `wdata`, `wlast`, `wvalid`, `wstrb`, `bready`) and slave-driven (`arready`, `rdata`, `rlast`, `rvalid`, `rresp`, `awready`, `wready`, `bresp`, `bvalid`) signals between `ext_mainmem_bus` and flat top-level pins with zero added latency."
+    }
+  ]
+}

@@ -3,12 +3,17 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/RISCV_Core.sv",
-  "file_sha256": "830e5b924b72a8f03f8fd4377452e5ba708810c4839b0b941e3dace1906c8dc6",
-  "module_sha256": "830e5b924b72a8f03f8fd4377452e5ba708810c4839b0b941e3dace1906c8dc6",
-  "last_updated": "2026-11-15 01:53 UTC",
+  "file_sha256": "5675db02f145e24f0a65bca153f317a145084e583f6e03d3cf77b7c23fccab3e",
+  "module_sha256": "68f2183210c1963d535ec2abaa1f0b6804f551ed781af3186f233476e7ad82fa",
+  "last_updated": "2026-11-26 05:30 UTC",
   "overview": "Top-level 5-stage pipelined RISC-V processor core (IF, ID, EX, MEM, WB) implementing RV32IMFD instructions with integrated L1 Instruction Cache (`L1I_Cache`), 64-bit L1 Data Cache (`L1D_Cache_64`), on-chip AXI4 Boot ROM (`BootROM_AXI`), and an internal 2x2 AXI4 bus interconnect (`AXI_Interconnect`). Supports full integer and floating-point data forwarding from MEM and WB stages, hardware hazard detection with ripple stalls and pipeline flushes, and an external AXI4 master interface to main memory.",
   "hierarchy": {
-    "instantiated_by": [],
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_SoC_Top",
+        "instance_name": "u_riscv_core"
+      }
+    ],
     "submodules": [
       {
         "module_type": "axi4_if",
@@ -76,6 +81,11 @@
         "description": "RV32M extension execution unit supporting single-cycle multiplication and multi-cycle radix-4 SRT division."
       },
       {
+        "module_type": "FPU",
+        "instance_name": "fpu_unit",
+        "description": "Top-level RV32F/RV32D IEEE-754 Floating-Point Unit dispatching to `ACU_Core`, `FMA_Core`, and `DIV_SQRT_Core` with boundary operand latching and `fcsr` flag accumulation."
+      },
+      {
         "module_type": "L1D_Cache_64",
         "instance_name": "l1_dcache_inst",
         "description": "4KB 4-way set-associative write-back L1 Data Cache with 64-bit datapath and AXI4 burst interface."
@@ -135,11 +145,15 @@
     },
     {
       "section": "Integer & Floating-Point Forwarding Multiplexers",
-      "description": "3-to-1 forwarding muxes in EX select between register file outputs (`2'b00`), WB write-back data (`2'b01`), and MEM stage data (`2'b10`) for integer operands (`SR_A_EX`, `SR_B_EX`) and 64-bit floating-point operands (`SR_A_fp_EX`, `SR_B_fp_EX`, `SR_C_fp_EX`). `Forward_Data_MEM` multiplexes `alu_result_MEM`, `pc_plus_4_MEM` (JAL/JALR), and `imm_MEM` (LUI)."
+      "description": "3-to-1 forwarding muxes in EX select between register file outputs (`2'b00`), WB write-back data (`2'b01`), and MEM stage data (`2'b10`) for integer (`SR_A_EX`, `SR_B_EX`) and 64-bit FP (`SR_A_fp_EX`, `SR_B_fp_EX`, `SR_C_fp_EX`, forwarding `fp_ResultWB_final` from WB so both FPU results and `FLW`/`FLD` loads forward cleanly). `Forward_Data_MEM` multiplexes `alu_result_MEM`, `pc_plus_4_MEM` (JAL/JALR), `imm_MEM` (LUI), and `fpu_result_MEM[31:0]` (integer-destined FPU ops)."
     },
     {
-      "section": "64-Bit Store Byte-Lane Strobe Generation",
-      "description": "Generates an 8-bit write strobe (`cpu_write_strb_EX`) in EX from `funct3_EX` and `alu_result_EX[2:0]`, supporting byte (`SB`), halfword (`SH`), word (`SW`/`FSW`), and doubleword (`SD`/`FSD`) alignments across the 64-bit L1D cache write interface."
+      "section": "64-Bit Store Lane Replication & WB Load Extraction / NaN-Boxing",
+      "description": "Generates an 8-bit write strobe (`cpu_write_strb_EX`) in EX and replicates store data across 64-bit lanes in EX/MEM (`SB`/`SH`/`SW`/`FSW`/`FSD`). In WB, extracts the active 32-bit word (`alu_result_WB[2]`), NaN-boxes `FLW` (`{32'hFFFF_FFFF, load_word_WB}`) while passing `FLD` through verbatim, and routes `ResultSrc_WB == 3'b100` (`fpu_ResultWB[31:0]`) to integer write-back."
+    },
+    {
+      "section": "FPU Integration, Invalid-Encoding Gating & `fcsr` Stub",
+      "description": "Suppresses register write-back and FPU launch in ID/EX whenever `fpuOp_ID && (FPUCtrl_ID == 5'b11111)`. Instantiates `FPU` (`fpu_unit`) with `frm_csr` (default `3'b000` RNE) and accumulates `fflags_csr |= fpu_flags_EX` whenever `fpu_valid && !l1_stall`."
     },
     {
       "section": "Memory Subsystem Integration",

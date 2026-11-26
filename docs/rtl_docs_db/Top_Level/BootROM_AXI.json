@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/BootROM.sv",
-  "file_sha256": "7e8f53b0d523464b44d14e27902178d3d6af9bb0c749f0591ede1995eee3592a",
-  "module_sha256": "7e8f53b0d523464b44d14e27902178d3d6af9bb0c749f0591ede1995eee3592a",
-  "last_updated": "2026-11-15 01:53 UTC",
+  "file_sha256": "4eda2d427b05e39f2d9c949a57def8deb77f6bd796ad03137a5530e423cabad4",
+  "module_sha256": "9c8b1f5fa0443535372251b58a64f4e359531b8f4e426b43104679ad92f08d63",
+  "last_updated": "2026-11-26 05:30 UTC",
   "overview": "Synchronous AXI4 read-only Boot ROM slave storing 64 x 32-bit words (256 bytes) at base address `0x0000_0000`. Implements a 3-state AXI4 burst read controller (`IDLE`, `READ_SRAM`, `SEND_DATA`) that models a 1-cycle synchronous SRAM read latency per beat and comes pre-initialized with a comprehensive RISC-V verification program testing ALU forwarding, RV32M division/remainder, conditional branches, and 4-way L1D cache eviction.",
   "hierarchy": {
     "instantiated_by": [

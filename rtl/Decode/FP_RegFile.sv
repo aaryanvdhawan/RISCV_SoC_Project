@@ -33,9 +33,9 @@ module FP_RegFile (
         end
     end
 
-    // Asynchronous Reads
-    assign rs1_data = f_regs[rs1_addr];
-    assign rs2_data = f_regs[rs2_addr];
-    assign rs3_data = f_regs[rs3_addr];
+    // Asynchronous Reads with WB-to-ID write-through bypass (f0 is writable in RISC-V FP)
+    assign rs1_data = (we && (rd_addr == rs1_addr)) ? rd_data : f_regs[rs1_addr];
+    assign rs2_data = (we && (rd_addr == rs2_addr)) ? rd_data : f_regs[rs2_addr];
+    assign rs3_data = (we && (rd_addr == rs3_addr)) ? rd_data : f_regs[rs3_addr];
 
 endmodule

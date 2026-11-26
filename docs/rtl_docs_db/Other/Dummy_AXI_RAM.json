@@ -3,12 +3,17 @@
   "unit_kind": "module",
   "category": "Other",
   "source_file": "rtl/Other/Dummy_AXI_RAM.sv",
-  "file_sha256": "d23949f62f2764797776fdca3554430699c83b1d4d191eb9a5bb91045d634f3c",
-  "module_sha256": "d37d4732ace85b6465fbc18e40f2603f8c3e5f7b5f3eeb6061de4666fc50f91b",
-  "last_updated": "2026-11-15 01:53 UTC",
+  "file_sha256": "cf593e63168ee8380a105e30cd6569e6bac8841754a4500138c3116f982db2d0",
+  "module_sha256": "cfbb56090105282cd12e6c05d91a9197c2b50314992b43ca1e5fc161cf595749",
+  "last_updated": "2026-11-26 05:30 UTC",
   "overview": "Behavioral AXI4 slave main memory model (`8192 x 32-bit` words = 32KB storage array mapped at `0x8000_0000`) used for simulation and verification of `RISCV_Core`. Implements an independent burst read controller (`r_active`, `r_addr`, `r_beats_left`) with zero-latency combinational `rdata` output and a 3-state burst write FSM (`W_IDLE`, `W_DATA`, `W_RESP`) handling cache line evictions.",
   "hierarchy": {
-    "instantiated_by": [],
+    "instantiated_by": [
+      {
+        "parent_module": "Dummy_AXI_RAM_Top",
+        "instance_name": "u_dummy_axi_ram"
+      }
+    ],
     "submodules": []
   },
   "parameters": [],

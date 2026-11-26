@@ -3,10 +3,10 @@
   "unit_kind": "module",
   "category": "Decode",
   "source_file": "rtl/Decode/ControlUnit.sv",
-  "file_sha256": "3767edbd770094ed4c32d2b404a1cbc379b761bd793fd9566fe89d013d11c23a",
-  "module_sha256": "3767edbd770094ed4c32d2b404a1cbc379b761bd793fd9566fe89d013d11c23a",
-  "last_updated": "2026-11-15 01:53 UTC",
-  "overview": "Purely combinational primary instruction decoder in the ID stage. Decodes the 7-bit `opcode` and 7-bit `funct7` fields of the current instruction to generate integer and floating-point register write enables (`regWrite`, `FpRegWrite`), memory write enable (`memWrite`), branch/jump flags (`branch`, `jump`), operand/immediate mux selectors (`aluSrc`, `ImmSrc`, `ResultSrc`), `aluOp`, `fpuOp`, and single/double precision select (`fpPrecision`).",
+  "file_sha256": "3fdd0f5ddcbb5a2532055668e178a3ffe849c11dbb9bc9d21b295583e7461f6b",
+  "module_sha256": "f4c82d4f1e5910eab0fa5837d8810dd3175e3daba65d72dbbb2cc84da1496133",
+  "last_updated": "2026-11-26 05:30 UTC",
+  "overview": "Purely combinational primary instruction decoder in the ID stage. Decodes the 7-bit `opcode` and 7-bit `funct7` fields to generate integer and floating-point register write enables (`regWrite`, `FpRegWrite`), memory write enable (`memWrite`), branch/jump flags (`branch`, `jump`), operand/immediate mux selectors (`aluSrc`, `ImmSrc`, `ResultSrc`), `aluOp`, `fpuOp`, single/double precision select (`fpPrecision`), and exact source-register-file usage flags (`uses_int_rs1/2`, `uses_fp_rs1/2/3`) for `HazardUnit`.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -108,18 +108,53 @@
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Floating-point format selector (`0` = RV32F Single Precision when `funct7[1:0] == 2'b00`, `1` = RV32D Double Precision)."
+      "description": "Floating-point format selector (`0` = RV32F Single Precision, `1` = RV32D Double Precision when `funct7[1:0] == 2'b01`)."
+    },
+    {
+      "name": "uses_int_rs1",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Asserted when the instruction reads integer source register `rs1` (R/I/Load/Store/Branch/JALR/LOAD-FP/STORE-FP/`FCVT.*.W`/`FMV.W.X`)."
+    },
+    {
+      "name": "uses_int_rs2",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Asserted when the instruction reads integer source register `rs2` (R-type, Store, Branch)."
+    },
+    {
+      "name": "uses_fp_rs1",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Asserted when the instruction reads floating-point source register `rs1` (FP arithmetic, compare, `FCVT.S.D`/`D.S`, `FSQRT`, `FCVT.W.*`, `FMV.X.W`/`FCLASS`, FMA)."
+    },
+    {
+      "name": "uses_fp_rs2",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Asserted when the instruction reads floating-point source register `rs2` (`STORE-FP`, binary FP arithmetic, `FEQ`/`FLT`/`FLE`, FMA)."
+    },
+    {
+      "name": "uses_fp_rs3",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Asserted when the instruction reads floating-point source register `rs3` (R4-type `FMADD`/`FMSUB`/`FNMSUB`/`FNMADD`)."
     }
   ],
   "state_machines": [],
   "datapath_and_logic": [
     {
       "section": "RV32I Base Integer Opcode Decoding",
-      "description": "Decodes R-type (`0110011`), I-type ALU (`0010011`), Load (`0000011`), Store (`0100011`), Branch (`1100011`), JAL (`1101111`), JALR (`1100111`), LUI (`0110111`), and AUIPC (`0010111`) with latch-free default zero assignments."
+      "description": "Decodes R-type (`0110011`), I-type ALU (`0010011`), Load (`0000011`), Store (`0100011`), Branch (`1100011`), JAL (`1101111`), JALR (`1100111`), LUI (`0110111`), and AUIPC (`0010111`) with latch-free defaults and exact `uses_int_rs1/2` flags."
     },
     {
-      "section": "RV32FD Floating-Point Routing",
-      "description": "Supports `LOAD-FP` (`0000111`), `STORE-FP` (`0100111`), `OP-FP` (`1010011`), and R4-type fused multiply-add instructions (`1000011`, `1000111`, `1001011`, `1001111`). For `OP-FP` comparison (`funct7[6:2] == 5'b10100`), float-to-int conversion (`5'b11000`), and move/classify (`5'b11100`), asserts integer `regWrite` instead of `FpRegWrite`."
+      "section": "RV32FD Floating-Point Routing & Source-Usage Classification",
+      "description": "Supports `LOAD-FP` (`0000111`), `STORE-FP` (`0100111`), `OP-FP` (`1010011`, requiring `funct7[1] == 1'b0`), and R4-type FMA instructions (`1000011`..`1001111`). Asserts integer `regWrite` (instead of `FpRegWrite`) for `FEQ`/`FLT`/`FLE` (`5'b10100`), `FCVT.W(U).*` (`5'b11000`), and `FMV.X.W`/`FCLASS` (`5'b11100`), restricts `FMV.W.X` (`5'b11110`) to Single precision (`funct7[1:0] == 2'b00`), and sets `uses_int_*`/`uses_fp_*` flags so `HazardUnit` avoids false cross-register-file load-use stalls."
     }
   ]
 }

@@ -1,0 +1,121 @@
+{
+  "module_name": "FMA_Core",
+  "unit_kind": "module",
+  "category": "Execute",
+  "source_file": "rtl/Execute/FMA_Core.sv",
+  "file_sha256": "c9a4914563c056047e290f5fc8c9d68973fd7c840adab46fcccbedbf395b23cf",
+  "module_sha256": "f05a13c5c565dcfc43fd85e48e76a19262631a55357a986e5cf8c36caf1eb77d",
+  "last_updated": "2026-11-26 05:30 UTC",
+  "overview": "Single-cycle synchronous stub for the IEEE-754 Fused Multiply-Add execution sub-core (`FMUL`, `FMADD`, `FMSUB`, `FNMSUB`, `FNMADD`) instantiated inside `FPU`. Accepts unpacked 70-bit `fp_data_t` operands (`opA`, `opB`, `opC`) from `fp_pkg` and responds on the next rising clock edge with a format-selected canonical quiet NaN (`CANONICAL_QNAN_S` or `CANONICAL_QNAN_D`) and zero exception flags until the full FMA datapath is implemented.",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "FPU",
+        "instance_name": "fma_inst"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [],
+  "custom_types": [
+    {
+      "name": "fp_data_t",
+      "kind": "struct",
+      "definition": "struct packed { logic sign; logic [10:0] exp; logic [52:0] frac; logic is_zero; logic is_sub; logic is_inf; logic is_nan; logic is_snan; }",
+      "description": "70-bit unpacked IEEE-754 floating-point structure imported from `fp_pkg`."
+    }
+  ],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock triggering registered `result`, `fflags`, and `done` outputs."
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high asynchronous reset clearing `result`, `fflags`, and `done` to zero."
+    },
+    {
+      "name": "start",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high start pulse from `FPU`; registered into `done` on the following rising clock edge."
+    },
+    {
+      "name": "fmt",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Precision format selector (`0` = Single Precision, `1` = Double Precision) selecting `CANONICAL_QNAN_S` vs. `CANONICAL_QNAN_D`."
+    },
+    {
+      "name": "opA",
+      "direction": "input",
+      "type": "fp_data_t",
+      "width": "fp_data_t",
+      "description": "Unpacked 70-bit floating-point multiplicand operand A (placeholder sink in stub)."
+    },
+    {
+      "name": "opB",
+      "direction": "input",
+      "type": "fp_data_t",
+      "width": "fp_data_t",
+      "description": "Unpacked 70-bit floating-point multiplier operand B (placeholder sink in stub)."
+    },
+    {
+      "name": "opC",
+      "direction": "input",
+      "type": "fp_data_t",
+      "width": "fp_data_t",
+      "description": "Unpacked 70-bit floating-point addend operand C for R4-type FMA ops (placeholder sink in stub)."
+    },
+    {
+      "name": "FPUCtrl",
+      "direction": "input",
+      "type": "logic",
+      "width": "[4:0]",
+      "description": "5-bit FPU operation code (`00010`=FMUL, `10000`=FMADD, `10001`=FMSUB, `10010`=FNMSUB, `10011`=FNMADD)."
+    },
+    {
+      "name": "rm",
+      "direction": "input",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "Resolved 3-bit IEEE-754 rounding mode from `FPU`."
+    },
+    {
+      "name": "result",
+      "direction": "output",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": "64-bit registered output driven to `CANONICAL_QNAN_D` (`64'h7FF8_0000_0000_0000`) when `fmt == 1` or `CANONICAL_QNAN_S` (`64'hFFFF_FFFF_7FC0_0000`) when `fmt == 0`."
+    },
+    {
+      "name": "fflags",
+      "direction": "output",
+      "type": "logic",
+      "width": "[4:0]",
+      "description": "5-bit IEEE-754 exception flags `{NV, DZ, OF, UF, NX}` (driven to `5'd0` in stub)."
+    },
+    {
+      "name": "done",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high completion strobe asserted one clock cycle after `start`."
+    }
+  ],
+  "state_machines": [],
+  "datapath_and_logic": [
+    {
+      "section": "Stub Handshake & Canonical QNaN Response",
+      "description": "Registers `done <= start` on each rising clock edge. Whenever `start` is asserted, outputs `fmt ? CANONICAL_QNAN_D : CANONICAL_QNAN_S` with `fflags <= 5'd0` while tying unused operand and control inputs to `_unused_ok`."
+    }
+  ]
+}

@@ -17,9 +17,11 @@ module RegFile #(
     // Physical Register Array (32 Registers x 32 Bits)
     logic [DATA_WIDTH-1:0] regs [0:(1<<ADDR_WIDTH)-1];
 
-    // Asynchronous Read Ports 
-    assign rs1_data = (rs1_addr == 5'd0) ? '0 : regs[rs1_addr];
-    assign rs2_data = (rs2_addr == 5'd0) ? '0 : regs[rs2_addr];
+    // Asynchronous Read Ports with WB-to-ID write-through bypass (x0 hardwired to 0)
+    assign rs1_data = (rs1_addr == 5'd0) ? '0 :
+                      (rd_we && (rd_addr == rs1_addr)) ? rd_data : regs[rs1_addr];
+    assign rs2_data = (rs2_addr == 5'd0) ? '0 :
+                      (rd_we && (rd_addr == rs2_addr)) ? rd_data : regs[rs2_addr];
 
     // Sequential Write Port 
     always_ff @(posedge clk) begin

@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Execute",
   "source_file": "rtl/Execute/RV32M.sv",
-  "file_sha256": "ba1555bf56aa0bf8142c553730b04ae77303167c3d585c58beed111b05bc8c58",
-  "module_sha256": "ba1555bf56aa0bf8142c553730b04ae77303167c3d585c58beed111b05bc8c58",
-  "last_updated": "2026-11-15 01:53 UTC",
+  "file_sha256": "27674071337e4ac37128707c3f1f81963c8e577c3d28d958a1fe9d6d384597e7",
+  "module_sha256": "e1e5f7ffbcbb587cb05cc48fb82afd04b44bdf13f6017f495c6056fb31b23698",
+  "last_updated": "2026-11-26 05:30 UTC",
   "overview": "RV32M Standard Extension execution unit for integer multiplication and division in the EX stage. Executes `MUL`, `MULH`, `MULHSU`, and `MULHU` in a single combinational cycle (`valid = start`, `busy = 0`), and delegates `DIV`, `DIVU`, `REM`, and `REMU` (`funct3[2] == 1'b1`) to the multi-cycle `SRT_Radix4_Divider` submodule while asserting `busy` to stall the upstream pipeline.",
   "hierarchy": {
     "instantiated_by": [

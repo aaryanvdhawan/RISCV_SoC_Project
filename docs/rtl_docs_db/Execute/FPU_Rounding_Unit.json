@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Execute",
   "source_file": "rtl/Execute/ACU_Core.sv",
-  "file_sha256": "c723169cdf8956f06823a93d7b9301083a66161f21bade00d25890b49b30f277",
-  "module_sha256": "ba24bb7be9deafddbe99d11a950ebc8af67eba35273a53925bb6102e8ad864a3",
-  "last_updated": "2026-11-15 01:53 UTC",
+  "file_sha256": "62e3a9a24ab9e108566112049da2cbe00ff314255a98260300cad40a71da00b5",
+  "module_sha256": "4ae95ed80a4ac0b7f1d2694a2c331db6f0931a7c9ee3fb69fd51bd1283f03703",
+  "last_updated": "2026-11-26 05:30 UTC",
   "overview": "Purely combinational IEEE-754 Round-to-Nearest-Even (`RNE`) rounding unit instantiated by `ACU_Core` (`round_unit`). Rounds a normalized 53-bit significand (`frac_in`) and 12-bit signed/biased exponent (`exp_in`) using `guard`, `round`, and `sticky` bits, automatically re-normalizing and incrementing the exponent on mantissa carry-out.",
   "hierarchy": {
     "instantiated_by": [
@@ -17,14 +17,7 @@
     "submodules": []
   },
   "parameters": [],
-  "custom_types": [
-    {
-      "name": "fp_data_t",
-      "kind": "struct",
-      "definition": "struct packed { logic sign; logic [10:0] exp; logic [52:0] frac; }",
-      "description": "Unpacked 65-bit floating-point struct defined in the shared `ACU_Core.sv` compilation unit."
-    }
-  ],
+  "custom_types": [],
   "ports": [
     {
       "name": "exp_in",

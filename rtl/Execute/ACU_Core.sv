@@ -1,27 +1,26 @@
 `timescale 1ns/1ps
 // ============================================================================
-// Internal FPU Data Structure
-// ============================================================================
-typedef struct packed {
-    logic        sign;
-    logic [10:0] exp;  
-    logic [52:0] frac; // 52 fractional bits + 1 hidden bit
-} fp_data_t;
-
-
-// ============================================================================
 // MAIN MODULE: ACU Core
 // ============================================================================
-module ACU_Core (
+module ACU_Core
+    import fp_pkg::*;
+(
     input  logic        clk, reset, start, fmt,
     input  fp_data_t    opA, opB,
-    input  logic [63:0] rs1_int,  
+    input  logic [31:0] raw_a_lo,  // Raw lower 32 bits of rs1 for FMV.X.W
+    input  logic [31:0] rs1_int,   // 32-bit integer operand (RV32)
     input  logic [4:0]  FPUCtrl,
     input  logic [2:0]  Funct3,
+    input  logic [2:0]  rm,        // Resolved IEEE-754 rounding mode
+    input  logic        rs2_subop, // rs2[0]: 0=signed/S-src, 1=unsigned/D-src
     output logic [63:0] result,
-    output logic [4:0]  fflags,   // NV, DZ, OF, UF, NX
+    output logic [4:0]  fflags,    // NV, DZ, OF, UF, NX
     output logic        done
 );
+
+    // Temporary sink until full IEEE-754 ACU implementation uses these in the next step
+    logic _unused_acu;
+    assign _unused_acu = &{1'b0, raw_a_lo, rm, rs2_subop};
 
     // --- Decode ---
     logic is_add_sub, is_sgnj, is_min_max, is_compare, is_cvt_i2f, is_cvt_f2i, is_mv_f2i_class, is_mv_i2f, fast_path_active;

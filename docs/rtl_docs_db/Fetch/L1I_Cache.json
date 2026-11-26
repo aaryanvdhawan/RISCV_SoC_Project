@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Fetch",
   "source_file": "rtl/Fetch/L1_Instr_cache.sv",
-  "file_sha256": "5fc1b93a4477f32c36ff40174e35e94d3f0094066938162cdbfaaa9122b8ee90",
-  "module_sha256": "2d2dfb0b86d6b823f808e400fce45cd466b324f312edad07fbc2f2d73ec52313",
-  "last_updated": "2026-11-15 01:53 UTC",
+  "file_sha256": "60eb3652a791dfd82140bb71ae37a70308f91eb7643a5ba6f4ef54371c4d76a3",
+  "module_sha256": "9dc7057c2e8eebfd1e464487463b8cce7fd29d05f9bbae64d1b49c313f4de1a0",
+  "last_updated": "2026-11-26 05:30 UTC",
   "overview": "1KB 2-way set-associative L1 Instruction Cache (32 sets x 2 ways x 16-byte cache lines) with a combinational hit read path and a 4-state AXI4 burst refill controller (`COMPARE`, `AXI_AR_REQ`, `AXI_R_WAIT`, `ALLOCATE`). Delivers 32-bit instructions in zero stall cycles on a cache hit and fetches 16-byte cache lines via 4-beat 32-bit `INCR` AXI4 read bursts on a cache miss.",
   "hierarchy": {
     "instantiated_by": [

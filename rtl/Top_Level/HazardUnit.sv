@@ -1,17 +1,25 @@
 `timescale 1ns/1ps
 module HazardUnit (
-    input  logic [4:0]  rs1_ID, rs2_ID,
-    input  logic [4:0]  rd_EX, rs1_EX, rs2_EX,
-    input  logic        PCSrc_EX, ResultSrc_EX,
+    input  logic [4:0]  rs1_ID, rs2_ID, rs3_ID,
+    input  logic        uses_int_rs1_ID,
+    input  logic        uses_int_rs2_ID,
+    input  logic        uses_fp_rs1_ID,
+    input  logic        uses_fp_rs2_ID,
+    input  logic        uses_fp_rs3_ID,
+    input  logic [4:0]  rd_EX, rs1_EX, rs2_EX, rs3_EX,
+    input  logic        PCSrc_EX,
+    input  logic        is_load_EX,      // 1 when ResultSrc_EX == 3'b001 (LW/FLW/FLD)
+    input  logic        RegWrite_EX,
+    input  logic        fpRegWrite_EX,
     input  logic [4:0]  rd_MEM,
     input  logic        RegWrite_MEM,
+    input  logic        fpRegWrite_MEM,
     input  logic [4:0]  rd_WB,
     input  logic        RegWrite_WB,
-    input  logic        busy_EX,    // From RV32M Multiplier/Divider
-    input  logic        l1_stall,  // From IF stage L1I Cache Miss
-    input  logic [4:0]  rs3_EX,
-    input  logic        fpRegWrite_MEM,
     input  logic        fpRegWrite_WB,
+    input  logic        busy_EX,         // From RV32M Multiplier/Divider
+    input  logic        fpu_stall,       // From FPU multi-cycle execution
+    input  logic        l1_stall,        // From L1I / L1D Cache Miss
 
     output logic        stall_IF,
     output logic        stall_ID,
@@ -28,30 +36,48 @@ module HazardUnit (
     output logic [1:0]  forwardC_fp_EX
 );
 
-    // Load-use hazard detection
-    logic load_use_hazard;
-    assign load_use_hazard = ResultSrc_EX && ((rs1_ID == rd_EX) || (rs2_ID == rd_EX));
+    logic ex_busy;
+    assign ex_busy = busy_EX || fpu_stall;
 
-    // Ripple Stall Logic 
+    // Exact Register-File & Source-Use Aware Load-Use Hazard Detection (Option 5B)
+    logic int_load_use_hazard;
+    logic fp_load_use_hazard;
+    logic load_use_hazard;
+
+    assign int_load_use_hazard = is_load_EX && RegWrite_EX && (rd_EX != 5'd0) &&
+                                 ((uses_int_rs1_ID && (rs1_ID == rd_EX)) ||
+                                  (uses_int_rs2_ID && (rs2_ID == rd_EX)));
+
+    // f0 is writable in RISC-V FP, so do NOT exclude rd_EX == 5'd0
+    assign fp_load_use_hazard  = is_load_EX && fpRegWrite_EX &&
+                                 ((uses_fp_rs1_ID && (rs1_ID == rd_EX)) ||
+                                  (uses_fp_rs2_ID && (rs2_ID == rd_EX)) ||
+                                  (uses_fp_rs3_ID && (rs3_ID == rd_EX)));
+
+    assign load_use_hazard = int_load_use_hazard || fp_load_use_hazard;
+
+    // Ripple Stall Logic (Option 4B: MEM/WB drain while EX is busy)
     assign stall_WB   = l1_stall;
     assign stall_MEM  = l1_stall;
-    assign stall_EX   = l1_stall || busy_EX;
-    assign stall_ID   = l1_stall || busy_EX || load_use_hazard;
-    assign stall_IF   = l1_stall || busy_EX || load_use_hazard;
+    assign stall_EX   = l1_stall || ex_busy;
+    assign stall_ID   = l1_stall || ex_busy || load_use_hazard;
+    assign stall_IF   = l1_stall || ex_busy || load_use_hazard;
 
-    // Flushing Logic 
-    // Clear ID/EX when a branch is taken (2-cycle penalty)
-    assign flush_ID   = PCSrc_EX && !l1_stall;
-    
-    // Clear EX/MEM for branch OR to insert a bubble for Load-Use
-    assign flush_EX   = (PCSrc_EX || load_use_hazard) && !l1_stall && !busy_EX;
-    assign flush_MEM  = 1'b0;
+    // Flushing Logic
+    // Clear IF/ID when a branch/jump is taken
+    assign flush_ID   = PCSrc_EX && !l1_stall && !ex_busy;
 
-    // Forwarding logic for Intger ALU
+    // Clear ID/EX for taken branch/jump OR to insert a bubble for Load-Use hazard
+    assign flush_EX   = (PCSrc_EX || load_use_hazard) && !l1_stall && !ex_busy;
+
+    // Insert a bubble into EX/MEM while EX is busy so unfinished ops are not committed repeatedly
+    assign flush_MEM  = ex_busy && !l1_stall;
+
+    // Forwarding logic for Integer ALU (x0 hardwired to 0)
     always_comb begin
-        if(rs1_EX == rd_MEM && RegWrite_MEM && (rs1_EX != 5'd0)) begin
-            forwardA_EX = 2'b10;
-        end else if(rs1_EX == rd_WB && RegWrite_WB && (rs1_EX != 5'd0)) begin
+        if (rs1_EX == rd_MEM && RegWrite_MEM && (rs1_EX != 5'd0)) begin
+            forwardA_EX = 2'b10; // Forward from MEM stage
+        end else if (rs1_EX == rd_WB && RegWrite_WB && (rs1_EX != 5'd0)) begin
             forwardA_EX = 2'b01; // Forward from WB stage
         end else begin
             forwardA_EX = 2'b00; // No forwarding
@@ -59,20 +85,20 @@ module HazardUnit (
     end
 
     always_comb begin
-        if(rs2_EX == rd_MEM && RegWrite_MEM && (rs2_EX != 5'd0)) begin
-            forwardB_EX = 2'b10;
-        end else if(rs2_EX == rd_WB && RegWrite_WB && (rs2_EX != 5'd0)) begin
+        if (rs2_EX == rd_MEM && RegWrite_MEM && (rs2_EX != 5'd0)) begin
+            forwardB_EX = 2'b10; // Forward from MEM stage
+        end else if (rs2_EX == rd_WB && RegWrite_WB && (rs2_EX != 5'd0)) begin
             forwardB_EX = 2'b01; // Forward from WB stage
         end else begin
             forwardB_EX = 2'b00; // No forwarding
         end
     end
 
-    // Forwarding logic for FPU
+    // Forwarding logic for FPU (f0 is writable in RISC-V FP — do NOT mask rd/rs == 5'd0)
     always_comb begin
-        if(rs1_EX == rd_MEM && fpRegWrite_MEM && (rs1_EX != 5'd0)) begin
-            forwardA_fp_EX = 2'b10;
-        end else if(rs1_EX == rd_WB && fpRegWrite_WB && (rs1_EX != 5'd0)) begin
+        if (rs1_EX == rd_MEM && fpRegWrite_MEM) begin
+            forwardA_fp_EX = 2'b10; // Forward from MEM stage
+        end else if (rs1_EX == rd_WB && fpRegWrite_WB) begin
             forwardA_fp_EX = 2'b01; // Forward from WB stage
         end else begin
             forwardA_fp_EX = 2'b00; // No forwarding
@@ -80,9 +106,9 @@ module HazardUnit (
     end
 
     always_comb begin
-        if(rs2_EX == rd_MEM && fpRegWrite_MEM && (rs2_EX != 5'd0)) begin
-            forwardB_fp_EX = 2'b10;
-        end else if(rs2_EX == rd_WB && fpRegWrite_WB && (rs2_EX != 5'd0)) begin
+        if (rs2_EX == rd_MEM && fpRegWrite_MEM) begin
+            forwardB_fp_EX = 2'b10; // Forward from MEM stage
+        end else if (rs2_EX == rd_WB && fpRegWrite_WB) begin
             forwardB_fp_EX = 2'b01; // Forward from WB stage
         end else begin
             forwardB_fp_EX = 2'b00; // No forwarding
@@ -90,9 +116,9 @@ module HazardUnit (
     end
 
     always_comb begin
-        if(rs3_EX == rd_MEM && fpRegWrite_MEM && (rs3_EX != 5'd0)) begin
-            forwardC_fp_EX = 2'b10;
-        end else if(rs3_EX == rd_WB && fpRegWrite_WB && (rs3_EX != 5'd0)) begin
+        if (rs3_EX == rd_MEM && fpRegWrite_MEM) begin
+            forwardC_fp_EX = 2'b10; // Forward from MEM stage
+        end else if (rs3_EX == rd_WB && fpRegWrite_WB) begin
             forwardC_fp_EX = 2'b01; // Forward from WB stage
         end else begin
             forwardC_fp_EX = 2'b00; // No forwarding

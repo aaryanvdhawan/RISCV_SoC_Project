@@ -3,10 +3,10 @@
   "unit_kind": "module",
   "category": "Decode",
   "source_file": "rtl/Decode/RegFile.sv",
-  "file_sha256": "d64217c5e9a9f941a5d40ac057ba018fa65b4a7b5fd2be7bf78c4ade4993a193",
-  "module_sha256": "d64217c5e9a9f941a5d40ac057ba018fa65b4a7b5fd2be7bf78c4ade4993a193",
-  "last_updated": "2026-11-15 01:53 UTC",
-  "overview": "Parameterized 32-entry by 32-bit general-purpose integer register file (`x0`\u2013`x31`) for the ID/WB stages. Features two combinational (asynchronous) read ports (`rs1_data`, `rs2_data`) and one rising-edge synchronous write port (`rd_addr`, `rd_data`, `rd_we`), with register `x0` (`5'd0`) hardwired to read zero and ignore writes.",
+  "file_sha256": "da30cd325cb1851f049b8350dc1e18d11b720887b66f7d1c8e2afba5f50609f8",
+  "module_sha256": "d25e8f02bc9ca026fee8eda0f05f43762811b75fc3751005cb682110f7762f28",
+  "last_updated": "2026-11-26 05:30 UTC",
+  "overview": "Parameterized 32-entry by 32-bit general-purpose integer register file (`x0`-`x31`) for the ID/WB stages. Features two combinational (asynchronous) read ports (`rs1_data`, `rs2_data`) with same-cycle WB-to-ID write-through bypass and one rising-edge synchronous write port (`rd_addr`, `rd_data`, `rd_we`), with register `x0` (`5'd0`) hardwired to read zero and ignore writes.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -101,8 +101,8 @@
   "state_machines": [],
   "datapath_and_logic": [
     {
-      "section": "Hardwired x0 Zero Register",
-      "description": "Both read ports multiplex `'0` whenever the address is `5'd0`, and the synchronous write block guards updates with `rd_we && (rd_addr != 5'd0)`."
+      "section": "Hardwired x0 Zero Register & WB-to-ID Write-Through Bypass",
+      "description": "Both read ports return `'0` whenever the read address is `5'd0`, bypass `rd_data` combinationally when `rd_we && (rd_addr == rs*_addr)` to eliminate same-cycle WB/ID hazards, and guard synchronous writes with `rd_we && (rd_addr != 5'd0)`."
     }
   ]
 }

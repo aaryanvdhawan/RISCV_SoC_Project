@@ -1,0 +1,212 @@
+{
+  "module_name": "Dummy_AXI_RAM_Top",
+  "unit_kind": "module",
+  "category": "Top_Level",
+  "source_file": "rtl/Top_Level/RISCV_SoC_Top.sv",
+  "file_sha256": "5d8a8274d06e7da5870f1855efee12b4a0f98fa8cebefcfba0a99f32e6ac72b0",
+  "module_sha256": "ef88f01ab586b88ee9ac6b2637c5cad851688917b0e9355d687406f175a956b7",
+  "last_updated": "2026-11-26 05:30 UTC",
+  "overview": "Synthesizable flat-port AXI4 slave wrapper around `Dummy_AXI_RAM` (`u_dummy_axi_ram`). Instantiates an internal `axi4_if` (`s_axi_bus`) and connects its `.slave` modport so `Dummy_AXI_RAM` elaborates cleanly as a child scope in slang/Yosys without an unconnected top-level SystemVerilog interface port.",
+  "hierarchy": {
+    "instantiated_by": [],
+    "submodules": [
+      {
+        "module_type": "axi4_if",
+        "instance_name": "s_axi_bus",
+        "description": "Internal AXI4 bus interface bridging flattened top-level `s_axi_*` slave ports to `Dummy_AXI_RAM.bus`."
+      },
+      {
+        "module_type": "Dummy_AXI_RAM",
+        "instance_name": "u_dummy_axi_ram",
+        "description": "32KB AXI4 slave RAM model connected via `s_axi_bus.slave`."
+      }
+    ]
+  },
+  "parameters": [
+    {
+      "name": "ADDR_WIDTH",
+      "kind": "parameter",
+      "type": "int",
+      "default": "32",
+      "description": "AXI4 slave address bus width in bits (default `32`)."
+    },
+    {
+      "name": "DATA_WIDTH",
+      "kind": "parameter",
+      "type": "int",
+      "default": "32",
+      "description": "AXI4 slave data bus width in bits (default `32`)."
+    }
+  ],
+  "custom_types": [],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock routed directly to `u_dummy_axi_ram`."
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high synchronous reset routed to `u_dummy_axi_ram`."
+    },
+    {
+      "name": "s_axi_araddr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[ADDR_WIDTH-1:0]",
+      "description": "AXI4 slave Read Address channel address driven into `s_axi_bus.araddr`."
+    },
+    {
+      "name": "s_axi_arlen",
+      "direction": "input",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": "AXI4 slave Read Address channel burst length (`beats - 1`)."
+    },
+    {
+      "name": "s_axi_arvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 slave Read Address channel valid strobe."
+    },
+    {
+      "name": "s_axi_arready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 slave Read Address channel ready handshake from `s_axi_bus.arready`."
+    },
+    {
+      "name": "s_axi_rdata",
+      "direction": "output",
+      "type": "logic",
+      "width": "[DATA_WIDTH-1:0]",
+      "description": "AXI4 slave Read Data channel payload from `s_axi_bus.rdata`."
+    },
+    {
+      "name": "s_axi_rlast",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 slave Read Data channel last-beat indicator from `s_axi_bus.rlast`."
+    },
+    {
+      "name": "s_axi_rvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 slave Read Data channel valid strobe from `s_axi_bus.rvalid`."
+    },
+    {
+      "name": "s_axi_rready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 slave Read Data channel ready handshake from master."
+    },
+    {
+      "name": "s_axi_rresp",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "AXI4 slave Read Data channel response code from `s_axi_bus.rresp`."
+    },
+    {
+      "name": "s_axi_awaddr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[ADDR_WIDTH-1:0]",
+      "description": "AXI4 slave Write Address channel address driven into `s_axi_bus.awaddr`."
+    },
+    {
+      "name": "s_axi_awlen",
+      "direction": "input",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": "AXI4 slave Write Address channel burst length (`beats - 1`)."
+    },
+    {
+      "name": "s_axi_awvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 slave Write Address channel valid strobe."
+    },
+    {
+      "name": "s_axi_awready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 slave Write Address channel ready handshake from `s_axi_bus.awready`."
+    },
+    {
+      "name": "s_axi_wdata",
+      "direction": "input",
+      "type": "logic",
+      "width": "[DATA_WIDTH-1:0]",
+      "description": "AXI4 slave Write Data channel payload driven into `s_axi_bus.wdata`."
+    },
+    {
+      "name": "s_axi_wlast",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 slave Write Data channel last-beat indicator."
+    },
+    {
+      "name": "s_axi_wvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 slave Write Data channel valid strobe."
+    },
+    {
+      "name": "s_axi_wready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 slave Write Data channel ready handshake from `s_axi_bus.wready`."
+    },
+    {
+      "name": "s_axi_wstrb",
+      "direction": "input",
+      "type": "logic",
+      "width": "[(DATA_WIDTH/8)-1:0]",
+      "description": "AXI4 slave Write Data channel byte-enable strobes."
+    },
+    {
+      "name": "s_axi_bresp",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "AXI4 slave Write Response channel status code from `s_axi_bus.bresp`."
+    },
+    {
+      "name": "s_axi_bvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 slave Write Response channel valid strobe from `s_axi_bus.bvalid`."
+    },
+    {
+      "name": "s_axi_bready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 slave Write Response channel ready handshake from master."
+    }
+  ],
+  "state_machines": [],
+  "datapath_and_logic": [
+    {
+      "section": "Pure Combinational AXI4 Slave Interface Flattening",
+      "description": "Continuously wires all incoming AXI4 master signals into `s_axi_bus` and exports all slave responses (`arready`, `rdata`, `rlast`, `rvalid`, `rresp`, `awready`, `wready`, `bresp`, `bvalid`) to flat top-level ports with zero added latency."
+    }
+  ]
+}

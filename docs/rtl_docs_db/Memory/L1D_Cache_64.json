@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Memory",
   "source_file": "rtl/Memory/L1D_Cache_64.sv",
-  "file_sha256": "d8bc22fd928448ee2f552d89449601feab911295668b57f785fc34ef6e471b80",
-  "module_sha256": "53668d749d68122a103b2b5040775140d0382efd4ebc794d29531b9f0b02d7a5",
-  "last_updated": "2026-11-15 01:53 UTC",
+  "file_sha256": "156b2599f7cedb058fc8beea2a0c42a1e9fbf26d9ab596fac397d304ad45905b",
+  "module_sha256": "88a713501c17bd3eff4f0105ac37c125b663efc900a798bca193b99dd8abf8cc",
+  "last_updated": "2026-11-26 05:30 UTC",
   "overview": "Parameterized 4KB 4-way set-associative write-back, write-allocate L1 Data Cache (64 sets x 4 ways x 16-byte lines) with a 64-bit CPU data interface and a 64-bit AXI4 burst manager interface. Resolves read and write hits in a single cycle using byte-enable strobes (`cpu_write_strb`) and tree-based Pseudo-LRU (`plru`) replacement, and sequences dirty-victim write-back bursts (`AW`/`W`/`B`) followed by line refill bursts (`AR`/`R`) via a 7-state FSM on cache misses.",
   "hierarchy": {
     "instantiated_by": [

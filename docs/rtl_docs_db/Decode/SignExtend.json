@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Decode",
   "source_file": "rtl/Decode/SignExtend.sv",
-  "file_sha256": "f826951d8b0f7510e1caee1c0009b92c0f5d08838cd3dd833904319d91c8b6ef",
+  "file_sha256": "770868da4c2332db51857394ba6e06084c2043471d17029f85509220ec793bc2",
   "module_sha256": "f826951d8b0f7510e1caee1c0009b92c0f5d08838cd3dd833904319d91c8b6ef",
-  "last_updated": "2026-11-15 01:53 UTC",
+  "last_updated": "2026-11-26 05:30 UTC",
   "overview": "Purely combinational immediate generator in the ID stage. Extracts instruction bitfields from `instr[31:7]` and sign-extends (or zero-fills for U-type) them into a 32-bit immediate (`imm_out`) according to the 3-bit `ImmSrc` format code produced by `ControlUnit`.",
   "hierarchy": {
     "instantiated_by": [

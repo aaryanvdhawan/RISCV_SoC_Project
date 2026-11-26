@@ -95,8 +95,6 @@ def eval_width_bits(width_str: str, params: list[dict], custom_types: list[dict]
 
     for ct in custom_types:
         if ct.get("name") == w:
-            if w == "fp_data_t":
-                return 65
             defn = ct.get("definition", "")
             bits = 0
             for m in re.finditer(r"logic\s*(?:\[(\d+):(\d+)\])?", defn):
@@ -104,7 +102,7 @@ def eval_width_bits(width_str: str, params: list[dict], custom_types: list[dict]
                     bits += abs(int(m.group(1)) - int(m.group(2))) + 1
                 else:
                     bits += 1
-            return bits if bits > 0 else 65
+            return bits if bits > 0 else 70
 
     param_map = {}
     for p in params:
@@ -321,6 +319,14 @@ def resolve_sv_sources(mod_name: str, all_docs: dict[str, dict]) -> list[Path]:
     visited_mods = set()
     ordered_files = []
     seen_files = set()
+
+    # Prepend SystemVerilog package files (e.g., rtl/**/*_pkg.sv) so package imports resolve
+    rtl_dir = PROJECT_ROOT / "rtl"
+    if rtl_dir.is_dir():
+        for pkg_path in sorted(rtl_dir.rglob("*_pkg.sv")):
+            if pkg_path not in seen_files and pkg_path.exists():
+                seen_files.add(pkg_path)
+                ordered_files.append(pkg_path)
 
     def dfs(mname: str):
         if mname in visited_mods:

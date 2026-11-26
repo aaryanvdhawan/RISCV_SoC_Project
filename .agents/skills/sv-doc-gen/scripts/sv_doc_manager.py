@@ -451,10 +451,24 @@ def find_submodules(body_clean: str, known_modules: set, self_name: str) -> List
     return submodules
 
 
-def parse_sv_file(sv_path: Path, known_modules: Optional[set] = None) -> List[Dict[str, Any]]:
+def strip_comments_same_len(text: str) -> str:
+    """Replace /* ... */ and // ... comments with spaces (preserving newlines and offsets)."""
+    def repl_block(match: re.Match) -> str:
+        return "".join("\n" if ch == "\n" else " " for ch in match.group(0))
+
+    no_block = re.sub(r"/\*.*?\*/", repl_block, text, flags=re.DOTALL)
+    return re.sub(r"//[^\n]*", lambda m: " " * len(m.group(0)), no_block)
+
+
+def parse_sv_file(
+    sv_path: Path,
+    known_modules: Optional[set] = None,
+    package_typedefs: Optional[Dict[str, List[Dict[str, str]]]] = None,
+) -> List[Dict[str, Any]]:
     """Parse all modules and interfaces inside a single .sv file."""
     raw_text = sv_path.read_text(encoding="utf-8", errors="replace")
     clean_text = strip_comments_keep_lines(raw_text)
+    masked_text = strip_comments_same_len(raw_text)
     file_sha = sha256_text(raw_text)
     rel_path = str(sv_path.resolve().relative_to(PROJECT_ROOT))
     parts = Path(rel_path).parts
@@ -471,45 +485,65 @@ def parse_sv_file(sv_path: Path, known_modules: Optional[set] = None) -> List[Di
         re.DOTALL,
     )
 
-    for m in block_pattern.finditer(raw_text):
+    for m in block_pattern.finditer(masked_text):
         unit_kind = m.group(1)
         unit_name = m.group(2)
-        raw_block = m.group(0)
+        raw_block = raw_text[m.start() : m.end()]
         unit_sha = sha256_text(raw_block)
 
         clean_block = strip_comments_keep_lines(raw_block)
-        # Locate header inside raw_block and clean_block
+        masked_block = masked_text[m.start() : m.end()]
+        # Locate header inside raw_block and masked_block
         header_Search_start = len(unit_kind) + 1 + len(unit_name)
-        idx = header_Search_start
+        pos_in_raw = header_Search_start
+
+        # Skip any SystemVerilog package import clauses in the module header (e.g. `import fp_pkg::*;`)
+        imported_pkgs: List[str] = []
+        while True:
+            imp_match = re.match(r"^\s*import\s+([A-Za-z_][A-Za-z0-9_]*)::[^;]+;", masked_block[pos_in_raw:])
+            if not imp_match:
+                break
+            imported_pkgs.append(imp_match.group(1))
+            pos_in_raw += imp_match.end()
 
         # Check for #(...) parameter list
         param_block = ""
         port_block = ""
-        rest_clean = clean_block[idx:]
-        rest_raw = raw_block[idx:]
-
-        hash_match = re.match(r"^\s*#\s*\(", rest_clean)
-        pos_in_raw = idx
+        hash_match = re.match(r"^\s*#\s*\(", masked_block[pos_in_raw:])
         if hash_match:
             param_block, pos_in_raw = extract_balanced_parens(raw_block, pos_in_raw, "(", ")")
 
         # Now find port list (...) before semicolon
-        semi_pos = raw_block.find(";", pos_in_raw)
-        paren_pos = raw_block.find("(", pos_in_raw)
+        semi_pos = masked_block.find(";", pos_in_raw)
+        paren_pos = masked_block.find("(", pos_in_raw)
         if paren_pos != -1 and (semi_pos == -1 or paren_pos < semi_pos):
             port_block, after_ports = extract_balanced_parens(raw_block, paren_pos, "(", ")")
-            body_start = raw_block.find(";", after_ports) + 1
+            body_start = masked_block.find(";", after_ports) + 1
         else:
             body_start = semi_pos + 1 if semi_pos != -1 else pos_in_raw
 
         body_raw = raw_block[body_start:]
         body_clean = strip_comments_keep_lines(body_raw)
 
+        # Also check for body-level `import pkg::*;` statements
+        for bm in re.finditer(r"\bimport\s+([A-Za-z_][A-Za-z0-9_]*)::", body_clean):
+            if bm.group(1) not in imported_pkgs:
+                imported_pkgs.append(bm.group(1))
+
         header_params = parse_header_parameters(param_block)
         body_params = parse_body_localparams(body_clean)
         all_params = header_params + body_params
 
-        unit_typedefs = file_typedefs + parse_typedefs(body_clean)
+        imported_typedefs: List[Dict[str, str]] = []
+        if package_typedefs:
+            seen_td_names = {td["name"] for td in file_typedefs}
+            for pkg in imported_pkgs:
+                for td in package_typedefs.get(pkg, []):
+                    if td["name"] not in seen_td_names and re.search(rf"\b{re.escape(td['name'])}\b", clean_block):
+                        imported_typedefs.append(dict(td))
+                        seen_td_names.add(td["name"])
+
+        unit_typedefs = file_typedefs + imported_typedefs + parse_typedefs(body_clean)
         ports = parse_ports(port_block)
         if unit_kind == "interface" and not ports:
             ports = parse_interface_signals_as_ports(body_clean)
@@ -553,17 +587,22 @@ def parse_sv_file(sv_path: Path, known_modules: Optional[set] = None) -> List[Di
 def discover_all_sv_units() -> Tuple[List[Dict[str, Any]], Dict[str, List[Dict[str, str]]]]:
     """Scan all .sv files in RTL_ROOT, resolve cross-module hierarchy, and return all parsed units."""
     sv_files = sorted(RTL_ROOT.rglob("*.sv"))
-    # Pass 1: collect all module/interface names
+    # Pass 1: collect all module/interface names and package typedefs
     known_names = set()
+    package_typedefs: Dict[str, List[Dict[str, str]]] = {}
+    pkg_pattern = re.compile(r"\bpackage\s+([A-Za-z_][A-Za-z0-9_]*)\s*;(.*?)\bendpackage\b", re.DOTALL)
     for f in sv_files:
         clean = strip_comments_keep_lines(f.read_text(encoding="utf-8", errors="replace"))
         for m in re.finditer(r"\b(?:module|interface)\s+([A-Za-z_][A-Za-z0-9_]*)", clean):
             known_names.add(m.group(1))
+        for pm in pkg_pattern.finditer(clean):
+            pkg_name = pm.group(1)
+            package_typedefs[pkg_name] = parse_typedefs(pm.group(2))
 
-    # Pass 2: parse each unit with known_names
+    # Pass 2: parse each unit with known_names and package_typedefs
     all_units: List[Dict[str, Any]] = []
     for f in sv_files:
-        all_units.extend(parse_sv_file(f, known_names))
+        all_units.extend(parse_sv_file(f, known_names, package_typedefs))
 
     # Build reverse hierarchy (`instantiated_by`)
     instantiated_by: Dict[str, List[Dict[str, str]]] = {u["module_name"]: [] for u in all_units}

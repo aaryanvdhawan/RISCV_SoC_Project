@@ -30,11 +30,11 @@ module RISCV_Core (
     logic [6:0]  opcode, opcode_EX;
     
     logic [4:0]  rd_ID, rs1_ID, rs2_ID, rs3_ID,
-                 rd_EX, rs1_EX, rs2_EX, 
-                 rd_MEM, 
+                 rd_EX, rs1_EX, rs2_EX, rs3_EX,
+                 rd_MEM,
                  rd_WB;
-    
-    logic [2:0]  funct3_EX;
+
+    logic [2:0]  funct3_EX, funct3_MEM, funct3_WB;
 
     logic [31:0] imm_ID, 
                  imm_EX,
@@ -199,6 +199,7 @@ module RISCV_Core (
 
     // Control Unit
     logic FpRegWrite_ID, fpuOp_ID, fpPrecision_ID;
+    logic uses_int_rs1_ID, uses_int_rs2_ID, uses_fp_rs1_ID, uses_fp_rs2_ID, uses_fp_rs3_ID;
     ControlUnit control_unit (
         .opcode(opcode),
         .funct7(funct7),
@@ -212,7 +213,12 @@ module RISCV_Core (
         .jump(jump_ID),
         .FpRegWrite(FpRegWrite_ID),
         .fpuOp(fpuOp_ID),
-        .fpPrecision(fpPrecision_ID) // Not needed in ID stage for now
+        .fpPrecision(fpPrecision_ID),
+        .uses_int_rs1(uses_int_rs1_ID),
+        .uses_int_rs2(uses_int_rs2_ID),
+        .uses_fp_rs1(uses_fp_rs1_ID),
+        .uses_fp_rs2(uses_fp_rs2_ID),
+        .uses_fp_rs3(uses_fp_rs3_ID)
     );
 
     // ALU Control
@@ -225,6 +231,10 @@ module RISCV_Core (
         .ALUCtrl(ALUCtrl_ID),
         .FPUCtrl(FPUCtrl_ID)
     );
+
+    // Suppress register writeback & execution if an OP-FP / FMA encoding is invalid
+    logic valid_fpu_op_ID;
+    assign valid_fpu_op_ID = fpuOp_ID && (FPUCtrl_ID != 5'b11111);
 
     // Sign Extend
     SignExtend sign_extend (
@@ -245,10 +255,9 @@ module RISCV_Core (
         .rs1_data(rs1_data_ID),
         .rs2_data(rs2_data_ID)
     );
-    
+
     logic [63:0] fpu_rs1_data_ID, fpu_rs2_data_ID, fpu_rs3_data_ID;
-    // logic [63:0] fpu_ResultWB;
-    logic        fpuRegWrite_WB;
+    logic [63:0] fp_ResultWB_final;
 
     FP_RegFile fp_reg_file (
         .clk(clk),
@@ -257,14 +266,14 @@ module RISCV_Core (
         .rs2_addr(rs2_ID),
         .rs3_addr(rs3_ID),
         .rd_addr(rd_WB),
-        .rd_data(fpu_ResultWB_boxed),
-        .we(fpuRegWrite_WB),
+        .rd_data(fp_ResultWB_final),
+        .we(fpRegWrite_WB),
         .rs1_data(fpu_rs1_data_ID),
         .rs2_data(fpu_rs2_data_ID),
         .rs3_data(fpu_rs3_data_ID)
     );
 
-    // --- NEW: EX Stage Floating-Point Wires ---
+    // --- EX Stage Floating-Point Wires ---
     logic        fpRegWrite_EX;
     logic        fpuOp_EX;
     logic        fpPrecision_EX; // 0 = Single, 1 = Double
@@ -279,6 +288,7 @@ module RISCV_Core (
             rd_EX           <= 5'h0;
             rs1_EX          <= 5'h0;
             rs2_EX          <= 5'h0;
+            rs3_EX          <= 5'h0;
             imm_EX          <= 32'h0;
             rs1_data_EX     <= 32'h0;
             rs2_data_EX     <= 32'h0;
@@ -300,18 +310,19 @@ module RISCV_Core (
             rs2_data_fp_EX  <= 64'h0;
             rs3_data_fp_EX  <= 64'h0;
             fpPrecision_EX  <= 1'b0;
-        end 
+        end
         else if (flush_EX) begin
             pc_EX           <= 32'h0;
             pc_plus_4_EX    <= 32'h0;
             rd_EX           <= 5'h0;
             rs1_EX          <= 5'h0;
             rs2_EX          <= 5'h0;
+            rs3_EX          <= 5'h0;
             imm_EX          <= 32'h0;
             rs1_data_EX     <= 32'h0;
             rs2_data_EX     <= 32'h0;
-            RegWrite_EX     <= 1'b0; 
-            MemWrite_EX     <= 1'b0; 
+            RegWrite_EX     <= 1'b0;
+            MemWrite_EX     <= 1'b0;
             branch_EX       <= 1'b0;
             aluSrc_EX       <= 1'b0;
             jump_EX         <= 1'b0;
@@ -328,33 +339,34 @@ module RISCV_Core (
             rs2_data_fp_EX  <= 64'h0;
             rs3_data_fp_EX  <= 64'h0;
             fpPrecision_EX  <= 1'b0;
-        end 
+        end
         else if (stall_EX) begin
             // Do nothing - hold current values
-        end 
+        end
         else begin
             pc_EX           <= pc_ID;
             pc_plus_4_EX    <= pc_plus_4_ID;
             rd_EX           <= rd_ID;
             rs1_EX          <= rs1_ID;
             rs2_EX          <= rs2_ID;
+            rs3_EX          <= rs3_ID;
             imm_EX          <= imm_ID;
             rs1_data_EX     <= rs1_data_ID;
             rs2_data_EX     <= rs2_data_ID;
-            RegWrite_EX     <= RegWrite_ID;
+            RegWrite_EX     <= fpuOp_ID ? (valid_fpu_op_ID && RegWrite_ID) : RegWrite_ID;
             MemWrite_EX     <= MemWrite_ID;
             branch_EX       <= branch_ID;
             aluSrc_EX       <= aluSrc_ID;
             jump_EX         <= jump_ID;
             ALUCtrl_EX      <= ALUCtrl_ID;
-            FPUCtrl_EX      <= FPUCtrl_ID;
+            FPUCtrl_EX      <= valid_fpu_op_ID ? FPUCtrl_ID : 5'b11111;
             ResultSrc_EX    <= ResultSrc_ID;
             funct3_EX       <= funct3;
             opcode_EX       <= opcode;
             funct7_EX       <= funct7;
             // FPU/FP Register Pipeline
-            fpRegWrite_EX   <= FpRegWrite_ID;
-            fpuOp_EX        <= fpuOp_ID;
+            fpRegWrite_EX   <= fpuOp_ID ? (valid_fpu_op_ID && FpRegWrite_ID) : FpRegWrite_ID;
+            fpuOp_EX        <= valid_fpu_op_ID;
             rs1_data_fp_EX  <= fpu_rs1_data_ID;
             rs2_data_fp_EX  <= fpu_rs2_data_ID;
             rs3_data_fp_EX  <= fpu_rs3_data_ID;
@@ -430,29 +442,64 @@ module RISCV_Core (
     logic [63:0] SR_A_fp_EX, SR_B_fp_EX, SR_C_fp_EX;
     always_comb begin
         case (forwardA_fp_EX)
-            2'b00: SR_A_fp_EX = rs1_data_fp_EX; // No forwarding
-            2'b01: SR_A_fp_EX = fpu_ResultWB;   // Forward from WB stage
-            2'b10: SR_A_fp_EX = fpu_result_MEM; // Forward from MEM stage (assuming it's just coming from regfile for simplicity)
+            2'b00: SR_A_fp_EX = rs1_data_fp_EX;    // No forwarding
+            2'b01: SR_A_fp_EX = fp_ResultWB_final; // Forward from WB stage (FPU or FLW/FLD)
+            2'b10: SR_A_fp_EX = fpu_result_MEM;    // Forward from MEM stage
             default: SR_A_fp_EX = rs1_data_fp_EX;
         endcase
 
         case (forwardB_fp_EX)
-            2'b00: SR_B_fp_EX = rs2_data_fp_EX; // No forwarding
-            2'b01: SR_B_fp_EX = fpu_ResultWB;   // Forward from WB stage
-            2'b10: SR_B_fp_EX = fpu_result_MEM; // Forward from MEM stage
+            2'b00: SR_B_fp_EX = rs2_data_fp_EX;    // No forwarding
+            2'b01: SR_B_fp_EX = fp_ResultWB_final; // Forward from WB stage (FPU or FLW/FLD)
+            2'b10: SR_B_fp_EX = fpu_result_MEM;    // Forward from MEM stage
             default: SR_B_fp_EX = rs2_data_fp_EX;
         endcase
 
         case (forwardC_fp_EX)
-            2'b00: SR_C_fp_EX = rs3_data_fp_EX; // No forwarding
-            2'b01: SR_C_fp_EX = fpu_ResultWB;   // Forward from WB stage
-            2'b10: SR_C_fp_EX = fpu_result_MEM; // Forward from MEM stage
+            2'b00: SR_C_fp_EX = rs3_data_fp_EX;    // No forwarding
+            2'b01: SR_C_fp_EX = fp_ResultWB_final; // Forward from WB stage (FPU or FLW/FLD)
+            2'b10: SR_C_fp_EX = fpu_result_MEM;    // Forward from MEM stage
             default: SR_C_fp_EX = rs3_data_fp_EX;
         endcase
     end
 
+    // Simplified fcsr stub registers (Option 7B) — ready for full CSR instructions later
+    logic [2:0]  frm_csr;
+    logic [4:0]  fflags_csr;
+
     // FPU Instantiation
     logic [63:0] fpu_result_EX;
+    logic        fpu_stall;
+    logic        fpu_valid;
+    logic [4:0]  fpu_flags_EX;
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            frm_csr    <= 3'b000;  // Default RNE (Round to Nearest, ties to Even)
+            fflags_csr <= 5'b00000;
+        end else if (fpu_valid && !l1_stall) begin
+            fflags_csr <= fflags_csr | fpu_flags_EX;
+        end
+    end
+
+    FPU fpu_unit (
+        .clk          (clk),
+        .reset        (reset),
+        .SR_A_fp_EX   (SR_A_fp_EX),
+        .SR_B_fp_EX   (SR_B_fp_EX),
+        .SR_C_fp_EX   (SR_C_fp_EX),
+        .rs1_int_EX   (SR_A_EX),
+        .FPUCtrl      (FPUCtrl_EX),
+        .Funct3_EX    (funct3_EX),
+        .fmt_EX       (fpPrecision_EX),
+        .rs2_subop_EX (rs2_EX[0]),
+        .frm_in       (frm_csr),
+        .stall_mem    (l1_stall),
+        .fpu_result_EX(fpu_result_EX),
+        .fpu_stall    (fpu_stall),
+        .fpu_valid    (fpu_valid),
+        .fpu_flags_EX (fpu_flags_EX)
+    );
 
     // Execute Stage: ALU + RV32M Result Mux
     logic [31:0] final_execute_result;
@@ -499,53 +546,58 @@ module RISCV_Core (
 
     // EX/MEM Pipeline Register
     logic fpRegWrite_MEM; // Pipeline register for FPU reg write enable in MEM stage
-    logic fpPrecision_MEM;
     always_ff @(posedge clk) begin
         if (reset || flush_MEM) begin
-            RegWrite_MEM   <= 1'b0;
-            MemWrite_MEM   <= 1'b0;
-            ResultSrc_MEM  <= 3'b000;
-            rd_MEM         <= 5'd0;
-            alu_result_MEM <= 32'h0;
-            Write_data_MEM <= 64'h0;
-            pc_plus_4_MEM  <= 32'h0;
-            imm_MEM        <= 32'h0;
-            fpPrecision_MEM <= 1'b0;
+            RegWrite_MEM       <= 1'b0;
+            MemWrite_MEM       <= 1'b0;
+            ResultSrc_MEM      <= 3'b000;
+            rd_MEM             <= 5'd0;
+            funct3_MEM         <= 3'b000;
+            alu_result_MEM     <= 32'h0;
+            Write_data_MEM     <= 64'h0;
+            pc_plus_4_MEM      <= 32'h0;
+            imm_MEM            <= 32'h0;
             cpu_write_strb_MEM <= 8'h00;
-            fpu_result_MEM  <= 64'h0;
-            fpRegWrite_MEM  <= 1'b0;
-        end 
+            fpu_result_MEM     <= 64'h0;
+            fpRegWrite_MEM     <= 1'b0;
+        end
         else if (stall_MEM) begin
             // Freeze everything. In physical hardware, this prevents
-            // the control lines to the L1D Cache from "glitching" 
+            // the control lines to the L1D Cache from "glitching"
             // while the AXI bus is busy.
-        end 
+        end
         else begin
-            pc_plus_4_MEM  <= pc_plus_4_EX;
-            rd_MEM         <= rd_EX;
-            alu_result_MEM <= final_execute_result;  
-            RegWrite_MEM   <= RegWrite_EX;
-            MemWrite_MEM   <= MemWrite_EX;
-            ResultSrc_MEM  <= ResultSrc_EX;
-            imm_MEM        <= imm_EX;
+            pc_plus_4_MEM      <= pc_plus_4_EX;
+            rd_MEM             <= rd_EX;
+            funct3_MEM         <= funct3_EX;
+            alu_result_MEM     <= final_execute_result;
+            RegWrite_MEM       <= RegWrite_EX;
+            MemWrite_MEM       <= MemWrite_EX;
+            ResultSrc_MEM      <= ResultSrc_EX;
+            imm_MEM            <= imm_EX;
             cpu_write_strb_MEM <= cpu_write_strb_EX;
-            fpu_result_MEM  <= fpu_result_EX;
-            fpRegWrite_MEM  <= fpRegWrite_EX;
-            
-            if(opcode_EX == 7'b0100111) begin // Store FP Result
-                Write_data_MEM <= SR_B_fp_EX; // For floating-point store, the data to write comes from the FPU result
-            end 
-            else begin
-                Write_data_MEM <= {{32{1'b0}}, SR_B_EX}; // For store instructions, the data to write comes from the register file (after forwarding)
+            fpu_result_MEM     <= fpu_result_EX;
+            fpRegWrite_MEM     <= fpRegWrite_EX;
+
+            // Zero-delay lane replication so 64-bit L1D_Cache_64 byte strobes select the exact lane
+            if (opcode_EX == 7'b0100111) begin // STORE-FP (FSW / FSD)
+                Write_data_MEM <= (funct3_EX == 3'b010) ? {SR_B_fp_EX[31:0], SR_B_fp_EX[31:0]} : SR_B_fp_EX;
+            end else begin // Integer Store (SB / SH / SW)
+                case (funct3_EX)
+                    3'b000:  Write_data_MEM <= {8{SR_B_EX[7:0]}};
+                    3'b001:  Write_data_MEM <= {4{SR_B_EX[15:0]}};
+                    default: Write_data_MEM <= {SR_B_EX, SR_B_EX};
+                endcase
             end
         end
     end
 
     always_comb begin
         case (ResultSrc_MEM)
-            3'b010:  Forward_Data_MEM = pc_plus_4_MEM;  // JAL/JALR
-            3'b011:  Forward_Data_MEM = imm_MEM;        // LUI
-            default: Forward_Data_MEM = alu_result_MEM; // ALU result (covers 000 and 001)
+            3'b010:  Forward_Data_MEM = pc_plus_4_MEM;        // JAL/JALR
+            3'b011:  Forward_Data_MEM = imm_MEM;              // LUI
+            3'b100:  Forward_Data_MEM = fpu_result_MEM[31:0]; // Int-destined FPU op (Option 3A)
+            default: Forward_Data_MEM = alu_result_MEM;       // ALU result (covers 000 and 001)
         endcase
     end
 
@@ -598,29 +650,28 @@ module RISCV_Core (
         .m_axi_arburst  (l1d_axi.arburst)
     );
 
-    // MEM/WB Pipeline Register 
-    // logic fpRegWrite_WB; // Pipeline register for FPU reg write enable in WB stage
-    // logic [63:0] fpu_ResultWB; // Pipeline register for FPU result in WB stage
-    // logic [63:0] fpu_ResultWB_boxed; // Boxed version of FPU result for single-precision NaN boxing
+    // MEM/WB Pipeline Register
     always_ff @(posedge clk) begin
         if (reset) begin
             RegWrite_WB    <= 1'b0;
             ResultSrc_WB   <= 3'b000;
             rd_WB          <= 5'd0;
+            funct3_WB      <= 3'b000;
             pc_plus_4_WB   <= 32'h0;
             alu_result_WB  <= 32'h0;
             ReadData_WB    <= 64'h0;
             imm_WB         <= 32'h0;
             fpu_ResultWB   <= 64'h0;
-            fpRegWrite_WB  <= 1'b0; 
-        end 
+            fpRegWrite_WB  <= 1'b0;
+        end
         else if (stall_WB) begin
-            // Do nothing - hold current values 
-        end 
+            // Do nothing - hold current values
+        end
         else begin
-            // Priority 2: Normal Pipeline Flow
+            // Normal Pipeline Flow
             pc_plus_4_WB   <= pc_plus_4_MEM;
             rd_WB          <= rd_MEM;
+            funct3_WB      <= funct3_MEM;
             alu_result_WB  <= alu_result_MEM;
             ReadData_WB    <= ReadData_MEM;
             RegWrite_WB    <= RegWrite_MEM;
@@ -628,15 +679,25 @@ module RISCV_Core (
             imm_WB         <= imm_MEM;
             fpu_ResultWB   <= fpu_result_MEM;
             fpRegWrite_WB  <= fpRegWrite_MEM;
-        end    
+        end
     end
+
+    // WB-Stage 64-bit Cache Lane Extraction & NaN-Boxing (Options 2B, 2D, 3A)
+    logic [31:0] load_word_WB;
+    logic [63:0] fp_load_data_WB;
+
+    assign load_word_WB      = alu_result_WB[2] ? ReadData_WB[63:32] : ReadData_WB[31:0];
+    // FLW (funct3=010): NaN-box 32-bit word into 64-bit FP register; FLD (funct3=011): full 64-bit
+    assign fp_load_data_WB   = (funct3_WB == 3'b010) ? {32'hFFFFFFFF, load_word_WB} : ReadData_WB;
+    assign fp_ResultWB_final = (ResultSrc_WB == 3'b001) ? fp_load_data_WB : fpu_ResultWB;
 
     always_comb begin
         case (ResultSrc_WB)
-            3'b000:  ResultWB = alu_result_WB;     // ALU
-            3'b001:  ResultWB = ReadData_WB[31:0]; // Memory
-            3'b010:  ResultWB = pc_plus_4_WB;      // Jump return
-            3'b011:  ResultWB = imm_WB;            // LUI passthrough
+            3'b000:  ResultWB = alu_result_WB;      // ALU / RV32M
+            3'b001:  ResultWB = load_word_WB;       // Memory Load (LW)
+            3'b010:  ResultWB = pc_plus_4_WB;       // Jump return
+            3'b011:  ResultWB = imm_WB;             // LUI passthrough
+            3'b100:  ResultWB = fpu_ResultWB[31:0]; // Int-destined FPU op (FEQ/FLT/FLE, FCVT.W*, FMV.X.W, FCLASS)
             default: ResultWB = alu_result_WB;
         endcase
     end
@@ -645,19 +706,28 @@ module RISCV_Core (
     HazardUnit hazard_unit (
         .rs1_ID(rs1_ID),
         .rs2_ID(rs2_ID),
+        .rs3_ID(rs3_ID),
+        .uses_int_rs1_ID(uses_int_rs1_ID),
+        .uses_int_rs2_ID(uses_int_rs2_ID),
+        .uses_fp_rs1_ID(uses_fp_rs1_ID),
+        .uses_fp_rs2_ID(uses_fp_rs2_ID),
+        .uses_fp_rs3_ID(uses_fp_rs3_ID),
         .rd_EX(rd_EX),
         .rs1_EX(rs1_EX),
         .rs2_EX(rs2_EX),
         .rs3_EX(rs3_EX),
         .PCSrc_EX(PCSrc_EX),
-        .ResultSrc_EX(ResultSrc_EX[0]), // Load instruction
+        .is_load_EX(ResultSrc_EX == 3'b001),
+        .RegWrite_EX(RegWrite_EX),
+        .fpRegWrite_EX(fpRegWrite_EX),
         .rd_MEM(rd_MEM),
         .RegWrite_MEM(RegWrite_MEM),
+        .fpRegWrite_MEM(fpRegWrite_MEM),
         .rd_WB(rd_WB),
         .RegWrite_WB(RegWrite_WB),
-        .busy_EX(busy_EX),
-        .fpRegWrite_MEM(fpRegWrite_MEM),
         .fpRegWrite_WB(fpRegWrite_WB),
+        .busy_EX(busy_EX),
+        .fpu_stall(fpu_stall),
         .l1_stall(l1_stall),
         .stall_IF(stall_IF),
         .stall_ID(stall_ID),

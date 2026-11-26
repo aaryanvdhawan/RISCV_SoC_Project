@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Execute",
   "source_file": "rtl/Execute/ALU.sv",
-  "file_sha256": "a4bdc975fb24f31521df494102575c49221b244374a2d4179480b0c0c21b3123",
-  "module_sha256": "a4bdc975fb24f31521df494102575c49221b244374a2d4179480b0c0c21b3123",
-  "last_updated": "2026-11-15 01:53 UTC",
+  "file_sha256": "a7244c0e1aca0e0f8e4dd8ca0e7dc0599b709a28fdc8431f81731c318304313a",
+  "module_sha256": "584c3bee0652e5e86fe9e3225a60e1d6cfacdacd3a4648cdc03dd3205195aae6",
+  "last_updated": "2026-11-26 05:30 UTC",
   "overview": "Parameterized 32-bit combinational Arithmetic Logic Unit in the EX stage. Executes all 10 base RV32I arithmetic, logical, shift, and comparison operations selected by `alu_op` (`ALUCtrl_EX`), while simultaneously generating `zero`, `lt_signed`, and `lt_unsigned` condition flags for branch resolution.",
   "hierarchy": {
     "instantiated_by": [

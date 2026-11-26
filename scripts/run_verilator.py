@@ -94,7 +94,7 @@ def run_sv_testbench(
     build_dir.mkdir(parents=True, exist_ok=True)
 
     rtl_root = project_root / "rtl"
-    y_dirs = [rtl_root] + sorted(p for p in rtl_root.rglob("*") if p.is_dir())
+    rtl_filelist = project_root / ".vscode" / "rtl.f"
     cmd = [
         "verilator",
         "--binary",
@@ -109,13 +109,26 @@ def run_sv_testbench(
     ]
     if enable_vcd:
         cmd.append("--trace")
-    for y_dir in y_dirs:
-        cmd.extend(["-y", str(y_dir)])
 
-    axi_if = rtl_root / "Top_Level" / "axi4_if.sv"
-    if axi_if.is_file():
-        cmd.append(str(axi_if))
-    cmd.append(str(tb_path))
+    if rtl_filelist.is_file():
+        cmd.extend(["-F", str(rtl_filelist)])
+        listed = {
+            (rtl_filelist.parent / line.strip()).resolve()
+            for line in rtl_filelist.read_text(encoding="utf-8", errors="ignore").splitlines()
+            if line.strip() and not line.strip().startswith(("//", "#", "-"))
+        }
+        if tb_path.resolve() not in listed:
+            cmd.append(str(tb_path))
+    else:
+        y_dirs = [rtl_root] + sorted(p for p in rtl_root.rglob("*") if p.is_dir())
+        for y_dir in y_dirs:
+            cmd.extend(["-y", str(y_dir)])
+        for pkg_file in sorted(rtl_root.rglob("*_pkg.sv")):
+            cmd.append(str(pkg_file))
+        axi_if = rtl_root / "Top_Level" / "axi4_if.sv"
+        if axi_if.is_file():
+            cmd.append(str(axi_if))
+        cmd.append(str(tb_path))
 
     rel_tb = tb_path.relative_to(project_root) if tb_path.is_relative_to(project_root) else tb_path
     print_banner("Verilator SV Testbench", f"{rel_tb} (top: {top_module})")

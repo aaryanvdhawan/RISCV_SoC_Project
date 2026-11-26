@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Decode",
   "source_file": "rtl/Decode/ALUControl.sv",
-  "file_sha256": "84fe071c72cada2f167ee3533ec769192d998ce7762e99fcfce7a8de19a90e5f",
-  "module_sha256": "84fe071c72cada2f167ee3533ec769192d998ce7762e99fcfce7a8de19a90e5f",
-  "last_updated": "2026-11-15 01:53 UTC",
+  "file_sha256": "2a20ac693d4c3b026f5f8c16c97f36b123fe63bbcaf3ec1b3f63020e9e82b2a5",
+  "module_sha256": "022fa028a977630edb2f06e6f0ca74e71fbb1de017dc631cfaacbe65907358c1",
+  "last_updated": "2026-11-26 05:30 UTC",
   "overview": "Purely combinational second-level instruction decoder translating `ALUOp`, `fpuOp`, `opcode`, `funct3`, and `funct7` into a 5-bit integer/RV32M operation code (`ALUCtrl`) and a 5-bit floating-point operation code (`FPUCtrl`) aligned with the RISC-V Reference Card `funct5` (`funct7[6:2]`) encodings. Defaults both outputs to `5'b11111` (invalid/idle) when inactive.",
   "hierarchy": {
     "instantiated_by": [
@@ -66,7 +66,7 @@
       "direction": "output",
       "type": "logic",
       "width": "[4:0]",
-      "description": "5-bit FPU operation selector aligned with `funct5` (`00000`=FADD, `00001`=FSUB, `00010`=FMUL, `00011`=FDIV, `00100`=FSGNJ/N/X, `00101`=FMIN/FMAX, `01011`=FSQRT, `10000`..`10011`=FMADD/FMSUB/FNMSUB/FNMADD, `10100`=FEQ/FLT/FLE, `11000`=FCVT.W.S/WU.S, `11010`=FCVT.S.W/S.WU, `11100`=FMV.X.W/FCLASS, `11110`=FMV.W.X, `11111`=NOP)."
+      "description": "5-bit FPU operation selector aligned with `funct5` (`00000`=FADD, `00001`=FSUB, `00010`=FMUL, `00011`=FDIV, `00100`=FSGNJ/N/X, `00101`=FMIN/FMAX, `01000`=FCVT.S.D/D.S, `01011`=FSQRT, `10000`..`10011`=FMADD/FMSUB/FNMSUB/FNMADD, `10100`=FEQ/FLT/FLE, `11000`=FCVT.W(U).S/D, `11010`=FCVT.S/D.W(U), `11100`=FMV.X.W/FCLASS.S/D, `11110`=FMV.W.X, `11111`=INVALID/NOP)."
     }
   ],
   "state_machines": [],
@@ -77,7 +77,7 @@
     },
     {
       "section": "RV32M & Floating-Point Control Generation",
-      "description": "Detects `RV32M` instructions via `opcode == 7'b0110011 && funct7 == 7'b0000001` and encodes `ALUCtrl = {2'b10, funct3}`. When `fpuOp` is high, maps `OP-FP` (`7'b1010011`) directly to its 5-bit `funct5 = funct7[6:2]` code (validating legal `funct3` sub-functions) and R4-type FMA opcodes (`7'b1000011`..`7'b1001111`) to `5'b10000`..`5'b10011`."
+      "description": "Detects `RV32M` instructions via `opcode == 7'b0110011 && funct7 == 7'b0000001` and encodes `ALUCtrl = {2'b10, funct3}`. When `fpuOp` is high, validates RV32FD format (`fmt_valid = (funct7[1] == 1'b0)`) and rounding mode (`rm_valid = (funct3 != 3'b101) && (funct3 != 3'b110)`), maps `OP-FP` (`7'b1010011`) to its 5-bit `funct5 = funct7[6:2]` code (enforcing Single-only `funct7[1:0] == 2'b00` for `FMV.X.W`/`FMV.W.X` and supporting `FCVT.S.D`/`FCVT.D.S`), and maps R4-type FMA opcodes (`7'b1000011`..`7'b1001111`) to `5'b10000`..`5'b10011`."
     }
   ]
 }

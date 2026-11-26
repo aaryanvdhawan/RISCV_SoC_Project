@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Execute",
   "source_file": "rtl/Execute/SRT_Radix4_Divider.sv",
-  "file_sha256": "64c2ce1596d9b6a92ce84a3a650a0a779f3e082dcf98a30448a15601dd80a12f",
-  "module_sha256": "64c2ce1596d9b6a92ce84a3a650a0a779f3e082dcf98a30448a15601dd80a12f",
-  "last_updated": "2026-11-15 01:53 UTC",
+  "file_sha256": "0a4caa7c2f7bc55906da74c6b7b2a91fbbfee9d053387530f2ddcea988fe8a71",
+  "module_sha256": "89a74189ca106e21466eb7c86cd2d4898d421d395d86535e2faf5c9a5420914a",
+  "last_updated": "2026-11-26 05:30 UTC",
   "overview": "Multi-cycle 32-bit integer divider and remainder unit implementing radix-4 (2 bits per cycle) iterative shift-subtract division across 16 clock cycles in `DIVIDING`. Supports both signed two's-complement (`DIV`, `REM`) and unsigned (`DIVU`, `REMU`) operations, with single-cycle hardware bypass for division by zero per the RISC-V ISA specification.",
   "hierarchy": {
     "instantiated_by": [

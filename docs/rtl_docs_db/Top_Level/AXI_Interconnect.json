@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/AXI_Interconnect.sv",
-  "file_sha256": "68c2414d12726c55ebbbd861fdafc9afacd434bdae678f43faeb9584bc9ab469",
-  "module_sha256": "68c2414d12726c55ebbbd861fdafc9afacd434bdae678f43faeb9584bc9ab469",
-  "last_updated": "2026-11-15 01:53 UTC",
+  "file_sha256": "dff0fb4545f624b592f92f105a87c3473e95e9cbf62a5529057f38d7f00c6843",
+  "module_sha256": "e90f27dcf3e1f8c5cd870522a1f7b97d6db66346e9551b05dd927ba99b5395d6",
+  "last_updated": "2026-11-26 05:30 UTC",
   "overview": "2-Master (`m_l1i`, `m_l1d`) by 2-Slave (`s_bootrom`, `s_mainmem`) AXI4 bus interconnect and arbiter. Implements strict-priority read address (`AR`) arbitration favoring the L1 Data Cache (`m_l1d`) over the L1 Instruction Cache (`m_l1i`), single-transaction-in-flight lockout (`read_in_flight`) until `rlast`, high-nibble address decoding (`0x0000_0000` for BootROM, `0x8000_0000` for Main Memory), Read Data (`R`) channel demultiplexing by `r_owner`, and direct Combinational routing of Write channels (`AW`, `W`, `B`) from `m_l1d` to `s_mainmem`.",
   "hierarchy": {
     "instantiated_by": [
