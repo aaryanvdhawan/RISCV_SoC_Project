@@ -1,7 +1,13 @@
 `timescale 1ns/1ps
 
 // ============================================================================
-// FMA_Core (Stub — Full IEEE-754 FMUL/FMADD/FMSUB/FNMSUB/FNMADD to follow)
+// MAIN MODULE: FMA Core (RV32F / RV32D — Full IEEE-754 FMUL & Fused Multiply-Add)
+//   Supports: FMUL, FMADD, FMSUB, FNMSUB, FNMADD (.S and .D)
+//   - Single-cycle combinational fast path for NaNs, Infs, 0*Inf, FMUL-by-0,
+//     and FMA with zero product (0*b +/- c)
+//   - 5-stage FSM (IDLE -> MUL -> ADD -> NORM -> ROUND -> IDLE) for finite ops
+//   - Full 163-bit exact intermediate precision with single IEEE-754 rounding
+//   - All 5 IEEE-754 rounding modes (RNE, RTZ, RDN, RUP, RMM) and gradual underflow
 // ============================================================================
 module FMA_Core
     import fp_pkg::*;
@@ -19,21 +25,588 @@ module FMA_Core
     output logic [4:0]  fflags,    // NV, DZ, OF, UF, NX
     output logic        done
 );
-    // Unused-signal sink for stub phase
-    logic _unused_ok;
-    assign _unused_ok = &{1'b0, opA, opB, opC, FPUCtrl, rm};
 
-    always_ff @(posedge clk or posedge reset) begin
-        if (reset) begin
-            result <= 64'd0;
-            fflags <= 5'd0;
-            done   <= 1'b0;
+    // ========================================================================
+    // Helper Functions (Self-Contained to Avoid Submodule Name Collisions)
+    // ========================================================================
+
+    function automatic logic [63:0] canonical_qnan(input logic is_double);
+        return is_double ? CANONICAL_QNAN_D : CANONICAL_QNAN_S;
+    endfunction
+
+    function automatic logic [63:0] pack_inf(input logic sign_in, input logic is_double);
+        return is_double ? {sign_in, 11'h7FF, 52'd0}
+                         : {32'hFFFFFFFF, sign_in, 8'hFF, 23'd0};
+    endfunction
+
+    function automatic logic [63:0] pack_zero(input logic sign_in, input logic is_double);
+        return is_double ? {sign_in, 63'd0}
+                         : {32'hFFFFFFFF, sign_in, 31'd0};
+    endfunction
+
+    function automatic logic [63:0] pack_max_finite(input logic sign_in, input logic is_double);
+        return is_double ? {sign_in, 11'h7FE, 52'hF_FFFF_FFFF_FFFF}
+                         : {32'hFFFFFFFF, sign_in, 8'hFE, 23'h7FFFFF};
+    endfunction
+
+    // Pack an already-valid finite fp_data_t (normal or subnormal) to Single or Double
+    function automatic logic [63:0] pack_fp_data(
+        input fp_data_t d,
+        input logic     sign_in,
+        input logic     is_double
+    );
+        logic [10:0] exp_d;
+        logic [7:0]  exp_s;
+        logic [10:0] exp_s_sub;
+        logic        _unused_fn;
+        exp_s_sub  = d.exp - 11'd896;
+        _unused_fn = &{1'b0, d.sign, d.is_snan, d.frac[52], exp_s_sub[10:8]};
+        if (is_double) begin
+            exp_d = d.is_sub ? 11'd0 : d.exp;
+            return {sign_in, exp_d, d.frac[51:0]};
         end else begin
-            done <= start;
-            if (start) begin
-                result <= fmt ? CANONICAL_QNAN_D : CANONICAL_QNAN_S;
-                fflags <= 5'd0;
+            if (d.is_zero || d.is_sub)
+                exp_s = 8'h00;
+            else if (d.is_inf || d.is_nan)
+                exp_s = 8'hFF;
+            else
+                exp_s = exp_s_sub[7:0];
+            return {32'hFFFFFFFF, sign_in, exp_s, d.frac[51:29]};
+        end
+    endfunction
+
+    // Hierarchical 64-bit Leading Zero Counter -> returns {valid, cnt[5:0]}
+    function automatic logic [6:0] lzc64(input logic [63:0] in);
+        logic [15:0] v4;
+        logic [1:0]  c4  [16];
+        logic [3:0]  v16;
+        logic [3:0]  c16 [4];
+        logic [5:0]  cnt;
+        logic        valid;
+
+        for (int i = 0; i < 16; i++) begin
+            logic [3:0] nib;
+            nib      = in[i*4 +: 4];
+            v4[i]    = |nib;
+            c4[i][1] = ~(nib[3] | nib[2]);
+            c4[i][0] = ~nib[3] & (nib[2] | ~nib[1]);
+        end
+
+        for (int j = 0; j < 4; j++) begin
+            v16[j] = |v4[j*4 +: 4];
+            if      (v4[j*4 + 3]) c16[j] = {2'd0, c4[j*4 + 3]};
+            else if (v4[j*4 + 2]) c16[j] = {2'd1, c4[j*4 + 2]};
+            else if (v4[j*4 + 1]) c16[j] = {2'd2, c4[j*4 + 1]};
+            else                  c16[j] = {2'd3, c4[j*4 + 0]};
+        end
+
+        valid = |v16;
+        if      (v16[3]) cnt = {2'd0, c16[3]};
+        else if (v16[2]) cnt = {2'd1, c16[2]};
+        else if (v16[1]) cnt = {2'd2, c16[1]};
+        else             cnt = {2'd3, c16[0]};
+
+        return {valid, cnt};
+    endfunction
+
+    // ========================================================================
+    // Operation Decode & Sign Determination
+    //   FPU_FMUL   = 5'b00010 : +(a * b)
+    //   FPU_FMADD  = 5'b10000 : +(a * b) + c
+    //   FPU_FMSUB  = 5'b10001 : +(a * b) - c
+    //   FPU_FNMSUB = 5'b10010 : -(a * b) + c
+    //   FPU_FNMADD = 5'b10011 : -(a * b) - c
+    // ========================================================================
+    logic is_fma, is_fmul;
+    logic neg_prod, neg_c;
+    logic prod_sign_in, c_sign_in, eff_sub_in;
+
+    assign is_fma       = (FPUCtrl == FPU_FMADD)  || (FPUCtrl == FPU_FMSUB) ||
+                          (FPUCtrl == FPU_FNMSUB) || (FPUCtrl == FPU_FNMADD);
+    assign is_fmul      = (FPUCtrl == FPU_FMUL);
+    assign neg_prod     = (FPUCtrl == FPU_FNMSUB) || (FPUCtrl == FPU_FNMADD);
+    assign neg_c        = (FPUCtrl == FPU_FMSUB)  || (FPUCtrl == FPU_FNMADD);
+    assign prod_sign_in = (opA.sign ^ opB.sign) ^ neg_prod;
+    assign c_sign_in    = opC.sign ^ neg_c;
+    assign eff_sub_in   = is_fma && (prod_sign_in ^ c_sign_in);
+
+    // Pre-decoded operand classification (opC is gated off for FMUL)
+    logic a_nan,  b_nan,  c_nan;
+    logic a_snan, b_snan, c_snan;
+    logic a_inf,  b_inf,  c_inf;
+    logic a_zero, b_zero, c_zero;
+
+    assign a_nan  = opA.is_nan;
+    assign b_nan  = opB.is_nan;
+    assign c_nan  = is_fma && opC.is_nan;
+    assign a_snan = opA.is_snan;
+    assign b_snan = opB.is_snan;
+    assign c_snan = is_fma && opC.is_snan;
+    assign a_inf  = opA.is_inf;
+    assign b_inf  = opB.is_inf;
+    assign c_inf  = is_fma && opC.is_inf;
+    assign a_zero = opA.is_zero;
+    assign b_zero = opB.is_zero;
+    assign c_zero = is_fma && opC.is_zero;
+
+    logic prod_invalid, any_nan, prod_inf, prod_zero;
+    assign prod_invalid = (a_inf && b_zero) || (a_zero && b_inf);
+    assign any_nan      = a_nan || b_nan || c_nan;
+    assign prod_inf     = a_inf || b_inf;
+    assign prod_zero    = a_zero || b_zero;
+
+    // ========================================================================
+    // FSM Definition (IDLE -> MUL -> ADD -> NORM -> ROUND -> IDLE)
+    // ========================================================================
+    typedef enum logic [2:0] {
+        IDLE,
+        MUL,
+        ADD,
+        NORM,
+        ROUND
+    } state_t;
+
+    state_t state, next_state;
+
+    logic is_fast_op, fast_path_active;
+    assign is_fast_op       = any_nan || prod_invalid || prod_inf || c_inf || prod_zero;
+    assign fast_path_active = (state == IDLE) && start && is_fast_op;
+
+    // ========================================================================
+    // FAST PATH (1 Cycle Combinational)
+    //   Handles NaNs, 0*Inf (NV even when opC is qNaN per RISC-V spec),
+    //   Infinities, FMUL with zero, and FMA with zero product (0 +/- c)
+    // ========================================================================
+    logic [63:0] fast_result;
+    logic [4:0]  fast_fflags;
+
+    always_comb begin
+        fast_result = 64'd0;
+        fast_fflags = 5'b00000;
+
+        if (any_nan || prod_invalid) begin
+            fast_result    = canonical_qnan(fmt);
+            fast_fflags[4] = a_snan || b_snan || c_snan || prod_invalid;
+        end else if (prod_inf && c_inf) begin
+            if (eff_sub_in) begin
+                fast_result    = canonical_qnan(fmt);
+                fast_fflags[4] = 1'b1; // NV on (+Inf) + (-Inf)
+            end else begin
+                fast_result    = pack_inf(prod_sign_in, fmt);
+            end
+        end else if (prod_inf) begin
+            fast_result = pack_inf(prod_sign_in, fmt);
+        end else if (c_inf) begin
+            fast_result = pack_inf(c_sign_in, fmt);
+        end else if (prod_zero) begin
+            if (is_fmul) begin
+                fast_result = pack_zero(prod_sign_in, fmt);
+            end else if (c_zero) begin
+                // IEEE-754 Section 6.3: (+0)+(-0) = -0 only under RM_RDN
+                fast_result = pack_zero((prod_sign_in == c_sign_in) ? prod_sign_in : (rm == RM_RDN), fmt);
+            end else begin
+                // 0 + finite_non_zero_C = exact (+/-opC), no rounding or flags
+                fast_result = pack_fp_data(opC, c_sign_in, fmt);
             end
         end
     end
+
+    // ========================================================================
+    // STAGE 0 (IDLE): Pre-Normalize Subnormal Operands (opA, opB, opC)
+    //   Guarantees MSB (bit 52) = 1 for all finite non-zero inputs so that:
+    //     - prod = a_norm * b_norm has leading 1 at bit 105 or 104
+    //     - c_norm has leading 1 at bit 52
+    // ========================================================================
+    logic [10:0] a_exp_eff, b_exp_eff, c_exp_eff;
+    assign a_exp_eff = (opA.is_sub && opA.exp == 11'd0) ? (fmt ? 11'd1 : 11'd897) : opA.exp;
+    assign b_exp_eff = (opB.is_sub && opB.exp == 11'd0) ? (fmt ? 11'd1 : 11'd897) : opB.exp;
+    assign c_exp_eff = (opC.is_sub && opC.exp == 11'd0) ? (fmt ? 11'd1 : 11'd897) : opC.exp;
+
+    logic [6:0] lzc_a_res, lzc_b_res, lzc_c_res;
+    logic [5:0] lzc_a, lzc_b, lzc_c;
+
+    assign lzc_a_res = lzc64({opA.frac, 11'd0});
+    assign lzc_b_res = lzc64({opB.frac, 11'd0});
+    assign lzc_c_res = lzc64({opC.frac, 11'd0});
+    assign lzc_a     = opA.is_sub ? lzc_a_res[5:0] : 6'd0;
+    assign lzc_b     = opB.is_sub ? lzc_b_res[5:0] : 6'd0;
+    assign lzc_c     = opC.is_sub ? lzc_c_res[5:0] : 6'd0;
+
+    logic [52:0]        a_norm_comb, b_norm_comb, c_norm_comb;
+    logic signed [12:0] a_exp_comb,  b_exp_comb,  c_exp_comb;
+
+    assign a_norm_comb = opA.frac << lzc_a;
+    assign b_norm_comb = opB.frac << lzc_b;
+    assign c_norm_comb = opC.frac << lzc_c;
+    assign a_exp_comb  = $signed({2'b00, a_exp_eff}) - $signed({7'd0, lzc_a});
+    assign b_exp_comb  = $signed({2'b00, b_exp_eff}) - $signed({7'd0, lzc_b});
+    assign c_exp_comb  = $signed({2'b00, c_exp_eff}) - $signed({7'd0, lzc_c});
+
+    // Registers latched on IDLE -> MUL
+    logic [52:0]        a_norm_q, b_norm_q, c_norm_q;
+    logic signed [12:0] a_exp_q,  b_exp_q,  c_exp_q;
+    logic               prod_sign_q, c_sign_q, eff_sub_q;
+    logic               use_c_q; // 1 for FMA with finite non-zero C; 0 for FMUL or C == 0
+    logic               fmt_q;
+    logic [2:0]         rm_q;
+
+    // ========================================================================
+    // STAGE 1 (MUL): 53x53 Product || 162-bit Alignment of C
+    // ========================================================================
+    logic [105:0]       mul_prod_comb;
+    logic signed [12:0] p_exp_comb;
+    logic signed [12:0] exp_diff_comb;
+    logic               c_dominant_comb;
+    logic signed [12:0] anchor_exp_comb;
+    logic [161:0]       p_vec_comb;
+    logic [161:0]       c_vec_comb;
+
+    assign mul_prod_comb = a_norm_q * b_norm_q;
+    assign p_exp_comb    = a_exp_q + b_exp_q - 13'sd1023;
+    assign exp_diff_comb = p_exp_comb - c_exp_q;
+
+    always_comb begin
+        logic signed [12:0] shamt_s;
+        logic [7:0]         shamt;
+        logic [161:0]       c_ext;
+        logic [161:0]       c_raw;
+        logic [161:0]       c_mask;
+        logic               c_sticky;
+
+        c_dominant_comb = use_c_q && (exp_diff_comb <= -13'sd57);
+        c_ext           = {c_norm_q, 109'd0};
+        shamt_s         = exp_diff_comb + 13'sd56;
+        shamt           = (shamt_s >= 13'sd161) ? 8'd161 : shamt_s[7:0];
+        c_raw           = 162'd0;
+        c_mask          = 162'd0;
+        c_sticky        = 1'b0;
+
+        if (!use_c_q) begin
+            // FMUL or FMA with C == 0: pass product directly
+            anchor_exp_comb = p_exp_comb + 13'sd56;
+            p_vec_comb      = {55'd0, mul_prod_comb, 1'b0};
+            c_vec_comb      = 162'd0;
+        end else if (c_dominant_comb) begin
+            // C >> P (c_exp - p_exp >= 57): P collapses cleanly into sticky bit 0
+            anchor_exp_comb = c_exp_q;
+            p_vec_comb      = 162'd1;
+            c_vec_comb      = c_ext;
+        end else begin
+            // Aligned on P's grid: bit 161 has weight 2^(p_exp + 56), P[105:0] at [106:1]
+            anchor_exp_comb = p_exp_comb + 13'sd56;
+            p_vec_comb      = {55'd0, mul_prod_comb, 1'b0};
+            if (shamt >= 8'd161) begin
+                c_vec_comb = 162'd1; // C != 0 shifted completely into sticky bit 0
+            end else begin
+                c_raw      = c_ext >> shamt;
+                c_mask     = ~(162'h3_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF << shamt);
+                c_sticky   = |(c_ext & c_mask);
+                c_vec_comb = {c_raw[161:1], c_raw[0] | c_sticky};
+            end
+        end
+    end
+
+    // Registers latched on MUL -> ADD
+    logic [161:0]       p_vec_q, c_vec_q;
+    logic signed [12:0] anchor_exp_q;
+
+    // ========================================================================
+    // STAGE 2 (ADD): 162-bit Magnitude Add / Subtract
+    // ========================================================================
+    logic [162:0] sum_abs_comb;
+    logic         res_sign_comb;
+
+    always_comb begin
+        logic [162:0] diff_pc;
+        diff_pc = 163'd0;
+        if (!eff_sub_q || !use_c_q) begin
+            sum_abs_comb  = {1'b0, p_vec_q} + {1'b0, c_vec_q};
+            res_sign_comb = prod_sign_q;
+        end else begin
+            diff_pc = {1'b0, p_vec_q} - {1'b0, c_vec_q};
+            if (!diff_pc[162]) begin
+                sum_abs_comb  = diff_pc;
+                res_sign_comb = prod_sign_q;
+            end else begin
+                sum_abs_comb  = {1'b0, c_vec_q} - {1'b0, p_vec_q};
+                res_sign_comb = c_sign_q;
+            end
+        end
+    end
+
+    // Registers latched on ADD -> NORM
+    logic [162:0]       sum_abs_q;
+    logic               res_sign_q;
+    logic signed [12:0] top_exp_q;
+
+    // ========================================================================
+    // STAGE 3 (NORM): 163-bit Leading Zero Count & Left Normalization Shift
+    // ========================================================================
+    logic [191:0]       lzc_in_192;
+    logic [6:0]         lzc_hi, lzc_mid, lzc_lo;
+    logic               lzc_valid_comb;
+    logic [7:0]         lzc_cnt_comb;
+    logic [162:0]       norm_sig_comb;
+    logic signed [12:0] norm_exp_comb;
+
+    assign lzc_in_192 = {sum_abs_q, 29'd0};
+    assign lzc_hi     = lzc64(lzc_in_192[191:128]);
+    assign lzc_mid    = lzc64(lzc_in_192[127:64]);
+    assign lzc_lo     = lzc64(lzc_in_192[63:0]);
+
+    always_comb begin
+        lzc_valid_comb = lzc_hi[6] | lzc_mid[6] | lzc_lo[6];
+        if      (lzc_hi[6])  lzc_cnt_comb = {2'd0, lzc_hi[5:0]};
+        else if (lzc_mid[6]) lzc_cnt_comb = 8'd64  + {2'd0, lzc_mid[5:0]};
+        else                 lzc_cnt_comb = 8'd128 + {2'd0, lzc_lo[5:0]};
+    end
+
+    assign norm_sig_comb = sum_abs_q << lzc_cnt_comb;
+    assign norm_exp_comb = top_exp_q - $signed({5'd0, lzc_cnt_comb});
+
+    // Registers latched on NORM -> ROUND
+    logic [54:0]        norm_top_q;    // norm_sig[162:108] = 53-bit sig + G + R
+    logic               norm_sticky_q; // |norm_sig[107:0]
+    logic signed [12:0] norm_exp_q;
+    logic               norm_zero_q;
+
+    // ========================================================================
+    // STAGE 4 (ROUND): Gradual Underflow Right-Shift, IEEE-754 Rounding & Pack
+    // ========================================================================
+    logic signed [12:0] min_norm_exp;
+    logic               subnormal_path;
+    logic signed [12:0] sub_rshift_s;
+    logic [52:0]        round_frac_in;
+    logic               round_g_in, round_r_in, round_s_in;
+    logic signed [12:0] round_exp_in;
+
+    assign min_norm_exp   = fmt_q ? 13'sd1 : 13'sd897;
+    assign subnormal_path = !norm_zero_q && (norm_exp_q < min_norm_exp);
+    assign sub_rshift_s   = min_norm_exp - norm_exp_q;
+
+    always_comb begin
+        logic [55:0] sub_in;
+        logic [55:0] sub_shifted;
+        logic [55:0] sub_mask;
+        logic        sub_sticky_out;
+
+        sub_in         = {norm_top_q, norm_sticky_q};
+        sub_shifted    = 56'd0;
+        sub_mask       = 56'd0;
+        sub_sticky_out = 1'b0;
+
+        if (subnormal_path) begin
+            round_exp_in = min_norm_exp;
+            if (sub_rshift_s >= 13'sd56) begin
+                round_frac_in = 53'd0;
+                round_g_in    = 1'b0;
+                round_r_in    = 1'b0;
+                round_s_in    = 1'b1; // Guaranteed non-zero magnitude
+            end else begin
+                sub_shifted    = sub_in >> sub_rshift_s[5:0];
+                sub_mask       = ~(56'hFF_FFFF_FFFF_FFFF << sub_rshift_s[5:0]);
+                sub_sticky_out = |(sub_in & sub_mask);
+                round_frac_in  = sub_shifted[55:3];
+                round_g_in     = sub_shifted[2];
+                round_r_in     = sub_shifted[1];
+                round_s_in     = sub_shifted[0] | sub_sticky_out;
+            end
+        end else begin
+            round_exp_in  = norm_exp_q;
+            round_frac_in = norm_top_q[54:2];
+            round_g_in    = norm_top_q[1];
+            round_r_in    = norm_top_q[0];
+            round_s_in    = norm_sticky_q;
+        end
+    end
+
+    // IEEE-754 Rounding Logic (Single & Double, All 5 Rounding Modes)
+    logic               rnd_lsb, rnd_g, rnd_r, rnd_s;
+    logic               round_nx, round_up, mant_ovf;
+    logic [52:0]        round_frac_out;
+    logic signed [12:0] round_exp_out;
+    logic               round_ovf_to_inf;
+    logic [10:0]        round_exp_s;
+
+    always_comb begin
+        if (fmt_q) begin
+            rnd_lsb = round_frac_in[0];
+            rnd_g   = round_g_in;
+            rnd_r   = round_r_in;
+            rnd_s   = round_s_in;
+        end else begin
+            rnd_lsb = round_frac_in[29];
+            rnd_g   = round_frac_in[28];
+            rnd_r   = round_frac_in[27];
+            rnd_s   = (|round_frac_in[26:0]) | round_g_in | round_r_in | round_s_in;
+        end
+    end
+
+    assign round_nx = rnd_g | rnd_r | rnd_s;
+
+    always_comb begin
+        case (rm_q)
+            RM_RNE:  round_up = rnd_g & (rnd_r | rnd_s | rnd_lsb);
+            RM_RTZ:  round_up = 1'b0;
+            RM_RDN:  round_up = res_sign_q & round_nx;
+            RM_RUP:  round_up = (~res_sign_q) & round_nx;
+            RM_RMM:  round_up = rnd_g;
+            default: round_up = 1'b0;
+        endcase
+    end
+
+    assign mant_ovf       = (fmt_q ? (&round_frac_in) : (&round_frac_in[52:29])) & round_up;
+    assign round_frac_out = mant_ovf ? {1'b1, 52'd0}
+                                     : (fmt_q ? (round_frac_in + {52'd0, round_up})
+                                              : {round_frac_in[52:29] + {23'd0, round_up}, 29'd0});
+    assign round_exp_out  = mant_ovf ? (round_exp_in + 13'sd1) : round_exp_in;
+
+    assign round_ovf_to_inf = (rm_q == RM_RNE) || (rm_q == RM_RMM) ||
+                              ((rm_q == RM_RDN) &&  res_sign_q) ||
+                              ((rm_q == RM_RUP) && !res_sign_q);
+
+    assign round_exp_s = round_exp_out[10:0] - 11'd896;
+
+    // ========================================================================
+    // FSM Sequential Logic & Output Registers
+    // ========================================================================
+    logic [63:0] fsm_result_reg;
+    logic [4:0]  flags_reg;
+    logic        fsm_done_reg;
+
+    always_ff @(posedge clk or posedge reset) begin
+        if (reset) begin
+            state          <= IDLE;
+            fsm_done_reg   <= 1'b0;
+            flags_reg      <= 5'd0;
+            fsm_result_reg <= 64'd0;
+            a_norm_q       <= 53'd0;
+            b_norm_q       <= 53'd0;
+            c_norm_q       <= 53'd0;
+            a_exp_q        <= 13'sd0;
+            b_exp_q        <= 13'sd0;
+            c_exp_q        <= 13'sd0;
+            prod_sign_q    <= 1'b0;
+            c_sign_q       <= 1'b0;
+            eff_sub_q      <= 1'b0;
+            use_c_q        <= 1'b0;
+            fmt_q          <= 1'b0;
+            rm_q           <= 3'd0;
+            p_vec_q        <= 162'd0;
+            c_vec_q        <= 162'd0;
+            anchor_exp_q   <= 13'sd0;
+            sum_abs_q      <= 163'd0;
+            res_sign_q     <= 1'b0;
+            top_exp_q      <= 13'sd0;
+            norm_top_q     <= 55'd0;
+            norm_sticky_q  <= 1'b0;
+            norm_exp_q     <= 13'sd0;
+            norm_zero_q    <= 1'b0;
+        end else begin
+            state <= next_state;
+
+            case (state)
+                IDLE: begin
+                    fsm_done_reg <= 1'b0;
+                    flags_reg    <= 5'd0;
+
+                    if (start && !is_fast_op) begin
+                        a_norm_q    <= a_norm_comb;
+                        b_norm_q    <= b_norm_comb;
+                        c_norm_q    <= c_norm_comb;
+                        a_exp_q     <= a_exp_comb;
+                        b_exp_q     <= b_exp_comb;
+                        c_exp_q     <= c_exp_comb;
+                        prod_sign_q <= prod_sign_in;
+                        c_sign_q    <= c_sign_in;
+                        eff_sub_q   <= eff_sub_in;
+                        use_c_q     <= is_fma && !c_zero;
+                        fmt_q       <= fmt;
+                        rm_q        <= rm;
+                    end
+                end
+
+                MUL: begin
+                    fsm_done_reg <= 1'b0;
+                    p_vec_q      <= p_vec_comb;
+                    c_vec_q      <= c_vec_comb;
+                    anchor_exp_q <= anchor_exp_comb;
+                end
+
+                ADD: begin
+                    fsm_done_reg <= 1'b0;
+                    sum_abs_q    <= sum_abs_comb;
+                    res_sign_q   <= res_sign_comb;
+                    top_exp_q    <= anchor_exp_q + 13'sd1;
+                end
+
+                NORM: begin
+                    fsm_done_reg  <= 1'b0;
+                    norm_top_q    <= norm_sig_comb[162:108];
+                    norm_sticky_q <= |norm_sig_comb[107:0];
+                    norm_exp_q    <= norm_exp_comb;
+                    norm_zero_q   <= !lzc_valid_comb;
+                end
+
+                ROUND: begin
+                    fsm_done_reg <= 1'b1;
+                    if (norm_zero_q) begin
+                        // Exact cancellation to zero (IEEE-754 Section 6.3 sign rule)
+                        fsm_result_reg <= pack_zero(rm_q == RM_RDN, fmt_q);
+                        flags_reg      <= 5'b00000;
+                    end else if (subnormal_path) begin
+                        if (round_frac_out[52]) begin
+                            // Rounded up from max subnormal to min normal (tininess after rounding: UF=0)
+                            fsm_result_reg <= fmt_q ? {res_sign_q, 11'd1, 52'd0}
+                                                    : {32'hFFFFFFFF, res_sign_q, 8'd1, 23'd0};
+                            flags_reg      <= {4'b0000, round_nx};
+                        end else begin
+                            // Gradual underflow: subnormal or signed zero
+                            fsm_result_reg <= fmt_q ? {res_sign_q, 11'd0, round_frac_out[51:0]}
+                                                    : {32'hFFFFFFFF, res_sign_q, 8'd0, round_frac_out[51:29]};
+                            flags_reg      <= {3'b000, round_nx, round_nx};
+                        end
+                    end else if (round_exp_out >= (fmt_q ? 13'sd2047 : 13'sd1151)) begin
+                        // Overflow to +/-Inf or +/-MAX_FINITE per rounding mode (OF | NX)
+                        fsm_result_reg <= round_ovf_to_inf ? pack_inf(res_sign_q, fmt_q)
+                                                           : pack_max_finite(res_sign_q, fmt_q);
+                        flags_reg      <= 5'b00101;
+                    end else begin
+                        // Normal IEEE-754 Single (NaN-boxed) or Double result
+                        fsm_result_reg <= fmt_q ? {res_sign_q, round_exp_out[10:0], round_frac_out[51:0]}
+                                                : {32'hFFFFFFFF, res_sign_q, round_exp_s[7:0], round_frac_out[51:29]};
+                        flags_reg      <= {4'b0000, round_nx};
+                    end
+                end
+
+                default: begin
+                    fsm_done_reg <= 1'b0;
+                end
+            endcase
+        end
+    end
+
+    // FSM Next-State Logic
+    always_comb begin
+        next_state = state;
+        case (state)
+            IDLE:    if (start && !is_fast_op) next_state = MUL;
+            MUL:     next_state = ADD;
+            ADD:     next_state = NORM;
+            NORM:    next_state = ROUND;
+            ROUND:   next_state = IDLE;
+            default: next_state = IDLE;
+        endcase
+    end
+
+    // Unused-signal sink for Verilator -Wall cleanliness
+    logic _unused_fma;
+    assign _unused_fma = &{1'b0, lzc_a_res[6], lzc_b_res[6], lzc_c_res[6],
+                           round_exp_out[12:11], round_exp_s[10:8], sub_rshift_s[12:6]};
+
+    // Output Routing
+    assign result = fast_path_active ? fast_result : fsm_result_reg;
+    assign done   = fast_path_active ? 1'b1        : fsm_done_reg;
+    assign fflags = fast_path_active ? fast_fflags : flags_reg;
+
 endmodule
