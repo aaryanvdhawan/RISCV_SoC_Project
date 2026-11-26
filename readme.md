@@ -9,9 +9,9 @@ This repository contains the design and implementation of a RISC-V System on Chi
 
 ## DISCLAIMER
 
-This project is/was being developed using Google Gemini IE Generative AI. I am using/used this because I felt that the plans for the project were extremely ambitious (For a single person) and I wanted to test how much AI can actually assist in Hardware Design. For reference, I have accredited degrees in computer architecture and VLSI circuit design, as such I can understand the output and discern right from wrong in this context. ***IT IS EXTREMELY IMPORTANT*** that anyone who uses generative AI for anything understands that AI is not a replacement, but a tool.
+This project is/was being developed using Google Gemini IE Generative AI. I am using it to develop my skills and understanding of proper practices, and quite frankly, using this as a living documentary on how AI is getting better at low-level digital logic design and verification. ***IT IS EXTREMELY IMPORTANT*** that anyone who uses generative AI for anything understands that AI is not a replacement, but a tool. I am using it to automate certain processes and manage the codebase as it continues to grow. This tool is here to stay so I've elected to get better at using it.
 
-***I DO NOT CONDONE THE USE OF AI*** for things like creative work (art, graphics, music, video) and the expansive, infititely scaling nature of the AI industry and the expansion of data centers as they have legitmate impacts on the environment and society. While I'd very much prefer to use a local LLM for this project, my testing with my current configuration has not yielded good results. When I have the resources to do so, I will look to switch to a local LLM for this project.
+***I DO NOT CONDONE THE USE OF AI*** for things like creative work (art, graphics, music, video). AI has serious impacts on society as it has shown to raise energy prices, water bills, and air quality. In my usage of local AI models, I've found that they run out of context extremely quickly, hence I'm using a cloud-based one. I'd prefer local, but just don't have the capabilities yet.
 
 ---
 
