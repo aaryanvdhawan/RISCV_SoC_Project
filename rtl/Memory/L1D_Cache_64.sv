@@ -1,18 +1,18 @@
 `timescale 1ns/1ps
 module L1D_Cache_64 #(
     parameter ADDR_WIDTH = 32,
-    parameter DATA_WIDTH = 64,  // Configurable: 32 or 64
+    parameter DATA_WIDTH = 64,  // Fixed 64-bit SRAM-backed implementation (4KB = 4 x 128x64b)
     parameter SETS = 64,        // 64 Sets x 4 Ways x 16 Bytes = 4096 Bytes (4KB)
     parameter WAYS = 4
 )(
     input  logic                  clk,
     input  logic                  reset,
-    
-    // CPU Interface
+
+    // CPU Interface (100% unchanged port list for future LSQ)
     input  logic [ADDR_WIDTH-1:0] cpu_req_addr,
     input  logic                  cpu_req_valid,
-    input  logic                  cpu_write_en,   
-    input  logic [(DATA_WIDTH/8)-1:0] cpu_write_strb, 
+    input  logic                  cpu_write_en,
+    input  logic [(DATA_WIDTH/8)-1:0] cpu_write_strb,
     input  logic [DATA_WIDTH-1:0] cpu_write_data,
     output logic [DATA_WIDTH-1:0] cpu_read_data,
     output logic                  dcache_stall,
@@ -25,14 +25,14 @@ module L1D_Cache_64 #(
     output logic [7:0]            m_axi_awlen,
     output logic [2:0]            m_axi_awsize,
     output logic [1:0]            m_axi_awburst,
-    
+
     // Write Data Channel
     output logic [DATA_WIDTH-1:0] m_axi_wdata,
     output logic [(DATA_WIDTH/8)-1:0] m_axi_wstrb,
     output logic                  m_axi_wlast,
     output logic                  m_axi_wvalid,
     input  logic                  m_axi_wready,
-    
+
     // Write Response Channel
     input  logic [1:0]            m_axi_bresp,
     input  logic                  m_axi_bvalid,
@@ -45,7 +45,7 @@ module L1D_Cache_64 #(
     output logic [7:0]            m_axi_arlen,
     output logic [2:0]            m_axi_arsize,
     output logic [1:0]            m_axi_arburst,
-    
+
     // Read Data Channel
     input  logic [DATA_WIDTH-1:0] m_axi_rdata,
     input  logic [1:0]            m_axi_rresp,
@@ -54,36 +54,34 @@ module L1D_Cache_64 #(
     output logic                  m_axi_rready
 );
 
-    // Derived Constants for Parameterization
+    // Derived Constants
     localparam LINE_SIZE_BITS = 128; // Fixed 16-byte line
     localparam DATA_BYTES     = DATA_WIDTH / 8;
-    localparam OFFSET_BITS    = $clog2(LINE_SIZE_BITS / 8); 
-    localparam INDEX_BITS     = $clog2(SETS);
-    localparam TAG_BITS       = ADDR_WIDTH - INDEX_BITS - OFFSET_BITS;
-    
-    localparam WORD_BITS      = $clog2(DATA_BYTES);
-    localparam WORDS_PER_LINE = LINE_SIZE_BITS / DATA_WIDTH;
-    localparam OFFSET_W_BITS  = (WORDS_PER_LINE > 1) ? $clog2(WORDS_PER_LINE) : 1;
-    
-    localparam AXI_BEATS      = LINE_SIZE_BITS / DATA_WIDTH;
-    localparam BEAT_BITS      = (AXI_BEATS > 1) ? $clog2(AXI_BEATS) : 1;
+    localparam OFFSET_BITS    = $clog2(LINE_SIZE_BITS / 8); // 4
+    localparam INDEX_BITS     = $clog2(SETS);               // 6
+    localparam TAG_BITS       = ADDR_WIDTH - INDEX_BITS - OFFSET_BITS; // 22
 
-    // Cache Storage Arrays
-    logic [LINE_SIZE_BITS-1:0] data  [WAYS][SETS];
-    logic [TAG_BITS-1:0]       tags  [WAYS][SETS];
-    logic                      valid [WAYS][SETS];
-    logic                      dirty [WAYS][SETS];
-    logic [2:0]                plru  [SETS]; 
+    localparam WORD_BITS      = $clog2(DATA_BYTES);         // 3
+    localparam WORDS_PER_LINE = LINE_SIZE_BITS / DATA_WIDTH; // 2
+    localparam OFFSET_W_BITS  = (WORDS_PER_LINE > 1) ? $clog2(WORDS_PER_LINE) : 1; // 1
+
+    localparam AXI_BEATS      = LINE_SIZE_BITS / DATA_WIDTH; // 2
+    localparam BEAT_BITS      = (AXI_BEATS > 1) ? $clog2(AXI_BEATS) : 1; // 1
+
+    // Tag, Metadata & PLRU Arrays (Flip-Flops)
+    logic [TAG_BITS-1:0] tags  [WAYS][SETS];
+    logic                valid [WAYS][SETS];
+    logic                dirty [WAYS][SETS];
+    logic [2:0]          plru  [SETS];
 
     // Address Slicing
     logic [TAG_BITS-1:0]      tag;
     logic [INDEX_BITS-1:0]    index;
-    logic [OFFSET_W_BITS-1:0] offset; 
+    logic [OFFSET_W_BITS-1:0] offset;
 
     assign tag    = cpu_req_addr[ADDR_WIDTH-1 : OFFSET_BITS+INDEX_BITS];
     assign index  = cpu_req_addr[OFFSET_BITS+INDEX_BITS-1 : OFFSET_BITS];
-    
-    // Handle case where line is exactly 1 word 
+
     generate
         if (WORDS_PER_LINE > 1) begin : gen_word_offset
             assign offset = cpu_req_addr[OFFSET_BITS-1 : WORD_BITS];
@@ -92,8 +90,12 @@ module L1D_Cache_64 #(
         end
     endgenerate
 
+    // Unused tie-off for response / sub-word bits
+    logic _unused_l1d;
+    assign _unused_l1d = &{1'b0, m_axi_bresp, m_axi_rresp, cpu_req_addr[WORD_BITS-1:0]};
+
     // Hit/Miss Logic
-    logic hit;
+    logic       hit;
     logic [1:0] hit_way_idx;
 
     always_comb begin
@@ -116,29 +118,133 @@ module L1D_Cache_64 #(
         else if (!valid[2][index]) victim_way = 2'd2;
         else if (!valid[3][index]) victim_way = 2'd3;
         else begin
-            if (plru[index][0] == 0) // Pointing Left
-                victim_way = (plru[index][1] == 0) ? 2'd0 : 2'd1;
-            else                     // Pointing Right
-                victim_way = (plru[index][2] == 0) ? 2'd2 : 2'd3;
+            if (plru[index][0] == 1'b0)
+                victim_way = (plru[index][1] == 1'b0) ? 2'd0 : 2'd1;
+            else
+                victim_way = (plru[index][2] == 1'b0) ? 2'd2 : 2'd3;
         end
     end
 
     // FSM States
     typedef enum logic [2:0] {
-        IDLE, AXI_AW_START, AXI_W_WAIT, AXI_B_WAIT, AXI_AR_START, AXI_R_WAIT, ALLOCATE
+        IDLE,
+        READ_RESP,
+        AXI_AW_START,
+        AXI_W_WAIT,
+        AXI_B_WAIT,
+        AXI_AR_START,
+        AXI_R_WAIT,
+        ALLOCATE
     } state_t;
     typedef logic [BEAT_BITS-1:0] beat_t;
 
-    state_t state;
-    beat_t                     beat_count;
-    logic [LINE_SIZE_BITS-1:0] line_buffer;
+    state_t               state;
+    beat_t                beat_count;
+    logic [1:0]           hit_way_reg;
+    logic [1:0]           victim_way_reg;
+    logic [TAG_BITS-1:0]  miss_tag_reg;
+    logic [INDEX_BITS-1:0] miss_index_reg;
+    logic [TAG_BITS-1:0]  evict_tag_reg;
+
+    // --- Synchronous SRAM Data Arrays (4 Ways x 128 x 64b = 4 KB) ---
+    logic        sram_cs_n  [WAYS];
+    logic        sram_we_n  [WAYS];
+    logic [7:0]  sram_wmask [WAYS];
+    logic [6:0]  sram_addr  [WAYS];
+    logic [63:0] sram_din   [WAYS];
+    logic [63:0] sram_dout  [WAYS];
+
+    always_comb begin
+        for (int w = 0; w < WAYS; w++) begin
+            sram_cs_n[w]  = 1'b1;
+            sram_we_n[w]  = 1'b1;
+            sram_wmask[w] = 8'h00;
+            sram_addr[w]  = {index, offset};
+            sram_din[w]   = cpu_write_data;
+        end
+
+        case (state)
+            IDLE: begin
+                if (cpu_req_valid) begin
+                    if (hit) begin
+                        sram_cs_n[hit_way_idx]  = 1'b0;
+                        sram_addr[hit_way_idx]  = {index, offset};
+                        if (cpu_write_en) begin
+                            // Single-cycle Store Hit write directly into SRAM
+                            sram_we_n[hit_way_idx]  = 1'b0;
+                            sram_wmask[hit_way_idx] = cpu_write_strb;
+                            sram_din[hit_way_idx]   = cpu_write_data;
+                        end else begin
+                            // Cycle 0 of 1-cycle synchronous Load Hit read
+                            sram_we_n[hit_way_idx]  = 1'b1;
+                        end
+                    end else if (valid[victim_way][index] && dirty[victim_way][index]) begin
+                        // Pre-read beat 0 of dirty victim line before AXI_AW_START
+                        sram_cs_n[victim_way] = 1'b0;
+                        sram_we_n[victim_way] = 1'b1;
+                        sram_addr[victim_way] = {index, 1'b0};
+                    end
+                end
+            end
+
+            AXI_AW_START: begin
+                // Keep beat 0 freshly driven on sram_dout[victim_way_reg]
+                sram_cs_n[victim_way_reg] = 1'b0;
+                sram_we_n[victim_way_reg] = 1'b1;
+                sram_addr[victim_way_reg] = {miss_index_reg, 1'b0};
+            end
+
+            AXI_W_WAIT: begin
+                // Stream beat 0 while pre-reading beat 1 on handshake; keep beat 1 driven until accepted
+                sram_cs_n[victim_way_reg] = 1'b0;
+                sram_we_n[victim_way_reg] = 1'b1;
+                if (beat_count == 1'b0 && m_axi_wready) begin
+                    sram_addr[victim_way_reg] = {miss_index_reg, 1'b1};
+                end else begin
+                    sram_addr[victim_way_reg] = {miss_index_reg, beat_count};
+                end
+            end
+
+            AXI_R_WAIT: begin
+                // Direct AXI-to-SRAM refill write (eliminates 128-bit line_buffer)
+                if (m_axi_rvalid) begin
+                    sram_cs_n[victim_way_reg]  = 1'b0;
+                    sram_we_n[victim_way_reg]  = 1'b0;
+                    sram_wmask[victim_way_reg] = 8'hFF;
+                    sram_addr[victim_way_reg]  = {miss_index_reg, beat_count};
+                    sram_din[victim_way_reg]   = m_axi_rdata;
+                end
+            end
+
+            default: ;
+        endcase
+    end
+
+    genvar g_w;
+    generate
+        for (g_w = 0; g_w < WAYS; g_w++) begin : gen_way
+            sram_sp_64x128_wm u_data_sram (
+                .clk   (clk),
+                .cs_n  (sram_cs_n[g_w]),
+                .we_n  (sram_we_n[g_w]),
+                .wmask (sram_wmask[g_w]),
+                .addr  (sram_addr[g_w]),
+                .din   (sram_din[g_w]),
+                .dout  (sram_dout[g_w])
+            );
+        end
+    endgenerate
 
     // Main Sequential Block
     always_ff @(posedge clk) begin
         if (reset) begin
-            state <= IDLE;
-            beat_count <= '0;
-            line_buffer <= {{(LINE_SIZE_BITS-4){1'b0}}, m_axi_bresp, m_axi_rresp};
+            state          <= IDLE;
+            beat_count     <= '0;
+            hit_way_reg    <= 2'd0;
+            victim_way_reg <= 2'd0;
+            miss_tag_reg   <= '0;
+            miss_index_reg <= '0;
+            evict_tag_reg  <= '0;
             for (int i = 0; i < WAYS; i++) begin
                 for (int j = 0; j < SETS; j++) begin
                     valid[i][j] <= 1'b0;
@@ -151,14 +257,13 @@ module L1D_Cache_64 #(
                 IDLE: begin
                     if (cpu_req_valid) begin
                         if (hit) begin
-                            // 1. HIT: Resolve Immediately
                             if (cpu_write_en) begin
-                                // Apply parameterized byte-enables
-                                for (int b = 0; b < DATA_BYTES; b++) begin
-                                    if (cpu_write_strb[b]) 
-                                        data[hit_way_idx][index][int'(offset)*DATA_WIDTH + b*8 +: 8] <= cpu_write_data[b*8 +: 8];
-                                end
+                                // Store Hit: single-cycle SRAM write + mark dirty
                                 dirty[hit_way_idx][index] <= 1'b1;
+                            end else begin
+                                // Load Hit: 1-cycle synchronous read response
+                                hit_way_reg <= hit_way_idx;
+                                state       <= READ_RESP;
                             end
                             // Update PLRU tree
                             case (hit_way_idx)
@@ -168,9 +273,12 @@ module L1D_Cache_64 #(
                                 2'd3: begin plru[index][0] <= 1'b0; plru[index][2] <= 1'b0; end
                                 default: ;
                             endcase
-                        end 
-                        else begin
-                            // 2. MISS: Trigger Eviction or Refill
+                        end else begin
+                            // Miss: latch miss metadata and trigger eviction or refill
+                            victim_way_reg <= victim_way;
+                            miss_tag_reg   <= tag;
+                            miss_index_reg <= index;
+                            evict_tag_reg  <= tags[victim_way][index];
                             if (valid[victim_way][index] && dirty[victim_way][index]) begin
                                 state <= AXI_AW_START;
                             end else begin
@@ -180,10 +288,14 @@ module L1D_Cache_64 #(
                     end
                 end
 
-                // WRITE-BACK SEQUENCE 
+                READ_RESP: begin
+                    state <= IDLE;
+                end
+
+                // WRITE-BACK SEQUENCE
                 AXI_AW_START: begin
                     if (m_axi_awready) begin
-                        state <= AXI_W_WAIT;
+                        state      <= AXI_W_WAIT;
                         beat_count <= '0;
                     end
                 end
@@ -199,38 +311,34 @@ module L1D_Cache_64 #(
                     if (m_axi_bvalid) state <= AXI_AR_START;
                 end
 
-                // REFILL SEQUENCE 
+                // REFILL SEQUENCE
                 AXI_AR_START: begin
                     if (m_axi_arready) begin
-                        state <= AXI_R_WAIT;
+                        state      <= AXI_R_WAIT;
                         beat_count <= '0;
                     end
                 end
 
                 AXI_R_WAIT: begin
                     if (m_axi_rvalid) begin
-                        line_buffer[int'(beat_count)*DATA_WIDTH +: DATA_WIDTH] <= m_axi_rdata;
                         if (m_axi_rlast) state <= ALLOCATE;
                         else beat_count <= beat_count + beat_t'(1);
                     end
                 end
 
                 ALLOCATE: begin
-                    // Write new line into cache array
-                    data[victim_way][index]  <= line_buffer;
-                    tags[victim_way][index]  <= tag;
-                    valid[victim_way][index] <= 1'b1;
-                    dirty[victim_way][index] <= 1'b0;
-                    
-                    // Update PLRU tree
-                    case (victim_way)
-                        2'd0: begin plru[index][0] <= 1'b1; plru[index][1] <= 1'b1; end
-                        2'd1: begin plru[index][0] <= 1'b1; plru[index][1] <= 1'b0; end
-                        2'd2: begin plru[index][0] <= 1'b0; plru[index][2] <= 1'b1; end
-                        2'd3: begin plru[index][0] <= 1'b0; plru[index][2] <= 1'b0; end
+                    tags[victim_way_reg][miss_index_reg]  <= miss_tag_reg;
+                    valid[victim_way_reg][miss_index_reg] <= 1'b1;
+                    dirty[victim_way_reg][miss_index_reg] <= 1'b0;
+
+                    case (victim_way_reg)
+                        2'd0: begin plru[miss_index_reg][0] <= 1'b1; plru[miss_index_reg][1] <= 1'b1; end
+                        2'd1: begin plru[miss_index_reg][0] <= 1'b1; plru[miss_index_reg][1] <= 1'b0; end
+                        2'd2: begin plru[miss_index_reg][0] <= 1'b0; plru[miss_index_reg][2] <= 1'b1; end
+                        2'd3: begin plru[miss_index_reg][0] <= 1'b0; plru[miss_index_reg][2] <= 1'b0; end
                         default: ;
                     endcase
-                    
+
                     state <= IDLE;
                 end
 
@@ -240,12 +348,14 @@ module L1D_Cache_64 #(
     end
 
     // Output Logic
-    assign cpu_read_data = hit ? data[hit_way_idx][index][int'(offset)*DATA_WIDTH +: DATA_WIDTH] : '0;
-    assign dcache_stall  = (cpu_req_valid && !hit) || (state != IDLE);
+    assign cpu_read_data = (state == READ_RESP) ? sram_dout[hit_way_reg] : '0;
+    assign dcache_stall  = (state == IDLE)      ? (cpu_req_valid && (!hit || !cpu_write_en)) :
+                           (state == READ_RESP) ? 1'b0 :
+                                                  1'b1;
 
     // AXI Master Static Routing
-    assign m_axi_araddr  = {cpu_req_addr[ADDR_WIDTH-1:OFFSET_BITS], {OFFSET_BITS{1'b0}}};
-    assign m_axi_awaddr  = {tags[victim_way][index], index, {OFFSET_BITS{1'b0}}};
+    assign m_axi_araddr  = {miss_tag_reg, miss_index_reg, {OFFSET_BITS{1'b0}}};
+    assign m_axi_awaddr  = {evict_tag_reg, miss_index_reg, {OFFSET_BITS{1'b0}}};
 
     // Control Handshakes
     assign m_axi_awvalid = (state == AXI_AW_START);
@@ -258,14 +368,14 @@ module L1D_Cache_64 #(
     assign m_axi_awlen   = 8'($unsigned(AXI_BEATS - 1));
     assign m_axi_awsize  = 3'($unsigned($clog2(DATA_BYTES)));
     assign m_axi_awburst = 2'b01; // INCR
-    
+
     assign m_axi_arlen   = 8'($unsigned(AXI_BEATS - 1));
     assign m_axi_arsize  = 3'($unsigned($clog2(DATA_BYTES)));
     assign m_axi_arburst = 2'b01; // INCR
 
-    // Write Data Multiplexer
-    assign m_axi_wdata   = data[victim_way][index][int'(beat_count)*DATA_WIDTH +: DATA_WIDTH];
-    assign m_axi_wstrb   = {DATA_BYTES{1'b1}}; 
+    // Write Data Multiplexer (directly from synchronous SRAM dout)
+    assign m_axi_wdata   = sram_dout[victim_way_reg];
+    assign m_axi_wstrb   = {DATA_BYTES{1'b1}};
     assign m_axi_wlast   = (state == AXI_W_WAIT) && (beat_count == beat_t'(AXI_BEATS - 1));
 
 endmodule

@@ -3,10 +3,10 @@
   "unit_kind": "module",
   "category": "Memory",
   "source_file": "rtl/Memory/L1D_Cache_64.sv",
-  "file_sha256": "156b2599f7cedb058fc8beea2a0c42a1e9fbf26d9ab596fac397d304ad45905b",
-  "module_sha256": "88a713501c17bd3eff4f0105ac37c125b663efc900a798bca193b99dd8abf8cc",
-  "last_updated": "2026-11-26 05:30 UTC",
-  "overview": "Parameterized 4KB 4-way set-associative write-back, write-allocate L1 Data Cache (64 sets x 4 ways x 16-byte lines) with a 64-bit CPU data interface and a 64-bit AXI4 burst manager interface. Resolves read and write hits in a single cycle using byte-enable strobes (`cpu_write_strb`) and tree-based Pseudo-LRU (`plru`) replacement, and sequences dirty-victim write-back bursts (`AW`/`W`/`B`) followed by line refill bursts (`AR`/`R`) via a 7-state FSM on cache misses.",
+  "file_sha256": "0ce60d4ebbebee0522090a6a8decc1d1b5585509300e1fa41afb36ce500fad7e",
+  "module_sha256": "48532f365391cfe0f03b97c17222ac68ca08cc8d34a1e2be4cf34ca61bf0962d",
+  "last_updated": "2026-11-27 18:25 UTC",
+  "overview": "4KB 4-way set-associative write-back, write-allocate L1 Data Cache (64 sets x 4 ways x 16-byte lines) backed by four synchronous single-port byte-masked 128x64-bit SRAM macros (`sram_sp_64x128_wm`) with a 64-bit CPU data interface and a 64-bit AXI4 burst manager interface. Resolves store hits in a single cycle (`dcache_stall = 0`) using `cpu_write_strb`, resolves load hits via a clean 1-cycle synchronous read FSM (`IDLE` stalls 1 cycle -> `READ_RESP` returns `cpu_read_data` with `dcache_stall = 0`), uses tree-based Pseudo-LRU (`plru`) replacement, and sequences dirty-victim write-back bursts (`AW`/`W`/`B`) followed by direct-to-SRAM line refill bursts (`AR`/`R`) via an 8-state FSM.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -14,7 +14,13 @@
         "instance_name": "l1_dcache_inst"
       }
     ],
-    "submodules": []
+    "submodules": [
+      {
+        "module_type": "sram_sp_64x128_wm",
+        "instance_name": "u_data_sram",
+        "description": "Per-way 1KB (128x64-bit) byte-masked synchronous single-port SRAM array storing 64 cache lines of 2 doublewords each (instantiated once per way in `gen_way[0:3]`)."
+      }
+    ]
   },
   "parameters": [
     {
@@ -120,7 +126,7 @@
     {
       "name": "state_t",
       "kind": "enum",
-      "definition": "enum logic [2:0] { IDLE, AXI_AW_START, AXI_W_WAIT, AXI_B_WAIT, AXI_AR_START, AXI_R_WAIT, ALLOCATE }",
+      "definition": "enum logic [2:0] { IDLE, READ_RESP, AXI_AW_START, AXI_W_WAIT, AXI_B_WAIT, AXI_AR_START, AXI_R_WAIT, ALLOCATE }",
       "description": "3-bit cache controller FSM state enumeration (`IDLE`, `AXI_AW_START`, `AXI_W_WAIT`, `AXI_B_WAIT`, `AXI_AR_START`, `AXI_R_WAIT`, `ALLOCATE`)."
     }
   ],
@@ -179,14 +185,14 @@
       "direction": "output",
       "type": "logic",
       "width": "[DATA_WIDTH-1:0]",
-      "description": "64-bit combinational read data returned to the CPU on a cache hit."
+      "description": "64-bit synchronous read data driven from `sram_dout[hit_way_reg]` in `READ_RESP` (zero in other states)."
     },
     {
       "name": "dcache_stall",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Active-high pipeline stall output asserted on a cache miss or while the FSM is non-idle (`(cpu_req_valid && !hit) || (state != IDLE)`)."
+      "description": "Active-high pipeline stall output: in `IDLE`, asserted on a cache miss or Cycle 0 of a load hit (`cpu_req_valid && (!hit || !cpu_write_en)`); deasserted (`0`) in `READ_RESP` and on store hits; asserted (`1`) in all AXI/allocate states."
     },
     {
       "name": "m_axi_awaddr",
@@ -367,50 +373,56 @@
   "state_machines": [
     {
       "name": "state_t",
-      "state_enum": "enum logic [2:0] { IDLE, AXI_AW_START, AXI_W_WAIT, AXI_B_WAIT, AXI_AR_START, AXI_R_WAIT, ALLOCATE }",
-      "summary": "7-state write-back / write-allocate cache controller managing hit updates, dirty victim eviction over AXI4 AW/W/B channels, and line refills over AXI4 AR/R channels.",
+      "state_enum": "enum logic [2:0] { IDLE, READ_RESP, AXI_AW_START, AXI_W_WAIT, AXI_B_WAIT, AXI_AR_START, AXI_R_WAIT, ALLOCATE }",
+      "summary": "8-state synchronous SRAM write-back / write-allocate cache controller managing single-cycle store hits, 1-cycle synchronous load hits (`READ_RESP`), dirty victim eviction over AXI4 AW/W/B channels, and direct-to-SRAM line refills over AXI4 AR/R channels.",
       "states": [
         {
           "name": "IDLE",
           "encoding": "0",
-          "behavior": "Evaluates 4-way tag comparison (`hit`, `hit_way_idx`) and selects `victim_way` via invalid-way priority or 3-bit PLRU tree. On `cpu_req_valid && hit`, services reads combinationally, applies byte-masked writes (`cpu_write_strb`) while setting `dirty[hit_way_idx][index] <= 1'b1`, and updates `plru[index]`.",
-          "transitions": "On `cpu_req_valid && !hit`: transitions to `AXI_AW_START` if the selected victim line is dirty (`valid[victim_way][index] && dirty[victim_way][index]`), or directly to `AXI_AR_START` if clean/invalid."
+          "behavior": "Evaluates 4-way tag comparison (`hit`, `hit_way_idx`) and selects `victim_way` via invalid-way priority or 3-bit PLRU tree. On store hit (`cpu_req_valid && hit && cpu_write_en`), writes directly to `sram_sp_64x128_wm` with `wmask = cpu_write_strb`, sets `dirty <= 1'b1`, updates `plru`, and keeps `dcache_stall = 0`. On load hit (`cpu_req_valid && hit && !cpu_write_en`), asserts `dcache_stall = 1`, issues a synchronous SRAM read on `hit_way_idx`, latches `hit_way_reg`, and updates `plru`. On dirty miss, pre-reads beat 0 of `victim_way` from SRAM and latches miss/evict metadata.",
+          "transitions": "On load hit: transitions to `READ_RESP`. On store hit: remains in `IDLE`. On `cpu_req_valid && !hit`: transitions to `AXI_AW_START` if the selected victim line is valid and dirty, or directly to `AXI_AR_START` if clean/invalid."
+        },
+        {
+          "name": "READ_RESP",
+          "encoding": "1",
+          "behavior": "Deasserts `dcache_stall = 1'b0` and drives `cpu_read_data = sram_dout[hit_way_reg]` from the synchronous SRAM read initiated in `IDLE`.",
+          "transitions": "Unconditionally returns to `IDLE` on the next clock edge."
         },
         {
           "name": "AXI_AW_START",
-          "encoding": "1",
-          "behavior": "Asserts `m_axi_awvalid = 1'b1` with victim line address `{tags[victim_way][index], index, 4'b0000}` to initiate dirty line write-back.",
+          "encoding": "2",
+          "behavior": "Asserts `m_axi_awvalid = 1'b1` with latched victim line address `{evict_tag_reg, miss_index_reg, 4'b0000}` while keeping beat 0 freshly read on `sram_dout[victim_way_reg]`.",
           "transitions": "When `m_axi_awready` is asserted, resets `beat_count <= 0` and transitions to `AXI_W_WAIT`."
         },
         {
           "name": "AXI_W_WAIT",
-          "encoding": "2",
-          "behavior": "Asserts `m_axi_wvalid = 1'b1`, streaming `DATA_WIDTH` beats from `data[victim_way][index]` and asserting `m_axi_wlast` on beat `AXI_BEATS - 1`.",
+          "encoding": "3",
+          "behavior": "Asserts `m_axi_wvalid = 1'b1`, driving `m_axi_wdata = sram_dout[victim_way_reg]` and asserting `m_axi_wlast` on beat `AXI_BEATS - 1`. When beat 0 is accepted (`beat_count == 0 && m_axi_wready`), issues the SRAM read for beat 1.",
           "transitions": "On `m_axi_wready`: if `beat_count == AXI_BEATS - 1`, transitions to `AXI_B_WAIT`; otherwise increments `beat_count`."
         },
         {
           "name": "AXI_B_WAIT",
-          "encoding": "3",
+          "encoding": "4",
           "behavior": "Asserts `m_axi_bready = 1'b1` and waits for the slave write response confirming eviction completion.",
           "transitions": "When `m_axi_bvalid` is asserted, transitions to `AXI_AR_START` to refill the requested cache line."
         },
         {
           "name": "AXI_AR_START",
-          "encoding": "4",
-          "behavior": "Asserts `m_axi_arvalid = 1'b1` with aligned target address `{cpu_req_addr[31:4], 4'b0000}`.",
+          "encoding": "5",
+          "behavior": "Asserts `m_axi_arvalid = 1'b1` with latched aligned target address `{miss_tag_reg, miss_index_reg, 4'b0000}`.",
           "transitions": "When `m_axi_arready` is asserted, resets `beat_count <= 0` and transitions to `AXI_R_WAIT`."
         },
         {
           "name": "AXI_R_WAIT",
-          "encoding": "5",
-          "behavior": "Asserts `m_axi_rready = 1'b1` and captures incoming `m_axi_rdata` beats into `line_buffer[beat_count*DATA_WIDTH +: DATA_WIDTH]`.",
+          "encoding": "6",
+          "behavior": "Asserts `m_axi_rready = 1'b1` and writes each incoming `m_axi_rdata` beat directly into `victim_way_reg`'s SRAM at `{miss_index_reg, beat_count}` with `wmask = 8'hFF`.",
           "transitions": "On `m_axi_rvalid`: if `m_axi_rlast` is asserted, transitions to `ALLOCATE`; otherwise increments `beat_count`."
         },
         {
           "name": "ALLOCATE",
-          "encoding": "6",
-          "behavior": "Installs `line_buffer` and `tag` into `victim_way` at `index`, sets `valid <= 1'b1` and `dirty <= 1'b0`, and updates the 3-bit `plru[index]` tree to point away from `victim_way`.",
-          "transitions": "Unconditionally returns to `IDLE` on the next clock edge, where the stalled CPU access hits immediately."
+          "encoding": "7",
+          "behavior": "Updates `tags[victim_way_reg][miss_index_reg] <= miss_tag_reg`, sets `valid <= 1'b1` and `dirty <= 1'b0`, and updates the 3-bit `plru[miss_index_reg]` tree to point away from `victim_way_reg`.",
+          "transitions": "Unconditionally returns to `IDLE` on the next clock edge, where the stalled CPU access resolves as a hit."
         }
       ]
     }
@@ -424,5 +436,6 @@
       "section": "Byte-Granular Write Hit Multiplexing",
       "description": "On a store hit in `IDLE`, iterates across `DATA_BYTES` (8 byte lanes) and updates `data[hit_way_idx][index][offset*DATA_WIDTH + b*8 +: 8]` for each asserted bit in `cpu_write_strb`, marking the line dirty (`dirty <= 1'b1`)."
     }
-  ]
+  ],
+  "documented_sha256": "48532f365391cfe0f03b97c17222ac68ca08cc8d34a1e2be4cf34ca61bf0962d"
 }

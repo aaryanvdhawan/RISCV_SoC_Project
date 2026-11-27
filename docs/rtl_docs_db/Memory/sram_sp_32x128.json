@@ -1,0 +1,77 @@
+{
+  "module_name": "sram_sp_32x128",
+  "unit_kind": "module",
+  "category": "Memory",
+  "source_file": "rtl/Memory/sram_macros_behav.sv",
+  "file_sha256": "04daefca1dd8a159b8f038f9caa8edd0cae6274dc0fa1ac7ea1aa8d37e28b252",
+  "module_sha256": "0a6b272eec532886b3783296f6827a65c46a3e3494c47dea2f3251773b024dfe",
+  "last_updated": "2026-11-27 18:25 UTC",
+  "overview": "PDK-independent behavioral model of a 512-byte (128 words x 32-bit) synchronous single-port SRAM matching the port interface of `rtl/PD/sram_macros_sky130.sv` (`sky130_sram_512b_1rw_32x128`).",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "L1I_Cache",
+        "instance_name": "u_data_sram"
+      },
+      {
+        "parent_module": "L1I_Cache_PD",
+        "instance_name": "u_data_sram"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [],
+  "custom_types": [],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock triggering synchronous read and write operations on the rising edge."
+    },
+    {
+      "name": "cs_n",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-low chip select"
+    },
+    {
+      "name": "we_n",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-low write enable (0 = write, 1 = read)"
+    },
+    {
+      "name": "addr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[6:0]",
+      "description": "7-bit word address (128 words)"
+    },
+    {
+      "name": "din",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "32-bit write data"
+    },
+    {
+      "name": "dout",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "32-bit synchronous read data"
+    }
+  ],
+  "state_machines": [],
+  "datapath_and_logic": [
+    {
+      "section": "Synchronous Single-Port Array",
+      "description": "Implements a 128-entry 32-bit memory array (`mem[0:127]`). On each `posedge clk` when `!cs_n`, writes `din` to `mem[addr]` if `!we_n`, or registers `mem[addr]` onto `dout` if `we_n` is high."
+    }
+  ],
+  "documented_sha256": "0a6b272eec532886b3783296f6827a65c46a3e3494c47dea2f3251773b024dfe"
+}

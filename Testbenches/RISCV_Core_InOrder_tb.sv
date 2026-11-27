@@ -97,18 +97,18 @@ module RISCV_Core_tb;
         end
 
         // --- 5. Verify Internal Cache State (Ways 1, 2) ---
-        if (dut.l1_dcache_inst.data[1][0][31:0] === 32'd2 && dut.l1_dcache_inst.valid[1][0] && dut.l1_dcache_inst.dirty[1][0]) begin
+        if (dut.l1_dcache_inst.gen_way[1].u_data_sram.mem[7'd0][31:0] === 32'd2 && dut.l1_dcache_inst.valid[1][0] && dut.l1_dcache_inst.dirty[1][0]) begin
             $display("PASS: 0x8000_1000 successfully written and held in Cache Way 1.");
         end else begin
             $error("FAIL: Way 1 write failed! Valid: %b, Dirty: %b, Data: %h", 
-                    dut.l1_dcache_inst.valid[1][0], dut.l1_dcache_inst.dirty[1][0], dut.l1_dcache_inst.data[1][0][31:0]);
+                    dut.l1_dcache_inst.valid[1][0], dut.l1_dcache_inst.dirty[1][0], dut.l1_dcache_inst.gen_way[1].u_data_sram.mem[7'd0][31:0]);
         end
 
-        if (dut.l1_dcache_inst.data[2][0][31:0] === 32'd20 && dut.l1_dcache_inst.valid[2][0] && dut.l1_dcache_inst.dirty[2][0]) begin
+        if (dut.l1_dcache_inst.gen_way[2].u_data_sram.mem[7'd0][31:0] === 32'd20 && dut.l1_dcache_inst.valid[2][0] && dut.l1_dcache_inst.dirty[2][0]) begin
             $display("PASS: 0x8000_2000 successfully written and held in Cache Way 2.");
         end else begin
             $error("FAIL: Way 2 write failed! Valid: %b, Dirty: %b, Data: %h", 
-                    dut.l1_dcache_inst.valid[2][0], dut.l1_dcache_inst.dirty[2][0], dut.l1_dcache_inst.data[2][0][31:0]);
+                    dut.l1_dcache_inst.valid[2][0], dut.l1_dcache_inst.dirty[2][0], dut.l1_dcache_inst.gen_way[2].u_data_sram.mem[7'd0][31:0]);
         end
 
         // --- 6. Verify Write-Back Safety ---
@@ -243,18 +243,19 @@ module RISCV_Core_tb;
 
         // --- 13. Verify FP Forwarding, Multi-Hazard Stress & Special-Value Suite (Set 5: 0x8000_0050..5F) ---
         if (dut.l1_dcache_inst.valid[0][5] && dut.l1_dcache_inst.dirty[0][5] &&
-            dut.l1_dcache_inst.data[0][5][31:0]   === 32'hC2FD8000 && // [0x50] -126.75f (3-op MEM/WB fwd + LW->FMV.W.X->FADD->FSW)
-            dut.l1_dcache_inst.data[0][5][63:32]  === 32'h00000000 && // [0x54] +0.0f    (exact-zero cancel + WB->EX FSW fwd)
-            dut.l1_dcache_inst.data[0][5][95:64]  === 32'hC3004000 && // [0x58] -128.25f (FLW->FSW rs2 load-use on f0)
-            dut.l1_dcache_inst.data[0][5][127:96] === 32'h7F800000 && // [0x5C] +Inf     (FLW->FDIV 1.5/+0.0 + DZ)
+            dut.l1_dcache_inst.gen_way[0].u_data_sram.mem[{6'd5, 1'b0}][31:0]  === 32'hC2FD8000 && // [0x50] -126.75f (3-op MEM/WB fwd + LW->FMV.W.X->FADD->FSW)
+            dut.l1_dcache_inst.gen_way[0].u_data_sram.mem[{6'd5, 1'b0}][63:32] === 32'h00000000 && // [0x54] +0.0f    (exact-zero cancel + WB->EX FSW fwd)
+            dut.l1_dcache_inst.gen_way[0].u_data_sram.mem[{6'd5, 1'b1}][31:0]  === 32'hC3004000 && // [0x58] -128.25f (FLW->FSW rs2 load-use on f0)
+            dut.l1_dcache_inst.gen_way[0].u_data_sram.mem[{6'd5, 1'b1}][63:32] === 32'h7F800000 && // [0x5C] +Inf     (FLW->FDIV 1.5/+0.0 + DZ)
             dut.reg_file.regs[28]                 === 32'h7FFFFFFF && // FCVT.W.S(+Inf) saturates to INT_MAX
             dut.reg_file.regs[29]                 === 32'hC3004000 && // FMV.X.W(-128.25f)
             dut.reg_file.regs[30]                 === 32'hC3004000 && // FP->Int MEM->EX fwd on rs1
             dut.reg_file.regs[31]                 === 32'hFFFFFF80) begin // FCVT.W.S(-128.25f, rtz) = -128 (+ BGE rs2 fwd)
             $display("PASS: FP Forwarding (MEM/WB 3-op, FSW, FP<->Int), Load-Use (rs2/rs3/FSW/LW) & Special Values Verified!");
         end else begin
-            $error("FAIL: FP Hazard/Forwarding Suite mismatch. Set5=%h x28=%h x29=%h x30=%h x31=%h",
-                    dut.l1_dcache_inst.data[0][5],
+            $error("FAIL: FP Hazard/Forwarding Suite mismatch. Set5=%h_%h x28=%h x29=%h x30=%h x31=%h",
+                    dut.l1_dcache_inst.gen_way[0].u_data_sram.mem[{6'd5, 1'b1}],
+                    dut.l1_dcache_inst.gen_way[0].u_data_sram.mem[{6'd5, 1'b0}],
                     dut.reg_file.regs[28], dut.reg_file.regs[29],
                     dut.reg_file.regs[30], dut.reg_file.regs[31]);
         end

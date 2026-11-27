@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/RISCV_Core.sv",
-  "file_sha256": "5675db02f145e24f0a65bca153f317a145084e583f6e03d3cf77b7c23fccab3e",
-  "module_sha256": "68f2183210c1963d535ec2abaa1f0b6804f551ed781af3186f233476e7ad82fa",
-  "last_updated": "2026-11-26 05:30 UTC",
+  "file_sha256": "040f7913353c8b0d311ba7b35b692feeaf9a3d8d18fee4bb69e10fd46fa906f8",
+  "module_sha256": "f2f32bbbb4f14d76c0ecf4139ffbef5675ada3d0874124591b093ad0ac27cdde",
+  "last_updated": "2026-11-27 18:25 UTC",
   "overview": "Top-level 5-stage pipelined RISC-V processor core (IF, ID, EX, MEM, WB) implementing RV32IMFD instructions with integrated L1 Instruction Cache (`L1I_Cache`), 64-bit L1 Data Cache (`L1D_Cache_64`), on-chip AXI4 Boot ROM (`BootROM_AXI`), and an internal 2x2 AXI4 bus interconnect (`AXI_Interconnect`). Supports full integer and floating-point data forwarding from MEM and WB stages, hardware hazard detection with ripple stalls and pipeline flushes, and an external AXI4 master interface to main memory.",
   "hierarchy": {
     "instantiated_by": [
@@ -159,5 +159,6 @@
       "section": "Memory Subsystem Integration",
       "description": "Combines `l1i_stall` and `l1d_stall` into `l1_stall` to freeze pipeline stages during cache misses. Routes instruction fetches (`L1I_Cache`) and data accesses (`L1D_Cache_64`) through `AXI_Interconnect` to `BootROM_AXI` (`0x0000_0000`) or `ext_mainmem_bus` (`0x8000_0000`)."
     }
-  ]
+  ],
+  "documented_sha256": "f2f32bbbb4f14d76c0ecf4139ffbef5675ada3d0874124591b093ad0ac27cdde"
 }

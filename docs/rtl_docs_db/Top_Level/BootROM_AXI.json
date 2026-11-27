@@ -3,12 +3,16 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/BootROM.sv",
-  "file_sha256": "923af6b0df627645c782ea6e391d0ba9dfc219e6cfae1b473e4e411c8fe930a4",
-  "module_sha256": "148c592c569032db939b13d33078f4af1eeb20ca4ccc803166ee2a40ce5044ed",
-  "last_updated": "2026-11-27 02:47 UTC",
+  "file_sha256": "529dc7aff83f8dd72815d8bc134dd5c50047ec778b3ea248b78325987e41d757",
+  "module_sha256": "82e4b3de0c860c9a38ab2af91bd3fe64f72a18502471bce0ba98815233a4cd5c",
+  "last_updated": "2026-11-27 18:25 UTC",
   "overview": "Synchronous AXI4 read-only Boot ROM slave storing 128 x 32-bit words (512 bytes) at base address `0x0000_0000`. Implements a 3-state AXI4 burst read controller (`IDLE`, `READ_SRAM`, `SEND_DATA`) that models a 1-cycle synchronous SRAM read latency per beat and comes pre-initialized with a holistic RV32IMFD self-test program covering integer ALU forwarding, RV32M division/remainder, conditional branches, 4-way L1D cache eviction, and comprehensive single/double-precision floating-point arithmetic, FMA, conversions, rounding modes, and FP load-use hazards.",
   "hierarchy": {
     "instantiated_by": [
+      {
+        "parent_module": "RISCV_Core_PD",
+        "instance_name": "boot_rom"
+      },
       {
         "parent_module": "RISCV_Core",
         "instance_name": "boot_rom"
@@ -115,5 +119,5 @@
       "description": "Initializes `rom[74..110]` (Set 5: `0x8000_0050..0x8000_005F`) to stress simultaneous 3-operand MEM-to-EX and WB-to-EX FP forwarding on `f0`, FPU-to-`FSW` store-data forwarding (MEM-to-EX and WB-to-EX), exact-zero cancellation, FP load-use hazards on `rs2`, `rs3`, and `FSW` `rs2`, FP-to-Int MEM-to-EX forwarding (`rs1` and `rs2`) with `BGE` flushing an in-flight `FDIV.S`, Int `LW`-to-FP load-use, and IEEE-754 special values/exception flags (`DZ`, `NV`, `+Inf`, `qNaN`, and FMA/DIV/SQRT zero/NaN fast-paths). Terminates with `JAL x0, hang` at `rom[111]` (`PC = 0x0000_01BC`), with `rom[112..127]` NOP-padded."
     }
   ],
-  "documented_sha256": "148c592c569032db939b13d33078f4af1eeb20ca4ccc803166ee2a40ce5044ed"
+  "documented_sha256": "82e4b3de0c860c9a38ab2af91bd3fe64f72a18502471bce0ba98815233a4cd5c"
 }

@@ -17,6 +17,7 @@ rtl/Execute/FMA_Core.sv
 rtl/Execute/FPU.sv
 rtl/Execute/SRT_Radix4_Divider.sv
 rtl/Execute/RV32M.sv
+rtl/Memory/sram_macros_behav.sv
 rtl/Fetch/L1_Instr_cache.sv
 rtl/Memory/L1D_Cache_64.sv
 rtl/Other/Dummy_AXI_RAM.sv

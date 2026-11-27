@@ -113,18 +113,27 @@ module RISCV_Core (
     logic PCSrc_EX;
     assign PCSrc_EX = (branch_EX && branch_taken_EX) || jump_EX;
 
+    // PC Next-State Lookahead (shared by PC register and L1I_Cache synchronous SRAM)
+    logic [31:0] next_pc_IF;
+    always_comb begin
+        next_pc_IF = pc_IF;
+        if (start) begin
+            if (PCSrc_EX) begin
+                next_pc_IF = pc_target_EX;
+            end
+            else if (!stall_IF) begin
+                next_pc_IF = pc_plus_4_IF;
+            end
+        end
+    end
+
     // PC Register
     always_ff @(posedge clk) begin
         if (reset) begin
-            pc_IF <= 32'h0; 
-        end 
-        else if (start) begin
-            if (PCSrc_EX) begin
-                pc_IF <= pc_target_EX;
-            end 
-            else if (!stall_IF) begin
-                pc_IF <= pc_plus_4_IF;
-            end
+            pc_IF <= 32'h0;
+        end
+        else begin
+            pc_IF <= next_pc_IF;
         end
     end
 
@@ -137,6 +146,7 @@ module RISCV_Core (
         
         // CPU Interface
         .cpu_pc         (pc_IF),
+        .cpu_next_pc    (next_pc_IF),
         .cpu_req_valid  (1'b1), // Always fetch
         .cpu_instr_out  (instr_IF),
         .cpu_stall      (l1i_stall),

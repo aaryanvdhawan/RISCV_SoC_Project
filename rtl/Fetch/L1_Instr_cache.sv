@@ -2,12 +2,13 @@
 module L1I_Cache (
     input  logic         clk,
     input  logic         reset,
-    
+
     // --- CPU Interface ---
-    input  logic [31:0]  cpu_pc,          
-    input  logic         cpu_req_valid,   
-    output logic [31:0]  cpu_instr_out,   
-    output logic         cpu_stall,       
+    input  logic [31:0]  cpu_pc,
+    input  logic [31:0]  cpu_next_pc,     // Lookahead PC for synchronous SRAM read (0-cycle hit)
+    input  logic         cpu_req_valid,
+    output logic [31:0]  cpu_instr_out,
+    output logic         cpu_stall,
 
     // --- AXI4 Manager Read Interface ---
     output logic [31:0]  m_axi_araddr,
@@ -16,7 +17,7 @@ module L1I_Cache (
     output logic [7:0]   m_axi_arlen,
     output logic [2:0]   m_axi_arsize,
     output logic [1:0]   m_axi_arburst,
-    
+
     input  logic [31:0]  m_axi_rdata,
     input  logic [1:0]   m_axi_rresp,
     input  logic         m_axi_rlast,
@@ -30,61 +31,114 @@ module L1I_Cache (
 
     // --- Address Slicing ---
     // 32-bit PC sliced into: Tag (23 bits), Index (5 bits -> 32 Sets), Offset (4 bits -> 16 Bytes/Line)
-    wire [3:0]  offset = cpu_pc[3:0];
-    wire [4:0]  index  = cpu_pc[8:4];
-    wire [22:0] tag    = cpu_pc[31:9];
+    wire [4:0]  index     = cpu_pc[8:4];
+    wire [22:0] tag       = cpu_pc[31:9];
+    wire [6:0]  next_addr = {cpu_next_pc[8:4], cpu_next_pc[3:2]};
 
-    // --- Physical Storage (Consolidated for single-block driving) ---
-    logic         valid [0:WAYS-1][0:SETS-1];
-    logic [22:0]  tags  [0:WAYS-1][0:SETS-1];
-    logic [127:0] data  [0:WAYS-1][0:SETS-1];
+    // --- Tag & Valid Storage (Flip-Flops) ---
+    logic        valid [0:WAYS-1][0:SETS-1];
+    logic [22:0] tags  [0:WAYS-1][0:SETS-1];
 
-    // --- Internal State & Buffers ---
+    // --- Internal State ---
     typedef enum logic [1:0] {
-        COMPARE, 
-        AXI_AR_REQ, 
-        AXI_R_WAIT, 
+        COMPARE,
+        AXI_AR_REQ,
+        AXI_R_WAIT,
         ALLOCATE
     } state_t;
     state_t state;
 
-    logic [127:0] line_buffer;
-    logic [1:0]   beat_count;
-    logic         target_way; // Pseudo-random replacement way pointer
+    logic [1:0]  beat_count;
+    logic        target_way; // Toggle replacement way pointer
+    logic [22:0] miss_tag;
+    logic [4:0]  miss_index;
+
+    // Unused tie-off for m_axi_rresp (avoiding async-load FF bug)
+    logic _unused_l1i;
+    assign _unused_l1i = &{1'b0, m_axi_rresp, cpu_pc[3:0], cpu_next_pc[31:9], cpu_next_pc[1:0]};
 
     // --- Hit/Miss Logic ---
     logic [WAYS-1:0] hit_ways;
     assign hit_ways[0] = valid[0][index] && (tags[0][index] == tag);
     assign hit_ways[1] = valid[1][index] && (tags[1][index] == tag);
-    
+
     wire cache_hit  = (hit_ways != 2'b00) && cpu_req_valid;
     wire cache_miss = (hit_ways == 2'b00) && cpu_req_valid;
 
-    // --- Data Path ---
-    logic [127:0] hit_data;
+    // --- Synchronous SRAM Data Arrays (2 Ways x 128 x 32b = 1 KB) ---
+    logic        sram_cs_n [0:WAYS-1];
+    logic        sram_we_n [0:WAYS-1];
+    logic [6:0]  sram_addr [0:WAYS-1];
+    logic [31:0] sram_din  [0:WAYS-1];
+    logic [31:0] sram_dout [0:WAYS-1];
+
     always_comb begin
-        case (1'b1)
-            hit_ways[0]: hit_data = data[0][index];
-            hit_ways[1]: hit_data = data[1][index];
-            default:     hit_data = 128'b0;
+        for (int w = 0; w < WAYS; w++) begin
+            sram_cs_n[w] = 1'b1;
+            sram_we_n[w] = 1'b1;
+            sram_addr[w] = next_addr;
+            sram_din[w]  = m_axi_rdata;
+        end
+
+        case (state)
+            COMPARE, ALLOCATE: begin
+                // Lookahead synchronous read for next cycle's cpu_pc (0-cycle hit latency)
+                for (int w = 0; w < WAYS; w++) begin
+                    sram_cs_n[w] = 1'b0;
+                    sram_we_n[w] = 1'b1;
+                    sram_addr[w] = next_addr;
+                end
+            end
+
+            AXI_R_WAIT: begin
+                // Direct AXI-to-SRAM refill write (eliminates 128-bit line_buffer)
+                if (m_axi_rvalid) begin
+                    sram_cs_n[target_way] = 1'b0;
+                    sram_we_n[target_way] = 1'b0;
+                    sram_addr[target_way] = {miss_index, beat_count};
+                    sram_din[target_way]  = m_axi_rdata;
+                end
+            end
+
+            default: ;
         endcase
     end
 
-    // Select the correct 32-bit word from the 128-bit cache line based on offset[3:2]
-    assign cpu_instr_out = hit_data[{offset[3:2], 5'b0} +: 32];
-    
-    // Stall CPU if there is a miss and we aren't done allocating
+    genvar g_w;
+    generate
+        for (g_w = 0; g_w < WAYS; g_w++) begin : gen_way
+            sram_sp_32x128 u_data_sram (
+                .clk  (clk),
+                .cs_n (sram_cs_n[g_w]),
+                .we_n (sram_we_n[g_w]),
+                .addr (sram_addr[g_w]),
+                .din  (sram_din[g_w]),
+                .dout (sram_dout[g_w])
+            );
+        end
+    endgenerate
+
+    // --- Output Data Path ---
+    always_comb begin
+        case (1'b1)
+            hit_ways[0]: cpu_instr_out = sram_dout[0];
+            hit_ways[1]: cpu_instr_out = sram_dout[1];
+            default:     cpu_instr_out = 32'b0;
+        endcase
+    end
+
+    // Stall CPU if there is a miss or refill in progress
     assign cpu_stall = cpu_req_valid && (!cache_hit || state != COMPARE);
 
-    // --- Consolidated Control & Memory Logic ---
-    always_ff @(posedge clk or posedge reset) begin
+    // --- Control & Tag/Valid FSM (Clean Synchronous Reset) ---
+    always_ff @(posedge clk) begin
         if (reset) begin
-            state       <= COMPARE;
-            beat_count  <= 2'b00;
-            target_way  <= 1'b0;
-            line_buffer <= {126'b0, m_axi_rresp};
-            
-            // Clear Valid Bits on Reset
+            state      <= COMPARE;
+            beat_count <= 2'b00;
+            target_way <= 1'b0;
+            miss_tag   <= 23'b0;
+            miss_index <= 5'b0;
+
             for (int w = 0; w < WAYS; w++) begin
                 for (int i = 0; i < SETS; i++) begin
                     valid[w][i] <= 1'b0;
@@ -94,54 +148,46 @@ module L1I_Cache (
             case (state)
                 COMPARE: begin
                     if (cache_miss) begin
-                        state <= AXI_AR_REQ;
-                    end else if (cache_hit) begin
-                        target_way <= ~target_way; // Simple toggle for replacement policy
+                        miss_tag   <= tag;
+                        miss_index <= index;
+                        state      <= AXI_AR_REQ;
                     end
                 end
 
                 AXI_AR_REQ: begin
                     if (m_axi_arready) begin
-                        state <= AXI_R_WAIT;
+                        state      <= AXI_R_WAIT;
                         beat_count <= 2'b00;
                     end
                 end
 
                 AXI_R_WAIT: begin
                     if (m_axi_rvalid) begin
-                        // Assemble the line buffer dynamically based on beat count
-                        line_buffer[{beat_count, 5'b0} +: 32] <= m_axi_rdata; 
                         beat_count <= beat_count + 2'd1;
-                        
-                        if (m_axi_rlast) begin 
+                        if (m_axi_rlast) begin
                             state <= ALLOCATE;
                         end
                     end
                 end
 
                 ALLOCATE: begin
-                    // Write the fully assembled line_buffer into the physical cache
-                    valid[target_way][index] <= 1'b1;
-                    tags[target_way][index]  <= tag;
-                    data[target_way][index]  <= line_buffer;
-                    
-                    state <= COMPARE; // Return to resolve CPU request
+                    valid[target_way][miss_index] <= 1'b1;
+                    tags[target_way][miss_index]  <= miss_tag;
+                    target_way                    <= ~target_way;
+                    state                         <= COMPARE;
                 end
+
                 default: state <= COMPARE;
             endcase
         end
     end
 
     // --- Continuous AXI Assignments ---
-    // Align address to 16-byte boundary by zeroing the bottom 4 bits
-    assign m_axi_araddr  = {cpu_pc[31:4], 4'b0000};
-    
-    // AXI Burst Configurations
+    assign m_axi_araddr  = {miss_tag, miss_index, 4'b0000};
     assign m_axi_arlen   = 8'd3;   // 4 beats total (Length is N-1)
     assign m_axi_arsize  = 3'b010; // 4 Bytes (32 bits) per beat
-    assign m_axi_arburst = 2'b01;  // INCR (Incrementing) burst type
-    
-    // Static AXI Handshakes
+    assign m_axi_arburst = 2'b01;  // INCR burst
+
     assign m_axi_arvalid = (state == AXI_AR_REQ);
     assign m_axi_rready  = (state == AXI_R_WAIT);
 

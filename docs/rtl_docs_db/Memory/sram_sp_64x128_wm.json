@@ -1,0 +1,84 @@
+{
+  "module_name": "sram_sp_64x128_wm",
+  "unit_kind": "module",
+  "category": "Memory",
+  "source_file": "rtl/Memory/sram_macros_behav.sv",
+  "file_sha256": "04daefca1dd8a159b8f038f9caa8edd0cae6274dc0fa1ac7ea1aa8d37e28b252",
+  "module_sha256": "0580cebd456f4270d2860a88ba2a7b9cc6761fb7fe11594a719c113d1c54246a",
+  "last_updated": "2026-11-27 18:25 UTC",
+  "overview": "PDK-independent behavioral model of a 1KB (128 words x 64-bit) byte-masked synchronous single-port SRAM matching the port interface of `rtl/PD/sram_macros_sky130.sv` (`sky130_sram_1kbyte_1rw_64x128`).",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "L1D_Cache_64",
+        "instance_name": "u_data_sram"
+      },
+      {
+        "parent_module": "L1D_Cache_64_PD",
+        "instance_name": "u_data_sram"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [],
+  "custom_types": [],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock triggering synchronous read and byte-masked write operations on the rising edge."
+    },
+    {
+      "name": "cs_n",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-low chip select"
+    },
+    {
+      "name": "we_n",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-low write enable (0 = write, 1 = read)"
+    },
+    {
+      "name": "wmask",
+      "direction": "input",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": "Active-high per-byte write mask"
+    },
+    {
+      "name": "addr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[6:0]",
+      "description": "7-bit word address (128 words)"
+    },
+    {
+      "name": "din",
+      "direction": "input",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": "64-bit write data"
+    },
+    {
+      "name": "dout",
+      "direction": "output",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": "64-bit synchronous read data"
+    }
+  ],
+  "state_machines": [],
+  "datapath_and_logic": [
+    {
+      "section": "Byte-Masked Synchronous Single-Port Array",
+      "description": "Implements a 128-entry 64-bit memory array (`mem[0:127]`). On each `posedge clk` when `!cs_n`, writes each byte lane `b` (`0..7`) of `din` where `wmask[b]` is high when `!we_n`, or registers `mem[addr]` onto `dout` when `we_n` is high."
+    }
+  ],
+  "documented_sha256": "0580cebd456f4270d2860a88ba2a7b9cc6761fb7fe11594a719c113d1c54246a"
+}

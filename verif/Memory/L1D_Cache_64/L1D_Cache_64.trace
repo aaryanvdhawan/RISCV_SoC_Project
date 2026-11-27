@@ -1,578 +1,756 @@
 ========================================================================================================================================================================
- L1D_Cache_64 CYCLE-COLLAPSED I/O & SEQUENCE TRACE LOG (Black-Box DV) | Test Seed: 0xB0CC0220 (2966159904)
+ L1D_Cache_64 CYCLE-COLLAPSED I/O & SEQUENCE TRACE LOG (Black-Box DV) | Test Seed: 0xC7A49AB9 (3349453497)
 ========================================================================================================================================================================
    Cycle   |  SeqID   |  Op   |  CPU Addr  | Strb |     CPU WData      ||     CPU RData      | AXI4 Activity                | Event & Verdict
 -----------+----------+-------+------------+------+--------------------++--------------------+------------------------------+----------------------------------------
       0..2 |  RESET   | IDLE  |     -      |  -   |         -          ||         -          | -                            | DUT Reset asserted (3c)
-         3 | SEQ#0001 | LOAD  | 0x80000000 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (LOAD) -> STALL
-         4 | SEQ#0001 | LOAD  | 0x80000000 |  -   |         -          ||         -          | AR[0x80000000]               | MISS STALL (cyc 2)
-         5 | SEQ#0001 | LOAD  | 0x80000000 |  -   |         -          ||         -          | R[0x2ED17417BA5D00A3]        | MISS STALL (cyc 3)
-         6 | SEQ#0001 | LOAD  | 0x80000000 |  -   |         -          ||         -          | R[0x16B95CFFA245E88B,LAST]   | MISS STALL (cyc 4)
-         7 | SEQ#0001 | LOAD  | 0x80000000 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS STALL
-         8 | SEQ#0001 | LOAD  | 0x80000000 |  -   |         -          || 0x2ED17417BA5D00A3 | -                            | LOAD COMPLETE  [CLEAN_MISS_REFILL(6c)] -> PASS
-         9 | SEQ#0002 | LOAD  | 0x80000000 |  -   |         -          || 0x2ED17417BA5D00A3 | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-        10 | SEQ#0003 | LOAD  | 0x80000008 |  -   |         -          || 0x16B95CFFA245E88B | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-        11 | SEQ#0004 | STORE | 0x80000000 | 0xFF | 0x1122334455667788 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-        12 | SEQ#0005 | LOAD  | 0x80000000 |  -   |         -          || 0x1122334455667788 | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-        13 | SEQ#0006 | STORE | 0x80000000 | 0x01 | 0x00000000000000AA ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-        14 | SEQ#0007 | STORE | 0x80000000 | 0x80 | 0xBB00000000000000 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-        15 | SEQ#0008 | LOAD  | 0x80000000 |  -   |         -          || 0xBB223344556677AA | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-        16 | SEQ#0009 | STORE | 0x80000000 | 0x0C | 0x00000000DEAD0000 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-        17 | SEQ#0010 | STORE | 0x80000000 | 0xF0 | 0xCAFEBABE00000000 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-        18 | SEQ#0011 | LOAD  | 0x80000000 |  -   |         -          || 0xCAFEBABEDEAD77AA | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-        19 | SEQ#0012 | STORE | 0x80000008 | 0x0F | 0x0000000012345678 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-        20 | SEQ#0013 | LOAD  | 0x80000008 |  -   |         -          || 0x16B95CFF12345678 | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-        21 |   IDLE   | IDLE  |     -      |  -   |         -          ||         -          | -                            | Idle bubble
-        22 | SEQ#0014 | STORE | 0x80000100 | 0x0F | 0xAAAAAAAA55AA55AA ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (STORE) -> STALL
-        23 | SEQ#0014 | STORE | 0x80000100 | 0x0F | 0xAAAAAAAA55AA55AA ||         -          | AR[0x80000100]               | MISS STALL (cyc 2)
-        24 | SEQ#0014 | STORE | 0x80000100 | 0x0F | 0xAAAAAAAA55AA55AA ||         -          | R[0x74172ED100A3BA5D]        | MISS STALL (cyc 3)
-        25 | SEQ#0014 | STORE | 0x80000100 | 0x0F | 0xAAAAAAAA55AA55AA ||         -          | R[0x5CFF16B9E88BA245,LAST]   | MISS STALL (cyc 4)
-        26 | SEQ#0014 | STORE | 0x80000100 | 0x0F | 0xAAAAAAAA55AA55AA ||         -          | FSM_ALLOCATE                 | MISS STALL
-        27 | SEQ#0014 | STORE | 0x80000100 | 0x0F | 0xAAAAAAAA55AA55AA ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
-        28 | SEQ#0015 | LOAD  | 0x80000100 |  -   |         -          || 0x74172ED155AA55AA | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-        29 | SEQ#0016 | LOAD  | 0x80000108 |  -   |         -          || 0x5CFF16B9E88BA245 | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-        30 | SEQ#0017 | STORE | 0x80000050 | 0xFF | 0xA000000000001111 ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (STORE) -> STALL
-        31 | SEQ#0017 | STORE | 0x80000050 | 0xFF | 0xA000000000001111 ||         -          | AR[0x80000050]               | MISS STALL (cyc 2)
-        32 | SEQ#0017 | STORE | 0x80000050 | 0xFF | 0xA000000000001111 ||         -          | R[0x3EE18427CA6D10B3]        | MISS STALL (cyc 3)
-        33 | SEQ#0017 | STORE | 0x80000050 | 0xFF | 0xA000000000001111 ||         -          | R[0x26C96C0FB255F89B,LAST]   | MISS STALL (cyc 4)
-        34 | SEQ#0017 | STORE | 0x80000050 | 0xFF | 0xA000000000001111 ||         -          | FSM_ALLOCATE                 | MISS STALL
-        35 | SEQ#0017 | STORE | 0x80000050 | 0xFF | 0xA000000000001111 ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
-        36 | SEQ#0018 | STORE | 0x80000058 | 0xFF | 0xB000000000002222 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-        37 | SEQ#0019 | STORE | 0x80000450 | 0xFF | 0xA000000100001111 ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (STORE) -> STALL
-        38 | SEQ#0019 | STORE | 0x80000450 | 0xFF | 0xA000000100001111 ||         -          | AR[0x80000450]               | MISS STALL (cyc 2)
-        39 | SEQ#0019 | STORE | 0x80000450 | 0xFF | 0xA000000100001111 ||         -          | R[0x26C96C0FB255F89B]        | MISS STALL (cyc 3)
-        40 | SEQ#0019 | STORE | 0x80000450 | 0xFF | 0xA000000100001111 ||         -          | R[0x3EE18427CA6D10B3,LAST]   | MISS STALL (cyc 4)
-        41 | SEQ#0019 | STORE | 0x80000450 | 0xFF | 0xA000000100001111 ||         -          | FSM_ALLOCATE                 | MISS STALL
-        42 | SEQ#0019 | STORE | 0x80000450 | 0xFF | 0xA000000100001111 ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
-        43 | SEQ#0020 | STORE | 0x80000458 | 0xFF | 0xB000000100002222 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-        44 | SEQ#0021 | STORE | 0x80000850 | 0xFF | 0xA000000200001111 ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (STORE) -> STALL
-        45 | SEQ#0021 | STORE | 0x80000850 | 0xFF | 0xA000000200001111 ||         -          | AR[0x80000850]               | MISS STALL (cyc 2)
-        46 | SEQ#0021 | STORE | 0x80000850 | 0xFF | 0xA000000200001111 ||         -          | R[0x6E11B457FA9D40E3]        | MISS STALL (cyc 3)
-        47 | SEQ#0021 | STORE | 0x80000850 | 0xFF | 0xA000000200001111 ||         -          | R[0x56F99C3FE28528CB,LAST]   | MISS STALL (cyc 4)
-        48 | SEQ#0021 | STORE | 0x80000850 | 0xFF | 0xA000000200001111 ||         -          | FSM_ALLOCATE                 | MISS STALL
-        49 | SEQ#0021 | STORE | 0x80000850 | 0xFF | 0xA000000200001111 ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
-        50 | SEQ#0022 | STORE | 0x80000858 | 0xFF | 0xB000000200002222 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-        51 | SEQ#0023 | STORE | 0x80000C50 | 0xFF | 0xA000000300001111 ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (STORE) -> STALL
-        52 | SEQ#0023 | STORE | 0x80000C50 | 0xFF | 0xA000000300001111 ||         -          | AR[0x80000C50]               | MISS STALL (cyc 2)
-        53 | SEQ#0023 | STORE | 0x80000C50 | 0xFF | 0xA000000300001111 ||         -          | R[0x56F99C3FE28528CB]        | MISS STALL (cyc 3)
-        54 | SEQ#0023 | STORE | 0x80000C50 | 0xFF | 0xA000000300001111 ||         -          | R[0x6E11B457FA9D40E3,LAST]   | MISS STALL (cyc 4)
-        55 | SEQ#0023 | STORE | 0x80000C50 | 0xFF | 0xA000000300001111 ||         -          | FSM_ALLOCATE                 | MISS STALL
-        56 | SEQ#0023 | STORE | 0x80000C50 | 0xFF | 0xA000000300001111 ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
-        57 | SEQ#0024 | STORE | 0x80000C58 | 0xFF | 0xB000000300002222 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-        58 | SEQ#0025 | STORE | 0x80001050 | 0xFF | 0xC000000400009999 ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (STORE) -> STALL
-        59 | SEQ#0025 | STORE | 0x80001050 | 0xFF | 0xC000000400009999 ||         -          | AW[0x80000050]               | MISS STALL (cyc 2)
-        60 | SEQ#0025 | STORE | 0x80001050 | 0xFF | 0xC000000400009999 ||         -          | W[0xA000000000001111]        | MISS STALL (cyc 3)
-        61 | SEQ#0025 | STORE | 0x80001050 | 0xFF | 0xC000000400009999 ||         -          | W[0xB000000000002222,LAST]   | MISS STALL (cyc 4)
-        62 | SEQ#0025 | STORE | 0x80001050 | 0xFF | 0xC000000400009999 ||         -          | B[OKAY]                      | MISS STALL (cyc 5)
-        63 | SEQ#0025 | STORE | 0x80001050 | 0xFF | 0xC000000400009999 ||         -          | AR[0x80001050]               | MISS STALL (cyc 6)
-        64 | SEQ#0025 | STORE | 0x80001050 | 0xFF | 0xC000000400009999 ||         -          | R[0xDE8124C76A0DB053]        | MISS STALL (cyc 7)
-        65 | SEQ#0025 | STORE | 0x80001050 | 0xFF | 0xC000000400009999 ||         -          | R[0xC6690CAF52F5983B,LAST]   | MISS STALL (cyc 8)
-        66 | SEQ#0025 | STORE | 0x80001050 | 0xFF | 0xC000000400009999 ||         -          | FSM_ALLOCATE                 | MISS STALL
-        67 | SEQ#0025 | STORE | 0x80001050 | 0xFF | 0xC000000400009999 ||         -          | -                            | STORE COMPLETE [DIRTY_EVICT+REFILL(10c)] -> PASS
-        68 | SEQ#0026 | STORE | 0x80001450 | 0xFF | 0xC000000500009999 ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (STORE) -> STALL
-        69 | SEQ#0026 | STORE | 0x80001450 | 0xFF | 0xC000000500009999 ||         -          | AW[0x80000850]               | MISS STALL (cyc 2)
-        70 | SEQ#0026 | STORE | 0x80001450 | 0xFF | 0xC000000500009999 ||         -          | W[0xA000000200001111]        | MISS STALL (cyc 3)
-        71 | SEQ#0026 | STORE | 0x80001450 | 0xFF | 0xC000000500009999 ||         -          | W[0xB000000200002222,LAST]   | MISS STALL (cyc 4)
-        72 | SEQ#0026 | STORE | 0x80001450 | 0xFF | 0xC000000500009999 ||         -          | B[OKAY]                      | MISS STALL (cyc 5)
-        73 | SEQ#0026 | STORE | 0x80001450 | 0xFF | 0xC000000500009999 ||         -          | AR[0x80001450]               | MISS STALL (cyc 6)
-        74 | SEQ#0026 | STORE | 0x80001450 | 0xFF | 0xC000000500009999 ||         -          | R[0xC6690CAF52F5983B]        | MISS STALL (cyc 7)
-        75 | SEQ#0026 | STORE | 0x80001450 | 0xFF | 0xC000000500009999 ||         -          | R[0xDE8124C76A0DB053,LAST]   | MISS STALL (cyc 8)
-        76 | SEQ#0026 | STORE | 0x80001450 | 0xFF | 0xC000000500009999 ||         -          | FSM_ALLOCATE                 | MISS STALL
-        77 | SEQ#0026 | STORE | 0x80001450 | 0xFF | 0xC000000500009999 ||         -          | -                            | STORE COMPLETE [DIRTY_EVICT+REFILL(10c)] -> PASS
-        78 | SEQ#0027 | LOAD  | 0x80000050 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (LOAD) -> STALL
-        79 | SEQ#0027 | LOAD  | 0x80000050 |  -   |         -          ||         -          | AW[0x80000450]               | MISS STALL (cyc 2)
-        80 | SEQ#0027 | LOAD  | 0x80000050 |  -   |         -          ||         -          | W[0xA000000100001111]        | MISS STALL (cyc 3)
-        81 | SEQ#0027 | LOAD  | 0x80000050 |  -   |         -          ||         -          | W[0xB000000100002222,LAST]   | MISS STALL (cyc 4)
-        82 | SEQ#0027 | LOAD  | 0x80000050 |  -   |         -          ||         -          | B[OKAY]                      | MISS STALL (cyc 5)
-        83 | SEQ#0027 | LOAD  | 0x80000050 |  -   |         -          ||         -          | AR[0x80000050]               | MISS STALL (cyc 6)
-        84 | SEQ#0027 | LOAD  | 0x80000050 |  -   |         -          ||         -          | R[0xA000000000001111]        | MISS STALL (cyc 7)
-        85 | SEQ#0027 | LOAD  | 0x80000050 |  -   |         -          ||         -          | R[0xB000000000002222,LAST]   | MISS STALL (cyc 8)
-        86 | SEQ#0027 | LOAD  | 0x80000050 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS STALL
-        87 | SEQ#0027 | LOAD  | 0x80000050 |  -   |         -          || 0xA000000000001111 | -                            | LOAD COMPLETE  [DIRTY_EVICT+REFILL(10c)] -> PASS
-        88 | SEQ#0028 | LOAD  | 0x80000058 |  -   |         -          || 0xB000000000002222 | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-        89 | SEQ#0029 | LOAD  | 0x80000450 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (LOAD) -> STALL
-        90 | SEQ#0029 | LOAD  | 0x80000450 |  -   |         -          ||         -          | AW[0x80000C50]               | MISS STALL (cyc 2)
-        91 | SEQ#0029 | LOAD  | 0x80000450 |  -   |         -          ||         -          | W[0xA000000300001111]        | MISS STALL (cyc 3)
-        92 | SEQ#0029 | LOAD  | 0x80000450 |  -   |         -          ||         -          | W[0xB000000300002222,LAST]   | MISS STALL (cyc 4)
-        93 | SEQ#0029 | LOAD  | 0x80000450 |  -   |         -          ||         -          | B[OKAY]                      | MISS STALL (cyc 5)
-        94 | SEQ#0029 | LOAD  | 0x80000450 |  -   |         -          ||         -          | AR[0x80000450]               | MISS STALL (cyc 6)
-        95 | SEQ#0029 | LOAD  | 0x80000450 |  -   |         -          ||         -          | R[0xA000000100001111]        | MISS STALL (cyc 7)
-        96 | SEQ#0029 | LOAD  | 0x80000450 |  -   |         -          ||         -          | R[0xB000000100002222,LAST]   | MISS STALL (cyc 8)
-        97 | SEQ#0029 | LOAD  | 0x80000450 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS STALL
-        98 | SEQ#0029 | LOAD  | 0x80000450 |  -   |         -          || 0xA000000100001111 | -                            | LOAD COMPLETE  [DIRTY_EVICT+REFILL(10c)] -> PASS
-        99 | SEQ#0030 | LOAD  | 0x80000458 |  -   |         -          || 0xB000000100002222 | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       100 | SEQ#0031 | LOAD  | 0x80000850 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (LOAD) -> STALL
-       101 | SEQ#0031 | LOAD  | 0x80000850 |  -   |         -          ||         -          | AW[0x80001050]               | MISS STALL (cyc 2)
-       102 | SEQ#0031 | LOAD  | 0x80000850 |  -   |         -          ||         -          | W[0xC000000400009999]        | MISS STALL (cyc 3)
-       103 | SEQ#0031 | LOAD  | 0x80000850 |  -   |         -          ||         -          | W[0xC6690CAF52F5983B,LAST]   | MISS STALL (cyc 4)
-       104 | SEQ#0031 | LOAD  | 0x80000850 |  -   |         -          ||         -          | B[OKAY]                      | MISS STALL (cyc 5)
-       105 | SEQ#0031 | LOAD  | 0x80000850 |  -   |         -          ||         -          | AR[0x80000850]               | MISS STALL (cyc 6)
-       106 | SEQ#0031 | LOAD  | 0x80000850 |  -   |         -          ||         -          | R[0xA000000200001111]        | MISS STALL (cyc 7)
-       107 | SEQ#0031 | LOAD  | 0x80000850 |  -   |         -          ||         -          | R[0xB000000200002222,LAST]   | MISS STALL (cyc 8)
-       108 | SEQ#0031 | LOAD  | 0x80000850 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS STALL
-       109 | SEQ#0031 | LOAD  | 0x80000850 |  -   |         -          || 0xA000000200001111 | -                            | LOAD COMPLETE  [DIRTY_EVICT+REFILL(10c)] -> PASS
-       110 | SEQ#0032 | LOAD  | 0x80000858 |  -   |         -          || 0xB000000200002222 | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       111 | SEQ#0033 | LOAD  | 0x80000C50 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (LOAD) -> STALL
-       112 | SEQ#0033 | LOAD  | 0x80000C50 |  -   |         -          ||         -          | AW[0x80001450]               | MISS STALL (cyc 2)
-       113 | SEQ#0033 | LOAD  | 0x80000C50 |  -   |         -          ||         -          | W[0xC000000500009999]        | MISS STALL (cyc 3)
-       114 | SEQ#0033 | LOAD  | 0x80000C50 |  -   |         -          ||         -          | W[0xDE8124C76A0DB053,LAST]   | MISS STALL (cyc 4)
-       115 | SEQ#0033 | LOAD  | 0x80000C50 |  -   |         -          ||         -          | B[OKAY]                      | MISS STALL (cyc 5)
-       116 | SEQ#0033 | LOAD  | 0x80000C50 |  -   |         -          ||         -          | AR[0x80000C50]               | MISS STALL (cyc 6)
-       117 | SEQ#0033 | LOAD  | 0x80000C50 |  -   |         -          ||         -          | R[0xA000000300001111]        | MISS STALL (cyc 7)
-       118 | SEQ#0033 | LOAD  | 0x80000C50 |  -   |         -          ||         -          | R[0xB000000300002222,LAST]   | MISS STALL (cyc 8)
-       119 | SEQ#0033 | LOAD  | 0x80000C50 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS STALL
-       120 | SEQ#0033 | LOAD  | 0x80000C50 |  -   |         -          || 0xA000000300001111 | -                            | LOAD COMPLETE  [DIRTY_EVICT+REFILL(10c)] -> PASS
-       121 | SEQ#0034 | LOAD  | 0x80000C58 |  -   |         -          || 0xB000000300002222 | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       122 | SEQ#0035 | LOAD  | 0x80001050 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (LOAD) -> STALL
-       123 | SEQ#0035 | LOAD  | 0x80001050 |  -   |         -          ||         -          | AR[0x80001050]               | MISS STALL (cyc 2)
-       124 | SEQ#0035 | LOAD  | 0x80001050 |  -   |         -          ||         -          | R[0xC000000400009999]        | MISS STALL (cyc 3)
-       125 | SEQ#0035 | LOAD  | 0x80001050 |  -   |         -          ||         -          | R[0xC6690CAF52F5983B,LAST]   | MISS STALL (cyc 4)
-       126 | SEQ#0035 | LOAD  | 0x80001050 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS STALL
-       127 | SEQ#0035 | LOAD  | 0x80001050 |  -   |         -          || 0xC000000400009999 | -                            | LOAD COMPLETE  [CLEAN_MISS_REFILL(6c)] -> PASS
-       128 | SEQ#0036 | LOAD  | 0x80001058 |  -   |         -          || 0xC6690CAF52F5983B | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       129 | SEQ#0037 | LOAD  | 0x80001450 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (LOAD) -> STALL
-       130 | SEQ#0037 | LOAD  | 0x80001450 |  -   |         -          ||         -          | AR[0x80001450]               | MISS STALL (cyc 2)
-       131 | SEQ#0037 | LOAD  | 0x80001450 |  -   |         -          ||         -          | R[0xC000000500009999]        | MISS STALL (cyc 3)
-       132 | SEQ#0037 | LOAD  | 0x80001450 |  -   |         -          ||         -          | R[0xDE8124C76A0DB053,LAST]   | MISS STALL (cyc 4)
-       133 | SEQ#0037 | LOAD  | 0x80001450 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS STALL
-       134 | SEQ#0037 | LOAD  | 0x80001450 |  -   |         -          || 0xC000000500009999 | -                            | LOAD COMPLETE  [CLEAN_MISS_REFILL(6c)] -> PASS
-       135 | SEQ#0038 | LOAD  | 0x80001458 |  -   |         -          || 0xDE8124C76A0DB053 | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       136 | SEQ#0039 | STORE | 0x800003F0 | 0xFF | 0xFEEDC0DE12345678 ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (STORE) -> STALL
-       137 | SEQ#0039 | STORE | 0x800003F0 | 0xFF | 0xFEEDC0DE12345678 ||         -          | AR[0x800003F0]               | MISS STALL (cyc 2)
-       138 | SEQ#0039 | STORE | 0x800003F0 | 0xFF | 0xFEEDC0DE12345678 ||         -          | R[0xD3308DEA47A4015E]        | MISS STALL (cyc 3)
-       139 | SEQ#0039 | STORE | 0x800003F0 | 0xFF | 0xFEEDC0DE12345678 ||         -          | R[0xBB1875D22F8CE946,LAST]   | MISS STALL (cyc 4)
-       140 | SEQ#0039 | STORE | 0x800003F0 | 0xFF | 0xFEEDC0DE12345678 ||         -          | FSM_ALLOCATE                 | MISS STALL
-       141 | SEQ#0039 | STORE | 0x800003F0 | 0xFF | 0xFEEDC0DE12345678 ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
-       142 | SEQ#0040 | STORE | 0x800003F8 | 0xFF | 0x87654321CAFEBABE ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       143 | SEQ#0041 | LOAD  | 0x800003F0 |  -   |         -          || 0xFEEDC0DE12345678 | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       144 | SEQ#0042 | LOAD  | 0x800003F8 |  -   |         -          || 0x87654321CAFEBABE | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       145 | SEQ#0043 | STORE | 0x800015E0 | 0x0C | 0x6D862230AE0071D2 ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (STORE) -> STALL
-       146 | SEQ#0043 | STORE | 0x800015E0 | 0x0C | 0x6D862230AE0071D2 ||         -          | AR[0x800015E0]               | MISS STALL (cyc 2)
-       147 | SEQ#0043 | STORE | 0x800015E0 | 0x0C | 0x6D862230AE0071D2 ||         -          | R[0xBF1C79D64BA80562]        | MISS STALL (cyc 3)
-       148 | SEQ#0043 | STORE | 0x800015E0 | 0x0C | 0x6D862230AE0071D2 ||         -          | R[0xD73491EE63C01D7A,LAST]   | MISS STALL (cyc 4)
-       149 | SEQ#0043 | STORE | 0x800015E0 | 0x0C | 0x6D862230AE0071D2 ||         -          | FSM_ALLOCATE                 | MISS STALL
-       150 | SEQ#0043 | STORE | 0x800015E0 | 0x0C | 0x6D862230AE0071D2 ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
-       151 |   IDLE   | IDLE  |     -      |  -   |         -          ||         -          | -                            | Idle bubble
-       152 | SEQ#0044 | LOAD  | 0x800001E8 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (LOAD) -> STALL
-       153 | SEQ#0044 | LOAD  | 0x800001E8 |  -   |         -          ||         -          | AR[0x800001E0]               | MISS STALL (cyc 2)
-       154 | SEQ#0044 | LOAD  | 0x800001E8 |  -   |         -          ||         -          | R[0x77D4318E0360BD1A]        | MISS STALL (cyc 3)
-       155 | SEQ#0044 | LOAD  | 0x800001E8 |  -   |         -          ||         -          | R[0x5FBC1976EB48A502,LAST]   | MISS STALL (cyc 4)
-       156 | SEQ#0044 | LOAD  | 0x800001E8 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS STALL
-       157 | SEQ#0044 | LOAD  | 0x800001E8 |  -   |         -          || 0x5FBC1976EB48A502 | -                            | LOAD COMPLETE  [CLEAN_MISS_REFILL(6c)] -> PASS
-       158 | SEQ#0045 | STORE | 0x800008A0 | 0x01 | 0xB621D630707A56A2 ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (STORE) -> STALL
-       159 | SEQ#0045 | STORE | 0x800008A0 | 0x01 | 0xB621D630707A56A2 ||         -          | AR[0x800008A0]               | MISS STALL (cyc 2)
-       160 | SEQ#0045 | STORE | 0x800008A0 | 0x01 | 0xB621D630707A56A2 ||         -          | R[0xC11E07644DAA93F0]        | MISS STALL (cyc 3)
-       161 | SEQ#0045 | STORE | 0x800008A0 | 0x01 | 0xB621D630707A56A2 ||         -          | R[0xA906EF4C35927BD8,LAST]   | MISS STALL (cyc 4)
-       162 | SEQ#0045 | STORE | 0x800008A0 | 0x01 | 0xB621D630707A56A2 ||         -          | FSM_ALLOCATE                 | MISS STALL
-       163 | SEQ#0045 | STORE | 0x800008A0 | 0x01 | 0xB621D630707A56A2 ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
-       164 | SEQ#0046 | LOAD  | 0x800004A0 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (LOAD) -> STALL
-       165 | SEQ#0046 | LOAD  | 0x800004A0 |  -   |         -          ||         -          | AR[0x800004A0]               | MISS STALL (cyc 2)
-       166 | SEQ#0046 | LOAD  | 0x800004A0 |  -   |         -          ||         -          | R[0xD9361F7C65C2AB08]        | MISS STALL (cyc 3)
-       167 | SEQ#0046 | LOAD  | 0x800004A0 |  -   |         -          ||         -          | R[0xF14E37947DDAC320,LAST]   | MISS STALL (cyc 4)
-       168 | SEQ#0046 | LOAD  | 0x800004A0 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS STALL
-       169 | SEQ#0046 | LOAD  | 0x800004A0 |  -   |         -          || 0xD9361F7C65C2AB08 | -                            | LOAD COMPLETE  [CLEAN_MISS_REFILL(6c)] -> PASS
-       170 | SEQ#0047 | LOAD  | 0x800015E8 |  -   |         -          || 0xD73491EE63C01D7A | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       171 | SEQ#0048 | STORE | 0x80001148 | 0xFF | 0x264D8EDAB4307EDE ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (STORE) -> STALL
-       172 | SEQ#0048 | STORE | 0x80001148 | 0xFF | 0x264D8EDAB4307EDE ||         -          | AR[0x80001140]               | MISS STALL (cyc 2)
-       173 | SEQ#0048 | STORE | 0x80001148 | 0xFF | 0x264D8EDAB4307EDE ||         -          | R[0x54F70EB1E0839A3D]        | MISS STALL (cyc 3)
-       174 | SEQ#0048 | STORE | 0x80001148 | 0xFF | 0x264D8EDAB4307EDE ||         -          | R[0x3CDFF699C86B8225,LAST]   | MISS STALL (cyc 4)
-       175 | SEQ#0048 | STORE | 0x80001148 | 0xFF | 0x264D8EDAB4307EDE ||         -          | FSM_ALLOCATE                 | MISS STALL
-       176 | SEQ#0048 | STORE | 0x80001148 | 0xFF | 0x264D8EDAB4307EDE ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
-       177 | SEQ#0049 | LOAD  | 0x80000D48 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (LOAD) -> STALL
-       178 | SEQ#0049 | LOAD  | 0x80000D48 |  -   |         -          ||         -          | AR[0x80000D40]               | MISS STALL (cyc 2)
-       179 | SEQ#0049 | LOAD  | 0x80000D48 |  -   |         -          ||         -          | R[0x6C0F26C9F89BB255]        | MISS STALL (cyc 3)
-       180 | SEQ#0049 | LOAD  | 0x80000D48 |  -   |         -          ||         -          | R[0x84273EE110B3CA6D,LAST]   | MISS STALL (cyc 4)
-       181 | SEQ#0049 | LOAD  | 0x80000D48 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS STALL
-       182 | SEQ#0049 | LOAD  | 0x80000D48 |  -   |         -          || 0x84273EE110B3CA6D | -                            | LOAD COMPLETE  [CLEAN_MISS_REFILL(6c)] -> PASS
-       183 | SEQ#0050 | STORE | 0x80000940 | 0x02 | 0x7AD4EEB4EBB50011 ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (STORE) -> STALL
-       184 | SEQ#0050 | STORE | 0x80000940 | 0x02 | 0x7AD4EEB4EBB50011 ||         -          | AR[0x80000940]               | MISS STALL (cyc 2)
-       185 | SEQ#0050 | STORE | 0x80000940 | 0x02 | 0x7AD4EEB4EBB50011 ||         -          | R[0x84273EE110B3CA6D]        | MISS STALL (cyc 3)
-       186 | SEQ#0050 | STORE | 0x80000940 | 0x02 | 0x7AD4EEB4EBB50011 ||         -          | R[0x6C0F26C9F89BB255,LAST]   | MISS STALL (cyc 4)
-       187 | SEQ#0050 | STORE | 0x80000940 | 0x02 | 0x7AD4EEB4EBB50011 ||         -          | FSM_ALLOCATE                 | MISS STALL
-       188 | SEQ#0050 | STORE | 0x80000940 | 0x02 | 0x7AD4EEB4EBB50011 ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
-       189 | SEQ#0051 | LOAD  | 0x80000D40 |  -   |         -          || 0x6C0F26C9F89BB255 | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       190 | SEQ#0052 | LOAD  | 0x800011E0 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (LOAD) -> STALL
-       191 | SEQ#0052 | LOAD  | 0x800011E0 |  -   |         -          ||         -          | AR[0x800011E0]               | MISS STALL (cyc 2)
-       192 | SEQ#0052 | LOAD  | 0x800011E0 |  -   |         -          ||         -          | R[0xD73491EE63C01D7A]        | MISS STALL (cyc 3)
-       193 | SEQ#0052 | LOAD  | 0x800011E0 |  -   |         -          ||         -          | R[0xBF1C79D64BA80562,LAST]   | MISS STALL (cyc 4)
-       194 | SEQ#0052 | LOAD  | 0x800011E0 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS STALL
-       195 | SEQ#0052 | LOAD  | 0x800011E0 |  -   |         -          || 0xD73491EE63C01D7A | -                            | LOAD COMPLETE  [CLEAN_MISS_REFILL(6c)] -> PASS
-       196 | SEQ#0053 | STORE | 0x80000DE8 | 0x5A | 0x54E6D5ED410BB4F2 ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (STORE) -> STALL
-       197 | SEQ#0053 | STORE | 0x80000DE8 | 0x5A | 0x54E6D5ED410BB4F2 ||         -          | AR[0x80000DE0]               | MISS STALL (cyc 2)
-       198 | SEQ#0053 | STORE | 0x80000DE8 | 0x5A | 0x54E6D5ED410BB4F2 ||         -          | R[0x2F8CE946BB1875D2]        | MISS STALL (cyc 3)
-       199 | SEQ#0053 | STORE | 0x80000DE8 | 0x5A | 0x54E6D5ED410BB4F2 ||         -          | R[0x47A4015ED3308DEA,LAST]   | MISS STALL (cyc 4)
-       200 | SEQ#0053 | STORE | 0x80000DE8 | 0x5A | 0x54E6D5ED410BB4F2 ||         -          | FSM_ALLOCATE                 | MISS STALL
-       201 | SEQ#0053 | STORE | 0x80000DE8 | 0x5A | 0x54E6D5ED410BB4F2 ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
-       202 | SEQ#0054 | STORE | 0x800005E8 | 0x01 | 0xCBEDFD885FB01FE6 ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (STORE) -> STALL
-       203 | SEQ#0054 | STORE | 0x800005E8 | 0x01 | 0xCBEDFD885FB01FE6 ||         -          | AR[0x800005E0]               | MISS STALL (cyc 2)
-       204 | SEQ#0054 | STORE | 0x800005E8 | 0x01 | 0xCBEDFD885FB01FE6 ||         -          | R[0x5FBC1976EB48A502]        | MISS STALL (cyc 3)
-       205 | SEQ#0054 | STORE | 0x800005E8 | 0x01 | 0xCBEDFD885FB01FE6 ||         -          | R[0x77D4318E0360BD1A,LAST]   | MISS STALL (cyc 4)
-       206 | SEQ#0054 | STORE | 0x800005E8 | 0x01 | 0xCBEDFD885FB01FE6 ||         -          | FSM_ALLOCATE                 | MISS STALL
-       207 | SEQ#0054 | STORE | 0x800005E8 | 0x01 | 0xCBEDFD885FB01FE6 ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
-       208 | SEQ#0055 | STORE | 0x80000DE8 | 0x5A | 0xB67AEA4C98B71FB8 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       209 | SEQ#0056 | LOAD  | 0x80000CA8 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (LOAD) -> STALL
-       210 | SEQ#0056 | LOAD  | 0x80000CA8 |  -   |         -          ||         -          | AR[0x80000CA0]               | MISS STALL (cyc 2)
-       211 | SEQ#0056 | LOAD  | 0x80000CA8 |  -   |         -          ||         -          | R[0xA906EF4C35927BD8]        | MISS STALL (cyc 3)
-       212 | SEQ#0056 | LOAD  | 0x80000CA8 |  -   |         -          ||         -          | R[0xC11E07644DAA93F0,LAST]   | MISS STALL (cyc 4)
-       213 | SEQ#0056 | LOAD  | 0x80000CA8 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS STALL
-       214 | SEQ#0056 | LOAD  | 0x80000CA8 |  -   |         -          || 0xC11E07644DAA93F0 | -                            | LOAD COMPLETE  [CLEAN_MISS_REFILL(6c)] -> PASS
-       215 | SEQ#0057 | LOAD  | 0x80000280 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (LOAD) -> STALL
-       216 | SEQ#0057 | LOAD  | 0x80000280 |  -   |         -          ||         -          | AR[0x80000280]               | MISS STALL (cyc 2)
-       217 | SEQ#0057 | LOAD  | 0x80000280 |  -   |         -          ||         -          | R[0xDD3A238051AE97F4]        | MISS STALL (cyc 3)
-       218 | SEQ#0057 | LOAD  | 0x80000280 |  -   |         -          ||         -          | R[0xC5220B6839967FDC,LAST]   | MISS STALL (cyc 4)
-       219 | SEQ#0057 | LOAD  | 0x80000280 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS STALL
-       220 | SEQ#0057 | LOAD  | 0x80000280 |  -   |         -          || 0xDD3A238051AE97F4 | -                            | LOAD COMPLETE  [CLEAN_MISS_REFILL(6c)] -> PASS
-       221 | SEQ#0058 | STORE | 0x800000A0 | 0x02 | 0xEA19397CE59D68F5 ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (STORE) -> STALL
-       222 | SEQ#0058 | STORE | 0x800000A0 | 0x02 | 0xEA19397CE59D68F5 ||         -          | AR[0x800000A0]               | MISS STALL (cyc 2)
-       223 | SEQ#0058 | STORE | 0x800000A0 | 0x02 | 0xEA19397CE59D68F5 ||         -          | R[0xF14E37947DDAC320]        | MISS STALL (cyc 3)
-       224 | SEQ#0058 | STORE | 0x800000A0 | 0x02 | 0xEA19397CE59D68F5 ||         -          | R[0xD9361F7C65C2AB08,LAST]   | MISS STALL (cyc 4)
-       225 | SEQ#0058 | STORE | 0x800000A0 | 0x02 | 0xEA19397CE59D68F5 ||         -          | FSM_ALLOCATE                 | MISS STALL
-       226 | SEQ#0058 | STORE | 0x800000A0 | 0x02 | 0xEA19397CE59D68F5 ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
-       227 | SEQ#0059 | STORE | 0x80000D40 | 0x03 | 0x12E30B18F185D243 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       228 | SEQ#0060 | LOAD  | 0x80001148 |  -   |         -          || 0x264D8EDAB4307EDE | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       229 | SEQ#0061 | LOAD  | 0x80000DE8 |  -   |         -          || 0x477A014C98301FEA | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       230 | SEQ#0062 | STORE | 0x800001E0 | 0x0F | 0x56DDB71435D7159A ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (STORE) -> STALL
-       231 | SEQ#0062 | STORE | 0x800001E0 | 0x0F | 0x56DDB71435D7159A ||         -          | AW[0x800015E0]               | MISS STALL (cyc 2)
-       232 | SEQ#0062 | STORE | 0x800001E0 | 0x0F | 0x56DDB71435D7159A ||         -          | W[0xBF1C79D6AE000562]        | MISS STALL (cyc 3)
-       233 | SEQ#0062 | STORE | 0x800001E0 | 0x0F | 0x56DDB71435D7159A ||         -          | W[0xD73491EE63C01D7A,LAST]   | MISS STALL (cyc 4)
-       234 | SEQ#0062 | STORE | 0x800001E0 | 0x0F | 0x56DDB71435D7159A ||         -          | B[OKAY]                      | MISS STALL (cyc 5)
-       235 | SEQ#0062 | STORE | 0x800001E0 | 0x0F | 0x56DDB71435D7159A ||         -          | AR[0x800001E0]               | MISS STALL (cyc 6)
-       236 | SEQ#0062 | STORE | 0x800001E0 | 0x0F | 0x56DDB71435D7159A ||         -          | R[0x77D4318E0360BD1A]        | MISS STALL (cyc 7)
-       237 | SEQ#0062 | STORE | 0x800001E0 | 0x0F | 0x56DDB71435D7159A ||         -          | R[0x5FBC1976EB48A502,LAST]   | MISS STALL (cyc 8)
-       238 | SEQ#0062 | STORE | 0x800001E0 | 0x0F | 0x56DDB71435D7159A ||         -          | FSM_ALLOCATE                 | MISS STALL
-       239 | SEQ#0062 | STORE | 0x800001E0 | 0x0F | 0x56DDB71435D7159A ||         -          | -                            | STORE COMPLETE [DIRTY_EVICT+REFILL(10c)] -> PASS
-       240 |   IDLE   | IDLE  |     -      |  -   |         -          ||         -          | -                            | Idle bubble
-       241 | SEQ#0063 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (LOAD) -> STALL
-       242 | SEQ#0063 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | AR[0x80000A80]               | MISS STALL (cyc 2)
-       243 | SEQ#0063 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | R[0xAD0AF350217E67C4]        | MISS STALL (cyc 3)
-       244 | SEQ#0063 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | R[0x95F2DB3809664FAC,LAST]   | MISS STALL (cyc 4)
-       245 | SEQ#0063 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS STALL
-       246 | SEQ#0063 | LOAD  | 0x80000A80 |  -   |         -          || 0xAD0AF350217E67C4 | -                            | LOAD COMPLETE  [CLEAN_MISS_REFILL(6c)] -> PASS
-       247 | SEQ#0064 | LOAD  | 0x80000E80 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (LOAD) -> STALL
-       248 | SEQ#0064 | LOAD  | 0x80000E80 |  -   |         -          ||         -          | AR[0x80000E80]               | MISS STALL (cyc 2)
-       249 | SEQ#0064 | LOAD  | 0x80000E80 |  -   |         -          ||         -          | R[0x95F2DB3809664FAC]        | MISS STALL (cyc 3)
-       250 | SEQ#0064 | LOAD  | 0x80000E80 |  -   |         -          ||         -          | R[0xAD0AF350217E67C4,LAST]   | MISS STALL (cyc 4)
-       251 | SEQ#0064 | LOAD  | 0x80000E80 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS STALL
-       252 | SEQ#0064 | LOAD  | 0x80000E80 |  -   |         -          || 0x95F2DB3809664FAC | -                            | LOAD COMPLETE  [CLEAN_MISS_REFILL(6c)] -> PASS
-       253 | SEQ#0065 | STORE | 0x800008A8 | 0x5A | 0xA03B1DC73601E74A ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       254 | SEQ#0066 | STORE | 0x80001548 | 0xFF | 0xC98350C8756AAF91 ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (STORE) -> STALL
-       255 | SEQ#0066 | STORE | 0x80001548 | 0xFF | 0xC98350C8756AAF91 ||         -          | AR[0x80001540]               | MISS STALL (cyc 2)
-       256 | SEQ#0066 | STORE | 0x80001548 | 0xFF | 0xC98350C8756AAF91 ||         -          | R[0x3CDFF699C86B8225]        | MISS STALL (cyc 3)
-       257 | SEQ#0066 | STORE | 0x80001548 | 0xFF | 0xC98350C8756AAF91 ||         -          | R[0x54F70EB1E0839A3D,LAST]   | MISS STALL (cyc 4)
-       258 | SEQ#0066 | STORE | 0x80001548 | 0xFF | 0xC98350C8756AAF91 ||         -          | FSM_ALLOCATE                 | MISS STALL
-       259 | SEQ#0066 | STORE | 0x80001548 | 0xFF | 0xC98350C8756AAF91 ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
-       260 | SEQ#0067 | LOAD  | 0x80000948 |  -   |         -          || 0x6C0F26C9F89BB255 | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       261 | SEQ#0068 | LOAD  | 0x80000140 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (LOAD) -> STALL
-       262 | SEQ#0068 | LOAD  | 0x80000140 |  -   |         -          ||         -          | AW[0x80000D40]               | MISS STALL (cyc 2)
-       263 | SEQ#0068 | LOAD  | 0x80000140 |  -   |         -          ||         -          | W[0x6C0F26C9F89BD243]        | MISS STALL (cyc 3)
-       264 | SEQ#0068 | LOAD  | 0x80000140 |  -   |         -          ||         -          | W[0x84273EE110B3CA6D,LAST]   | MISS STALL (cyc 4)
-       265 | SEQ#0068 | LOAD  | 0x80000140 |  -   |         -          ||         -          | B[OKAY]                      | MISS STALL (cyc 5)
-       266 | SEQ#0068 | LOAD  | 0x80000140 |  -   |         -          ||         -          | AR[0x80000140]               | MISS STALL (cyc 6)
-       267 | SEQ#0068 | LOAD  | 0x80000140 |  -   |         -          ||         -          | R[0xB4576E1140E3FA9D]        | MISS STALL (cyc 7)
-       268 | SEQ#0068 | LOAD  | 0x80000140 |  -   |         -          ||         -          | R[0x9C3F56F928CBE285,LAST]   | MISS STALL (cyc 8)
-       269 | SEQ#0068 | LOAD  | 0x80000140 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS STALL
-       270 | SEQ#0068 | LOAD  | 0x80000140 |  -   |         -          || 0xB4576E1140E3FA9D | -                            | LOAD COMPLETE  [DIRTY_EVICT+REFILL(10c)] -> PASS
-       271 | SEQ#0069 | LOAD  | 0x800001E0 |  -   |         -          || 0x77D4318E35D7159A | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       272 | SEQ#0070 | STORE | 0x80001148 | 0xFF | 0x83F60A6FD02B1D84 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       273 | SEQ#0071 | STORE | 0x80000CA8 | 0x0F | 0xE49F02D4C0CE844C ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       274 | SEQ#0072 | LOAD  | 0x800001E8 |  -   |         -          || 0x5FBC1976EB48A502 | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       275 | SEQ#0073 | LOAD  | 0x800005E0 |  -   |         -          || 0x5FBC1976EB48A502 | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       276 | SEQ#0074 | STORE | 0x80000940 | 0x5A | 0x059898A591209091 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       277 | SEQ#0075 | STORE | 0x80001680 | 0x02 | 0x4E21ECEDB1E34ADB ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (STORE) -> STALL
-       278 | SEQ#0075 | STORE | 0x80001680 | 0x02 | 0x4E21ECEDB1E34ADB ||         -          | AR[0x80001680]               | MISS STALL (cyc 2)
-       279 | SEQ#0075 | STORE | 0x80001680 | 0x02 | 0x4E21ECEDB1E34ADB ||         -          | R[0x65C2AB08D9361F7C]        | MISS STALL (cyc 3)
-       280 | SEQ#0075 | STORE | 0x80001680 | 0x02 | 0x4E21ECEDB1E34ADB ||         -          | R[0x7DDAC320F14E3794,LAST]   | MISS STALL (cyc 4)
-       281 | SEQ#0075 | STORE | 0x80001680 | 0x02 | 0x4E21ECEDB1E34ADB ||         -          | FSM_ALLOCATE                 | MISS STALL
-       282 | SEQ#0075 | STORE | 0x80001680 | 0x02 | 0x4E21ECEDB1E34ADB ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
-       283 | SEQ#0076 | LOAD  | 0x800014A0 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (LOAD) -> STALL
-       284 | SEQ#0076 | LOAD  | 0x800014A0 |  -   |         -          ||         -          | AR[0x800014A0]               | MISS STALL (cyc 2)
-       285 | SEQ#0076 | LOAD  | 0x800014A0 |  -   |         -          ||         -          | R[0x39967FDCC5220B68]        | MISS STALL (cyc 3)
-       286 | SEQ#0076 | LOAD  | 0x800014A0 |  -   |         -          ||         -          | R[0x51AE97F4DD3A2380,LAST]   | MISS STALL (cyc 4)
-       287 | SEQ#0076 | LOAD  | 0x800014A0 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS STALL
-       288 | SEQ#0076 | LOAD  | 0x800014A0 |  -   |         -          || 0x39967FDCC5220B68 | -                            | LOAD COMPLETE  [CLEAN_MISS_REFILL(6c)] -> PASS
-       289 | SEQ#0077 | STORE | 0x80001540 | 0x02 | 0xF856D1928FC50F82 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       290 | SEQ#0078 | LOAD  | 0x80000948 |  -   |         -          || 0x6C0F26C9F89BB255 | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       291 | SEQ#0079 | LOAD  | 0x800015E8 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (LOAD) -> STALL
-       292 | SEQ#0079 | LOAD  | 0x800015E8 |  -   |         -          ||         -          | AR[0x800015E0]               | MISS STALL (cyc 2)
-       293 | SEQ#0079 | LOAD  | 0x800015E8 |  -   |         -          ||         -          | R[0xBF1C79D6AE000562]        | MISS STALL (cyc 3)
-       294 | SEQ#0079 | LOAD  | 0x800015E8 |  -   |         -          ||         -          | R[0xD73491EE63C01D7A,LAST]   | MISS STALL (cyc 4)
-       295 | SEQ#0079 | LOAD  | 0x800015E8 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS STALL
-       296 | SEQ#0079 | LOAD  | 0x800015E8 |  -   |         -          || 0xD73491EE63C01D7A | -                            | LOAD COMPLETE  [CLEAN_MISS_REFILL(6c)] -> PASS
-       297 | SEQ#0080 | LOAD  | 0x800000A0 |  -   |         -          || 0xF14E37947DDA6820 | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       298 | SEQ#0081 | STORE | 0x800008A0 | 0x0C | 0x155E16E057585B3C ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       299 |   IDLE   | IDLE  |     -      |  -   |         -          ||         -          | -                            | Idle bubble
-       300 | SEQ#0082 | LOAD  | 0x80000A80 |  -   |         -          || 0xAD0AF350217E67C4 | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       301 | SEQ#0083 | STORE | 0x80001540 | 0x03 | 0x4728D7BB4C2B0C07 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       302 | SEQ#0084 | LOAD  | 0x80000CA8 |  -   |         -          || 0xC11E0764C0CE844C | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       303 | SEQ#0085 | STORE | 0x800010A0 | 0x5A | 0x3DAB55F183B6A9D6 ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (STORE) -> STALL
-       304 | SEQ#0085 | STORE | 0x800010A0 | 0x5A | 0x3DAB55F183B6A9D6 ||         -          | AR[0x800010A0]               | MISS STALL (cyc 2)
-       305 | SEQ#0085 | STORE | 0x800010A0 | 0x5A | 0x3DAB55F183B6A9D6 ||         -          | R[0x51AE97F4DD3A2380]        | MISS STALL (cyc 3)
-       306 | SEQ#0085 | STORE | 0x800010A0 | 0x5A | 0x3DAB55F183B6A9D6 ||         -          | R[0x39967FDCC5220B68,LAST]   | MISS STALL (cyc 4)
-       307 | SEQ#0085 | STORE | 0x800010A0 | 0x5A | 0x3DAB55F183B6A9D6 ||         -          | FSM_ALLOCATE                 | MISS STALL
-       308 | SEQ#0085 | STORE | 0x800010A0 | 0x5A | 0x3DAB55F183B6A9D6 ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
-       309 | SEQ#0086 | STORE | 0x80000140 | 0x01 | 0x941C36DAFB924CB3 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       310 | SEQ#0087 | STORE | 0x80001280 | 0x0C | 0xFA1F7A8D3F269D7E ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (STORE) -> STALL
-       311 | SEQ#0087 | STORE | 0x80001280 | 0x0C | 0xFA1F7A8D3F269D7E ||         -          | AR[0x80001280]               | MISS STALL (cyc 2)
-       312 | SEQ#0087 | STORE | 0x80001280 | 0x0C | 0xFA1F7A8D3F269D7E ||         -          | R[0x7DDAC320F14E3794]        | MISS STALL (cyc 3)
-       313 | SEQ#0087 | STORE | 0x80001280 | 0x0C | 0xFA1F7A8D3F269D7E ||         -          | R[0x65C2AB08D9361F7C,LAST]   | MISS STALL (cyc 4)
-       314 | SEQ#0087 | STORE | 0x80001280 | 0x0C | 0xFA1F7A8D3F269D7E ||         -          | FSM_ALLOCATE                 | MISS STALL
-       315 | SEQ#0087 | STORE | 0x80001280 | 0x0C | 0xFA1F7A8D3F269D7E ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
-       316 | SEQ#0088 | STORE | 0x800010A8 | 0x0F | 0xCC2CAA9885DA72BB ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       317 | SEQ#0089 | LOAD  | 0x800004A8 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (LOAD) -> STALL
-       318 | SEQ#0089 | LOAD  | 0x800004A8 |  -   |         -          ||         -          | AW[0x800000A0]               | MISS STALL (cyc 2)
-       319 | SEQ#0089 | LOAD  | 0x800004A8 |  -   |         -          ||         -          | W[0xF14E37947DDA6820]        | MISS STALL (cyc 3)
-       320 | SEQ#0089 | LOAD  | 0x800004A8 |  -   |         -          ||         -          | W[0xD9361F7C65C2AB08,LAST]   | MISS STALL (cyc 4)
-       321 | SEQ#0089 | LOAD  | 0x800004A8 |  -   |         -          ||         -          | B[OKAY]                      | MISS STALL (cyc 5)
-       322 | SEQ#0089 | LOAD  | 0x800004A8 |  -   |         -          ||         -          | AR[0x800004A0]               | MISS STALL (cyc 6)
-       323 | SEQ#0089 | LOAD  | 0x800004A8 |  -   |         -          ||         -          | R[0xD9361F7C65C2AB08]        | MISS STALL (cyc 7)
-       324 | SEQ#0089 | LOAD  | 0x800004A8 |  -   |         -          ||         -          | R[0xF14E37947DDAC320,LAST]   | MISS STALL (cyc 8)
-       325 | SEQ#0089 | LOAD  | 0x800004A8 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS STALL
-       326 | SEQ#0089 | LOAD  | 0x800004A8 |  -   |         -          || 0xF14E37947DDAC320 | -                            | LOAD COMPLETE  [DIRTY_EVICT+REFILL(10c)] -> PASS
-       327 | SEQ#0090 | STORE | 0x80001680 | 0x01 | 0x904832CFCE8F558A ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       328 | SEQ#0091 | STORE | 0x800005E0 | 0x02 | 0x76A8FB87A2A14EAC ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       329 | SEQ#0092 | STORE | 0x800005E8 | 0x0C | 0x2795C06FD2870DD4 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       330 | SEQ#0093 | LOAD  | 0x80000140 |  -   |         -          || 0xB4576E1140E3FAB3 | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       331 | SEQ#0094 | STORE | 0x800001E0 | 0x0F | 0xFA840BED880238C3 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       332 | SEQ#0095 | LOAD  | 0x800001E8 |  -   |         -          || 0x5FBC1976EB48A502 | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       333 | SEQ#0096 | STORE | 0x800004A0 | 0x0F | 0xC748587557C762D7 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       334 | SEQ#0097 | LOAD  | 0x80000940 |  -   |         -          || 0x84983EA591B3906D | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       335 | SEQ#0098 | STORE | 0x800001E8 | 0x5A | 0x0B5C10EFB2B63F10 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       336 | SEQ#0099 | LOAD  | 0x800008A0 |  -   |         -          || 0xC11E0764575893A2 | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       337 | SEQ#0100 | STORE | 0x800008A8 | 0x0F | 0x7EEA25ED669947D9 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       338 |   IDLE   | IDLE  |     -      |  -   |         -          ||         -          | -                            | Idle bubble
-       339 | SEQ#0101 | STORE | 0x80001540 | 0x02 | 0xD9CA8071957163CF ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       340 | SEQ#0102 | LOAD  | 0x80000540 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (LOAD) -> STALL
-       341 | SEQ#0102 | LOAD  | 0x80000540 |  -   |         -          ||         -          | AW[0x80001140]               | MISS STALL (cyc 2)
-       342 | SEQ#0102 | LOAD  | 0x80000540 |  -   |         -          ||         -          | W[0x54F70EB1E0839A3D]        | MISS STALL (cyc 3)
-       343 | SEQ#0102 | LOAD  | 0x80000540 |  -   |         -          ||         -          | W[0x83F60A6FD02B1D84,LAST]   | MISS STALL (cyc 4)
-       344 | SEQ#0102 | LOAD  | 0x80000540 |  -   |         -          ||         -          | B[OKAY]                      | MISS STALL (cyc 5)
-       345 | SEQ#0102 | LOAD  | 0x80000540 |  -   |         -          ||         -          | AR[0x80000540]               | MISS STALL (cyc 6)
-       346 | SEQ#0102 | LOAD  | 0x80000540 |  -   |         -          ||         -          | R[0x9C3F56F928CBE285]        | MISS STALL (cyc 7)
-       347 | SEQ#0102 | LOAD  | 0x80000540 |  -   |         -          ||         -          | R[0xB4576E1140E3FA9D,LAST]   | MISS STALL (cyc 8)
-       348 | SEQ#0102 | LOAD  | 0x80000540 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS STALL
-       349 | SEQ#0102 | LOAD  | 0x80000540 |  -   |         -          || 0x9C3F56F928CBE285 | -                            | LOAD COMPLETE  [DIRTY_EVICT+REFILL(10c)] -> PASS
-       350 | SEQ#0103 | STORE | 0x800000A0 | 0x0F | 0xAB33C553D92C7C71 ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (STORE) -> STALL
-       351 | SEQ#0103 | STORE | 0x800000A0 | 0x0F | 0xAB33C553D92C7C71 ||         -          | AW[0x80000CA0]               | MISS STALL (cyc 2)
-       352 | SEQ#0103 | STORE | 0x800000A0 | 0x0F | 0xAB33C553D92C7C71 ||         -          | W[0xA906EF4C35927BD8]        | MISS STALL (cyc 3)
-       353 | SEQ#0103 | STORE | 0x800000A0 | 0x0F | 0xAB33C553D92C7C71 ||         -          | W[0xC11E0764C0CE844C,LAST]   | MISS STALL (cyc 4)
-       354 | SEQ#0103 | STORE | 0x800000A0 | 0x0F | 0xAB33C553D92C7C71 ||         -          | B[OKAY]                      | MISS STALL (cyc 5)
-       355 | SEQ#0103 | STORE | 0x800000A0 | 0x0F | 0xAB33C553D92C7C71 ||         -          | AR[0x800000A0]               | MISS STALL (cyc 6)
-       356 | SEQ#0103 | STORE | 0x800000A0 | 0x0F | 0xAB33C553D92C7C71 ||         -          | R[0xF14E37947DDA6820]        | MISS STALL (cyc 7)
-       357 | SEQ#0103 | STORE | 0x800000A0 | 0x0F | 0xAB33C553D92C7C71 ||         -          | R[0xD9361F7C65C2AB08,LAST]   | MISS STALL (cyc 8)
-       358 | SEQ#0103 | STORE | 0x800000A0 | 0x0F | 0xAB33C553D92C7C71 ||         -          | FSM_ALLOCATE                 | MISS STALL
-       359 | SEQ#0103 | STORE | 0x800000A0 | 0x0F | 0xAB33C553D92C7C71 ||         -          | -                            | STORE COMPLETE [DIRTY_EVICT+REFILL(10c)] -> PASS
-       360 | SEQ#0104 | LOAD  | 0x80000140 |  -   |         -          || 0xB4576E1140E3FAB3 | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       361 | SEQ#0105 | STORE | 0x80000680 | 0x03 | 0x4638DB52EE1FA557 ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (STORE) -> STALL
-       362 | SEQ#0105 | STORE | 0x80000680 | 0x03 | 0x4638DB52EE1FA557 ||         -          | AR[0x80000680]               | MISS STALL (cyc 2)
-       363 | SEQ#0105 | STORE | 0x80000680 | 0x03 | 0x4638DB52EE1FA557 ||         -          | R[0xC5220B6839967FDC]        | MISS STALL (cyc 3)
-       364 | SEQ#0105 | STORE | 0x80000680 | 0x03 | 0x4638DB52EE1FA557 ||         -          | R[0xDD3A238051AE97F4,LAST]   | MISS STALL (cyc 4)
-       365 | SEQ#0105 | STORE | 0x80000680 | 0x03 | 0x4638DB52EE1FA557 ||         -          | FSM_ALLOCATE                 | MISS STALL
-       366 | SEQ#0105 | STORE | 0x80000680 | 0x03 | 0x4638DB52EE1FA557 ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
-       367 | SEQ#0106 | LOAD  | 0x800004A0 |  -   |         -          || 0xD9361F7C57C762D7 | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       368 | SEQ#0107 | LOAD  | 0x80001288 |  -   |         -          || 0x65C2AB08D9361F7C | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       369 | SEQ#0108 | LOAD  | 0x80001140 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (LOAD) -> STALL
-       370 | SEQ#0108 | LOAD  | 0x80001140 |  -   |         -          ||         -          | AW[0x80000940]               | MISS STALL (cyc 2)
-       371 | SEQ#0108 | LOAD  | 0x80001140 |  -   |         -          ||         -          | W[0x84983EA591B3906D]        | MISS STALL (cyc 3)
-       372 | SEQ#0108 | LOAD  | 0x80001140 |  -   |         -          ||         -          | W[0x6C0F26C9F89BB255,LAST]   | MISS STALL (cyc 4)
-       373 | SEQ#0108 | LOAD  | 0x80001140 |  -   |         -          ||         -          | B[OKAY]                      | MISS STALL (cyc 5)
-       374 | SEQ#0108 | LOAD  | 0x80001140 |  -   |         -          ||         -          | AR[0x80001140]               | MISS STALL (cyc 6)
-       375 | SEQ#0108 | LOAD  | 0x80001140 |  -   |         -          ||         -          | R[0x54F70EB1E0839A3D]        | MISS STALL (cyc 7)
-       376 | SEQ#0108 | LOAD  | 0x80001140 |  -   |         -          ||         -          | R[0x83F60A6FD02B1D84,LAST]   | MISS STALL (cyc 8)
-       377 | SEQ#0108 | LOAD  | 0x80001140 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS STALL
-       378 | SEQ#0108 | LOAD  | 0x80001140 |  -   |         -          || 0x54F70EB1E0839A3D | -                            | LOAD COMPLETE  [DIRTY_EVICT+REFILL(10c)] -> PASS
-       379 | SEQ#0109 | STORE | 0x80000540 | 0x03 | 0x4F971200CDC33888 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       380 | SEQ#0110 | LOAD  | 0x80000688 |  -   |         -          || 0xDD3A238051AE97F4 | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       381 | SEQ#0111 | STORE | 0x800004A8 | 0x02 | 0xD8B05F1BAD8A82BC ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       382 | SEQ#0112 | STORE | 0x80000A88 | 0x0C | 0xCD832DFCB47F9CEF ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       383 | SEQ#0113 | STORE | 0x800005E0 | 0x0C | 0xC81DFBCED5CF267D ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       384 | SEQ#0114 | STORE | 0x800008A0 | 0x5A | 0x021FC24F07CA88B4 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       385 | SEQ#0115 | LOAD  | 0x80000540 |  -   |         -          || 0x9C3F56F928CB3888 | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       386 | SEQ#0116 | STORE | 0x80001548 | 0xF0 | 0x54831356BAE44DEF ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       387 | SEQ#0117 | STORE | 0x80000E80 | 0xFF | 0x7AF090DC2264586D ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (STORE) -> STALL
-       388 | SEQ#0117 | STORE | 0x80000E80 | 0xFF | 0x7AF090DC2264586D ||         -          | AW[0x80001680]               | MISS STALL (cyc 2)
-       389 | SEQ#0117 | STORE | 0x80000E80 | 0xFF | 0x7AF090DC2264586D ||         -          | W[0x65C2AB08D9364A8A]        | MISS STALL (cyc 3)
-       390 | SEQ#0117 | STORE | 0x80000E80 | 0xFF | 0x7AF090DC2264586D ||         -          | W[0x7DDAC320F14E3794,LAST]   | MISS STALL (cyc 4)
-       391 | SEQ#0117 | STORE | 0x80000E80 | 0xFF | 0x7AF090DC2264586D ||         -          | B[OKAY]                      | MISS STALL (cyc 5)
-       392 | SEQ#0117 | STORE | 0x80000E80 | 0xFF | 0x7AF090DC2264586D ||         -          | AR[0x80000E80]               | MISS STALL (cyc 6)
-       393 | SEQ#0117 | STORE | 0x80000E80 | 0xFF | 0x7AF090DC2264586D ||         -          | R[0x95F2DB3809664FAC]        | MISS STALL (cyc 7)
-       394 | SEQ#0117 | STORE | 0x80000E80 | 0xFF | 0x7AF090DC2264586D ||         -          | R[0xAD0AF350217E67C4,LAST]   | MISS STALL (cyc 8)
-       395 | SEQ#0117 | STORE | 0x80000E80 | 0xFF | 0x7AF090DC2264586D ||         -          | FSM_ALLOCATE                 | MISS STALL
-       396 | SEQ#0117 | STORE | 0x80000E80 | 0xFF | 0x7AF090DC2264586D ||         -          | -                            | STORE COMPLETE [DIRTY_EVICT+REFILL(10c)] -> PASS
-       397 | SEQ#0118 | STORE | 0x80001548 | 0x5A | 0x90633531BB58AF84 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       398 | SEQ#0119 | STORE | 0x800011E0 | 0x01 | 0x14BEFF039501D063 ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (STORE) -> STALL
-       399 | SEQ#0119 | STORE | 0x800011E0 | 0x01 | 0x14BEFF039501D063 ||         -          | AW[0x80000DE0]               | MISS STALL (cyc 2)
-       400 | SEQ#0119 | STORE | 0x800011E0 | 0x01 | 0x14BEFF039501D063 ||         -          | W[0x2F8CE946BB1875D2]        | MISS STALL (cyc 3)
-       401 | SEQ#0119 | STORE | 0x800011E0 | 0x01 | 0x14BEFF039501D063 ||         -          | W[0x477A014C98301FEA,LAST]   | MISS STALL (cyc 4)
-       402 | SEQ#0119 | STORE | 0x800011E0 | 0x01 | 0x14BEFF039501D063 ||         -          | B[OKAY]                      | MISS STALL (cyc 5)
-       403 | SEQ#0119 | STORE | 0x800011E0 | 0x01 | 0x14BEFF039501D063 ||         -          | AR[0x800011E0]               | MISS STALL (cyc 6)
-       404 | SEQ#0119 | STORE | 0x800011E0 | 0x01 | 0x14BEFF039501D063 ||         -          | R[0xD73491EE63C01D7A]        | MISS STALL (cyc 7)
-       405 | SEQ#0119 | STORE | 0x800011E0 | 0x01 | 0x14BEFF039501D063 ||         -          | R[0xBF1C79D64BA80562,LAST]   | MISS STALL (cyc 8)
-       406 | SEQ#0119 | STORE | 0x800011E0 | 0x01 | 0x14BEFF039501D063 ||         -          | FSM_ALLOCATE                 | MISS STALL
-       407 | SEQ#0119 | STORE | 0x800011E0 | 0x01 | 0x14BEFF039501D063 ||         -          | -                            | STORE COMPLETE [DIRTY_EVICT+REFILL(10c)] -> PASS
-       408 |   IDLE   | IDLE  |     -      |  -   |         -          ||         -          | -                            | Idle bubble
-       409 | SEQ#0120 | STORE | 0x80000D40 | 0xFF | 0x1C03776D44CB60B5 ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (STORE) -> STALL
-       410 | SEQ#0120 | STORE | 0x80000D40 | 0xFF | 0x1C03776D44CB60B5 ||         -          | AW[0x80000140]               | MISS STALL (cyc 2)
-       411 | SEQ#0120 | STORE | 0x80000D40 | 0xFF | 0x1C03776D44CB60B5 ||         -          | W[0xB4576E1140E3FAB3]        | MISS STALL (cyc 3)
-       412 | SEQ#0120 | STORE | 0x80000D40 | 0xFF | 0x1C03776D44CB60B5 ||         -          | W[0x9C3F56F928CBE285,LAST]   | MISS STALL (cyc 4)
-       413 | SEQ#0120 | STORE | 0x80000D40 | 0xFF | 0x1C03776D44CB60B5 ||         -          | B[OKAY]                      | MISS STALL (cyc 5)
-       414 | SEQ#0120 | STORE | 0x80000D40 | 0xFF | 0x1C03776D44CB60B5 ||         -          | AR[0x80000D40]               | MISS STALL (cyc 6)
-       415 | SEQ#0120 | STORE | 0x80000D40 | 0xFF | 0x1C03776D44CB60B5 ||         -          | R[0x6C0F26C9F89BD243]        | MISS STALL (cyc 7)
-       416 | SEQ#0120 | STORE | 0x80000D40 | 0xFF | 0x1C03776D44CB60B5 ||         -          | R[0x84273EE110B3CA6D,LAST]   | MISS STALL (cyc 8)
-       417 | SEQ#0120 | STORE | 0x80000D40 | 0xFF | 0x1C03776D44CB60B5 ||         -          | FSM_ALLOCATE                 | MISS STALL
-       418 | SEQ#0120 | STORE | 0x80000D40 | 0xFF | 0x1C03776D44CB60B5 ||         -          | -                            | STORE COMPLETE [DIRTY_EVICT+REFILL(10c)] -> PASS
-       419 | SEQ#0121 | LOAD  | 0x800014A8 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (LOAD) -> STALL
-       420 | SEQ#0121 | LOAD  | 0x800014A8 |  -   |         -          ||         -          | AW[0x800000A0]               | MISS STALL (cyc 2)
-       421 | SEQ#0121 | LOAD  | 0x800014A8 |  -   |         -          ||         -          | W[0xF14E3794D92C7C71]        | MISS STALL (cyc 3)
-       422 | SEQ#0121 | LOAD  | 0x800014A8 |  -   |         -          ||         -          | W[0xD9361F7C65C2AB08,LAST]   | MISS STALL (cyc 4)
-       423 | SEQ#0121 | LOAD  | 0x800014A8 |  -   |         -          ||         -          | B[OKAY]                      | MISS STALL (cyc 5)
-       424 | SEQ#0121 | LOAD  | 0x800014A8 |  -   |         -          ||         -          | AR[0x800014A0]               | MISS STALL (cyc 6)
-       425 | SEQ#0121 | LOAD  | 0x800014A8 |  -   |         -          ||         -          | R[0x39967FDCC5220B68]        | MISS STALL (cyc 7)
-       426 | SEQ#0121 | LOAD  | 0x800014A8 |  -   |         -          ||         -          | R[0x51AE97F4DD3A2380,LAST]   | MISS STALL (cyc 8)
-       427 | SEQ#0121 | LOAD  | 0x800014A8 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS STALL
-       428 | SEQ#0121 | LOAD  | 0x800014A8 |  -   |         -          || 0x51AE97F4DD3A2380 | -                            | LOAD COMPLETE  [DIRTY_EVICT+REFILL(10c)] -> PASS
-       429 | SEQ#0122 | LOAD  | 0x80000148 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (LOAD) -> STALL
-       430 | SEQ#0122 | LOAD  | 0x80000148 |  -   |         -          ||         -          | AR[0x80000140]               | MISS STALL (cyc 2)
-       431 | SEQ#0122 | LOAD  | 0x80000148 |  -   |         -          ||         -          | R[0xB4576E1140E3FAB3]        | MISS STALL (cyc 3)
-       432 | SEQ#0122 | LOAD  | 0x80000148 |  -   |         -          ||         -          | R[0x9C3F56F928CBE285,LAST]   | MISS STALL (cyc 4)
-       433 | SEQ#0122 | LOAD  | 0x80000148 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS STALL
-       434 | SEQ#0122 | LOAD  | 0x80000148 |  -   |         -          || 0x9C3F56F928CBE285 | -                            | LOAD COMPLETE  [CLEAN_MISS_REFILL(6c)] -> PASS
-       435 | SEQ#0123 | LOAD  | 0x80000288 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (LOAD) -> STALL
-       436 | SEQ#0123 | LOAD  | 0x80000288 |  -   |         -          ||         -          | AW[0x80000680]               | MISS STALL (cyc 2)
-       437 | SEQ#0123 | LOAD  | 0x80000288 |  -   |         -          ||         -          | W[0xC5220B683996A557]        | MISS STALL (cyc 3)
-       438 | SEQ#0123 | LOAD  | 0x80000288 |  -   |         -          ||         -          | W[0xDD3A238051AE97F4,LAST]   | MISS STALL (cyc 4)
-       439 | SEQ#0123 | LOAD  | 0x80000288 |  -   |         -          ||         -          | B[OKAY]                      | MISS STALL (cyc 5)
-       440 | SEQ#0123 | LOAD  | 0x80000288 |  -   |         -          ||         -          | AR[0x80000280]               | MISS STALL (cyc 6)
-       441 | SEQ#0123 | LOAD  | 0x80000288 |  -   |         -          ||         -          | R[0xDD3A238051AE97F4]        | MISS STALL (cyc 7)
-       442 | SEQ#0123 | LOAD  | 0x80000288 |  -   |         -          ||         -          | R[0xC5220B6839967FDC,LAST]   | MISS STALL (cyc 8)
-       443 | SEQ#0123 | LOAD  | 0x80000288 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS STALL
-       444 | SEQ#0123 | LOAD  | 0x80000288 |  -   |         -          || 0xC5220B6839967FDC | -                            | LOAD COMPLETE  [DIRTY_EVICT+REFILL(10c)] -> PASS
-       445 | SEQ#0124 | LOAD  | 0x80000548 |  -   |         -          || 0xB4576E1140E3FA9D | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       446 | SEQ#0125 | LOAD  | 0x80000E88 |  -   |         -          || 0xAD0AF350217E67C4 | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       447 | SEQ#0126 | LOAD  | 0x800008A0 |  -   |         -          || 0xC11F074F075888A2 | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       448 | SEQ#0127 | STORE | 0x80000940 | 0x02 | 0xD67BFE74C6D79D81 ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (STORE) -> STALL
-       449 | SEQ#0127 | STORE | 0x80000940 | 0x02 | 0xD67BFE74C6D79D81 ||         -          | AW[0x80001540]               | MISS STALL (cyc 2)
-       450 | SEQ#0127 | STORE | 0x80000940 | 0x02 | 0xD67BFE74C6D79D81 ||         -          | W[0x3CDFF699C86B6307]        | MISS STALL (cyc 3)
-       451 | SEQ#0127 | STORE | 0x80000940 | 0x02 | 0xD67BFE74C6D79D81 ||         -          | W[0x54631331BB6AAF91,LAST]   | MISS STALL (cyc 4)
-       452 | SEQ#0127 | STORE | 0x80000940 | 0x02 | 0xD67BFE74C6D79D81 ||         -          | B[OKAY]                      | MISS STALL (cyc 5)
-       453 | SEQ#0127 | STORE | 0x80000940 | 0x02 | 0xD67BFE74C6D79D81 ||         -          | AR[0x80000940]               | MISS STALL (cyc 6)
-       454 | SEQ#0127 | STORE | 0x80000940 | 0x02 | 0xD67BFE74C6D79D81 ||         -          | R[0x84983EA591B3906D]        | MISS STALL (cyc 7)
-       455 | SEQ#0127 | STORE | 0x80000940 | 0x02 | 0xD67BFE74C6D79D81 ||         -          | R[0x6C0F26C9F89BB255,LAST]   | MISS STALL (cyc 8)
-       456 | SEQ#0127 | STORE | 0x80000940 | 0x02 | 0xD67BFE74C6D79D81 ||         -          | FSM_ALLOCATE                 | MISS STALL
-       457 | SEQ#0127 | STORE | 0x80000940 | 0x02 | 0xD67BFE74C6D79D81 ||         -          | -                            | STORE COMPLETE [DIRTY_EVICT+REFILL(10c)] -> PASS
-       458 | SEQ#0128 | LOAD  | 0x80000280 |  -   |         -          || 0xDD3A238051AE97F4 | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       459 | SEQ#0129 | LOAD  | 0x800005E8 |  -   |         -          || 0x77D4318ED287BDE6 | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       460 | SEQ#0130 | STORE | 0x80000680 | 0x03 | 0x44CA0CAF50F9E6FD ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (STORE) -> STALL
-       461 | SEQ#0130 | STORE | 0x80000680 | 0x03 | 0x44CA0CAF50F9E6FD ||         -          | AW[0x80001280]               | MISS STALL (cyc 2)
-       462 | SEQ#0130 | STORE | 0x80000680 | 0x03 | 0x44CA0CAF50F9E6FD ||         -          | W[0x7DDAC3203F263794]        | MISS STALL (cyc 3)
-       463 | SEQ#0130 | STORE | 0x80000680 | 0x03 | 0x44CA0CAF50F9E6FD ||         -          | W[0x65C2AB08D9361F7C,LAST]   | MISS STALL (cyc 4)
-       464 | SEQ#0130 | STORE | 0x80000680 | 0x03 | 0x44CA0CAF50F9E6FD ||         -          | B[OKAY]                      | MISS STALL (cyc 5)
-       465 | SEQ#0130 | STORE | 0x80000680 | 0x03 | 0x44CA0CAF50F9E6FD ||         -          | AR[0x80000680]               | MISS STALL (cyc 6)
-       466 | SEQ#0130 | STORE | 0x80000680 | 0x03 | 0x44CA0CAF50F9E6FD ||         -          | R[0xC5220B683996A557]        | MISS STALL (cyc 7)
-       467 | SEQ#0130 | STORE | 0x80000680 | 0x03 | 0x44CA0CAF50F9E6FD ||         -          | R[0xDD3A238051AE97F4,LAST]   | MISS STALL (cyc 8)
-       468 | SEQ#0130 | STORE | 0x80000680 | 0x03 | 0x44CA0CAF50F9E6FD ||         -          | FSM_ALLOCATE                 | MISS STALL
-       469 | SEQ#0130 | STORE | 0x80000680 | 0x03 | 0x44CA0CAF50F9E6FD ||         -          | -                            | STORE COMPLETE [DIRTY_EVICT+REFILL(10c)] -> PASS
-       470 | SEQ#0131 | LOAD  | 0x80001680 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (LOAD) -> STALL
-       471 | SEQ#0131 | LOAD  | 0x80001680 |  -   |         -          ||         -          | AW[0x80000A80]               | MISS STALL (cyc 2)
-       472 | SEQ#0131 | LOAD  | 0x80001680 |  -   |         -          ||         -          | W[0xAD0AF350217E67C4]        | MISS STALL (cyc 3)
-       473 | SEQ#0131 | LOAD  | 0x80001680 |  -   |         -          ||         -          | W[0x95F2DB38B47F4FAC,LAST]   | MISS STALL (cyc 4)
-       474 | SEQ#0131 | LOAD  | 0x80001680 |  -   |         -          ||         -          | B[OKAY]                      | MISS STALL (cyc 5)
-       475 | SEQ#0131 | LOAD  | 0x80001680 |  -   |         -          ||         -          | AR[0x80001680]               | MISS STALL (cyc 6)
-       476 | SEQ#0131 | LOAD  | 0x80001680 |  -   |         -          ||         -          | R[0x65C2AB08D9364A8A]        | MISS STALL (cyc 7)
-       477 | SEQ#0131 | LOAD  | 0x80001680 |  -   |         -          ||         -          | R[0x7DDAC320F14E3794,LAST]   | MISS STALL (cyc 8)
-       478 | SEQ#0131 | LOAD  | 0x80001680 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS STALL
-       479 | SEQ#0131 | LOAD  | 0x80001680 |  -   |         -          || 0x65C2AB08D9364A8A | -                            | LOAD COMPLETE  [DIRTY_EVICT+REFILL(10c)] -> PASS
-       480 | SEQ#0132 | STORE | 0x80000540 | 0xFF | 0x557E9AC6E6152B07 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       481 | SEQ#0133 | LOAD  | 0x80001680 |  -   |         -          || 0x65C2AB08D9364A8A | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       482 | SEQ#0134 | LOAD  | 0x80000CA0 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (LOAD) -> STALL
-       483 | SEQ#0134 | LOAD  | 0x80000CA0 |  -   |         -          ||         -          | AW[0x800004A0]               | MISS STALL (cyc 2)
-       484 | SEQ#0134 | LOAD  | 0x80000CA0 |  -   |         -          ||         -          | W[0xD9361F7C57C762D7]        | MISS STALL (cyc 3)
-       485 | SEQ#0134 | LOAD  | 0x80000CA0 |  -   |         -          ||         -          | W[0xF14E37947DDA8220,LAST]   | MISS STALL (cyc 4)
-       486 | SEQ#0134 | LOAD  | 0x80000CA0 |  -   |         -          ||         -          | B[OKAY]                      | MISS STALL (cyc 5)
-       487 | SEQ#0134 | LOAD  | 0x80000CA0 |  -   |         -          ||         -          | AR[0x80000CA0]               | MISS STALL (cyc 6)
-       488 | SEQ#0134 | LOAD  | 0x80000CA0 |  -   |         -          ||         -          | R[0xA906EF4C35927BD8]        | MISS STALL (cyc 7)
-       489 | SEQ#0134 | LOAD  | 0x80000CA0 |  -   |         -          ||         -          | R[0xC11E0764C0CE844C,LAST]   | MISS STALL (cyc 8)
-       490 | SEQ#0134 | LOAD  | 0x80000CA0 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS STALL
-       491 | SEQ#0134 | LOAD  | 0x80000CA0 |  -   |         -          || 0xA906EF4C35927BD8 | -                            | LOAD COMPLETE  [DIRTY_EVICT+REFILL(10c)] -> PASS
-       492 | SEQ#0135 | STORE | 0x800001E8 | 0xF0 | 0x224739D742E5FD28 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       493 | SEQ#0136 | STORE | 0x800005E0 | 0x0C | 0xB6D23CD2B5B8A0C0 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       494 | SEQ#0137 | STORE | 0x80001680 | 0x5A | 0x0B8AF9A430FA2166 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       495 | SEQ#0138 | LOAD  | 0x800011E0 |  -   |         -          || 0xD73491EE63C01D63 | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       496 |   IDLE   | IDLE  |     -      |  -   |         -          ||         -          | -                            | Idle bubble
-       497 | SEQ#0139 | STORE | 0x800014A8 | 0x0F | 0xE88FCDBC019ABE0C ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       498 | SEQ#0140 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (LOAD) -> STALL
-       499 | SEQ#0140 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | AW[0x80000E80]               | MISS STALL (cyc 2)
-       500 | SEQ#0140 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | W[0x7AF090DC2264586D]        | MISS STALL (cyc 3)
-       501 | SEQ#0140 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | W[0xAD0AF350217E67C4,LAST]   | MISS STALL (cyc 4)
-       502 | SEQ#0140 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | B[OKAY]                      | MISS STALL (cyc 5)
-       503 | SEQ#0140 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | AR[0x80000A80]               | MISS STALL (cyc 6)
-       504 | SEQ#0140 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | R[0xAD0AF350217E67C4]        | MISS STALL (cyc 7)
-       505 | SEQ#0140 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | R[0x95F2DB38B47F4FAC,LAST]   | MISS STALL (cyc 8)
-       506 | SEQ#0140 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS STALL
-       507 | SEQ#0140 | LOAD  | 0x80000A80 |  -   |         -          || 0xAD0AF350217E67C4 | -                            | LOAD COMPLETE  [DIRTY_EVICT+REFILL(10c)] -> PASS
-       508 | SEQ#0141 | STORE | 0x80000288 | 0xFF | 0x95ADDDF490B77B31 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       509 | SEQ#0142 | STORE | 0x800005E8 | 0x0F | 0x0C83DE8AC3E9DD11 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       510 | SEQ#0143 | LOAD  | 0x80000CA0 |  -   |         -          || 0xA906EF4C35927BD8 | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       511 | SEQ#0144 | LOAD  | 0x80000E80 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (LOAD) -> STALL
-       512 | SEQ#0144 | LOAD  | 0x80000E80 |  -   |         -          ||         -          | AW[0x80000680]               | MISS STALL (cyc 2)
-       513 | SEQ#0144 | LOAD  | 0x80000E80 |  -   |         -          ||         -          | W[0xC5220B683996E6FD]        | MISS STALL (cyc 3)
-       514 | SEQ#0144 | LOAD  | 0x80000E80 |  -   |         -          ||         -          | W[0xDD3A238051AE97F4,LAST]   | MISS STALL (cyc 4)
-       515 | SEQ#0144 | LOAD  | 0x80000E80 |  -   |         -          ||         -          | B[OKAY]                      | MISS STALL (cyc 5)
-       516 | SEQ#0144 | LOAD  | 0x80000E80 |  -   |         -          ||         -          | AR[0x80000E80]               | MISS STALL (cyc 6)
-       517 | SEQ#0144 | LOAD  | 0x80000E80 |  -   |         -          ||         -          | R[0x7AF090DC2264586D]        | MISS STALL (cyc 7)
-       518 | SEQ#0144 | LOAD  | 0x80000E80 |  -   |         -          ||         -          | R[0xAD0AF350217E67C4,LAST]   | MISS STALL (cyc 8)
-       519 | SEQ#0144 | LOAD  | 0x80000E80 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS STALL
-       520 | SEQ#0144 | LOAD  | 0x80000E80 |  -   |         -          || 0x7AF090DC2264586D | -                            | LOAD COMPLETE  [DIRTY_EVICT+REFILL(10c)] -> PASS
-       521 | SEQ#0145 | STORE | 0x80000140 | 0x0C | 0x5B95A9717912C2B3 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       522 | SEQ#0146 | STORE | 0x800011E8 | 0x01 | 0xFBF1436E0E5CA5BA ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       523 | SEQ#0147 | STORE | 0x800005E0 | 0x5A | 0xCDDAAC6C7AE2CB1F ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       524 | SEQ#0148 | STORE | 0x80000688 | 0xF0 | 0x923831DBCF83181A ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (STORE) -> STALL
-       525 | SEQ#0148 | STORE | 0x80000688 | 0xF0 | 0x923831DBCF83181A ||         -          | AW[0x80001680]               | MISS STALL (cyc 2)
-       526 | SEQ#0148 | STORE | 0x80000688 | 0xF0 | 0x923831DBCF83181A ||         -          | W[0x658AABA43036218A]        | MISS STALL (cyc 3)
-       527 | SEQ#0148 | STORE | 0x80000688 | 0xF0 | 0x923831DBCF83181A ||         -          | W[0x7DDAC320F14E3794,LAST]   | MISS STALL (cyc 4)
-       528 | SEQ#0148 | STORE | 0x80000688 | 0xF0 | 0x923831DBCF83181A ||         -          | B[OKAY]                      | MISS STALL (cyc 5)
-       529 | SEQ#0148 | STORE | 0x80000688 | 0xF0 | 0x923831DBCF83181A ||         -          | AR[0x80000680]               | MISS STALL (cyc 6)
-       530 | SEQ#0148 | STORE | 0x80000688 | 0xF0 | 0x923831DBCF83181A ||         -          | R[0xC5220B683996E6FD]        | MISS STALL (cyc 7)
-       531 | SEQ#0148 | STORE | 0x80000688 | 0xF0 | 0x923831DBCF83181A ||         -          | R[0xDD3A238051AE97F4,LAST]   | MISS STALL (cyc 8)
-       532 | SEQ#0148 | STORE | 0x80000688 | 0xF0 | 0x923831DBCF83181A ||         -          | FSM_ALLOCATE                 | MISS STALL
-       533 | SEQ#0148 | STORE | 0x80000688 | 0xF0 | 0x923831DBCF83181A ||         -          | -                            | STORE COMPLETE [DIRTY_EVICT+REFILL(10c)] -> PASS
-       534 | SEQ#0149 | STORE | 0x80001548 | 0x03 | 0x0F2C4F88B53D3B45 ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (STORE) -> STALL
-       535 | SEQ#0149 | STORE | 0x80001548 | 0x03 | 0x0F2C4F88B53D3B45 ||         -          | AW[0x80000D40]               | MISS STALL (cyc 2)
-       536 | SEQ#0149 | STORE | 0x80001548 | 0x03 | 0x0F2C4F88B53D3B45 ||         -          | W[0x1C03776D44CB60B5]        | MISS STALL (cyc 3)
-       537 | SEQ#0149 | STORE | 0x80001548 | 0x03 | 0x0F2C4F88B53D3B45 ||         -          | W[0x84273EE110B3CA6D,LAST]   | MISS STALL (cyc 4)
-       538 | SEQ#0149 | STORE | 0x80001548 | 0x03 | 0x0F2C4F88B53D3B45 ||         -          | B[OKAY]                      | MISS STALL (cyc 5)
-       539 | SEQ#0149 | STORE | 0x80001548 | 0x03 | 0x0F2C4F88B53D3B45 ||         -          | AR[0x80001540]               | MISS STALL (cyc 6)
-       540 | SEQ#0149 | STORE | 0x80001548 | 0x03 | 0x0F2C4F88B53D3B45 ||         -          | R[0x3CDFF699C86B6307]        | MISS STALL (cyc 7)
-       541 | SEQ#0149 | STORE | 0x80001548 | 0x03 | 0x0F2C4F88B53D3B45 ||         -          | R[0x54631331BB6AAF91,LAST]   | MISS STALL (cyc 8)
-       542 | SEQ#0149 | STORE | 0x80001548 | 0x03 | 0x0F2C4F88B53D3B45 ||         -          | FSM_ALLOCATE                 | MISS STALL
-       543 | SEQ#0149 | STORE | 0x80001548 | 0x03 | 0x0F2C4F88B53D3B45 ||         -          | -                            | STORE COMPLETE [DIRTY_EVICT+REFILL(10c)] -> PASS
-       544 | SEQ#0150 | STORE | 0x800008A0 | 0x01 | 0x8522CA03A16BFB00 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       545 | SEQ#0151 | STORE | 0x80001540 | 0xF0 | 0x1E947B0EA51ADD7A ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       546 | SEQ#0152 | STORE | 0x80000E88 | 0x0C | 0xA7DC31F5CD713647 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       547 | SEQ#0153 | LOAD  | 0x800005E8 |  -   |         -          || 0x77D4318EC3E9DD11 | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       548 | SEQ#0154 | LOAD  | 0x80000288 |  -   |         -          || 0x95ADDDF490B77B31 | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       549 | SEQ#0155 | LOAD  | 0x80001688 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (LOAD) -> STALL
-       550 | SEQ#0155 | LOAD  | 0x80001688 |  -   |         -          ||         -          | AR[0x80001680]               | MISS STALL (cyc 2)
-       551 | SEQ#0155 | LOAD  | 0x80001688 |  -   |         -          ||         -          | R[0x658AABA43036218A]        | MISS STALL (cyc 3)
-       552 | SEQ#0155 | LOAD  | 0x80001688 |  -   |         -          ||         -          | R[0x7DDAC320F14E3794,LAST]   | MISS STALL (cyc 4)
-       553 | SEQ#0155 | LOAD  | 0x80001688 |  -   |         -          ||         -          | FSM_ALLOCATE                 | MISS STALL
-       554 | SEQ#0155 | LOAD  | 0x80001688 |  -   |         -          || 0x7DDAC320F14E3794 | -                            | LOAD COMPLETE  [CLEAN_MISS_REFILL(6c)] -> PASS
-       555 | SEQ#0156 | LOAD  | 0x800010A8 |  -   |         -          || 0x39967FDC85DA72BB | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       556 | SEQ#0157 | LOAD  | 0x80001548 |  -   |         -          || 0x54631331BB6A3B45 | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       557 |   IDLE   | IDLE  |     -      |  -   |         -          ||         -          | -                            | Idle bubble
-       558 | SEQ#0158 | LOAD  | 0x80000280 |  -   |         -          || 0xDD3A238051AE97F4 | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       559 | SEQ#0159 | STORE | 0x80001148 | 0x0F | 0x0A475B8817B47E8E ||         -          | FSM_ALLOCATE                 | MISS LAUNCH (STORE) -> STALL
-       560 | SEQ#0159 | STORE | 0x80001148 | 0x0F | 0x0A475B8817B47E8E ||         -          | AW[0x80000940]               | MISS STALL (cyc 2)
-       561 | SEQ#0159 | STORE | 0x80001148 | 0x0F | 0x0A475B8817B47E8E ||         -          | W[0x84983EA591B39D6D]        | MISS STALL (cyc 3)
-       562 | SEQ#0159 | STORE | 0x80001148 | 0x0F | 0x0A475B8817B47E8E ||         -          | W[0x6C0F26C9F89BB255,LAST]   | MISS STALL (cyc 4)
-       563 | SEQ#0159 | STORE | 0x80001148 | 0x0F | 0x0A475B8817B47E8E ||         -          | B[OKAY]                      | MISS STALL (cyc 5)
-       564 | SEQ#0159 | STORE | 0x80001148 | 0x0F | 0x0A475B8817B47E8E ||         -          | AR[0x80001140]               | MISS STALL (cyc 6)
-       565 | SEQ#0159 | STORE | 0x80001148 | 0x0F | 0x0A475B8817B47E8E ||         -          | R[0x54F70EB1E0839A3D]        | MISS STALL (cyc 7)
-       566 | SEQ#0159 | STORE | 0x80001148 | 0x0F | 0x0A475B8817B47E8E ||         -          | R[0x83F60A6FD02B1D84,LAST]   | MISS STALL (cyc 8)
-       567 | SEQ#0159 | STORE | 0x80001148 | 0x0F | 0x0A475B8817B47E8E ||         -          | FSM_ALLOCATE                 | MISS STALL
-       568 | SEQ#0159 | STORE | 0x80001148 | 0x0F | 0x0A475B8817B47E8E ||         -          | -                            | STORE COMPLETE [DIRTY_EVICT+REFILL(10c)] -> PASS
-       569 | SEQ#0160 | STORE | 0x80001688 | 0xFF | 0x0013DB8F2D7578DE ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
-       570 | SEQ#0161 | LOAD  | 0x800011E8 |  -   |         -          || 0xBF1C79D64BA805BA | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
-       571 | SEQ#0162 | LOAD  | 0x80001148 |  -   |         -          || 0x83F60A6F17B47E8E | -                            | LOAD COMPLETE  [HIT(1c)] -> PASS
+         3 | SEQ#0001 | LOAD  | 0x80000000 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+         4 | SEQ#0001 | LOAD  | 0x80000000 |  -   |         -          ||         -          | AR[0x80000000]               | STALL (cyc 2)
+         5 | SEQ#0001 | LOAD  | 0x80000000 |  -   |         -          ||         -          | R[0x2ED17417BA5D00A3]        | STALL (cyc 3)
+         6 | SEQ#0001 | LOAD  | 0x80000000 |  -   |         -          ||         -          | R[0x16B95CFFA245E88B,LAST]   | STALL (cyc 4)
+      7..8 | SEQ#0001 | LOAD  | 0x80000000 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+         9 | SEQ#0001 | LOAD  | 0x80000000 |  -   |         -          || 0x2ED17417BA5D00A3 | -                            | LOAD COMPLETE  [CLEAN_MISS_REFILL(7c)] -> PASS
+        10 | SEQ#0002 | LOAD  | 0x80000000 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+        11 | SEQ#0002 | LOAD  | 0x80000000 |  -   |         -          || 0x2ED17417BA5D00A3 | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+        12 | SEQ#0003 | LOAD  | 0x80000008 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+        13 | SEQ#0003 | LOAD  | 0x80000008 |  -   |         -          || 0x16B95CFFA245E88B | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+        14 | SEQ#0004 | LOAD  | 0x80000000 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+        15 | SEQ#0004 | LOAD  | 0x80000000 |  -   |         -          || 0x2ED17417BA5D00A3 | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+        16 | SEQ#0005 | STORE | 0x80000000 | 0xFF | 0x1122334455667788 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+        17 | SEQ#0006 | LOAD  | 0x80000000 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+        18 | SEQ#0006 | LOAD  | 0x80000000 |  -   |         -          || 0x1122334455667788 | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+        19 | SEQ#0007 | STORE | 0x80000000 | 0x01 | 0x00000000000000AA ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+        20 | SEQ#0008 | STORE | 0x80000000 | 0x80 | 0xBB00000000000000 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+        21 | SEQ#0009 | LOAD  | 0x80000000 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+        22 | SEQ#0009 | LOAD  | 0x80000000 |  -   |         -          || 0xBB223344556677AA | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+        23 | SEQ#0010 | STORE | 0x80000000 | 0x0C | 0x00000000DEAD0000 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+        24 | SEQ#0011 | STORE | 0x80000000 | 0xF0 | 0xCAFEBABE00000000 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+        25 | SEQ#0012 | STORE | 0x80000000 | 0x00 | 0xFFFFFFFFFFFFFFFF ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+        26 | SEQ#0013 | LOAD  | 0x80000000 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+        27 | SEQ#0013 | LOAD  | 0x80000000 |  -   |         -          || 0xCAFEBABEDEAD77AA | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+        28 | SEQ#0014 | STORE | 0x80000008 | 0x0F | 0x0000000012345678 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+        29 | SEQ#0015 | LOAD  | 0x80000008 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+        30 | SEQ#0015 | LOAD  | 0x80000008 |  -   |         -          || 0x16B95CFF12345678 | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+        31 |   IDLE   | IDLE  |     -      |  -   |         -          ||         -          | -                            | Idle bubble
+        32 | SEQ#0016 | STORE | 0x80000100 | 0x0F | 0xAAAAAAAA55AA55AA ||         -          | SRAM/FSM                     | LAUNCH (STORE) -> STALL
+        33 | SEQ#0016 | STORE | 0x80000100 | 0x0F | 0xAAAAAAAA55AA55AA ||         -          | AR[0x80000100]               | STALL (cyc 2)
+        34 | SEQ#0016 | STORE | 0x80000100 | 0x0F | 0xAAAAAAAA55AA55AA ||         -          | R[0x74172ED100A3BA5D]        | STALL (cyc 3)
+        35 | SEQ#0016 | STORE | 0x80000100 | 0x0F | 0xAAAAAAAA55AA55AA ||         -          | R[0x5CFF16B9E88BA245,LAST]   | STALL (cyc 4)
+        36 | SEQ#0016 | STORE | 0x80000100 | 0x0F | 0xAAAAAAAA55AA55AA ||         -          | SRAM/FSM                     | STALL
+        37 | SEQ#0016 | STORE | 0x80000100 | 0x0F | 0xAAAAAAAA55AA55AA ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
+        38 | SEQ#0017 | LOAD  | 0x80000100 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+        39 | SEQ#0017 | LOAD  | 0x80000100 |  -   |         -          || 0x74172ED155AA55AA | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+        40 | SEQ#0018 | LOAD  | 0x80000108 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+        41 | SEQ#0018 | LOAD  | 0x80000108 |  -   |         -          || 0x5CFF16B9E88BA245 | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+        42 | SEQ#0019 | STORE | 0x80000050 | 0xFF | 0xA000000000001111 ||         -          | SRAM/FSM                     | LAUNCH (STORE) -> STALL
+        43 | SEQ#0019 | STORE | 0x80000050 | 0xFF | 0xA000000000001111 ||         -          | AR[0x80000050]               | STALL (cyc 2)
+        44 | SEQ#0019 | STORE | 0x80000050 | 0xFF | 0xA000000000001111 ||         -          | R[0x3EE18427CA6D10B3]        | STALL (cyc 3)
+        45 | SEQ#0019 | STORE | 0x80000050 | 0xFF | 0xA000000000001111 ||         -          | R[0x26C96C0FB255F89B,LAST]   | STALL (cyc 4)
+        46 | SEQ#0019 | STORE | 0x80000050 | 0xFF | 0xA000000000001111 ||         -          | SRAM/FSM                     | STALL
+        47 | SEQ#0019 | STORE | 0x80000050 | 0xFF | 0xA000000000001111 ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
+        48 | SEQ#0020 | STORE | 0x80000058 | 0xFF | 0xB000000000002222 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+        49 | SEQ#0021 | STORE | 0x80000450 | 0xFF | 0xA000000100001111 ||         -          | SRAM/FSM                     | LAUNCH (STORE) -> STALL
+        50 | SEQ#0021 | STORE | 0x80000450 | 0xFF | 0xA000000100001111 ||         -          | AR[0x80000450]               | STALL (cyc 2)
+        51 | SEQ#0021 | STORE | 0x80000450 | 0xFF | 0xA000000100001111 ||         -          | R[0x26C96C0FB255F89B]        | STALL (cyc 3)
+        52 | SEQ#0021 | STORE | 0x80000450 | 0xFF | 0xA000000100001111 ||         -          | R[0x3EE18427CA6D10B3,LAST]   | STALL (cyc 4)
+        53 | SEQ#0021 | STORE | 0x80000450 | 0xFF | 0xA000000100001111 ||         -          | SRAM/FSM                     | STALL
+        54 | SEQ#0021 | STORE | 0x80000450 | 0xFF | 0xA000000100001111 ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
+        55 | SEQ#0022 | STORE | 0x80000458 | 0xFF | 0xB000000100002222 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+        56 | SEQ#0023 | STORE | 0x80000850 | 0xFF | 0xA000000200001111 ||         -          | SRAM/FSM                     | LAUNCH (STORE) -> STALL
+        57 | SEQ#0023 | STORE | 0x80000850 | 0xFF | 0xA000000200001111 ||         -          | AR[0x80000850]               | STALL (cyc 2)
+        58 | SEQ#0023 | STORE | 0x80000850 | 0xFF | 0xA000000200001111 ||         -          | R[0x6E11B457FA9D40E3]        | STALL (cyc 3)
+        59 | SEQ#0023 | STORE | 0x80000850 | 0xFF | 0xA000000200001111 ||         -          | R[0x56F99C3FE28528CB,LAST]   | STALL (cyc 4)
+        60 | SEQ#0023 | STORE | 0x80000850 | 0xFF | 0xA000000200001111 ||         -          | SRAM/FSM                     | STALL
+        61 | SEQ#0023 | STORE | 0x80000850 | 0xFF | 0xA000000200001111 ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
+        62 | SEQ#0024 | STORE | 0x80000858 | 0xFF | 0xB000000200002222 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+        63 | SEQ#0025 | STORE | 0x80000C50 | 0xFF | 0xA000000300001111 ||         -          | SRAM/FSM                     | LAUNCH (STORE) -> STALL
+        64 | SEQ#0025 | STORE | 0x80000C50 | 0xFF | 0xA000000300001111 ||         -          | AR[0x80000C50]               | STALL (cyc 2)
+        65 | SEQ#0025 | STORE | 0x80000C50 | 0xFF | 0xA000000300001111 ||         -          | R[0x56F99C3FE28528CB]        | STALL (cyc 3)
+        66 | SEQ#0025 | STORE | 0x80000C50 | 0xFF | 0xA000000300001111 ||         -          | R[0x6E11B457FA9D40E3,LAST]   | STALL (cyc 4)
+        67 | SEQ#0025 | STORE | 0x80000C50 | 0xFF | 0xA000000300001111 ||         -          | SRAM/FSM                     | STALL
+        68 | SEQ#0025 | STORE | 0x80000C50 | 0xFF | 0xA000000300001111 ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
+        69 | SEQ#0026 | STORE | 0x80000C58 | 0xFF | 0xB000000300002222 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+        70 | SEQ#0027 | STORE | 0x80001050 | 0xFF | 0xC000000400009999 ||         -          | SRAM/FSM                     | LAUNCH (STORE) -> STALL
+        71 | SEQ#0027 | STORE | 0x80001050 | 0xFF | 0xC000000400009999 ||         -          | AW[0x80000050]               | STALL (cyc 2)
+        72 | SEQ#0027 | STORE | 0x80001050 | 0xFF | 0xC000000400009999 ||         -          | W[0xA000000000001111]        | STALL (cyc 3)
+        73 | SEQ#0027 | STORE | 0x80001050 | 0xFF | 0xC000000400009999 ||         -          | W[0xB000000000002222,LAST]   | STALL (cyc 4)
+        74 | SEQ#0027 | STORE | 0x80001050 | 0xFF | 0xC000000400009999 ||         -          | B[OKAY]                      | STALL (cyc 5)
+        75 | SEQ#0027 | STORE | 0x80001050 | 0xFF | 0xC000000400009999 ||         -          | AR[0x80001050]               | STALL (cyc 6)
+        76 | SEQ#0027 | STORE | 0x80001050 | 0xFF | 0xC000000400009999 ||         -          | R[0xDE8124C76A0DB053]        | STALL (cyc 7)
+        77 | SEQ#0027 | STORE | 0x80001050 | 0xFF | 0xC000000400009999 ||         -          | R[0xC6690CAF52F5983B,LAST]   | STALL (cyc 8)
+        78 | SEQ#0027 | STORE | 0x80001050 | 0xFF | 0xC000000400009999 ||         -          | SRAM/FSM                     | STALL
+        79 | SEQ#0027 | STORE | 0x80001050 | 0xFF | 0xC000000400009999 ||         -          | -                            | STORE COMPLETE [DIRTY_EVICT+REFILL(10c)] -> PASS
+        80 | SEQ#0028 | LOAD  | 0x80001450 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+        81 | SEQ#0028 | LOAD  | 0x80001450 |  -   |         -          ||         -          | AW[0x80000850]               | STALL (cyc 2)
+        82 | SEQ#0028 | LOAD  | 0x80001450 |  -   |         -          ||         -          | W[0xA000000200001111]        | STALL (cyc 3)
+        83 | SEQ#0028 | LOAD  | 0x80001450 |  -   |         -          ||         -          | W[0xB000000200002222,LAST]   | STALL (cyc 4)
+        84 | SEQ#0028 | LOAD  | 0x80001450 |  -   |         -          ||         -          | B[OKAY]                      | STALL (cyc 5)
+        85 | SEQ#0028 | LOAD  | 0x80001450 |  -   |         -          ||         -          | AR[0x80001450]               | STALL (cyc 6)
+        86 | SEQ#0028 | LOAD  | 0x80001450 |  -   |         -          ||         -          | R[0xC6690CAF52F5983B]        | STALL (cyc 7)
+        87 | SEQ#0028 | LOAD  | 0x80001450 |  -   |         -          ||         -          | R[0xDE8124C76A0DB053,LAST]   | STALL (cyc 8)
+    88..89 | SEQ#0028 | LOAD  | 0x80001450 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+        90 | SEQ#0028 | LOAD  | 0x80001450 |  -   |         -          || 0xC6690CAF52F5983B | -                            | LOAD COMPLETE  [DIRTY_EVICT+REFILL(11c)] -> PASS
+        91 | SEQ#0029 | LOAD  | 0x80000050 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+        92 | SEQ#0029 | LOAD  | 0x80000050 |  -   |         -          ||         -          | AW[0x80000450]               | STALL (cyc 2)
+        93 | SEQ#0029 | LOAD  | 0x80000050 |  -   |         -          ||         -          | W[0xA000000100001111]        | STALL (cyc 3)
+        94 | SEQ#0029 | LOAD  | 0x80000050 |  -   |         -          ||         -          | W[0xB000000100002222,LAST]   | STALL (cyc 4)
+        95 | SEQ#0029 | LOAD  | 0x80000050 |  -   |         -          ||         -          | B[OKAY]                      | STALL (cyc 5)
+        96 | SEQ#0029 | LOAD  | 0x80000050 |  -   |         -          ||         -          | AR[0x80000050]               | STALL (cyc 6)
+        97 | SEQ#0029 | LOAD  | 0x80000050 |  -   |         -          ||         -          | R[0xA000000000001111]        | STALL (cyc 7)
+        98 | SEQ#0029 | LOAD  | 0x80000050 |  -   |         -          ||         -          | R[0xB000000000002222,LAST]   | STALL (cyc 8)
+   99..100 | SEQ#0029 | LOAD  | 0x80000050 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+       101 | SEQ#0029 | LOAD  | 0x80000050 |  -   |         -          || 0xA000000000001111 | -                            | LOAD COMPLETE  [DIRTY_EVICT+REFILL(11c)] -> PASS
+       102 | SEQ#0030 | LOAD  | 0x80000058 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       103 | SEQ#0030 | LOAD  | 0x80000058 |  -   |         -          || 0xB000000000002222 | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       104 | SEQ#0031 | LOAD  | 0x80000450 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       105 | SEQ#0031 | LOAD  | 0x80000450 |  -   |         -          ||         -          | AW[0x80000C50]               | STALL (cyc 2)
+       106 | SEQ#0031 | LOAD  | 0x80000450 |  -   |         -          ||         -          | W[0xA000000300001111]        | STALL (cyc 3)
+       107 | SEQ#0031 | LOAD  | 0x80000450 |  -   |         -          ||         -          | W[0xB000000300002222,LAST]   | STALL (cyc 4)
+       108 | SEQ#0031 | LOAD  | 0x80000450 |  -   |         -          ||         -          | B[OKAY]                      | STALL (cyc 5)
+       109 | SEQ#0031 | LOAD  | 0x80000450 |  -   |         -          ||         -          | AR[0x80000450]               | STALL (cyc 6)
+       110 | SEQ#0031 | LOAD  | 0x80000450 |  -   |         -          ||         -          | R[0xA000000100001111]        | STALL (cyc 7)
+       111 | SEQ#0031 | LOAD  | 0x80000450 |  -   |         -          ||         -          | R[0xB000000100002222,LAST]   | STALL (cyc 8)
+  112..113 | SEQ#0031 | LOAD  | 0x80000450 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+       114 | SEQ#0031 | LOAD  | 0x80000450 |  -   |         -          || 0xA000000100001111 | -                            | LOAD COMPLETE  [DIRTY_EVICT+REFILL(11c)] -> PASS
+       115 | SEQ#0032 | LOAD  | 0x80000458 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       116 | SEQ#0032 | LOAD  | 0x80000458 |  -   |         -          || 0xB000000100002222 | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       117 | SEQ#0033 | LOAD  | 0x80000850 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       118 | SEQ#0033 | LOAD  | 0x80000850 |  -   |         -          ||         -          | AW[0x80001050]               | STALL (cyc 2)
+       119 | SEQ#0033 | LOAD  | 0x80000850 |  -   |         -          ||         -          | W[0xC000000400009999]        | STALL (cyc 3)
+       120 | SEQ#0033 | LOAD  | 0x80000850 |  -   |         -          ||         -          | W[0xC6690CAF52F5983B,LAST]   | STALL (cyc 4)
+       121 | SEQ#0033 | LOAD  | 0x80000850 |  -   |         -          ||         -          | B[OKAY]                      | STALL (cyc 5)
+       122 | SEQ#0033 | LOAD  | 0x80000850 |  -   |         -          ||         -          | AR[0x80000850]               | STALL (cyc 6)
+       123 | SEQ#0033 | LOAD  | 0x80000850 |  -   |         -          ||         -          | R[0xA000000200001111]        | STALL (cyc 7)
+       124 | SEQ#0033 | LOAD  | 0x80000850 |  -   |         -          ||         -          | R[0xB000000200002222,LAST]   | STALL (cyc 8)
+  125..126 | SEQ#0033 | LOAD  | 0x80000850 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+       127 | SEQ#0033 | LOAD  | 0x80000850 |  -   |         -          || 0xA000000200001111 | -                            | LOAD COMPLETE  [DIRTY_EVICT+REFILL(11c)] -> PASS
+       128 | SEQ#0034 | LOAD  | 0x80000858 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       129 | SEQ#0034 | LOAD  | 0x80000858 |  -   |         -          || 0xB000000200002222 | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       130 | SEQ#0035 | LOAD  | 0x80000C50 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       131 | SEQ#0035 | LOAD  | 0x80000C50 |  -   |         -          ||         -          | AR[0x80000C50]               | STALL (cyc 2)
+       132 | SEQ#0035 | LOAD  | 0x80000C50 |  -   |         -          ||         -          | R[0xA000000300001111]        | STALL (cyc 3)
+       133 | SEQ#0035 | LOAD  | 0x80000C50 |  -   |         -          ||         -          | R[0xB000000300002222,LAST]   | STALL (cyc 4)
+  134..135 | SEQ#0035 | LOAD  | 0x80000C50 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+       136 | SEQ#0035 | LOAD  | 0x80000C50 |  -   |         -          || 0xA000000300001111 | -                            | LOAD COMPLETE  [CLEAN_MISS_REFILL(7c)] -> PASS
+       137 | SEQ#0036 | LOAD  | 0x80000C58 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       138 | SEQ#0036 | LOAD  | 0x80000C58 |  -   |         -          || 0xB000000300002222 | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       139 | SEQ#0037 | LOAD  | 0x80001050 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       140 | SEQ#0037 | LOAD  | 0x80001050 |  -   |         -          ||         -          | AR[0x80001050]               | STALL (cyc 2)
+       141 | SEQ#0037 | LOAD  | 0x80001050 |  -   |         -          ||         -          | R[0xC000000400009999]        | STALL (cyc 3)
+       142 | SEQ#0037 | LOAD  | 0x80001050 |  -   |         -          ||         -          | R[0xC6690CAF52F5983B,LAST]   | STALL (cyc 4)
+  143..144 | SEQ#0037 | LOAD  | 0x80001050 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+       145 | SEQ#0037 | LOAD  | 0x80001050 |  -   |         -          || 0xC000000400009999 | -                            | LOAD COMPLETE  [CLEAN_MISS_REFILL(7c)] -> PASS
+       146 | SEQ#0038 | LOAD  | 0x80001058 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       147 | SEQ#0038 | LOAD  | 0x80001058 |  -   |         -          || 0xC6690CAF52F5983B | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       148 | SEQ#0039 | LOAD  | 0x80001450 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       149 | SEQ#0039 | LOAD  | 0x80001450 |  -   |         -          ||         -          | AR[0x80001450]               | STALL (cyc 2)
+       150 | SEQ#0039 | LOAD  | 0x80001450 |  -   |         -          ||         -          | R[0xC6690CAF52F5983B]        | STALL (cyc 3)
+       151 | SEQ#0039 | LOAD  | 0x80001450 |  -   |         -          ||         -          | R[0xDE8124C76A0DB053,LAST]   | STALL (cyc 4)
+  152..153 | SEQ#0039 | LOAD  | 0x80001450 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+       154 | SEQ#0039 | LOAD  | 0x80001450 |  -   |         -          || 0xC6690CAF52F5983B | -                            | LOAD COMPLETE  [CLEAN_MISS_REFILL(7c)] -> PASS
+       155 | SEQ#0040 | LOAD  | 0x80001458 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       156 | SEQ#0040 | LOAD  | 0x80001458 |  -   |         -          || 0xDE8124C76A0DB053 | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       157 | SEQ#0041 | STORE | 0x800003F0 | 0xFF | 0xFEEDC0DE12345678 ||         -          | SRAM/FSM                     | LAUNCH (STORE) -> STALL
+       158 | SEQ#0041 | STORE | 0x800003F0 | 0xFF | 0xFEEDC0DE12345678 ||         -          | AR[0x800003F0]               | STALL (cyc 2)
+       159 | SEQ#0041 | STORE | 0x800003F0 | 0xFF | 0xFEEDC0DE12345678 ||         -          | R[0xD3308DEA47A4015E]        | STALL (cyc 3)
+       160 | SEQ#0041 | STORE | 0x800003F0 | 0xFF | 0xFEEDC0DE12345678 ||         -          | R[0xBB1875D22F8CE946,LAST]   | STALL (cyc 4)
+       161 | SEQ#0041 | STORE | 0x800003F0 | 0xFF | 0xFEEDC0DE12345678 ||         -          | SRAM/FSM                     | STALL
+       162 | SEQ#0041 | STORE | 0x800003F0 | 0xFF | 0xFEEDC0DE12345678 ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
+       163 | SEQ#0042 | STORE | 0x800003F8 | 0xFF | 0x87654321CAFEBABE ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       164 | SEQ#0043 | LOAD  | 0x800003F0 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       165 | SEQ#0043 | LOAD  | 0x800003F0 |  -   |         -          || 0xFEEDC0DE12345678 | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       166 | SEQ#0044 | LOAD  | 0x800003F8 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       167 | SEQ#0044 | LOAD  | 0x800003F8 |  -   |         -          || 0x87654321CAFEBABE | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       168 | SEQ#0045 | LOAD  | 0x800001E8 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       169 | SEQ#0045 | LOAD  | 0x800001E8 |  -   |         -          ||         -          | AR[0x800001E0]               | STALL (cyc 2)
+       170 | SEQ#0045 | LOAD  | 0x800001E8 |  -   |         -          ||         -          | R[0x77D4318E0360BD1A]        | STALL (cyc 3)
+       171 | SEQ#0045 | LOAD  | 0x800001E8 |  -   |         -          ||         -          | R[0x5FBC1976EB48A502,LAST]   | STALL (cyc 4)
+  172..173 | SEQ#0045 | LOAD  | 0x800001E8 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+       174 | SEQ#0045 | LOAD  | 0x800001E8 |  -   |         -          || 0x5FBC1976EB48A502 | -                            | LOAD COMPLETE  [CLEAN_MISS_REFILL(7c)] -> PASS
+       175 |   IDLE   | IDLE  |     -      |  -   |         -          ||         -          | -                            | Idle bubble
+       176 | SEQ#0046 | LOAD  | 0x80000DE0 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       177 | SEQ#0046 | LOAD  | 0x80000DE0 |  -   |         -          ||         -          | AR[0x80000DE0]               | STALL (cyc 2)
+       178 | SEQ#0046 | LOAD  | 0x80000DE0 |  -   |         -          ||         -          | R[0x2F8CE946BB1875D2]        | STALL (cyc 3)
+       179 | SEQ#0046 | LOAD  | 0x80000DE0 |  -   |         -          ||         -          | R[0x47A4015ED3308DEA,LAST]   | STALL (cyc 4)
+  180..181 | SEQ#0046 | LOAD  | 0x80000DE0 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+       182 | SEQ#0046 | LOAD  | 0x80000DE0 |  -   |         -          || 0x2F8CE946BB1875D2 | -                            | LOAD COMPLETE  [CLEAN_MISS_REFILL(7c)] -> PASS
+       183 | SEQ#0047 | LOAD  | 0x80000A88 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       184 | SEQ#0047 | LOAD  | 0x80000A88 |  -   |         -          ||         -          | AR[0x80000A80]               | STALL (cyc 2)
+       185 | SEQ#0047 | LOAD  | 0x80000A88 |  -   |         -          ||         -          | R[0xAD0AF350217E67C4]        | STALL (cyc 3)
+       186 | SEQ#0047 | LOAD  | 0x80000A88 |  -   |         -          ||         -          | R[0x95F2DB3809664FAC,LAST]   | STALL (cyc 4)
+  187..188 | SEQ#0047 | LOAD  | 0x80000A88 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+       189 | SEQ#0047 | LOAD  | 0x80000A88 |  -   |         -          || 0x95F2DB3809664FAC | -                            | LOAD COMPLETE  [CLEAN_MISS_REFILL(7c)] -> PASS
+       190 | SEQ#0048 | STORE | 0x800014A8 | 0x0F | 0xECE72E3C3A7CFE89 ||         -          | SRAM/FSM                     | LAUNCH (STORE) -> STALL
+       191 | SEQ#0048 | STORE | 0x800014A8 | 0x0F | 0xECE72E3C3A7CFE89 ||         -          | AR[0x800014A0]               | STALL (cyc 2)
+       192 | SEQ#0048 | STORE | 0x800014A8 | 0x0F | 0xECE72E3C3A7CFE89 ||         -          | R[0x39967FDCC5220B68]        | STALL (cyc 3)
+       193 | SEQ#0048 | STORE | 0x800014A8 | 0x0F | 0xECE72E3C3A7CFE89 ||         -          | R[0x51AE97F4DD3A2380,LAST]   | STALL (cyc 4)
+       194 | SEQ#0048 | STORE | 0x800014A8 | 0x0F | 0xECE72E3C3A7CFE89 ||         -          | SRAM/FSM                     | STALL
+       195 | SEQ#0048 | STORE | 0x800014A8 | 0x0F | 0xECE72E3C3A7CFE89 ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
+       196 | SEQ#0049 | STORE | 0x80001688 | 0x0F | 0xFA41737385CE3C9C ||         -          | SRAM/FSM                     | LAUNCH (STORE) -> STALL
+       197 | SEQ#0049 | STORE | 0x80001688 | 0x0F | 0xFA41737385CE3C9C ||         -          | AR[0x80001680]               | STALL (cyc 2)
+       198 | SEQ#0049 | STORE | 0x80001688 | 0x0F | 0xFA41737385CE3C9C ||         -          | R[0x65C2AB08D9361F7C]        | STALL (cyc 3)
+       199 | SEQ#0049 | STORE | 0x80001688 | 0x0F | 0xFA41737385CE3C9C ||         -          | R[0x7DDAC320F14E3794,LAST]   | STALL (cyc 4)
+       200 | SEQ#0049 | STORE | 0x80001688 | 0x0F | 0xFA41737385CE3C9C ||         -          | SRAM/FSM                     | STALL
+       201 | SEQ#0049 | STORE | 0x80001688 | 0x0F | 0xFA41737385CE3C9C ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
+       202 | SEQ#0050 | STORE | 0x800005E0 | 0x5A | 0xC8E5D4A11BC88904 ||         -          | SRAM/FSM                     | LAUNCH (STORE) -> STALL
+       203 | SEQ#0050 | STORE | 0x800005E0 | 0x5A | 0xC8E5D4A11BC88904 ||         -          | AR[0x800005E0]               | STALL (cyc 2)
+       204 | SEQ#0050 | STORE | 0x800005E0 | 0x5A | 0xC8E5D4A11BC88904 ||         -          | R[0x5FBC1976EB48A502]        | STALL (cyc 3)
+       205 | SEQ#0050 | STORE | 0x800005E0 | 0x5A | 0xC8E5D4A11BC88904 ||         -          | R[0x77D4318E0360BD1A,LAST]   | STALL (cyc 4)
+       206 | SEQ#0050 | STORE | 0x800005E0 | 0x5A | 0xC8E5D4A11BC88904 ||         -          | SRAM/FSM                     | STALL
+       207 | SEQ#0050 | STORE | 0x800005E0 | 0x5A | 0xC8E5D4A11BC88904 ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
+       208 | SEQ#0051 | LOAD  | 0x80000CA8 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       209 | SEQ#0051 | LOAD  | 0x80000CA8 |  -   |         -          ||         -          | AR[0x80000CA0]               | STALL (cyc 2)
+       210 | SEQ#0051 | LOAD  | 0x80000CA8 |  -   |         -          ||         -          | R[0xA906EF4C35927BD8]        | STALL (cyc 3)
+       211 | SEQ#0051 | LOAD  | 0x80000CA8 |  -   |         -          ||         -          | R[0xC11E07644DAA93F0,LAST]   | STALL (cyc 4)
+  212..213 | SEQ#0051 | LOAD  | 0x80000CA8 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+       214 | SEQ#0051 | LOAD  | 0x80000CA8 |  -   |         -          || 0xC11E07644DAA93F0 | -                            | LOAD COMPLETE  [CLEAN_MISS_REFILL(7c)] -> PASS
+       215 | SEQ#0052 | LOAD  | 0x80000D48 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       216 | SEQ#0052 | LOAD  | 0x80000D48 |  -   |         -          ||         -          | AR[0x80000D40]               | STALL (cyc 2)
+       217 | SEQ#0052 | LOAD  | 0x80000D48 |  -   |         -          ||         -          | R[0x6C0F26C9F89BB255]        | STALL (cyc 3)
+       218 | SEQ#0052 | LOAD  | 0x80000D48 |  -   |         -          ||         -          | R[0x84273EE110B3CA6D,LAST]   | STALL (cyc 4)
+  219..220 | SEQ#0052 | LOAD  | 0x80000D48 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+       221 | SEQ#0052 | LOAD  | 0x80000D48 |  -   |         -          || 0x84273EE110B3CA6D | -                            | LOAD COMPLETE  [CLEAN_MISS_REFILL(7c)] -> PASS
+       222 | SEQ#0053 | LOAD  | 0x800005E0 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       223 | SEQ#0053 | LOAD  | 0x800005E0 |  -   |         -          || 0x5FE519A11B488902 | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       224 | SEQ#0054 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       225 | SEQ#0054 | LOAD  | 0x80000A80 |  -   |         -          || 0xAD0AF350217E67C4 | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       226 | SEQ#0055 | LOAD  | 0x80000280 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       227 | SEQ#0055 | LOAD  | 0x80000280 |  -   |         -          ||         -          | AR[0x80000280]               | STALL (cyc 2)
+       228 | SEQ#0055 | LOAD  | 0x80000280 |  -   |         -          ||         -          | R[0xDD3A238051AE97F4]        | STALL (cyc 3)
+       229 | SEQ#0055 | LOAD  | 0x80000280 |  -   |         -          ||         -          | R[0xC5220B6839967FDC,LAST]   | STALL (cyc 4)
+  230..231 | SEQ#0055 | LOAD  | 0x80000280 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+       232 | SEQ#0055 | LOAD  | 0x80000280 |  -   |         -          || 0xDD3A238051AE97F4 | -                            | LOAD COMPLETE  [CLEAN_MISS_REFILL(7c)] -> PASS
+       233 | SEQ#0056 | STORE | 0x80001548 | 0xF0 | 0xC7F871D3290EDBA1 ||         -          | SRAM/FSM                     | LAUNCH (STORE) -> STALL
+       234 | SEQ#0056 | STORE | 0x80001548 | 0xF0 | 0xC7F871D3290EDBA1 ||         -          | AR[0x80001540]               | STALL (cyc 2)
+       235 | SEQ#0056 | STORE | 0x80001548 | 0xF0 | 0xC7F871D3290EDBA1 ||         -          | R[0x3CDFF699C86B8225]        | STALL (cyc 3)
+       236 | SEQ#0056 | STORE | 0x80001548 | 0xF0 | 0xC7F871D3290EDBA1 ||         -          | R[0x54F70EB1E0839A3D,LAST]   | STALL (cyc 4)
+       237 | SEQ#0056 | STORE | 0x80001548 | 0xF0 | 0xC7F871D3290EDBA1 ||         -          | SRAM/FSM                     | STALL
+       238 | SEQ#0056 | STORE | 0x80001548 | 0xF0 | 0xC7F871D3290EDBA1 ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
+       239 | SEQ#0057 | STORE | 0x800011E8 | 0x5A | 0x68AD572D5ED9B9EC ||         -          | SRAM/FSM                     | LAUNCH (STORE) -> STALL
+       240 | SEQ#0057 | STORE | 0x800011E8 | 0x5A | 0x68AD572D5ED9B9EC ||         -          | AR[0x800011E0]               | STALL (cyc 2)
+       241 | SEQ#0057 | STORE | 0x800011E8 | 0x5A | 0x68AD572D5ED9B9EC ||         -          | R[0xD73491EE63C01D7A]        | STALL (cyc 3)
+       242 | SEQ#0057 | STORE | 0x800011E8 | 0x5A | 0x68AD572D5ED9B9EC ||         -          | R[0xBF1C79D64BA80562,LAST]   | STALL (cyc 4)
+       243 | SEQ#0057 | STORE | 0x800011E8 | 0x5A | 0x68AD572D5ED9B9EC ||         -          | SRAM/FSM                     | STALL
+       244 | SEQ#0057 | STORE | 0x800011E8 | 0x5A | 0x68AD572D5ED9B9EC ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
+       245 | SEQ#0058 | STORE | 0x800001E8 | 0x0C | 0x28844C215DBFF840 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       246 | SEQ#0059 | STORE | 0x800011E8 | 0x02 | 0xBD455DB3EA7E980F ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       247 | SEQ#0060 | STORE | 0x80000680 | 0x03 | 0x41B0E6E1D89AFCB2 ||         -          | SRAM/FSM                     | LAUNCH (STORE) -> STALL
+       248 | SEQ#0060 | STORE | 0x80000680 | 0x03 | 0x41B0E6E1D89AFCB2 ||         -          | AR[0x80000680]               | STALL (cyc 2)
+       249 | SEQ#0060 | STORE | 0x80000680 | 0x03 | 0x41B0E6E1D89AFCB2 ||         -          | R[0xC5220B6839967FDC]        | STALL (cyc 3)
+       250 | SEQ#0060 | STORE | 0x80000680 | 0x03 | 0x41B0E6E1D89AFCB2 ||         -          | R[0xDD3A238051AE97F4,LAST]   | STALL (cyc 4)
+       251 | SEQ#0060 | STORE | 0x80000680 | 0x03 | 0x41B0E6E1D89AFCB2 ||         -          | SRAM/FSM                     | STALL
+       252 | SEQ#0060 | STORE | 0x80000680 | 0x03 | 0x41B0E6E1D89AFCB2 ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
+       253 | SEQ#0061 | LOAD  | 0x80000DE0 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       254 | SEQ#0061 | LOAD  | 0x80000DE0 |  -   |         -          || 0x2F8CE946BB1875D2 | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       255 | SEQ#0062 | STORE | 0x80000CA0 | 0xFF | 0x12819B079EABC2BB ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       256 | SEQ#0063 | LOAD  | 0x80000CA0 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       257 | SEQ#0063 | LOAD  | 0x80000CA0 |  -   |         -          || 0x12819B079EABC2BB | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       258 | SEQ#0064 | LOAD  | 0x800014A0 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       259 | SEQ#0064 | LOAD  | 0x800014A0 |  -   |         -          || 0x39967FDCC5220B68 | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       260 |   IDLE   | IDLE  |     -      |  -   |         -          ||         -          | -                            | Idle bubble
+       261 | SEQ#0065 | LOAD  | 0x80000548 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       262 | SEQ#0065 | LOAD  | 0x80000548 |  -   |         -          ||         -          | AR[0x80000540]               | STALL (cyc 2)
+       263 | SEQ#0065 | LOAD  | 0x80000548 |  -   |         -          ||         -          | R[0x9C3F56F928CBE285]        | STALL (cyc 3)
+       264 | SEQ#0065 | LOAD  | 0x80000548 |  -   |         -          ||         -          | R[0xB4576E1140E3FA9D,LAST]   | STALL (cyc 4)
+  265..266 | SEQ#0065 | LOAD  | 0x80000548 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+       267 | SEQ#0065 | LOAD  | 0x80000548 |  -   |         -          || 0xB4576E1140E3FA9D | -                            | LOAD COMPLETE  [CLEAN_MISS_REFILL(7c)] -> PASS
+       268 | SEQ#0066 | STORE | 0x80001148 | 0xF0 | 0x73E91E78A3AA6D6A ||         -          | SRAM/FSM                     | LAUNCH (STORE) -> STALL
+       269 | SEQ#0066 | STORE | 0x80001148 | 0xF0 | 0x73E91E78A3AA6D6A ||         -          | AR[0x80001140]               | STALL (cyc 2)
+       270 | SEQ#0066 | STORE | 0x80001148 | 0xF0 | 0x73E91E78A3AA6D6A ||         -          | R[0x54F70EB1E0839A3D]        | STALL (cyc 3)
+       271 | SEQ#0066 | STORE | 0x80001148 | 0xF0 | 0x73E91E78A3AA6D6A ||         -          | R[0x3CDFF699C86B8225,LAST]   | STALL (cyc 4)
+       272 | SEQ#0066 | STORE | 0x80001148 | 0xF0 | 0x73E91E78A3AA6D6A ||         -          | SRAM/FSM                     | STALL
+       273 | SEQ#0066 | STORE | 0x80001148 | 0xF0 | 0x73E91E78A3AA6D6A ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
+       274 | SEQ#0067 | LOAD  | 0x80000D48 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       275 | SEQ#0067 | LOAD  | 0x80000D48 |  -   |         -          || 0x84273EE110B3CA6D | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       276 | SEQ#0068 | LOAD  | 0x80000148 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       277 | SEQ#0068 | LOAD  | 0x80000148 |  -   |         -          ||         -          | AR[0x80000140]               | STALL (cyc 2)
+       278 | SEQ#0068 | LOAD  | 0x80000148 |  -   |         -          ||         -          | R[0xB4576E1140E3FA9D]        | STALL (cyc 3)
+       279 | SEQ#0068 | LOAD  | 0x80000148 |  -   |         -          ||         -          | R[0x9C3F56F928CBE285,LAST]   | STALL (cyc 4)
+  280..281 | SEQ#0068 | LOAD  | 0x80000148 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+       282 | SEQ#0068 | LOAD  | 0x80000148 |  -   |         -          || 0x9C3F56F928CBE285 | -                            | LOAD COMPLETE  [CLEAN_MISS_REFILL(7c)] -> PASS
+       283 | SEQ#0069 | LOAD  | 0x800015E8 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       284 | SEQ#0069 | LOAD  | 0x800015E8 |  -   |         -          ||         -          | AW[0x800005E0]               | STALL (cyc 2)
+       285 | SEQ#0069 | LOAD  | 0x800015E8 |  -   |         -          ||         -          | W[0x5FE519A11B488902]        | STALL (cyc 3)
+       286 | SEQ#0069 | LOAD  | 0x800015E8 |  -   |         -          ||         -          | W[0x77D4318E0360BD1A,LAST]   | STALL (cyc 4)
+       287 | SEQ#0069 | LOAD  | 0x800015E8 |  -   |         -          ||         -          | B[OKAY]                      | STALL (cyc 5)
+       288 | SEQ#0069 | LOAD  | 0x800015E8 |  -   |         -          ||         -          | AR[0x800015E0]               | STALL (cyc 6)
+       289 | SEQ#0069 | LOAD  | 0x800015E8 |  -   |         -          ||         -          | R[0xBF1C79D64BA80562]        | STALL (cyc 7)
+       290 | SEQ#0069 | LOAD  | 0x800015E8 |  -   |         -          ||         -          | R[0xD73491EE63C01D7A,LAST]   | STALL (cyc 8)
+  291..292 | SEQ#0069 | LOAD  | 0x800015E8 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+       293 | SEQ#0069 | LOAD  | 0x800015E8 |  -   |         -          || 0xD73491EE63C01D7A | -                            | LOAD COMPLETE  [DIRTY_EVICT+REFILL(11c)] -> PASS
+       294 | SEQ#0070 | STORE | 0x80000140 | 0x5A | 0x15107DC63F8AA2DB ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       295 | SEQ#0071 | LOAD  | 0x80001148 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       296 | SEQ#0071 | LOAD  | 0x80001148 |  -   |         -          || 0x73E91E78C86B8225 | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       297 | SEQ#0072 | LOAD  | 0x800001E8 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       298 | SEQ#0072 | LOAD  | 0x800001E8 |  -   |         -          || 0x5FBC19765DBFA502 | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       299 | SEQ#0073 | STORE | 0x80001540 | 0x03 | 0xC25C273C13ED19DE ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       300 | SEQ#0074 | LOAD  | 0x80001680 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       301 | SEQ#0074 | LOAD  | 0x80001680 |  -   |         -          || 0x65C2AB08D9361F7C | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       302 | SEQ#0075 | STORE | 0x80000CA0 | 0xFF | 0x73BBB6FE9DB7AD6E ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       303 | SEQ#0076 | LOAD  | 0x800011E8 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       304 | SEQ#0076 | LOAD  | 0x800011E8 |  -   |         -          || 0xBFAD792D5EA89862 | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       305 | SEQ#0077 | LOAD  | 0x800005E8 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       306 | SEQ#0077 | LOAD  | 0x800005E8 |  -   |         -          ||         -          | AR[0x800005E0]               | STALL (cyc 2)
+       307 | SEQ#0077 | LOAD  | 0x800005E8 |  -   |         -          ||         -          | R[0x5FE519A11B488902]        | STALL (cyc 3)
+       308 | SEQ#0077 | LOAD  | 0x800005E8 |  -   |         -          ||         -          | R[0x77D4318E0360BD1A,LAST]   | STALL (cyc 4)
+  309..310 | SEQ#0077 | LOAD  | 0x800005E8 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+       311 | SEQ#0077 | LOAD  | 0x800005E8 |  -   |         -          || 0x77D4318E0360BD1A | -                            | LOAD COMPLETE  [CLEAN_MISS_REFILL(7c)] -> PASS
+       312 | SEQ#0078 | STORE | 0x800000A8 | 0x01 | 0xD90E6D853FBED824 ||         -          | SRAM/FSM                     | LAUNCH (STORE) -> STALL
+       313 | SEQ#0078 | STORE | 0x800000A8 | 0x01 | 0xD90E6D853FBED824 ||         -          | AR[0x800000A0]               | STALL (cyc 2)
+       314 | SEQ#0078 | STORE | 0x800000A8 | 0x01 | 0xD90E6D853FBED824 ||         -          | R[0xF14E37947DDAC320]        | STALL (cyc 3)
+       315 | SEQ#0078 | STORE | 0x800000A8 | 0x01 | 0xD90E6D853FBED824 ||         -          | R[0xD9361F7C65C2AB08,LAST]   | STALL (cyc 4)
+       316 | SEQ#0078 | STORE | 0x800000A8 | 0x01 | 0xD90E6D853FBED824 ||         -          | SRAM/FSM                     | STALL
+       317 | SEQ#0078 | STORE | 0x800000A8 | 0x01 | 0xD90E6D853FBED824 ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
+       318 | SEQ#0079 | STORE | 0x800009E8 | 0xF0 | 0xFAD26F6D396ABF26 ||         -          | SRAM/FSM                     | LAUNCH (STORE) -> STALL
+       319 | SEQ#0079 | STORE | 0x800009E8 | 0xF0 | 0xFAD26F6D396ABF26 ||         -          | AR[0x800009E0]               | STALL (cyc 2)
+       320 | SEQ#0079 | STORE | 0x800009E8 | 0xF0 | 0xFAD26F6D396ABF26 ||         -          | R[0x47A4015ED3308DEA]        | STALL (cyc 3)
+       321 | SEQ#0079 | STORE | 0x800009E8 | 0xF0 | 0xFAD26F6D396ABF26 ||         -          | R[0x2F8CE946BB1875D2,LAST]   | STALL (cyc 4)
+       322 | SEQ#0079 | STORE | 0x800009E8 | 0xF0 | 0xFAD26F6D396ABF26 ||         -          | SRAM/FSM                     | STALL
+       323 | SEQ#0079 | STORE | 0x800009E8 | 0xF0 | 0xFAD26F6D396ABF26 ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
+       324 | SEQ#0080 | LOAD  | 0x80001148 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       325 | SEQ#0080 | LOAD  | 0x80001148 |  -   |         -          || 0x73E91E78C86B8225 | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       326 | SEQ#0081 | STORE | 0x80000E80 | 0x01 | 0xB4FEBD3E45BE1629 ||         -          | SRAM/FSM                     | LAUNCH (STORE) -> STALL
+       327 | SEQ#0081 | STORE | 0x80000E80 | 0x01 | 0xB4FEBD3E45BE1629 ||         -          | AR[0x80000E80]               | STALL (cyc 2)
+       328 | SEQ#0081 | STORE | 0x80000E80 | 0x01 | 0xB4FEBD3E45BE1629 ||         -          | R[0x95F2DB3809664FAC]        | STALL (cyc 3)
+       329 | SEQ#0081 | STORE | 0x80000E80 | 0x01 | 0xB4FEBD3E45BE1629 ||         -          | R[0xAD0AF350217E67C4,LAST]   | STALL (cyc 4)
+       330 | SEQ#0081 | STORE | 0x80000E80 | 0x01 | 0xB4FEBD3E45BE1629 ||         -          | SRAM/FSM                     | STALL
+       331 | SEQ#0081 | STORE | 0x80000E80 | 0x01 | 0xB4FEBD3E45BE1629 ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
+       332 | SEQ#0082 | LOAD  | 0x80001288 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       333 | SEQ#0082 | LOAD  | 0x80001288 |  -   |         -          ||         -          | AR[0x80001280]               | STALL (cyc 2)
+       334 | SEQ#0082 | LOAD  | 0x80001288 |  -   |         -          ||         -          | R[0x7DDAC320F14E3794]        | STALL (cyc 3)
+       335 | SEQ#0082 | LOAD  | 0x80001288 |  -   |         -          ||         -          | R[0x65C2AB08D9361F7C,LAST]   | STALL (cyc 4)
+  336..337 | SEQ#0082 | LOAD  | 0x80001288 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+       338 | SEQ#0082 | LOAD  | 0x80001288 |  -   |         -          || 0x65C2AB08D9361F7C | -                            | LOAD COMPLETE  [CLEAN_MISS_REFILL(7c)] -> PASS
+       339 | SEQ#0083 | STORE | 0x800009E0 | 0x02 | 0x869FF9495189E505 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       340 |   IDLE   | IDLE  |     -      |  -   |         -          ||         -          | -                            | Idle bubble
+       341 | SEQ#0084 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       342 | SEQ#0084 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | AW[0x80000680]               | STALL (cyc 2)
+       343 | SEQ#0084 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | W[0xC5220B683996FCB2]        | STALL (cyc 3)
+       344 | SEQ#0084 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | W[0xDD3A238051AE97F4,LAST]   | STALL (cyc 4)
+       345 | SEQ#0084 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | B[OKAY]                      | STALL (cyc 5)
+       346 | SEQ#0084 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | AR[0x80000A80]               | STALL (cyc 6)
+       347 | SEQ#0084 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | R[0xAD0AF350217E67C4]        | STALL (cyc 7)
+       348 | SEQ#0084 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | R[0x95F2DB3809664FAC,LAST]   | STALL (cyc 8)
+  349..350 | SEQ#0084 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+       351 | SEQ#0084 | LOAD  | 0x80000A80 |  -   |         -          || 0xAD0AF350217E67C4 | -                            | LOAD COMPLETE  [DIRTY_EVICT+REFILL(11c)] -> PASS
+       352 | SEQ#0085 | STORE | 0x80000948 | 0x02 | 0x9CD0874BB45C5F0E ||         -          | SRAM/FSM                     | LAUNCH (STORE) -> STALL
+       353 | SEQ#0085 | STORE | 0x80000948 | 0x02 | 0x9CD0874BB45C5F0E ||         -          | AR_WAIT                      | STALL
+       354 | SEQ#0085 | STORE | 0x80000948 | 0x02 | 0x9CD0874BB45C5F0E ||         -          | AR[0x80000940]               | STALL (cyc 3)
+       355 | SEQ#0085 | STORE | 0x80000948 | 0x02 | 0x9CD0874BB45C5F0E ||         -          | R[0x84273EE110B3CA6D]        | STALL (cyc 4)
+       356 | SEQ#0085 | STORE | 0x80000948 | 0x02 | 0x9CD0874BB45C5F0E ||         -          | R[0x6C0F26C9F89BB255,LAST]   | STALL (cyc 5)
+       357 | SEQ#0085 | STORE | 0x80000948 | 0x02 | 0x9CD0874BB45C5F0E ||         -          | SRAM/FSM                     | STALL
+       358 | SEQ#0085 | STORE | 0x80000948 | 0x02 | 0x9CD0874BB45C5F0E ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(7c)] -> PASS
+       359 | SEQ#0086 | STORE | 0x80000E88 | 0xFF | 0x3E223B6AC5822CB7 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       360 | SEQ#0087 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       361 | SEQ#0087 | LOAD  | 0x80000A80 |  -   |         -          || 0xAD0AF350217E67C4 | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       362 | SEQ#0088 | LOAD  | 0x80000288 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       363 | SEQ#0088 | LOAD  | 0x80000288 |  -   |         -          ||         -          | AW_WAIT                      | STALL
+       364 | SEQ#0088 | LOAD  | 0x80000288 |  -   |         -          ||         -          | AW[0x80001680]               | STALL (cyc 3)
+       365 | SEQ#0088 | LOAD  | 0x80000288 |  -   |         -          ||         -          | W_WAIT                       | STALL
+       366 | SEQ#0088 | LOAD  | 0x80000288 |  -   |         -          ||         -          | W[0x65C2AB08D9361F7C]        | STALL (cyc 5)
+       367 | SEQ#0088 | LOAD  | 0x80000288 |  -   |         -          ||         -          | W_WAIT                       | STALL
+       368 | SEQ#0088 | LOAD  | 0x80000288 |  -   |         -          ||         -          | W[0x7DDAC32085CE3C9C,LAST]   | STALL (cyc 7)
+       369 | SEQ#0088 | LOAD  | 0x80000288 |  -   |         -          ||         -          | B[OKAY]                      | STALL (cyc 8)
+       370 | SEQ#0088 | LOAD  | 0x80000288 |  -   |         -          ||         -          | AR[0x80000280]               | STALL (cyc 9)
+       371 | SEQ#0088 | LOAD  | 0x80000288 |  -   |         -          ||         -          | R[0xDD3A238051AE97F4]        | STALL (cyc 10)
+       372 | SEQ#0088 | LOAD  | 0x80000288 |  -   |         -          ||         -          | R[0xC5220B6839967FDC,LAST]   | STALL (cyc 11)
+  373..374 | SEQ#0088 | LOAD  | 0x80000288 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+       375 | SEQ#0088 | LOAD  | 0x80000288 |  -   |         -          || 0xC5220B6839967FDC | -                            | LOAD COMPLETE  [DIRTY_EVICT+REFILL(14c)] -> PASS
+       376 | SEQ#0089 | STORE | 0x80000CA0 | 0xFF | 0x02CB66640C84BFF8 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       377 | SEQ#0090 | STORE | 0x80000140 | 0x0F | 0x16E260DE39A39DE2 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       378 | SEQ#0091 | STORE | 0x800008A8 | 0x01 | 0xFF09A06E5DECB2B1 ||         -          | SRAM/FSM                     | LAUNCH (STORE) -> STALL
+       379 | SEQ#0091 | STORE | 0x800008A8 | 0x01 | 0xFF09A06E5DECB2B1 ||         -          | AR[0x800008A0]               | STALL (cyc 2)
+       380 | SEQ#0091 | STORE | 0x800008A8 | 0x01 | 0xFF09A06E5DECB2B1 ||         -          | R[0xC11E07644DAA93F0]        | STALL (cyc 3)
+       381 | SEQ#0091 | STORE | 0x800008A8 | 0x01 | 0xFF09A06E5DECB2B1 ||         -          | R_WAIT                       | STALL
+       382 | SEQ#0091 | STORE | 0x800008A8 | 0x01 | 0xFF09A06E5DECB2B1 ||         -          | R[0xA906EF4C35927BD8,LAST]   | STALL (cyc 5)
+       383 | SEQ#0091 | STORE | 0x800008A8 | 0x01 | 0xFF09A06E5DECB2B1 ||         -          | SRAM/FSM                     | STALL
+       384 | SEQ#0091 | STORE | 0x800008A8 | 0x01 | 0xFF09A06E5DECB2B1 ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(7c)] -> PASS
+       385 | SEQ#0092 | STORE | 0x80001680 | 0x5A | 0xAC81AF14DAC887D7 ||         -          | SRAM/FSM                     | LAUNCH (STORE) -> STALL
+       386 | SEQ#0092 | STORE | 0x80001680 | 0x5A | 0xAC81AF14DAC887D7 ||         -          | AW[0x80000E80]               | STALL (cyc 2)
+  387..388 | SEQ#0092 | STORE | 0x80001680 | 0x5A | 0xAC81AF14DAC887D7 ||         -          | W_WAIT                       | STALL (2c)
+       389 | SEQ#0092 | STORE | 0x80001680 | 0x5A | 0xAC81AF14DAC887D7 ||         -          | W[0x95F2DB3809664F29]        | STALL (cyc 5)
+  390..391 | SEQ#0092 | STORE | 0x80001680 | 0x5A | 0xAC81AF14DAC887D7 ||         -          | W_WAIT                       | STALL (2c)
+       392 | SEQ#0092 | STORE | 0x80001680 | 0x5A | 0xAC81AF14DAC887D7 ||         -          | W[0x3E223B6AC5822CB7,LAST]   | STALL (cyc 8)
+       393 | SEQ#0092 | STORE | 0x80001680 | 0x5A | 0xAC81AF14DAC887D7 ||         -          | B_WAIT                       | STALL
+       394 | SEQ#0092 | STORE | 0x80001680 | 0x5A | 0xAC81AF14DAC887D7 ||         -          | B[OKAY]                      | STALL (cyc 10)
+       395 | SEQ#0092 | STORE | 0x80001680 | 0x5A | 0xAC81AF14DAC887D7 ||         -          | AR_WAIT                      | STALL
+       396 | SEQ#0092 | STORE | 0x80001680 | 0x5A | 0xAC81AF14DAC887D7 ||         -          | AR[0x80001680]               | STALL (cyc 12)
+       397 | SEQ#0092 | STORE | 0x80001680 | 0x5A | 0xAC81AF14DAC887D7 ||         -          | R_WAIT                       | STALL
+       398 | SEQ#0092 | STORE | 0x80001680 | 0x5A | 0xAC81AF14DAC887D7 ||         -          | R[0x65C2AB08D9361F7C]        | STALL (cyc 14)
+       399 | SEQ#0092 | STORE | 0x80001680 | 0x5A | 0xAC81AF14DAC887D7 ||         -          | R[0x7DDAC32085CE3C9C,LAST]   | STALL (cyc 15)
+       400 | SEQ#0092 | STORE | 0x80001680 | 0x5A | 0xAC81AF14DAC887D7 ||         -          | SRAM/FSM                     | STALL
+       401 | SEQ#0092 | STORE | 0x80001680 | 0x5A | 0xAC81AF14DAC887D7 ||         -          | -                            | STORE COMPLETE [DIRTY_EVICT+REFILL(17c)] -> PASS
+       402 | SEQ#0093 | STORE | 0x80001280 | 0x03 | 0xFA7E7E60ABFFC70A ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       403 | SEQ#0094 | LOAD  | 0x80000288 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       404 | SEQ#0094 | LOAD  | 0x80000288 |  -   |         -          || 0xC5220B6839967FDC | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       405 | SEQ#0095 | STORE | 0x800010A0 | 0x03 | 0xC11BE3F422004E75 ||         -          | SRAM/FSM                     | LAUNCH (STORE) -> STALL
+       406 | SEQ#0095 | STORE | 0x800010A0 | 0x03 | 0xC11BE3F422004E75 ||         -          | AW[0x800014A0]               | STALL (cyc 2)
+       407 | SEQ#0095 | STORE | 0x800010A0 | 0x03 | 0xC11BE3F422004E75 ||         -          | W[0x39967FDCC5220B68]        | STALL (cyc 3)
+       408 | SEQ#0095 | STORE | 0x800010A0 | 0x03 | 0xC11BE3F422004E75 ||         -          | W_WAIT                       | STALL
+       409 | SEQ#0095 | STORE | 0x800010A0 | 0x03 | 0xC11BE3F422004E75 ||         -          | W[0x51AE97F43A7CFE89,LAST]   | STALL (cyc 5)
+       410 | SEQ#0095 | STORE | 0x800010A0 | 0x03 | 0xC11BE3F422004E75 ||         -          | B_WAIT                       | STALL
+       411 | SEQ#0095 | STORE | 0x800010A0 | 0x03 | 0xC11BE3F422004E75 ||         -          | B[OKAY]                      | STALL (cyc 7)
+       412 | SEQ#0095 | STORE | 0x800010A0 | 0x03 | 0xC11BE3F422004E75 ||         -          | AR[0x800010A0]               | STALL (cyc 8)
+       413 | SEQ#0095 | STORE | 0x800010A0 | 0x03 | 0xC11BE3F422004E75 ||         -          | R[0x51AE97F4DD3A2380]        | STALL (cyc 9)
+       414 | SEQ#0095 | STORE | 0x800010A0 | 0x03 | 0xC11BE3F422004E75 ||         -          | R[0x39967FDCC5220B68,LAST]   | STALL (cyc 10)
+       415 | SEQ#0095 | STORE | 0x800010A0 | 0x03 | 0xC11BE3F422004E75 ||         -          | SRAM/FSM                     | STALL
+       416 | SEQ#0095 | STORE | 0x800010A0 | 0x03 | 0xC11BE3F422004E75 ||         -          | -                            | STORE COMPLETE [DIRTY_EVICT+REFILL(12c)] -> PASS
+       417 | SEQ#0096 | STORE | 0x80000940 | 0x5A | 0x80E18BB80C02E2B5 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       418 | SEQ#0097 | STORE | 0x80000540 | 0x03 | 0xBA6A0119C2ED3A06 ||         -          | SRAM/FSM                     | LAUNCH (STORE) -> STALL
+       419 | SEQ#0097 | STORE | 0x80000540 | 0x03 | 0xBA6A0119C2ED3A06 ||         -          | AW[0x80001140]               | STALL (cyc 2)
+       420 | SEQ#0097 | STORE | 0x80000540 | 0x03 | 0xBA6A0119C2ED3A06 ||         -          | W[0x54F70EB1E0839A3D]        | STALL (cyc 3)
+       421 | SEQ#0097 | STORE | 0x80000540 | 0x03 | 0xBA6A0119C2ED3A06 ||         -          | W[0x73E91E78C86B8225,LAST]   | STALL (cyc 4)
+       422 | SEQ#0097 | STORE | 0x80000540 | 0x03 | 0xBA6A0119C2ED3A06 ||         -          | B[OKAY]                      | STALL (cyc 5)
+  423..424 | SEQ#0097 | STORE | 0x80000540 | 0x03 | 0xBA6A0119C2ED3A06 ||         -          | AR_WAIT                      | STALL (2c)
+       425 | SEQ#0097 | STORE | 0x80000540 | 0x03 | 0xBA6A0119C2ED3A06 ||         -          | AR[0x80000540]               | STALL (cyc 8)
+       426 | SEQ#0097 | STORE | 0x80000540 | 0x03 | 0xBA6A0119C2ED3A06 ||         -          | R[0x9C3F56F928CBE285]        | STALL (cyc 9)
+       427 | SEQ#0097 | STORE | 0x80000540 | 0x03 | 0xBA6A0119C2ED3A06 ||         -          | R_WAIT                       | STALL
+       428 | SEQ#0097 | STORE | 0x80000540 | 0x03 | 0xBA6A0119C2ED3A06 ||         -          | R[0xB4576E1140E3FA9D,LAST]   | STALL (cyc 11)
+       429 | SEQ#0097 | STORE | 0x80000540 | 0x03 | 0xBA6A0119C2ED3A06 ||         -          | SRAM/FSM                     | STALL
+       430 | SEQ#0097 | STORE | 0x80000540 | 0x03 | 0xBA6A0119C2ED3A06 ||         -          | -                            | STORE COMPLETE [DIRTY_EVICT+REFILL(13c)] -> PASS
+       431 | SEQ#0098 | LOAD  | 0x800005E8 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       432 | SEQ#0098 | LOAD  | 0x800005E8 |  -   |         -          || 0x77D4318E0360BD1A | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       433 | SEQ#0099 | LOAD  | 0x800010A8 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       434 | SEQ#0099 | LOAD  | 0x800010A8 |  -   |         -          || 0x39967FDCC5220B68 | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       435 | SEQ#0100 | LOAD  | 0x800004A8 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       436 | SEQ#0100 | LOAD  | 0x800004A8 |  -   |         -          ||         -          | AW_WAIT                      | STALL
+       437 | SEQ#0100 | LOAD  | 0x800004A8 |  -   |         -          ||         -          | AW[0x800000A0]               | STALL (cyc 3)
+       438 | SEQ#0100 | LOAD  | 0x800004A8 |  -   |         -          ||         -          | W_WAIT                       | STALL
+       439 | SEQ#0100 | LOAD  | 0x800004A8 |  -   |         -          ||         -          | W[0xF14E37947DDAC320]        | STALL (cyc 5)
+       440 | SEQ#0100 | LOAD  | 0x800004A8 |  -   |         -          ||         -          | W[0xD9361F7C65C2AB24,LAST]   | STALL (cyc 6)
+       441 | SEQ#0100 | LOAD  | 0x800004A8 |  -   |         -          ||         -          | B[OKAY]                      | STALL (cyc 7)
+       442 | SEQ#0100 | LOAD  | 0x800004A8 |  -   |         -          ||         -          | AR[0x800004A0]               | STALL (cyc 8)
+       443 | SEQ#0100 | LOAD  | 0x800004A8 |  -   |         -          ||         -          | R_WAIT                       | STALL
+       444 | SEQ#0100 | LOAD  | 0x800004A8 |  -   |         -          ||         -          | R[0xD9361F7C65C2AB08]        | STALL (cyc 10)
+       445 | SEQ#0100 | LOAD  | 0x800004A8 |  -   |         -          ||         -          | R_WAIT                       | STALL
+       446 | SEQ#0100 | LOAD  | 0x800004A8 |  -   |         -          ||         -          | R[0xF14E37947DDAC320,LAST]   | STALL (cyc 12)
+  447..448 | SEQ#0100 | LOAD  | 0x800004A8 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+       449 | SEQ#0100 | LOAD  | 0x800004A8 |  -   |         -          || 0xF14E37947DDAC320 | -                            | LOAD COMPLETE  [DIRTY_EVICT+REFILL(15c)] -> PASS
+       450 | SEQ#0101 | STORE | 0x80000280 | 0x5A | 0xC705CD0654391B2E ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       451 | SEQ#0102 | STORE | 0x80000CA8 | 0xFF | 0x4155B6D47842B10B ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       452 |   IDLE   | IDLE  |     -      |  -   |         -          ||         -          | -                            | Idle bubble
+       453 | SEQ#0103 | LOAD  | 0x80000DE0 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+  454..455 | SEQ#0103 | LOAD  | 0x80000DE0 |  -   |         -          ||         -          | AW_WAIT                      | STALL (2c)
+       456 | SEQ#0103 | LOAD  | 0x80000DE0 |  -   |         -          ||         -          | AW[0x800011E0]               | STALL (cyc 4)
+       457 | SEQ#0103 | LOAD  | 0x80000DE0 |  -   |         -          ||         -          | W_WAIT                       | STALL
+       458 | SEQ#0103 | LOAD  | 0x80000DE0 |  -   |         -          ||         -          | W[0xD73491EE63C01D7A]        | STALL (cyc 6)
+       459 | SEQ#0103 | LOAD  | 0x80000DE0 |  -   |         -          ||         -          | W[0xBFAD792D5EA89862,LAST]   | STALL (cyc 7)
+       460 | SEQ#0103 | LOAD  | 0x80000DE0 |  -   |         -          ||         -          | B_WAIT                       | STALL
+       461 | SEQ#0103 | LOAD  | 0x80000DE0 |  -   |         -          ||         -          | B[OKAY]                      | STALL (cyc 9)
+       462 | SEQ#0103 | LOAD  | 0x80000DE0 |  -   |         -          ||         -          | AR[0x80000DE0]               | STALL (cyc 10)
+       463 | SEQ#0103 | LOAD  | 0x80000DE0 |  -   |         -          ||         -          | R[0x2F8CE946BB1875D2]        | STALL (cyc 11)
+       464 | SEQ#0103 | LOAD  | 0x80000DE0 |  -   |         -          ||         -          | R[0x47A4015ED3308DEA,LAST]   | STALL (cyc 12)
+  465..466 | SEQ#0103 | LOAD  | 0x80000DE0 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+       467 | SEQ#0103 | LOAD  | 0x80000DE0 |  -   |         -          || 0x2F8CE946BB1875D2 | -                            | LOAD COMPLETE  [DIRTY_EVICT+REFILL(15c)] -> PASS
+       468 | SEQ#0104 | STORE | 0x800008A8 | 0x03 | 0x9E99C81F010039D0 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       469 | SEQ#0105 | LOAD  | 0x80000940 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       470 | SEQ#0105 | LOAD  | 0x80000940 |  -   |         -          || 0x84E13EB80CB3E26D | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       471 | SEQ#0106 | LOAD  | 0x80000680 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       472 | SEQ#0106 | LOAD  | 0x80000680 |  -   |         -          ||         -          | AR[0x80000680]               | STALL (cyc 2)
+       473 | SEQ#0106 | LOAD  | 0x80000680 |  -   |         -          ||         -          | R_WAIT                       | STALL
+       474 | SEQ#0106 | LOAD  | 0x80000680 |  -   |         -          ||         -          | R[0xC5220B683996FCB2]        | STALL (cyc 4)
+       475 | SEQ#0106 | LOAD  | 0x80000680 |  -   |         -          ||         -          | R[0xDD3A238051AE97F4,LAST]   | STALL (cyc 5)
+  476..477 | SEQ#0106 | LOAD  | 0x80000680 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+       478 | SEQ#0106 | LOAD  | 0x80000680 |  -   |         -          || 0xC5220B683996FCB2 | -                            | LOAD COMPLETE  [CLEAN_MISS_REFILL(8c)] -> PASS
+       479 | SEQ#0107 | LOAD  | 0x80000948 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       480 | SEQ#0107 | LOAD  | 0x80000948 |  -   |         -          || 0x6C0F26C9F89B5F55 | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       481 | SEQ#0108 | LOAD  | 0x80001148 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       482 | SEQ#0108 | LOAD  | 0x80001148 |  -   |         -          ||         -          | AW[0x80000140]               | STALL (cyc 2)
+       483 | SEQ#0108 | LOAD  | 0x80001148 |  -   |         -          ||         -          | W[0xB4106EC639A39DE2]        | STALL (cyc 3)
+       484 | SEQ#0108 | LOAD  | 0x80001148 |  -   |         -          ||         -          | W_WAIT                       | STALL
+       485 | SEQ#0108 | LOAD  | 0x80001148 |  -   |         -          ||         -          | W[0x9C3F56F928CBE285,LAST]   | STALL (cyc 5)
+       486 | SEQ#0108 | LOAD  | 0x80001148 |  -   |         -          ||         -          | B[OKAY]                      | STALL (cyc 6)
+       487 | SEQ#0108 | LOAD  | 0x80001148 |  -   |         -          ||         -          | AR_WAIT                      | STALL
+       488 | SEQ#0108 | LOAD  | 0x80001148 |  -   |         -          ||         -          | AR[0x80001140]               | STALL (cyc 8)
+       489 | SEQ#0108 | LOAD  | 0x80001148 |  -   |         -          ||         -          | R[0x54F70EB1E0839A3D]        | STALL (cyc 9)
+       490 | SEQ#0108 | LOAD  | 0x80001148 |  -   |         -          ||         -          | R[0x73E91E78C86B8225,LAST]   | STALL (cyc 10)
+  491..492 | SEQ#0108 | LOAD  | 0x80001148 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+       493 | SEQ#0108 | LOAD  | 0x80001148 |  -   |         -          || 0x73E91E78C86B8225 | -                            | LOAD COMPLETE  [DIRTY_EVICT+REFILL(13c)] -> PASS
+       494 | SEQ#0109 | LOAD  | 0x80000940 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       495 | SEQ#0109 | LOAD  | 0x80000940 |  -   |         -          || 0x84E13EB80CB3E26D | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       496 | SEQ#0110 | LOAD  | 0x80000DE8 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       497 | SEQ#0110 | LOAD  | 0x80000DE8 |  -   |         -          || 0x47A4015ED3308DEA | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       498 | SEQ#0111 | STORE | 0x80001288 | 0xFF | 0xCEEAAD7E0D4F8E57 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       499 | SEQ#0112 | STORE | 0x800005E0 | 0x5A | 0xEABA6E059E28E2A8 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       500 | SEQ#0113 | LOAD  | 0x800011E8 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+  501..502 | SEQ#0113 | LOAD  | 0x800011E8 |  -   |         -          ||         -          | AW_WAIT                      | STALL (2c)
+       503 | SEQ#0113 | LOAD  | 0x800011E8 |  -   |         -          ||         -          | AW[0x800009E0]               | STALL (cyc 4)
+       504 | SEQ#0113 | LOAD  | 0x800011E8 |  -   |         -          ||         -          | W[0x47A4015ED330E5EA]        | STALL (cyc 5)
+       505 | SEQ#0113 | LOAD  | 0x800011E8 |  -   |         -          ||         -          | W[0xFAD26F6DBB1875D2,LAST]   | STALL (cyc 6)
+       506 | SEQ#0113 | LOAD  | 0x800011E8 |  -   |         -          ||         -          | B_WAIT                       | STALL
+       507 | SEQ#0113 | LOAD  | 0x800011E8 |  -   |         -          ||         -          | B[OKAY]                      | STALL (cyc 8)
+       508 | SEQ#0113 | LOAD  | 0x800011E8 |  -   |         -          ||         -          | AR_WAIT                      | STALL
+       509 | SEQ#0113 | LOAD  | 0x800011E8 |  -   |         -          ||         -          | AR[0x800011E0]               | STALL (cyc 10)
+       510 | SEQ#0113 | LOAD  | 0x800011E8 |  -   |         -          ||         -          | R[0xD73491EE63C01D7A]        | STALL (cyc 11)
+       511 | SEQ#0113 | LOAD  | 0x800011E8 |  -   |         -          ||         -          | R[0xBFAD792D5EA89862,LAST]   | STALL (cyc 12)
+  512..513 | SEQ#0113 | LOAD  | 0x800011E8 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+       514 | SEQ#0113 | LOAD  | 0x800011E8 |  -   |         -          || 0xBFAD792D5EA89862 | -                            | LOAD COMPLETE  [DIRTY_EVICT+REFILL(15c)] -> PASS
+       515 | SEQ#0114 | STORE | 0x800010A8 | 0x5A | 0x0155C103F369411E ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       516 | SEQ#0115 | LOAD  | 0x800009E8 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       517 | SEQ#0115 | LOAD  | 0x800009E8 |  -   |         -          ||         -          | AW_WAIT                      | STALL
+       518 | SEQ#0115 | LOAD  | 0x800009E8 |  -   |         -          ||         -          | AW[0x800001E0]               | STALL (cyc 3)
+       519 | SEQ#0115 | LOAD  | 0x800009E8 |  -   |         -          ||         -          | W[0x77D4318E0360BD1A]        | STALL (cyc 4)
+       520 | SEQ#0115 | LOAD  | 0x800009E8 |  -   |         -          ||         -          | W[0x5FBC19765DBFA502,LAST]   | STALL (cyc 5)
+       521 | SEQ#0115 | LOAD  | 0x800009E8 |  -   |         -          ||         -          | B[OKAY]                      | STALL (cyc 6)
+  522..525 | SEQ#0115 | LOAD  | 0x800009E8 |  -   |         -          ||         -          | AR_WAIT                      | STALL (4c)
+       526 | SEQ#0115 | LOAD  | 0x800009E8 |  -   |         -          ||         -          | AR[0x800009E0]               | STALL (cyc 11)
+       527 | SEQ#0115 | LOAD  | 0x800009E8 |  -   |         -          ||         -          | R[0x47A4015ED330E5EA]        | STALL (cyc 12)
+       528 | SEQ#0115 | LOAD  | 0x800009E8 |  -   |         -          ||         -          | R[0xFAD26F6DBB1875D2,LAST]   | STALL (cyc 13)
+  529..530 | SEQ#0115 | LOAD  | 0x800009E8 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+       531 | SEQ#0115 | LOAD  | 0x800009E8 |  -   |         -          || 0xFAD26F6DBB1875D2 | -                            | LOAD COMPLETE  [DIRTY_EVICT+REFILL(16c)] -> PASS
+       532 | SEQ#0116 | STORE | 0x800015E8 | 0xF0 | 0xA3CF9277A4952F0F ||         -          | SRAM/FSM                     | LAUNCH (STORE) -> STALL
+       533 | SEQ#0116 | STORE | 0x800015E8 | 0xF0 | 0xA3CF9277A4952F0F ||         -          | AR[0x800015E0]               | STALL (cyc 2)
+       534 | SEQ#0116 | STORE | 0x800015E8 | 0xF0 | 0xA3CF9277A4952F0F ||         -          | R[0xBF1C79D64BA80562]        | STALL (cyc 3)
+       535 | SEQ#0116 | STORE | 0x800015E8 | 0xF0 | 0xA3CF9277A4952F0F ||         -          | R[0xD73491EE63C01D7A,LAST]   | STALL (cyc 4)
+       536 | SEQ#0116 | STORE | 0x800015E8 | 0xF0 | 0xA3CF9277A4952F0F ||         -          | SRAM/FSM                     | STALL
+       537 | SEQ#0116 | STORE | 0x800015E8 | 0xF0 | 0xA3CF9277A4952F0F ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
+       538 | SEQ#0117 | STORE | 0x80001688 | 0x0F | 0xD38761906CA9DA79 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       539 | SEQ#0118 | LOAD  | 0x80000148 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       540 | SEQ#0118 | LOAD  | 0x80000148 |  -   |         -          ||         -          | AW[0x80000540]               | STALL (cyc 2)
+       541 | SEQ#0118 | LOAD  | 0x80000148 |  -   |         -          ||         -          | W[0x9C3F56F928CB3A06]        | STALL (cyc 3)
+       542 | SEQ#0118 | LOAD  | 0x80000148 |  -   |         -          ||         -          | W[0xB4576E1140E3FA9D,LAST]   | STALL (cyc 4)
+       543 | SEQ#0118 | LOAD  | 0x80000148 |  -   |         -          ||         -          | B_WAIT                       | STALL
+       544 | SEQ#0118 | LOAD  | 0x80000148 |  -   |         -          ||         -          | B[OKAY]                      | STALL (cyc 6)
+       545 | SEQ#0118 | LOAD  | 0x80000148 |  -   |         -          ||         -          | AR_WAIT                      | STALL
+       546 | SEQ#0118 | LOAD  | 0x80000148 |  -   |         -          ||         -          | AR[0x80000140]               | STALL (cyc 8)
+       547 | SEQ#0118 | LOAD  | 0x80000148 |  -   |         -          ||         -          | R_WAIT                       | STALL
+       548 | SEQ#0118 | LOAD  | 0x80000148 |  -   |         -          ||         -          | R[0xB4106EC639A39DE2]        | STALL (cyc 10)
+       549 | SEQ#0118 | LOAD  | 0x80000148 |  -   |         -          ||         -          | R_WAIT                       | STALL
+       550 | SEQ#0118 | LOAD  | 0x80000148 |  -   |         -          ||         -          | R[0x9C3F56F928CBE285,LAST]   | STALL (cyc 12)
+  551..552 | SEQ#0118 | LOAD  | 0x80000148 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+       553 | SEQ#0118 | LOAD  | 0x80000148 |  -   |         -          || 0x9C3F56F928CBE285 | -                            | LOAD COMPLETE  [DIRTY_EVICT+REFILL(15c)] -> PASS
+       554 | SEQ#0119 | STORE | 0x800005E0 | 0xFF | 0xADA93286A6051E5B ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       555 | SEQ#0120 | LOAD  | 0x800011E8 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       556 | SEQ#0120 | LOAD  | 0x800011E8 |  -   |         -          || 0xBFAD792D5EA89862 | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       557 | SEQ#0121 | STORE | 0x80000140 | 0xFF | 0x72DAF97A5F5E3CBF ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       558 |   IDLE   | IDLE  |     -      |  -   |         -          ||         -          | -                            | Idle bubble
+       559 | SEQ#0122 | STORE | 0x80000940 | 0x01 | 0x4B2E20B535B1DE10 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       560 | SEQ#0123 | STORE | 0x800014A8 | 0x02 | 0xC96E0186C2AAE250 ||         -          | SRAM/FSM                     | LAUNCH (STORE) -> STALL
+  561..562 | SEQ#0123 | STORE | 0x800014A8 | 0x02 | 0xC96E0186C2AAE250 ||         -          | AR_WAIT                      | STALL (2c)
+       563 | SEQ#0123 | STORE | 0x800014A8 | 0x02 | 0xC96E0186C2AAE250 ||         -          | AR[0x800014A0]               | STALL (cyc 4)
+       564 | SEQ#0123 | STORE | 0x800014A8 | 0x02 | 0xC96E0186C2AAE250 ||         -          | R_WAIT                       | STALL
+       565 | SEQ#0123 | STORE | 0x800014A8 | 0x02 | 0xC96E0186C2AAE250 ||         -          | R[0x39967FDCC5220B68]        | STALL (cyc 6)
+       566 | SEQ#0123 | STORE | 0x800014A8 | 0x02 | 0xC96E0186C2AAE250 ||         -          | R_WAIT                       | STALL
+       567 | SEQ#0123 | STORE | 0x800014A8 | 0x02 | 0xC96E0186C2AAE250 ||         -          | R[0x51AE97F43A7CFE89,LAST]   | STALL (cyc 8)
+       568 | SEQ#0123 | STORE | 0x800014A8 | 0x02 | 0xC96E0186C2AAE250 ||         -          | SRAM/FSM                     | STALL
+       569 | SEQ#0123 | STORE | 0x800014A8 | 0x02 | 0xC96E0186C2AAE250 ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(10c)] -> PASS
+       570 | SEQ#0124 | LOAD  | 0x80000D40 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       571 | SEQ#0124 | LOAD  | 0x80000D40 |  -   |         -          ||         -          | AR[0x80000D40]               | STALL (cyc 2)
+       572 | SEQ#0124 | LOAD  | 0x80000D40 |  -   |         -          ||         -          | R_WAIT                       | STALL
+       573 | SEQ#0124 | LOAD  | 0x80000D40 |  -   |         -          ||         -          | R[0x6C0F26C9F89BB255]        | STALL (cyc 4)
+       574 | SEQ#0124 | LOAD  | 0x80000D40 |  -   |         -          ||         -          | R[0x84273EE110B3CA6D,LAST]   | STALL (cyc 5)
+  575..576 | SEQ#0124 | LOAD  | 0x80000D40 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+       577 | SEQ#0124 | LOAD  | 0x80000D40 |  -   |         -          || 0x6C0F26C9F89BB255 | -                            | LOAD COMPLETE  [CLEAN_MISS_REFILL(8c)] -> PASS
+       578 | SEQ#0125 | LOAD  | 0x800014A8 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       579 | SEQ#0125 | LOAD  | 0x800014A8 |  -   |         -          || 0x51AE97F43A7CE289 | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       580 | SEQ#0126 | STORE | 0x80000548 | 0xF0 | 0x25FD5BB33BAD78B5 ||         -          | SRAM/FSM                     | LAUNCH (STORE) -> STALL
+  581..584 | SEQ#0126 | STORE | 0x80000548 | 0xF0 | 0x25FD5BB33BAD78B5 ||         -          | AW_WAIT                      | STALL (4c)
+       585 | SEQ#0126 | STORE | 0x80000548 | 0xF0 | 0x25FD5BB33BAD78B5 ||         -          | AW[0x80001540]               | STALL (cyc 6)
+       586 | SEQ#0126 | STORE | 0x80000548 | 0xF0 | 0x25FD5BB33BAD78B5 ||         -          | W_WAIT                       | STALL
+       587 | SEQ#0126 | STORE | 0x80000548 | 0xF0 | 0x25FD5BB33BAD78B5 ||         -          | W[0x3CDFF699C86B19DE]        | STALL (cyc 8)
+       588 | SEQ#0126 | STORE | 0x80000548 | 0xF0 | 0x25FD5BB33BAD78B5 ||         -          | W[0xC7F871D3E0839A3D,LAST]   | STALL (cyc 9)
+       589 | SEQ#0126 | STORE | 0x80000548 | 0xF0 | 0x25FD5BB33BAD78B5 ||         -          | B_WAIT                       | STALL
+       590 | SEQ#0126 | STORE | 0x80000548 | 0xF0 | 0x25FD5BB33BAD78B5 ||         -          | B[OKAY]                      | STALL (cyc 11)
+       591 | SEQ#0126 | STORE | 0x80000548 | 0xF0 | 0x25FD5BB33BAD78B5 ||         -          | AR[0x80000540]               | STALL (cyc 12)
+       592 | SEQ#0126 | STORE | 0x80000548 | 0xF0 | 0x25FD5BB33BAD78B5 ||         -          | R[0x9C3F56F928CB3A06]        | STALL (cyc 13)
+       593 | SEQ#0126 | STORE | 0x80000548 | 0xF0 | 0x25FD5BB33BAD78B5 ||         -          | R_WAIT                       | STALL
+       594 | SEQ#0126 | STORE | 0x80000548 | 0xF0 | 0x25FD5BB33BAD78B5 ||         -          | R[0xB4576E1140E3FA9D,LAST]   | STALL (cyc 15)
+       595 | SEQ#0126 | STORE | 0x80000548 | 0xF0 | 0x25FD5BB33BAD78B5 ||         -          | SRAM/FSM                     | STALL
+       596 | SEQ#0126 | STORE | 0x80000548 | 0xF0 | 0x25FD5BB33BAD78B5 ||         -          | -                            | STORE COMPLETE [DIRTY_EVICT+REFILL(17c)] -> PASS
+       597 | SEQ#0127 | STORE | 0x80000148 | 0x0C | 0x6CE4176318AEBA5B ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       598 | SEQ#0128 | STORE | 0x800001E8 | 0x03 | 0xB57C16D8BFCCCF79 ||         -          | SRAM/FSM                     | LAUNCH (STORE) -> STALL
+       599 | SEQ#0128 | STORE | 0x800001E8 | 0x03 | 0xB57C16D8BFCCCF79 ||         -          | AR[0x800001E0]               | STALL (cyc 2)
+       600 | SEQ#0128 | STORE | 0x800001E8 | 0x03 | 0xB57C16D8BFCCCF79 ||         -          | R[0x77D4318E0360BD1A]        | STALL (cyc 3)
+       601 | SEQ#0128 | STORE | 0x800001E8 | 0x03 | 0xB57C16D8BFCCCF79 ||         -          | R[0x5FBC19765DBFA502,LAST]   | STALL (cyc 4)
+       602 | SEQ#0128 | STORE | 0x800001E8 | 0x03 | 0xB57C16D8BFCCCF79 ||         -          | SRAM/FSM                     | STALL
+       603 | SEQ#0128 | STORE | 0x800001E8 | 0x03 | 0xB57C16D8BFCCCF79 ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(6c)] -> PASS
+       604 | SEQ#0129 | LOAD  | 0x800015E8 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       605 | SEQ#0129 | LOAD  | 0x800015E8 |  -   |         -          || 0xA3CF927763C01D7A | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       606 | SEQ#0130 | STORE | 0x800004A0 | 0xFF | 0xD6ACD1B7DA30E640 ||         -          | SRAM/FSM                     | LAUNCH (STORE) -> STALL
+       607 | SEQ#0130 | STORE | 0x800004A0 | 0xFF | 0xD6ACD1B7DA30E640 ||         -          | AW[0x80000CA0]               | STALL (cyc 2)
+       608 | SEQ#0130 | STORE | 0x800004A0 | 0xFF | 0xD6ACD1B7DA30E640 ||         -          | W[0x02CB66640C84BFF8]        | STALL (cyc 3)
+       609 | SEQ#0130 | STORE | 0x800004A0 | 0xFF | 0xD6ACD1B7DA30E640 ||         -          | W_WAIT                       | STALL
+       610 | SEQ#0130 | STORE | 0x800004A0 | 0xFF | 0xD6ACD1B7DA30E640 ||         -          | W[0x4155B6D47842B10B,LAST]   | STALL (cyc 5)
+       611 | SEQ#0130 | STORE | 0x800004A0 | 0xFF | 0xD6ACD1B7DA30E640 ||         -          | B[OKAY]                      | STALL (cyc 6)
+       612 | SEQ#0130 | STORE | 0x800004A0 | 0xFF | 0xD6ACD1B7DA30E640 ||         -          | AR_WAIT                      | STALL
+       613 | SEQ#0130 | STORE | 0x800004A0 | 0xFF | 0xD6ACD1B7DA30E640 ||         -          | AR[0x800004A0]               | STALL (cyc 8)
+       614 | SEQ#0130 | STORE | 0x800004A0 | 0xFF | 0xD6ACD1B7DA30E640 ||         -          | R_WAIT                       | STALL
+       615 | SEQ#0130 | STORE | 0x800004A0 | 0xFF | 0xD6ACD1B7DA30E640 ||         -          | R[0xD9361F7C65C2AB08]        | STALL (cyc 10)
+       616 | SEQ#0130 | STORE | 0x800004A0 | 0xFF | 0xD6ACD1B7DA30E640 ||         -          | R_WAIT                       | STALL
+       617 | SEQ#0130 | STORE | 0x800004A0 | 0xFF | 0xD6ACD1B7DA30E640 ||         -          | R[0xF14E37947DDAC320,LAST]   | STALL (cyc 12)
+       618 | SEQ#0130 | STORE | 0x800004A0 | 0xFF | 0xD6ACD1B7DA30E640 ||         -          | SRAM/FSM                     | STALL
+       619 | SEQ#0130 | STORE | 0x800004A0 | 0xFF | 0xD6ACD1B7DA30E640 ||         -          | -                            | STORE COMPLETE [DIRTY_EVICT+REFILL(14c)] -> PASS
+       620 | SEQ#0131 | STORE | 0x800008A8 | 0x5A | 0xEA53B39F107BC023 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       621 | SEQ#0132 | LOAD  | 0x800014A0 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       622 | SEQ#0132 | LOAD  | 0x800014A0 |  -   |         -          || 0x39967FDCC5220B68 | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       623 | SEQ#0133 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+  624..625 | SEQ#0133 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | AW_WAIT                      | STALL (2c)
+       626 | SEQ#0133 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | AW[0x80000280]               | STALL (cyc 4)
+  627..628 | SEQ#0133 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | W_WAIT                       | STALL (2c)
+       629 | SEQ#0133 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | W[0xDD05230654AE1BF4]        | STALL (cyc 7)
+       630 | SEQ#0133 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | W_WAIT                       | STALL
+       631 | SEQ#0133 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | W[0xC5220B6839967FDC,LAST]   | STALL (cyc 9)
+       632 | SEQ#0133 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | B[OKAY]                      | STALL (cyc 10)
+  633..635 | SEQ#0133 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | AR_WAIT                      | STALL (3c)
+       636 | SEQ#0133 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | AR[0x80000A80]               | STALL (cyc 14)
+       637 | SEQ#0133 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | R_WAIT                       | STALL
+       638 | SEQ#0133 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | R[0xAD0AF350217E67C4]        | STALL (cyc 16)
+       639 | SEQ#0133 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | R_WAIT                       | STALL
+       640 | SEQ#0133 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | R[0x95F2DB3809664FAC,LAST]   | STALL (cyc 18)
+  641..642 | SEQ#0133 | LOAD  | 0x80000A80 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+       643 | SEQ#0133 | LOAD  | 0x80000A80 |  -   |         -          || 0xAD0AF350217E67C4 | -                            | LOAD COMPLETE  [DIRTY_EVICT+REFILL(21c)] -> PASS
+       644 | SEQ#0134 | LOAD  | 0x80000CA0 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       645 | SEQ#0134 | LOAD  | 0x80000CA0 |  -   |         -          ||         -          | AW[0x800010A0]               | STALL (cyc 2)
+  646..647 | SEQ#0134 | LOAD  | 0x80000CA0 |  -   |         -          ||         -          | W_WAIT                       | STALL (2c)
+       648 | SEQ#0134 | LOAD  | 0x80000CA0 |  -   |         -          ||         -          | W[0x51AE97F4DD3A4E75]        | STALL (cyc 5)
+       649 | SEQ#0134 | LOAD  | 0x80000CA0 |  -   |         -          ||         -          | W_WAIT                       | STALL
+       650 | SEQ#0134 | LOAD  | 0x80000CA0 |  -   |         -          ||         -          | W[0x39557F03F3224168,LAST]   | STALL (cyc 7)
+       651 | SEQ#0134 | LOAD  | 0x80000CA0 |  -   |         -          ||         -          | B_WAIT                       | STALL
+       652 | SEQ#0134 | LOAD  | 0x80000CA0 |  -   |         -          ||         -          | B[OKAY]                      | STALL (cyc 9)
+  653..655 | SEQ#0134 | LOAD  | 0x80000CA0 |  -   |         -          ||         -          | AR_WAIT                      | STALL (3c)
+       656 | SEQ#0134 | LOAD  | 0x80000CA0 |  -   |         -          ||         -          | AR[0x80000CA0]               | STALL (cyc 13)
+       657 | SEQ#0134 | LOAD  | 0x80000CA0 |  -   |         -          ||         -          | R_WAIT                       | STALL
+       658 | SEQ#0134 | LOAD  | 0x80000CA0 |  -   |         -          ||         -          | R[0x02CB66640C84BFF8]        | STALL (cyc 15)
+       659 | SEQ#0134 | LOAD  | 0x80000CA0 |  -   |         -          ||         -          | R_WAIT                       | STALL
+       660 | SEQ#0134 | LOAD  | 0x80000CA0 |  -   |         -          ||         -          | R[0x4155B6D47842B10B,LAST]   | STALL (cyc 17)
+  661..662 | SEQ#0134 | LOAD  | 0x80000CA0 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+       663 | SEQ#0134 | LOAD  | 0x80000CA0 |  -   |         -          || 0x02CB66640C84BFF8 | -                            | LOAD COMPLETE  [DIRTY_EVICT+REFILL(20c)] -> PASS
+       664 | SEQ#0135 | STORE | 0x80000140 | 0xF0 | 0x7749AC0156C9C209 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       665 | SEQ#0136 | STORE | 0x800005E0 | 0x03 | 0x40B301D686562A28 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       666 | SEQ#0137 | LOAD  | 0x80000940 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       667 | SEQ#0137 | LOAD  | 0x80000940 |  -   |         -          || 0x84E13EB80CB3E210 | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       668 | SEQ#0138 | STORE | 0x80000DE8 | 0xF0 | 0xC9E6F1CAA0585C9D ||         -          | SRAM/FSM                     | LAUNCH (STORE) -> STALL
+       669 | SEQ#0138 | STORE | 0x80000DE8 | 0xF0 | 0xC9E6F1CAA0585C9D ||         -          | AR[0x80000DE0]               | STALL (cyc 2)
+       670 | SEQ#0138 | STORE | 0x80000DE8 | 0xF0 | 0xC9E6F1CAA0585C9D ||         -          | R[0x2F8CE946BB1875D2]        | STALL (cyc 3)
+       671 | SEQ#0138 | STORE | 0x80000DE8 | 0xF0 | 0xC9E6F1CAA0585C9D ||         -          | R_WAIT                       | STALL
+       672 | SEQ#0138 | STORE | 0x80000DE8 | 0xF0 | 0xC9E6F1CAA0585C9D ||         -          | R[0x47A4015ED3308DEA,LAST]   | STALL (cyc 5)
+       673 | SEQ#0138 | STORE | 0x80000DE8 | 0xF0 | 0xC9E6F1CAA0585C9D ||         -          | SRAM/FSM                     | STALL
+       674 | SEQ#0138 | STORE | 0x80000DE8 | 0xF0 | 0xC9E6F1CAA0585C9D ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(7c)] -> PASS
+       675 | SEQ#0139 | STORE | 0x800014A0 | 0x0F | 0x2C23D0CB61A8F41E ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       676 | SEQ#0140 | LOAD  | 0x80001548 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       677 | SEQ#0140 | LOAD  | 0x80001548 |  -   |         -          ||         -          | AR_WAIT                      | STALL
+       678 | SEQ#0140 | LOAD  | 0x80001548 |  -   |         -          ||         -          | AR[0x80001540]               | STALL (cyc 3)
+       679 | SEQ#0140 | LOAD  | 0x80001548 |  -   |         -          ||         -          | R[0x3CDFF699C86B19DE]        | STALL (cyc 4)
+       680 | SEQ#0140 | LOAD  | 0x80001548 |  -   |         -          ||         -          | R_WAIT                       | STALL
+       681 | SEQ#0140 | LOAD  | 0x80001548 |  -   |         -          ||         -          | R[0xC7F871D3E0839A3D,LAST]   | STALL (cyc 6)
+  682..683 | SEQ#0140 | LOAD  | 0x80001548 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+       684 | SEQ#0140 | LOAD  | 0x80001548 |  -   |         -          || 0xC7F871D3E0839A3D | -                            | LOAD COMPLETE  [CLEAN_MISS_REFILL(9c)] -> PASS
+       685 |   IDLE   | IDLE  |     -      |  -   |         -          ||         -          | -                            | Idle bubble
+       686 | SEQ#0141 | STORE | 0x800011E8 | 0x02 | 0x517C4C64003790DC ||         -          | SRAM/FSM                     | LAUNCH (STORE) -> STALL
+       687 | SEQ#0141 | STORE | 0x800011E8 | 0x02 | 0x517C4C64003790DC ||         -          | AW[0x800001E0]               | STALL (cyc 2)
+  688..691 | SEQ#0141 | STORE | 0x800011E8 | 0x02 | 0x517C4C64003790DC ||         -          | W_WAIT                       | STALL (4c)
+       692 | SEQ#0141 | STORE | 0x800011E8 | 0x02 | 0x517C4C64003790DC ||         -          | W[0x77D4318E0360BD1A]        | STALL (cyc 7)
+       693 | SEQ#0141 | STORE | 0x800011E8 | 0x02 | 0x517C4C64003790DC ||         -          | W[0x5FBC19765DBFCF79,LAST]   | STALL (cyc 8)
+       694 | SEQ#0141 | STORE | 0x800011E8 | 0x02 | 0x517C4C64003790DC ||         -          | B[OKAY]                      | STALL (cyc 9)
+       695 | SEQ#0141 | STORE | 0x800011E8 | 0x02 | 0x517C4C64003790DC ||         -          | AR_WAIT                      | STALL
+       696 | SEQ#0141 | STORE | 0x800011E8 | 0x02 | 0x517C4C64003790DC ||         -          | AR[0x800011E0]               | STALL (cyc 11)
+       697 | SEQ#0141 | STORE | 0x800011E8 | 0x02 | 0x517C4C64003790DC ||         -          | R[0xD73491EE63C01D7A]        | STALL (cyc 12)
+       698 | SEQ#0141 | STORE | 0x800011E8 | 0x02 | 0x517C4C64003790DC ||         -          | R[0xBFAD792D5EA89862,LAST]   | STALL (cyc 13)
+       699 | SEQ#0141 | STORE | 0x800011E8 | 0x02 | 0x517C4C64003790DC ||         -          | SRAM/FSM                     | STALL
+       700 | SEQ#0141 | STORE | 0x800011E8 | 0x02 | 0x517C4C64003790DC ||         -          | -                            | STORE COMPLETE [DIRTY_EVICT+REFILL(15c)] -> PASS
+       701 | SEQ#0142 | LOAD  | 0x80000DE8 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       702 | SEQ#0142 | LOAD  | 0x80000DE8 |  -   |         -          || 0xC9E6F1CAD3308DEA | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       703 | SEQ#0143 | LOAD  | 0x80000948 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       704 | SEQ#0143 | LOAD  | 0x80000948 |  -   |         -          || 0x6C0F26C9F89B5F55 | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       705 | SEQ#0144 | STORE | 0x80000D40 | 0xF0 | 0x4035690F0B0A6D17 ||         -          | SRAM/FSM                     | LAUNCH (STORE) -> STALL
+       706 | SEQ#0144 | STORE | 0x80000D40 | 0xF0 | 0x4035690F0B0A6D17 ||         -          | AW[0x80000140]               | STALL (cyc 2)
+       707 | SEQ#0144 | STORE | 0x80000D40 | 0xF0 | 0x4035690F0B0A6D17 ||         -          | W[0x7749AC015F5E3CBF]        | STALL (cyc 3)
+       708 | SEQ#0144 | STORE | 0x80000D40 | 0xF0 | 0x4035690F0B0A6D17 ||         -          | W[0x9C3F56F918AEE285,LAST]   | STALL (cyc 4)
+       709 | SEQ#0144 | STORE | 0x80000D40 | 0xF0 | 0x4035690F0B0A6D17 ||         -          | B_WAIT                       | STALL
+       710 | SEQ#0144 | STORE | 0x80000D40 | 0xF0 | 0x4035690F0B0A6D17 ||         -          | B[OKAY]                      | STALL (cyc 6)
+       711 | SEQ#0144 | STORE | 0x80000D40 | 0xF0 | 0x4035690F0B0A6D17 ||         -          | AR[0x80000D40]               | STALL (cyc 7)
+       712 | SEQ#0144 | STORE | 0x80000D40 | 0xF0 | 0x4035690F0B0A6D17 ||         -          | R_WAIT                       | STALL
+       713 | SEQ#0144 | STORE | 0x80000D40 | 0xF0 | 0x4035690F0B0A6D17 ||         -          | R[0x6C0F26C9F89BB255]        | STALL (cyc 9)
+       714 | SEQ#0144 | STORE | 0x80000D40 | 0xF0 | 0x4035690F0B0A6D17 ||         -          | R[0x84273EE110B3CA6D,LAST]   | STALL (cyc 10)
+       715 | SEQ#0144 | STORE | 0x80000D40 | 0xF0 | 0x4035690F0B0A6D17 ||         -          | SRAM/FSM                     | STALL
+       716 | SEQ#0144 | STORE | 0x80000D40 | 0xF0 | 0x4035690F0B0A6D17 ||         -          | -                            | STORE COMPLETE [DIRTY_EVICT+REFILL(12c)] -> PASS
+       717 | SEQ#0145 | LOAD  | 0x800001E0 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       718 | SEQ#0145 | LOAD  | 0x800001E0 |  -   |         -          ||         -          | AW_WAIT                      | STALL
+       719 | SEQ#0145 | LOAD  | 0x800001E0 |  -   |         -          ||         -          | AW[0x800005E0]               | STALL (cyc 3)
+  720..721 | SEQ#0145 | LOAD  | 0x800001E0 |  -   |         -          ||         -          | W_WAIT                       | STALL (2c)
+       722 | SEQ#0145 | LOAD  | 0x800001E0 |  -   |         -          ||         -          | W[0xADA93286A6052A28]        | STALL (cyc 6)
+  723..724 | SEQ#0145 | LOAD  | 0x800001E0 |  -   |         -          ||         -          | W_WAIT                       | STALL (2c)
+       725 | SEQ#0145 | LOAD  | 0x800001E0 |  -   |         -          ||         -          | W[0x77D4318E0360BD1A,LAST]   | STALL (cyc 9)
+       726 | SEQ#0145 | LOAD  | 0x800001E0 |  -   |         -          ||         -          | B[OKAY]                      | STALL (cyc 10)
+       727 | SEQ#0145 | LOAD  | 0x800001E0 |  -   |         -          ||         -          | AR_WAIT                      | STALL
+       728 | SEQ#0145 | LOAD  | 0x800001E0 |  -   |         -          ||         -          | AR[0x800001E0]               | STALL (cyc 12)
+       729 | SEQ#0145 | LOAD  | 0x800001E0 |  -   |         -          ||         -          | R_WAIT                       | STALL
+       730 | SEQ#0145 | LOAD  | 0x800001E0 |  -   |         -          ||         -          | R[0x77D4318E0360BD1A]        | STALL (cyc 14)
+       731 | SEQ#0145 | LOAD  | 0x800001E0 |  -   |         -          ||         -          | R[0x5FBC19765DBFCF79,LAST]   | STALL (cyc 15)
+  732..733 | SEQ#0145 | LOAD  | 0x800001E0 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+       734 | SEQ#0145 | LOAD  | 0x800001E0 |  -   |         -          || 0x77D4318E0360BD1A | -                            | LOAD COMPLETE  [DIRTY_EVICT+REFILL(18c)] -> PASS
+       735 | SEQ#0146 | STORE | 0x800004A8 | 0xFF | 0x3DAF3582517CE9AC ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       736 | SEQ#0147 | LOAD  | 0x80000DE0 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       737 | SEQ#0147 | LOAD  | 0x80000DE0 |  -   |         -          || 0x2F8CE946BB1875D2 | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       738 | SEQ#0148 | STORE | 0x80000948 | 0x02 | 0xEEFBCAD0B275FC6D ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       739 | SEQ#0149 | STORE | 0x800001E8 | 0x5A | 0xA61E8C8E41A4E89C ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       740 | SEQ#0150 | LOAD  | 0x80001540 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       741 | SEQ#0150 | LOAD  | 0x80001540 |  -   |         -          || 0x3CDFF699C86B19DE | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       742 | SEQ#0151 | STORE | 0x80000540 | 0x0C | 0xACD96C479C3EF5E0 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       743 | SEQ#0152 | STORE | 0x80001288 | 0xFF | 0x036A1844D2F8F0AB ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       744 | SEQ#0153 | STORE | 0x80001688 | 0x03 | 0x32AC64855BE87A4A ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       745 | SEQ#0154 | STORE | 0x800015E0 | 0x03 | 0x111D292B772FD414 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       746 | SEQ#0155 | LOAD  | 0x800010A8 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       747 | SEQ#0155 | LOAD  | 0x800010A8 |  -   |         -          ||         -          | AW[0x800008A0]               | STALL (cyc 2)
+       748 | SEQ#0155 | LOAD  | 0x800010A8 |  -   |         -          ||         -          | W[0xC11E07644DAA93F0]        | STALL (cyc 3)
+       749 | SEQ#0155 | LOAD  | 0x800010A8 |  -   |         -          ||         -          | W[0xA953EF9F1092C0D0,LAST]   | STALL (cyc 4)
+       750 | SEQ#0155 | LOAD  | 0x800010A8 |  -   |         -          ||         -          | B_WAIT                       | STALL
+       751 | SEQ#0155 | LOAD  | 0x800010A8 |  -   |         -          ||         -          | B[OKAY]                      | STALL (cyc 6)
+  752..753 | SEQ#0155 | LOAD  | 0x800010A8 |  -   |         -          ||         -          | AR_WAIT                      | STALL (2c)
+       754 | SEQ#0155 | LOAD  | 0x800010A8 |  -   |         -          ||         -          | AR[0x800010A0]               | STALL (cyc 9)
+       755 | SEQ#0155 | LOAD  | 0x800010A8 |  -   |         -          ||         -          | R_WAIT                       | STALL
+       756 | SEQ#0155 | LOAD  | 0x800010A8 |  -   |         -          ||         -          | R[0x51AE97F4DD3A4E75]        | STALL (cyc 11)
+       757 | SEQ#0155 | LOAD  | 0x800010A8 |  -   |         -          ||         -          | R_WAIT                       | STALL
+       758 | SEQ#0155 | LOAD  | 0x800010A8 |  -   |         -          ||         -          | R[0x39557F03F3224168,LAST]   | STALL (cyc 13)
+  759..760 | SEQ#0155 | LOAD  | 0x800010A8 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+       761 | SEQ#0155 | LOAD  | 0x800010A8 |  -   |         -          || 0x39557F03F3224168 | -                            | LOAD COMPLETE  [DIRTY_EVICT+REFILL(16c)] -> PASS
+       762 | SEQ#0156 | LOAD  | 0x800005E0 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       763 | SEQ#0156 | LOAD  | 0x800005E0 |  -   |         -          ||         -          | AW[0x800011E0]               | STALL (cyc 2)
+       764 | SEQ#0156 | LOAD  | 0x800005E0 |  -   |         -          ||         -          | W[0xD73491EE63C01D7A]        | STALL (cyc 3)
+       765 | SEQ#0156 | LOAD  | 0x800005E0 |  -   |         -          ||         -          | W[0xBFAD792D5EA89062,LAST]   | STALL (cyc 4)
+       766 | SEQ#0156 | LOAD  | 0x800005E0 |  -   |         -          ||         -          | B[OKAY]                      | STALL (cyc 5)
+       767 | SEQ#0156 | LOAD  | 0x800005E0 |  -   |         -          ||         -          | AR[0x800005E0]               | STALL (cyc 6)
+       768 | SEQ#0156 | LOAD  | 0x800005E0 |  -   |         -          ||         -          | R[0xADA93286A6052A28]        | STALL (cyc 7)
+       769 | SEQ#0156 | LOAD  | 0x800005E0 |  -   |         -          ||         -          | R_WAIT                       | STALL
+       770 | SEQ#0156 | LOAD  | 0x800005E0 |  -   |         -          ||         -          | R[0x77D4318E0360BD1A,LAST]   | STALL (cyc 9)
+  771..772 | SEQ#0156 | LOAD  | 0x800005E0 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+       773 | SEQ#0156 | LOAD  | 0x800005E0 |  -   |         -          || 0xADA93286A6052A28 | -                            | LOAD COMPLETE  [DIRTY_EVICT+REFILL(12c)] -> PASS
+       774 | SEQ#0157 | STORE | 0x800008A0 | 0x0C | 0x6F97FF712E05F7EC ||         -          | SRAM/FSM                     | LAUNCH (STORE) -> STALL
+       775 | SEQ#0157 | STORE | 0x800008A0 | 0x0C | 0x6F97FF712E05F7EC ||         -          | AR[0x800008A0]               | STALL (cyc 2)
+       776 | SEQ#0157 | STORE | 0x800008A0 | 0x0C | 0x6F97FF712E05F7EC ||         -          | R[0xC11E07644DAA93F0]        | STALL (cyc 3)
+       777 | SEQ#0157 | STORE | 0x800008A0 | 0x0C | 0x6F97FF712E05F7EC ||         -          | R_WAIT                       | STALL
+       778 | SEQ#0157 | STORE | 0x800008A0 | 0x0C | 0x6F97FF712E05F7EC ||         -          | R[0xA953EF9F1092C0D0,LAST]   | STALL (cyc 5)
+       779 | SEQ#0157 | STORE | 0x800008A0 | 0x0C | 0x6F97FF712E05F7EC ||         -          | SRAM/FSM                     | STALL
+       780 | SEQ#0157 | STORE | 0x800008A0 | 0x0C | 0x6F97FF712E05F7EC ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(7c)] -> PASS
+       781 | SEQ#0158 | LOAD  | 0x80000548 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       782 | SEQ#0158 | LOAD  | 0x80000548 |  -   |         -          || 0x25FD5BB340E3FA9D | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       783 | SEQ#0159 | LOAD  | 0x800004A8 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       784 | SEQ#0159 | LOAD  | 0x800004A8 |  -   |         -          || 0x3DAF3582517CE9AC | -                            | LOAD COMPLETE  [HIT(2c)] -> PASS
+       785 |   IDLE   | IDLE  |     -      |  -   |         -          ||         -          | -                            | Idle bubble
+       786 | SEQ#0160 | STORE | 0x80001680 | 0x0F | 0x719A73B2203D4C6C ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       787 | SEQ#0161 | STORE | 0x80001288 | 0x0F | 0xAFEE5072EA40C2A1 ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       788 | SEQ#0162 | STORE | 0x800008A0 | 0x5A | 0xD0EE62865F71BA6E ||         -          | -                            | STORE COMPLETE [HIT(1c)] -> PASS
+       789 | SEQ#0163 | LOAD  | 0x800000A8 |  -   |         -          ||         -          | SRAM/FSM                     | LAUNCH (LOAD) -> STALL
+       790 | SEQ#0163 | LOAD  | 0x800000A8 |  -   |         -          ||         -          | AW[0x800014A0]               | STALL (cyc 2)
+       791 | SEQ#0163 | LOAD  | 0x800000A8 |  -   |         -          ||         -          | W[0x39967FDC61A8F41E]        | STALL (cyc 3)
+       792 | SEQ#0163 | LOAD  | 0x800000A8 |  -   |         -          ||         -          | W_WAIT                       | STALL
+       793 | SEQ#0163 | LOAD  | 0x800000A8 |  -   |         -          ||         -          | W[0x51AE97F43A7CE289,LAST]   | STALL (cyc 5)
+       794 | SEQ#0163 | LOAD  | 0x800000A8 |  -   |         -          ||         -          | B_WAIT                       | STALL
+       795 | SEQ#0163 | LOAD  | 0x800000A8 |  -   |         -          ||         -          | B[OKAY]                      | STALL (cyc 7)
+       796 | SEQ#0163 | LOAD  | 0x800000A8 |  -   |         -          ||         -          | AR_WAIT                      | STALL
+       797 | SEQ#0163 | LOAD  | 0x800000A8 |  -   |         -          ||         -          | AR[0x800000A0]               | STALL (cyc 9)
+       798 | SEQ#0163 | LOAD  | 0x800000A8 |  -   |         -          ||         -          | R[0xF14E37947DDAC320]        | STALL (cyc 10)
+       799 | SEQ#0163 | LOAD  | 0x800000A8 |  -   |         -          ||         -          | R[0xD9361F7C65C2AB24,LAST]   | STALL (cyc 11)
+  800..801 | SEQ#0163 | LOAD  | 0x800000A8 |  -   |         -          ||         -          | SRAM/FSM                     | STALL (2c)
+       802 | SEQ#0163 | LOAD  | 0x800000A8 |  -   |         -          || 0xD9361F7C65C2AB24 | -                            | LOAD COMPLETE  [DIRTY_EVICT+REFILL(14c)] -> PASS
+       803 | SEQ#0164 | STORE | 0x80000E88 | 0xF0 | 0xE5376EEBAFE1D55C ||         -          | SRAM/FSM                     | LAUNCH (STORE) -> STALL
+       804 | SEQ#0164 | STORE | 0x80000E88 | 0xF0 | 0xE5376EEBAFE1D55C ||         -          | AR[0x80000E80]               | STALL (cyc 2)
+       805 | SEQ#0164 | STORE | 0x80000E88 | 0xF0 | 0xE5376EEBAFE1D55C ||         -          | R_WAIT                       | STALL
+       806 | SEQ#0164 | STORE | 0x80000E88 | 0xF0 | 0xE5376EEBAFE1D55C ||         -          | R[0x95F2DB3809664F29]        | STALL (cyc 4)
+       807 | SEQ#0164 | STORE | 0x80000E88 | 0xF0 | 0xE5376EEBAFE1D55C ||         -          | R_WAIT                       | STALL
+       808 | SEQ#0164 | STORE | 0x80000E88 | 0xF0 | 0xE5376EEBAFE1D55C ||         -          | R[0x3E223B6AC5822CB7,LAST]   | STALL (cyc 6)
+       809 | SEQ#0164 | STORE | 0x80000E88 | 0xF0 | 0xE5376EEBAFE1D55C ||         -          | SRAM/FSM                     | STALL
+       810 | SEQ#0164 | STORE | 0x80000E88 | 0xF0 | 0xE5376EEBAFE1D55C ||         -          | -                            | STORE COMPLETE [CLEAN_MISS_REFILL(8c)] -> PASS
 ========================================================================================================================================================================
- TRACE SUMMARY: Seed=0xB0CC0220 | Total Cycles=572 | Seq Verified=162 (Loads=81, Stores=81) | AXI AR Refills=59 | AXI AW Dirty Evictions=26 | Passed=162 | Failed=0
+ TRACE SUMMARY: Seed=0xC7A49AB9 | Total Cycles=811 | Seq Verified=164 (Loads=83, Stores=81) | Hits (Ld/St)=47/49 | AXI AR Refills=68 | AXI AW Dirty Evictions=27 | Passed=164 | Failed=0
 ========================================================================================================================================================================

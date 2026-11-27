@@ -5,7 +5,7 @@
   "source_file": "rtl/Execute/ACU_Core.sv",
   "file_sha256": "6c20ceff3f9c7941c6eaea623c66150a986f68dbf31b5c762c183928f8e9ba18",
   "module_sha256": "3a473287d9ed128cc7eacc8db5cd365ef70427ac1956f4320aafc63af742c025",
-  "last_updated": "2026-11-26 15:34 UTC",
+  "last_updated": "2026-11-27 18:25 UTC",
   "overview": "Purely combinational 64-bit hierarchical tree Leading Zero Counter (`LZC_64`) submodule instantiated by `ACU_Core` (`norm_lzc`). Scans a 64-bit input vector (`in`) using an O(log N) 3-level nibble/16-bit/64-bit tree to compute the leading-zero count (`cnt`) from MSB bit 63 down to 0 and non-zero indicator (`valid`).",
   "hierarchy": {
     "instantiated_by": [
@@ -47,5 +47,6 @@
       "section": "3-Level Hierarchical Tree Leading-Zero Encoder",
       "description": "Level 1 encodes 16x 4-bit nibbles into per-nibble valid bits (`v4[15:0]`) and 2-bit local counts (`c4[15:0]`). Level 2 merges groups of 4 nibbles into 4x 16-bit valid bits (`v16[3:0]`) and 4-bit counts (`c16[3:0]`). Level 3 selects the highest valid 16-bit chunk to produce the 6-bit `cnt` and root `valid = |v16` in O(log N) gate depth."
     }
-  ]
+  ],
+  "documented_sha256": "3a473287d9ed128cc7eacc8db5cd365ef70427ac1956f4320aafc63af742c025"
 }

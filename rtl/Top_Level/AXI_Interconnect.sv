@@ -27,6 +27,13 @@ module AXI_Interconnect (
     logic [1:0]  r_lo_resp;      // Holds lower 32-bit beat response
     logic        w_unpack_phase; // 0: sending lower 32b [31:0], 1: sending upper 32b [63:32] to MainMem
 
+    // Active R-channel signals (declared before always_ff for strict IEEE-1800 slang)
+    logic [31:0] active_rdata;
+    logic        active_rvalid;
+    logic        active_rlast;
+    logic [1:0]  active_rresp;
+    logic        active_rready;
+
     assign target_bootrom = (active_araddr[31:28] == 4'h0);
     assign target_mainmem = (active_araddr[31:28] == 4'h8);
 
@@ -142,11 +149,6 @@ module AXI_Interconnect (
     // --- 3. Read Data (R) Channel Demultiplexer & 32->64 Packer ---
     // Route Slave data back to the correct Master based on r_owner
     // 1. Multiplex the Active Slave Data
-    logic [31:0] active_rdata;
-    logic        active_rvalid;
-    logic        active_rlast;
-    logic [1:0]  active_rresp;
-    
     always_comb begin
         // Provide absolute defaults to prevent latches!
         active_rdata  = 32'h0;
@@ -181,7 +183,6 @@ module AXI_Interconnect (
     assign m_l1i.rvalid = (r_owner == MASTER_L1I) ? active_rvalid : 1'b0; 
 
     // 4. Route RREADY down to the Active Slave (always ready on L1D phase 0 to capture lower 32b)
-    logic active_rready;
     assign active_rready = (r_owner == MASTER_L1D) ? (r_pack_phase ? m_l1d.rready : 1'b1) : m_l1i.rready;
     
     assign s_bootrom.rready = s_bootrom.rvalid ? active_rready : 1'b0;

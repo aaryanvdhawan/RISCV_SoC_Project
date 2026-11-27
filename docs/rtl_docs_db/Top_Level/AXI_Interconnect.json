@@ -3,12 +3,16 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/AXI_Interconnect.sv",
-  "file_sha256": "dff0fb4545f624b592f92f105a87c3473e95e9cbf62a5529057f38d7f00c6843",
-  "module_sha256": "e90f27dcf3e1f8c5cd870522a1f7b97d6db66346e9551b05dd927ba99b5395d6",
-  "last_updated": "2026-11-26 05:30 UTC",
+  "file_sha256": "51ad209a0c541be15b9d9b73644011ba978ca78e5a5420f71195f0aa6a63ddba",
+  "module_sha256": "a9cd0aa8b757a478ca78f0e44f3a8d17354c72b5836993d4ae8bbe42b3a33299",
+  "last_updated": "2026-11-27 19:50 UTC",
   "overview": "2-Master (`m_l1i`, `m_l1d`) by 2-Slave (`s_bootrom`, `s_mainmem`) AXI4 bus interconnect and arbiter. Implements strict-priority read address (`AR`) arbitration favoring the L1 Data Cache (`m_l1d`) over the L1 Instruction Cache (`m_l1i`), single-transaction-in-flight lockout (`read_in_flight`) until `rlast`, high-nibble address decoding (`0x0000_0000` for BootROM, `0x8000_0000` for Main Memory), Read Data (`R`) channel demultiplexing by `r_owner`, and direct Combinational routing of Write channels (`AW`, `W`, `B`) from `m_l1d` to `s_mainmem`.",
   "hierarchy": {
     "instantiated_by": [
+      {
+        "parent_module": "RISCV_Core_PD",
+        "instance_name": "bus_matrix_inst"
+      },
       {
         "parent_module": "RISCV_Core",
         "instance_name": "bus_matrix_inst"
@@ -134,5 +138,6 @@
       "section": "Direct Write Channel Routing",
       "description": "Since `L1I_Cache` and `BootROM_AXI` are read-only, all AXI write channels (`AW`, `W`, `B`) are wired directly between `m_l1d` and `s_mainmem`, while `s_bootrom` write inputs (`awvalid`, `wvalid`) are tied off to zero."
     }
-  ]
+  ],
+  "documented_sha256": "a9cd0aa8b757a478ca78f0e44f3a8d17354c72b5836993d4ae8bbe42b3a33299"
 }

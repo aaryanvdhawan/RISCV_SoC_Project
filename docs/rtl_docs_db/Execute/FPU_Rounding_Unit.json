@@ -5,7 +5,7 @@
   "source_file": "rtl/Execute/ACU_Core.sv",
   "file_sha256": "6c20ceff3f9c7941c6eaea623c66150a986f68dbf31b5c762c183928f8e9ba18",
   "module_sha256": "42cdae553a4a53f1fa5ba38a99928ca594a1d2f1c7349feef486dec5839dfbb3",
-  "last_updated": "2026-11-26 15:34 UTC",
+  "last_updated": "2026-11-27 18:25 UTC",
   "overview": "Purely combinational dual-precision (Single binary32 and Double binary64) IEEE-754 rounding unit instantiated by `ACU_Core` (`round_unit`) and reusable across FPU subcores. Supports all five RISC-V/IEEE-754 rounding modes (`RM_RNE`, `RM_RTZ`, `RM_RDN`, `RM_RUP`, `RM_RMM`) using a parallel speculative exponent increment (`exp_in + 1`) and `(&sig) & round_up` mantissa-overflow detection to keep the significand carry chain off the exponent path.",
   "hierarchy": {
     "instantiated_by": [
@@ -103,5 +103,6 @@
       "section": "Dual-Precision 5-Mode Rounding with Speculative Exponent Increment",
       "description": "Selects `lsb`, `g`, `r`, `s` based on `fmt` (`1`: Double bit 0 + external G/R/S; `0`: Single bit 29 + `frac_in[28]`, `frac_in[27]`, `(|frac_in[26:0]) | guard | round | sticky`), sets `inexact_flag = g | r | s`, and evaluates `round_up` for `RM_RNE` (`g & (r | s | lsb)`), `RM_RTZ` (`0`), `RM_RDN` (`sign & inexact_flag`), `RM_RUP` (`~sign & inexact_flag`), and `RM_RMM` (`g`). Computes `mant_ovf = (fmt ? (&frac_in) : (&frac_in[52:29])) & round_up`, `frac_inc`, and `exp_inc = exp_in + 12'd1` in parallel to keep carry propagation off the exponent/overflow critical path."
     }
-  ]
+  ],
+  "documented_sha256": "42cdae553a4a53f1fa5ba38a99928ca594a1d2f1c7349feef486dec5839dfbb3"
 }

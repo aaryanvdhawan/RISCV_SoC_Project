@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Execute",
   "source_file": "rtl/Execute/ACU_Core.sv",
-  "file_sha256": "6c20ceff3f9c7941c6eaea623c66150a986f68dbf31b5c762c183928f8e9ba18",
-  "module_sha256": "6197e18912a37293481db1b5a214cdb7a130d95b3ce91b701bef0bcd1f774061",
-  "last_updated": "2026-11-26 15:34 UTC",
+  "file_sha256": "920e08a72ab597e6cd0da1d71bc976dafb233d6f75b1e095bd082461558ccaf6",
+  "module_sha256": "694f74e426dd612f72d1764b7d5ad191b2ad7655ba7ce1d0647e007beb8f8ef6",
+  "last_updated": "2026-11-27 18:25 UTC",
   "overview": "Full RV32F/RV32D IEEE-754 Single- and Double-Precision Floating-Point Arithmetic, Comparison, Sign-Injection, Min/Max, Move, Classify, and Conversion Core (`ACU_Core`) inside the `FPU`, importing shared types from `fp_pkg`. Supports all five RISC-V/IEEE-754 rounding modes (`RNE`, `RTZ`, `RDN`, `RUP`, `RMM`), Single-precision NaN-boxing (`32'hFFFF_FFFF` upper word), gradual underflow with tininess detected after rounding, and rounding-mode-aware overflow (`+/-Inf` vs. `+/-MAX_FINITE`). Implements a 1-cycle combinational fast path (`1c` inclusive, 0 clock edges) for `FSGNJ*`, `FMIN`/`FMAX`, `FEQ`/`FLT`/`FLE`, `FMV.X.W`/`FCLASS`, `FMV.W.X`, and `FADD`/`FSUB` NaN/Inf special cases; a 1-clock-edge registered path (`2c` inclusive) in `IDLE` for `FCVT.S/D.W(U)`, `FCVT.W(U).S/D`, `FCVT.S.D`, and `FCVT.D.S`; and a 3-state (2-bit) FSM (`IDLE`, `EXEC`, `ROUND`) taking 3 clock edges (`4c` inclusive) for normal finite `FADD.S/D` and `FSUB.S/D`.",
   "hierarchy": {
     "instantiated_by": [
@@ -197,5 +197,6 @@
       "section": "Shared LZC Normalization, Dual-Precision Gradual Underflow & 5-Mode Rounding",
       "description": "Multiplexes `LZC_64` (`norm_lzc`), the 64-bit left-shifter (`shifted_frac`), and `FPU_Rounding_Unit` (`round_unit`) across `IDLE` conversions and `ROUND` (`FADD`/`FSUB`). In `ROUND`, clamps left shift at `algn_exp - (fmt ? 0 : 896)` for gradual underflow in both Double (`min normal = 1`) and Single (`min normal = 897`), and handles overflow to `+/-Inf` or `+/-MAX_FINITE` per `rm` and result sign."
     }
-  ]
+  ],
+  "documented_sha256": "694f74e426dd612f72d1764b7d5ad191b2ad7655ba7ce1d0647e007beb8f8ef6"
 }

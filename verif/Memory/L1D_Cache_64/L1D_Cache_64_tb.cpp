@@ -8,9 +8,9 @@
 // Architecture:
 //   1. L1D_Cache_64_Generator  : Generates directed, eviction, & seeded random CPU reqs
 //   2. L1D_Cache_64_Driver     : Assigns Sequence ID (seq_id), drives CPU reqs & AXI4 RAM
-//   3. L1D_Cache_64_InMonitor  : Samples driven CPU/AXI inputs cycle-by-cycle -> .trace
-//   4. L1D_Cache_64_OutMonitor : Samples DUT CPU/AXI outputs cycle-by-cycle  -> .trace
-//   5. L1D_Cache_64_Checker    : Byte-accurate golden memory & AXI4 protocol checker
+//   3. L1D_Cache_64_InMonitor  : Passive pin-level observer of CPU inputs -> Checker & .trace
+//   4. L1D_Cache_64_OutMonitor : Passive pin-level observer of CPU/AXI outputs -> Checker & .trace
+//   5. L1D_Cache_64_Checker    : Byte-accurate golden memory, latency & AXI4 protocol checker
 // ============================================================================
 
 #include <verilated.h>
@@ -43,13 +43,14 @@ static uint8_t default_mem_byte(uint32_t byte_addr) {
 // Transaction Definitions (Keyed by Sequence ID `seq_id`)
 // ============================================================================
 struct L1D_InTx {
-    uint64_t    seq_id = 0;       // Assigned by Driver when issued to DUT
+    uint64_t    seq_id = 0;       // Assigned by Driver / InMonitor when issued
     uint64_t    start_cycle = 0;  // Cycle when request was first driven
     uint8_t     req_valid = 0;
     uint8_t     write_en = 0;     // 0 = Load, 1 = Store
     uint32_t    addr = 0;         // 32-bit byte address
     uint8_t     write_strb = 0;   // 8-bit byte lane mask
     uint64_t    write_data = 0;   // 64-bit store data
+    bool        axi_bp_en = false;// Enable randomized AXI4 backpressure during this tx
     std::string tag;              // Human-readable test description
 };
 
@@ -70,24 +71,26 @@ class L1D_Cache_64_Generator {
 public:
     std::queue<L1D_InTx> stimulus_queue;
 
-    void push_load(uint32_t addr, const std::string& tag) {
+    void push_load(uint32_t addr, const std::string& tag, bool axi_bp = false) {
         L1D_InTx tx;
         tx.req_valid  = 1;
         tx.write_en   = 0;
         tx.addr       = addr;
         tx.write_strb = 0;
         tx.write_data = 0;
+        tx.axi_bp_en  = axi_bp;
         tx.tag        = tag;
         stimulus_queue.push(tx);
     }
 
-    void push_store(uint32_t addr, uint8_t strb, uint64_t data, const std::string& tag) {
+    void push_store(uint32_t addr, uint8_t strb, uint64_t data, const std::string& tag, bool axi_bp = false) {
         L1D_InTx tx;
         tx.req_valid  = 1;
         tx.write_en   = 1;
         tx.addr       = addr;
         tx.write_strb = strb;
         tx.write_data = data;
+        tx.axi_bp_en  = axi_bp;
         tx.tag        = tag;
         stimulus_queue.push(tx);
     }
@@ -100,22 +103,24 @@ public:
     }
 
     void generate_all(uint32_t seed) {
-        // --- A. Cold Read Miss & Same-Line Read Hits (Set 0) ---
+        // --- A. Cold Read Miss & Back-to-Back Synchronous Load Hits (Set 0) ---
         push_load(0x80000000U, "Cold Read Miss: Set 0, Way 0, Word 0 (0x80000000)");
-        push_load(0x80000000U, "Warm Read Hit:  Set 0, Word 0 (1-cycle hit)");
-        push_load(0x80000008U, "Warm Read Hit:  Set 0, Word 1 in same 16B line (0x80000008)");
+        push_load(0x80000000U, "Warm Read Hit:  Set 0, Word 0 (2-cycle sync hit)");
+        push_load(0x80000008U, "Warm Read Hit:  Set 0, Word 1 in same 16B line (2-cycle sync hit)");
+        push_load(0x80000000U, "Back-to-Back Read Hit: Set 0, Word 0 (READ_RESP -> IDLE -> READ_RESP)");
 
-        // --- B. Byte, Halfword, Word, and Doubleword Store Hits + Readback ---
-        push_store(0x80000000U, 0xFFU, 0x1122334455667788ULL, "Store Hit SD (strb=0xFF) @ 0x80000000");
-        push_load(0x80000000U,  "Readback after SD @ 0x80000000");
+        // --- B. Byte, Halfword, Word, and Doubleword Store Hits + Turnaround Readback ---
+        push_store(0x80000000U, 0xFFU, 0x1122334455667788ULL, "Store Hit SD (strb=0xFF, 1c) @ 0x80000000");
+        push_load(0x80000000U,  "Store->Load Hit Turnaround after SD @ 0x80000000");
 
-        push_store(0x80000000U, 0x01U, 0x00000000000000AAULL, "Store Hit SB byte 0 (strb=0x01)");
-        push_store(0x80000000U, 0x80U, 0xBB00000000000000ULL, "Store Hit SB byte 7 (strb=0x80)");
+        push_store(0x80000000U, 0x01U, 0x00000000000000AAULL, "Load->Store Hit Turnaround SB byte 0 (strb=0x01)");
+        push_store(0x80000000U, 0x80U, 0xBB00000000000000ULL, "Back-to-Back Store Hit SB byte 7 (strb=0x80)");
         push_load(0x80000000U,  "Readback after SB byte 0 & byte 7");
 
         push_store(0x80000000U, 0x0CU, 0x00000000DEAD0000ULL, "Store Hit SH bytes 2..3 (strb=0x0C)");
         push_store(0x80000000U, 0xF0U, 0xCAFEBABE00000000ULL, "Store Hit SW upper word (strb=0xF0)");
-        push_load(0x80000000U,  "Readback after SH & SW merges @ 0x80000000");
+        push_store(0x80000000U, 0x00U, 0xFFFFFFFFFFFFFFFFULL, "Store Hit zero strobe (strb=0x00, no-op mask)");
+        push_load(0x80000000U,  "Readback after SH, SW & zero-strb @ 0x80000000");
 
         // Also test Word 1 (offset bit 3 = 1) byte-masked write hit
         push_store(0x80000008U, 0x0FU, 0x0000000012345678ULL, "Store Hit SW lower word @ 0x80000008 (Word 1)");
@@ -129,8 +134,8 @@ public:
         push_load(0x80000108U,  "Readback Write-Allocated line Word 1 @ 0x80000108");
 
         // --- D. 4-Way Associative Fill, PLRU Dirty Eviction (AW/W/B), and Re-Read (Set 5 = 0x50) ---
-        // Note: SETS=64, Line=16B -> Set stride = 64 * 16 = 0x400 (1024 bytes).
-        // Addresses 0x8000_0050 + k*0x400 all map to Set 5 (index = 5) with distinct tags!
+        // SETS=64, Line=16B -> Set stride = 64 * 16 = 0x400 (1024 bytes).
+        // Addresses 0x8000_0050 + k*0x400 all map to Set 5 (index = 5) with distinct tags.
         const uint32_t set5_base = 0x80000050U;
         for (uint32_t way = 0; way < 4; ++way) {
             uint32_t addr_w0 = set5_base + way * 0x400U;
@@ -144,16 +149,18 @@ public:
             push_store(addr_w1, 0xFFU, pat1, oss1.str());
         }
 
-        // Now access 5th and 6th conflicting tags in Set 5 to force dirty PLRU evictions over AXI4!
-        for (uint32_t extra = 4; extra < 6; ++extra) {
-            uint32_t addr_w0 = set5_base + extra * 0x400U;
-            uint64_t pat = 0xC000000000000000ULL | (uint64_t(extra) << 32) | 0x9999U;
-            std::ostringstream oss;
-            oss << "Set 5 Conflict Tag #" << extra << " (Forces Dirty Victim Eviction AW/W/B @0x" << std::hex << addr_w0 << ")";
-            push_store(addr_w0, 0xFFU, pat, oss.str());
+        // Access 5th conflicting tag via STORE and 6th conflicting tag via LOAD to force
+        // dirty PLRU evictions on both Store Miss and Load Miss!
+        {
+            uint32_t addr4 = set5_base + 4 * 0x400U;
+            uint64_t pat4  = 0xC000000400009999ULL;
+            push_store(addr4, 0xFFU, pat4, "Set 5 Conflict Tag #4 STORE (Dirty Evict AW/W/B)");
+
+            uint32_t addr5 = set5_base + 5 * 0x400U;
+            push_load(addr5, "Set 5 Conflict Tag #5 LOAD (Dirty Evict AW/W/B + Refill + READ_RESP)");
         }
 
-        // Re-read all 6 conflicting tags in Set 5 (verifies evicted dirty data was written to AXI RAM and re-fetched!)
+        // Re-read all 6 conflicting tags in Set 5 (verifies evicted dirty data reached AXI RAM)
         for (uint32_t t = 0; t < 6; ++t) {
             uint32_t addr_w0 = set5_base + t * 0x400U;
             uint32_t addr_w1 = addr_w0 + 8U;
@@ -170,9 +177,10 @@ public:
         push_load(0x800003F0U,  "Set 63 Readback Word 0");
         push_load(0x800003F8U,  "Set 63 Readback Word 1");
 
-        // --- F. Seeded Constrained-Random Load/Store Stress Sequence ---
+        // --- F. Seeded Constrained-Random Load/Store Stress Sequence (with AXI4 Backpressure) ---
         // Constrain addresses to 4 target sets (sets 10, 20, 30, 40) and 6 tags per set
-        // so random traffic frequently triggers hits, clean refills, and dirty write-back evictions!
+        // so random traffic frequently triggers hits, clean refills, and dirty write-back evictions
+        // while exercising AXI4 wait-state backpressure across AW/W/B/AR/R channels.
         std::mt19937 rng(seed);
         const uint32_t rand_sets[4] = {10, 20, 30, 40};
         const uint8_t  valid_strbs[8] = {0x01U, 0x02U, 0x03U, 0x0CU, 0x0FU, 0xF0U, 0xFFU, 0x5AU};
@@ -183,6 +191,7 @@ public:
             uint32_t word_sel = (rng() % 2) * 8U;
             uint32_t addr = 0x80000000U + (tag_idx * 0x400U) + (s * 16U) + word_sel;
             bool is_store = (rng() % 2 == 1);
+            bool use_bp   = (i >= 40); // First 40 random ops 0-wait-state, next 80 with AXI backpressure
 
             if (is_store) {
                 uint8_t strb = valid_strbs[rng() % 8];
@@ -190,11 +199,11 @@ public:
                 std::ostringstream oss;
                 oss << "Random[" << i << "] STORE set=" << s << " tag=" << tag_idx
                     << " strb=0x" << std::hex << int(strb);
-                push_store(addr, strb, wdata, oss.str());
+                push_store(addr, strb, wdata, oss.str(), use_bp);
             } else {
                 std::ostringstream oss;
                 oss << "Random[" << i << "] LOAD  set=" << s << " tag=" << tag_idx;
-                push_load(addr, oss.str());
+                push_load(addr, oss.str(), use_bp);
             }
 
             if (i % 19 == 0) {
@@ -212,7 +221,7 @@ public:
 };
 
 // ============================================================================
-// 4. CHECKER / SCOREBOARD: Byte-Accurate Golden Memory & Protocol Verifier
+// 4. CHECKER / SCOREBOARD: Byte-Accurate Golden Memory, Latency & AXI4 Checker
 // ============================================================================
 class L1D_Cache_64_Checker {
 public:
@@ -222,10 +231,13 @@ public:
     int total_checked = 0;
     int load_checked  = 0;
     int store_checked = 0;
+    int load_hits     = 0;
+    int store_hits    = 0;
     int pass_count    = 0;
     int fail_count    = 0;
     int axi_ar_bursts = 0;
     int axi_aw_bursts = 0;
+    int axi_w_beat_idx = 0;
 
     uint8_t read_golden_byte(uint32_t byte_addr) const {
         auto it = golden_mem.find(byte_addr);
@@ -255,9 +267,36 @@ public:
         active_tx[in_tx.seq_id] = in_tx;
     }
 
-    // Check AXI4 protocol invariants on every cycle
-    void check_axi_protocol(const VL1D_Cache_64_dv* dut, uint64_t cycle) {
-        if (dut->reset) return;
+    // Check AXI4 & CPU output invariants on every cycle
+    void check_cycle_invariants(const VL1D_Cache_64_dv* dut, uint64_t cycle) {
+        if (dut->reset) {
+            axi_w_beat_idx = 0;
+            return;
+        }
+
+        // Spec: cpu_read_data is driven from sram_dout[hit_way_reg] in READ_RESP (zero in other states).
+        // Whenever dcache_stall==1, or no valid request, or store request, DUT is not in READ_RESP.
+        if (dut->dcache_stall || !dut->cpu_req_valid || dut->cpu_write_en) {
+            if (dut->cpu_read_data != 0) {
+                fail_count++;
+                std::cerr << "[CPU-PROTOCOL-FAIL] Cycle " << cycle
+                          << ": cpu_read_data non-zero outside READ_RESP (got=0x"
+                          << std::hex << dut->cpu_read_data << std::dec
+                          << " stall=" << int(dut->dcache_stall)
+                          << " req_valid=" << int(dut->cpu_req_valid)
+                          << " write_en=" << int(dut->cpu_write_en) << ")\n";
+            }
+        }
+
+        // Spec: dcache_stall must be asserted (1) in all AXI/allocate states.
+        bool any_axi_active = dut->m_axi_awvalid || dut->m_axi_wvalid ||
+                              dut->m_axi_bready  || dut->m_axi_arvalid || dut->m_axi_rready;
+        if (any_axi_active && !dut->dcache_stall) {
+            fail_count++;
+            std::cerr << "[AXI-PROTOCOL-FAIL] Cycle " << cycle
+                      << ": dcache_stall deasserted while AXI4 channel is active!\n";
+        }
+
         if (dut->m_axi_arvalid) {
             if ((dut->m_axi_araddr & 0xFU) != 0 || dut->m_axi_arlen != 1 ||
                 dut->m_axi_arsize != 3 || dut->m_axi_arburst != 1) {
@@ -280,6 +319,27 @@ public:
                           << " burst=" << int(dut->m_axi_awburst) << ")\n";
             }
         }
+        if (dut->m_axi_awvalid && dut->m_axi_awready) {
+            axi_w_beat_idx = 0;
+        }
+        if (dut->m_axi_wvalid) {
+            if (dut->m_axi_wstrb != 0xFFU) {
+                fail_count++;
+                std::cerr << "[AXI-PROTOCOL-FAIL] Cycle " << cycle
+                          << ": Invalid m_axi_wstrb (exp=0xFF got=0x"
+                          << std::hex << int(dut->m_axi_wstrb) << std::dec << ")\n";
+            }
+            uint8_t exp_wlast = (axi_w_beat_idx == 1) ? 1 : 0;
+            if (dut->m_axi_wlast != exp_wlast) {
+                fail_count++;
+                std::cerr << "[AXI-PROTOCOL-FAIL] Cycle " << cycle
+                          << ": Invalid m_axi_wlast on beat " << axi_w_beat_idx
+                          << " (exp=" << int(exp_wlast) << " got=" << int(dut->m_axi_wlast) << ")\n";
+            }
+            if (dut->m_axi_wready) {
+                axi_w_beat_idx = (axi_w_beat_idx == 1) ? 0 : (axi_w_beat_idx + 1);
+            }
+        }
     }
 
     std::string write_output(const L1D_OutTx& out_tx) {
@@ -293,34 +353,56 @@ public:
         const L1D_InTx& in_tx = it->second;
         total_checked++;
 
-        std::string path_str = "HIT(1c)";
+        bool is_hit = (!out_tx.saw_axi_aw && !out_tx.saw_axi_ar);
+        std::string path_str;
         if (out_tx.saw_axi_aw && out_tx.saw_axi_ar) {
             path_str = "DIRTY_EVICT+REFILL(" + std::to_string(out_tx.latency_cycles) + "c)";
         } else if (out_tx.saw_axi_ar) {
             path_str = "CLEAN_MISS_REFILL(" + std::to_string(out_tx.latency_cycles) + "c)";
+        } else {
+            path_str = "HIT(" + std::to_string(out_tx.latency_cycles) + "c)";
+        }
+
+        // Verify documented hit latency:
+        // - Store hit: single cycle in IDLE (latency == 1)
+        // - Load hit:  1-cycle stall in IDLE + 1-cycle READ_RESP (latency == 2)
+        bool lat_ok = true;
+        uint64_t exp_hit_lat = in_tx.write_en ? 1 : 2;
+        if (is_hit && out_tx.latency_cycles != exp_hit_lat) {
+            lat_ok = false;
         }
 
         std::ostringstream verdict;
         if (in_tx.write_en) {
-            // Store operation: update golden memory at completion (hit edge in IDLE)
             store_checked++;
+            if (is_hit) store_hits++;
             write_golden_word64(in_tx.addr, in_tx.write_strb, in_tx.write_data);
-            pass_count++;
-            verdict << "STORE COMPLETE [" << path_str << "] -> PASS";
-        } else {
-            // Load operation: compare dut->cpu_read_data against golden memory
-            load_checked++;
-            uint64_t exp_data = read_golden_word64(in_tx.addr);
-            if (out_tx.read_data == exp_data) {
+            if (lat_ok) {
                 pass_count++;
-                verdict << "LOAD COMPLETE  [" << path_str << "] -> PASS [exp=0x"
-                        << std::hex << std::uppercase << std::setw(16) << std::setfill('0') << exp_data
-                        << std::dec << std::nouppercase << "]";
+                verdict << "STORE COMPLETE [" << path_str << "] -> PASS";
+            } else {
+                fail_count++;
+                verdict << "STORE COMPLETE [" << path_str << "] -> FAIL [exp_lat=" << exp_hit_lat
+                        << "c got_lat=" << out_tx.latency_cycles << "c]";
+                std::cerr << "[CHECKER-FAIL] SeqID#" << in_tx.seq_id << " (" << in_tx.tag << "): "
+                          << verdict.str() << "\n";
+            }
+        } else {
+            load_checked++;
+            if (is_hit) load_hits++;
+            uint64_t exp_data = read_golden_word64(in_tx.addr);
+            if (out_tx.read_data == exp_data && lat_ok) {
+                pass_count++;
+                verdict << "LOAD COMPLETE  [" << path_str << "] -> PASS";
             } else {
                 fail_count++;
                 verdict << "LOAD COMPLETE  [" << path_str << "] -> FAIL [exp=0x"
                         << std::hex << std::uppercase << std::setw(16) << std::setfill('0') << exp_data
-                        << " got=0x" << std::setw(16) << out_tx.read_data << std::dec << std::nouppercase << "]";
+                        << " got=0x" << std::setw(16) << out_tx.read_data << std::dec << std::nouppercase;
+                if (!lat_ok) {
+                    verdict << " exp_lat=" << exp_hit_lat << "c got_lat=" << out_tx.latency_cycles << "c";
+                }
+                verdict << "]";
                 std::cerr << "[CHECKER-FAIL] SeqID#" << in_tx.seq_id << " (" << in_tx.tag << "): "
                           << verdict.str() << "\n";
             }
@@ -340,27 +422,28 @@ public:
     uint64_t next_seq_id = 1;
     bool tx_in_flight = false;
     L1D_InTx current_tx;
-    bool new_launch_this_cycle = false;
-    bool saw_ar_this_tx = false;
-    bool saw_aw_this_tx = false;
 
     // AXI4 Backing Memory (byte-indexed sparse map; falls back to default_mem_byte)
     std::map<uint32_t, uint8_t> axi_ram;
+    std::mt19937 axi_rng;
 
     // AXI4 Slave Responder State (services L1D_Cache_64 master requests)
-    enum RdState { RD_IDLE, RD_BURST };
+    enum RdState { RD_IDLE, RD_WAIT, RD_BURST };
     RdState  rd_state = RD_IDLE;
     uint32_t rd_addr  = 0;
     uint8_t  rd_beat  = 0;
     uint8_t  rd_len   = 0;
+    int      rd_delay = 0;
 
-    enum WrState { WR_IDLE, WR_DATA, WR_RESP };
+    enum WrState { WR_IDLE, WR_DATA, WR_BWAIT, WR_RESP };
     WrState  wr_state = WR_IDLE;
     uint32_t wr_addr  = 0;
     uint8_t  wr_beat  = 0;
     uint8_t  wr_len   = 0;
+    int      wr_delay = 0;
 
-    explicit L1D_Cache_64_Driver(VL1D_Cache_64_dv* d) : dut(d) {}
+    L1D_Cache_64_Driver(VL1D_Cache_64_dv* d, uint32_t seed)
+        : dut(d), axi_rng(seed ^ 0xA5A55A5AU) {}
 
     uint8_t ram_read_byte(uint32_t addr) const {
         auto it = axi_ram.find(addr);
@@ -405,17 +488,15 @@ public:
         dut->m_axi_rvalid   = 0;
 
         tx_in_flight = false;
-        new_launch_this_cycle = false;
-        saw_ar_this_tx = false;
-        saw_aw_this_tx = false;
         current_tx = L1D_InTx{};
         rd_state = RD_IDLE;
         wr_state = WR_IDLE;
+        rd_delay = 0;
+        wr_delay = 0;
     }
 
     void drive_cpu_inputs(L1D_Cache_64_Generator& gen, uint64_t cycle_num) {
         dut->reset = 0;
-        new_launch_this_cycle = false;
 
         if (!tx_in_flight) {
             if (!gen.has_next()) {
@@ -425,20 +506,16 @@ public:
                 dut->cpu_write_strb = 0;
                 dut->cpu_write_data = 0;
                 current_tx = L1D_InTx{};
-                return;
-            }
-            current_tx = gen.next();
-            current_tx.start_cycle = cycle_num;
-            saw_ar_this_tx = false;
-            saw_aw_this_tx = false;
-
-            if (current_tx.req_valid) {
-                current_tx.seq_id = next_seq_id++;
-                tx_in_flight = true;
-                new_launch_this_cycle = true;
             } else {
-                current_tx.seq_id = 0;
-                tx_in_flight = false;
+                current_tx = gen.next();
+                current_tx.start_cycle = cycle_num;
+                if (current_tx.req_valid) {
+                    current_tx.seq_id = next_seq_id++;
+                    tx_in_flight = true;
+                } else {
+                    current_tx.seq_id = 0;
+                    tx_in_flight = false;
+                }
             }
         }
 
@@ -449,39 +526,70 @@ public:
         dut->cpu_write_strb = current_tx.write_strb;
         dut->cpu_write_data = current_tx.write_data;
 
-        // Drive combinational AXI4 slave outputs based on current responder state
-        dut->m_axi_arready = (rd_state == RD_IDLE) ? 1 : 0;
-        if (rd_state == RD_BURST) {
-            dut->m_axi_rvalid = 1;
-            dut->m_axi_rdata  = ram_read_word64(rd_addr + uint32_t(rd_beat) * 8U);
-            dut->m_axi_rresp  = 0; // OKAY
-            dut->m_axi_rlast  = (rd_beat == rd_len) ? 1 : 0;
-        } else {
-            dut->m_axi_rvalid = 0;
-            dut->m_axi_rdata  = 0;
-            dut->m_axi_rresp  = 0;
-            dut->m_axi_rlast  = 0;
+        bool bp = current_tx.axi_bp_en;
+
+        // Drive AXI4 Read Channel responder outputs
+        if (rd_state == RD_IDLE) {
+            dut->m_axi_arready = (!bp || (axi_rng() % 2 == 0)) ? 1 : 0;
+            dut->m_axi_rvalid  = 0;
+            dut->m_axi_rdata   = 0;
+            dut->m_axi_rresp   = 0;
+            dut->m_axi_rlast   = 0;
+        } else if (rd_state == RD_WAIT) {
+            dut->m_axi_arready = 0;
+            dut->m_axi_rvalid  = 0;
+            dut->m_axi_rdata   = 0;
+            dut->m_axi_rresp   = 0;
+            dut->m_axi_rlast   = 0;
+        } else { // RD_BURST
+            dut->m_axi_arready = 0;
+            dut->m_axi_rvalid  = 1;
+            dut->m_axi_rdata   = ram_read_word64(rd_addr + uint32_t(rd_beat) * 8U);
+            dut->m_axi_rresp   = 0; // OKAY
+            dut->m_axi_rlast   = (rd_beat == rd_len) ? 1 : 0;
         }
 
-        dut->m_axi_awready = (wr_state == WR_IDLE) ? 1 : 0;
-        dut->m_axi_wready  = (wr_state == WR_DATA) ? 1 : 0;
-        dut->m_axi_bvalid  = (wr_state == WR_RESP) ? 1 : 0;
-        dut->m_axi_bresp   = 0; // OKAY
+        // Drive AXI4 Write Channel responder outputs
+        if (wr_state == WR_IDLE) {
+            dut->m_axi_awready = (!bp || (axi_rng() % 2 == 0)) ? 1 : 0;
+            dut->m_axi_wready  = 0;
+            dut->m_axi_bvalid  = 0;
+            dut->m_axi_bresp   = 0;
+        } else if (wr_state == WR_DATA) {
+            dut->m_axi_awready = 0;
+            dut->m_axi_wready  = (!bp || (axi_rng() % 2 == 0)) ? 1 : 0;
+            dut->m_axi_bvalid  = 0;
+            dut->m_axi_bresp   = 0;
+        } else if (wr_state == WR_BWAIT) {
+            dut->m_axi_awready = 0;
+            dut->m_axi_wready  = 0;
+            dut->m_axi_bvalid  = 0;
+            dut->m_axi_bresp   = 0;
+        } else { // WR_RESP
+            dut->m_axi_awready = 0;
+            dut->m_axi_wready  = 0;
+            dut->m_axi_bvalid  = 1;
+            dut->m_axi_bresp   = 0; // OKAY
+        }
     }
 
     // Advance AXI4 Slave Responder state & CPU in-flight tracker just before posedge clk
-    void update_before_posedge(L1D_Cache_64_Checker& chk) {
+    void update_before_posedge() {
         if (dut->reset) return;
+        bool bp = current_tx.axi_bp_en;
 
         // 1. AXI Read Channel state transitions
         if (rd_state == RD_IDLE) {
             if (dut->m_axi_arvalid && dut->m_axi_arready) {
-                rd_addr  = dut->m_axi_araddr;
-                rd_len   = dut->m_axi_arlen;
-                rd_beat  = 0;
+                rd_addr = dut->m_axi_araddr;
+                rd_len  = dut->m_axi_arlen;
+                rd_beat = 0;
+                rd_delay = bp ? int(axi_rng() % 2) : 0;
+                rd_state = (rd_delay > 0) ? RD_WAIT : RD_BURST;
+            }
+        } else if (rd_state == RD_WAIT) {
+            if (--rd_delay <= 0) {
                 rd_state = RD_BURST;
-                saw_ar_this_tx = true;
-                chk.axi_ar_bursts++;
             }
         } else if (rd_state == RD_BURST) {
             if (dut->m_axi_rvalid && dut->m_axi_rready) {
@@ -489,6 +597,8 @@ public:
                     rd_state = RD_IDLE;
                 } else {
                     rd_beat++;
+                    rd_delay = bp ? int(axi_rng() % 2) : 0;
+                    if (rd_delay > 0) rd_state = RD_WAIT;
                 }
             }
         }
@@ -500,8 +610,6 @@ public:
                 wr_len   = dut->m_axi_awlen;
                 wr_beat  = 0;
                 wr_state = WR_DATA;
-                saw_aw_this_tx = true;
-                chk.axi_aw_bursts++;
             }
         } else if (wr_state == WR_DATA) {
             if (dut->m_axi_wvalid && dut->m_axi_wready) {
@@ -509,10 +617,15 @@ public:
                                  dut->m_axi_wstrb,
                                  dut->m_axi_wdata);
                 if (dut->m_axi_wlast || wr_beat >= wr_len) {
-                    wr_state = WR_RESP;
+                    wr_delay = bp ? int(axi_rng() % 2) : 0;
+                    wr_state = (wr_delay > 0) ? WR_BWAIT : WR_RESP;
                 } else {
                     wr_beat++;
                 }
+            }
+        } else if (wr_state == WR_BWAIT) {
+            if (--wr_delay <= 0) {
+                wr_state = WR_RESP;
             }
         } else if (wr_state == WR_RESP) {
             if (dut->m_axi_bvalid && dut->m_axi_bready) {
@@ -528,7 +641,7 @@ public:
 };
 
 // ============================================================================
-// 3. PASSIVE INPUT & OUTPUT MONITORS (Observe ONLY DUT Pins)
+// 3. PASSIVE INPUT & OUTPUT MONITORS (Observe ONLY `const VL1D_Cache_64_dv*`)
 // ============================================================================
 class L1D_Cache_64_InMonitor {
 public:
@@ -611,8 +724,14 @@ public:
             mon_saw_axi_aw = false;
         }
         if (!dut->reset) {
-            if (dut->m_axi_arvalid && dut->m_axi_arready) mon_saw_axi_ar = true;
-            if (dut->m_axi_awvalid && dut->m_axi_awready) mon_saw_axi_aw = true;
+            if (dut->m_axi_arvalid && dut->m_axi_arready) {
+                mon_saw_axi_ar = true;
+                checker.axi_ar_bursts++;
+            }
+            if (dut->m_axi_awvalid && dut->m_axi_awready) {
+                mon_saw_axi_aw = true;
+                checker.axi_aw_bursts++;
+            }
         }
 
         L1D_OutTx out;
@@ -624,7 +743,7 @@ public:
         out.saw_axi_ar     = mon_saw_axi_ar;
         out.saw_axi_aw     = mon_saw_axi_aw;
 
-        checker.check_axi_protocol(dut, cycle);
+        checker.check_cycle_invariants(dut, cycle);
 
         verdict.clear();
         if (!dut->reset && dut->cpu_req_valid && !out.stall) {
@@ -677,14 +796,6 @@ public:
         return oss.str();
     }
 
-    static std::string compact_verdict(const std::string& verdict) {
-        auto pos = verdict.find("-> PASS [exp=");
-        if (pos != std::string::npos) {
-            return verdict.substr(0, pos + 7); // keep "... -> PASS"
-        }
-        return verdict;
-    }
-
     void flush_pending() {
         if (!pending.active || !ofs.is_open()) return;
         uint64_t count = pending.end_cycle - pending.start_cycle + 1;
@@ -732,8 +843,18 @@ public:
             has_bus_beat = true;
             oss << "R[0x" << std::hex << std::uppercase << std::setw(16) << std::setfill('0') << dut->m_axi_rdata
                 << (dut->m_axi_rlast ? ",LAST]" : "]");
+        } else if (dut->m_axi_awvalid) {
+            oss << "AW_WAIT";
+        } else if (dut->m_axi_wvalid) {
+            oss << "W_WAIT";
+        } else if (dut->m_axi_bready) {
+            oss << "B_WAIT";
+        } else if (dut->m_axi_arvalid) {
+            oss << "AR_WAIT";
+        } else if (dut->m_axi_rready) {
+            oss << "R_WAIT";
         } else if (dut->dcache_stall) {
-            oss << "FSM_ALLOCATE";
+            oss << "SRAM/FSM";
         } else {
             oss << "-";
         }
@@ -790,14 +911,14 @@ public:
         } else if (active && out_tx.stall && !new_launch && !has_bus_beat && !is_fail) {
             collapsible = true;
             collapse_key = "STALL#" + std::to_string(in_tx.seq_id) + ":" + axi_str;
-            event_str = "MISS STALL";
+            event_str = "STALL";
         } else {
             if (!out_tx.stall) {
-                event_str = compact_verdict(verdict);
+                event_str = verdict;
             } else if (new_launch) {
-                event_str = "MISS LAUNCH (" + in_tx.tag + ") -> STALL";
+                event_str = "LAUNCH (" + in_tx.tag + ") -> STALL";
             } else {
-                event_str = "MISS STALL (cyc " + std::to_string(out_tx.latency_cycles) + ")";
+                event_str = "STALL (cyc " + std::to_string(out_tx.latency_cycles) + ")";
             }
         }
 
@@ -829,6 +950,7 @@ public:
             << " | Total Cycles=" << total_cycles
             << " | Seq Verified=" << chk.total_checked
             << " (Loads=" << chk.load_checked << ", Stores=" << chk.store_checked << ")"
+            << " | Hits (Ld/St)=" << chk.load_hits << "/" << chk.store_hits
             << " | AXI AR Refills=" << chk.axi_ar_bursts
             << " | AXI AW Dirty Evictions=" << chk.axi_aw_bursts
             << " | Passed=" << chk.pass_count
@@ -851,7 +973,7 @@ int main(int argc, char** argv) {
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
-        if (arg == "--trace") {
+        if (arg == "--trace" || arg == "--vcd") {
             vcd_trace = true;
         } else if (arg == "--trace-file" && i + 1 < argc) {
             trace_file_path = argv[++i];
@@ -877,7 +999,7 @@ int main(int argc, char** argv) {
     }
 
     L1D_Cache_64_Generator  generator;
-    L1D_Cache_64_Driver     driver(dut);
+    L1D_Cache_64_Driver     driver(dut, seed);
     L1D_Cache_64_InMonitor  in_mon(dut);
     L1D_Cache_64_OutMonitor out_mon(dut);
     L1D_Cache_64_Checker    checker;
@@ -916,7 +1038,7 @@ int main(int argc, char** argv) {
     }
 
     // 2. Main stimulus & cycle-by-cycle monitoring loop
-    const uint64_t max_cycles = 20000;
+    const uint64_t max_cycles = 25000;
     while ((generator.has_next() || driver.tx_in_flight) && cycle < max_cycles) {
         driver.drive_cpu_inputs(generator, cycle);
         dut->eval();
@@ -928,7 +1050,7 @@ int main(int argc, char** argv) {
         trace_log.log_cycle(cycle, dut, in_mon.new_launch_this_cycle, in_s, out_s, verdict);
 
         in_mon.on_cycle_end();
-        driver.update_before_posedge(checker);
+        driver.update_before_posedge();
         posedge_clk();
         cycle++;
     }
@@ -955,6 +1077,7 @@ int main(int argc, char** argv) {
     std::cout << " Total Simulation Cycles : " << cycle << "\n";
     std::cout << " Sequences Verified      : " << checker.total_checked
               << " (Loads: " << checker.load_checked << ", Stores: " << checker.store_checked << ")\n";
+    std::cout << " Cache Hits (Ld / St)    : " << checker.load_hits << " / " << checker.store_hits << "\n";
     std::cout << " AXI4 Line Refills (AR)  : " << checker.axi_ar_bursts << "\n";
     std::cout << " AXI4 Dirty Evicts (AW)  : " << checker.axi_aw_bursts << "\n";
     std::cout << " Passed                  : " << checker.pass_count << "\n";

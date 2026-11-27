@@ -10,6 +10,10 @@
   "hierarchy": {
     "instantiated_by": [
       {
+        "parent_module": "RISCV_Core_PD",
+        "instance_name": "fpu_unit"
+      },
+      {
         "parent_module": "RISCV_Core",
         "instance_name": "fpu_unit"
       }
