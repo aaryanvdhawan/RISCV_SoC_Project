@@ -27,16 +27,20 @@
 Whenever a task matches one of the workflows below, **you MUST read the corresponding `SKILL.md` file first** and follow its exact workflow and CLI commands:
 
 ### A. SystemVerilog Documentation Generator (`sv-doc-gen`)
+
 - **Skill Definition**: `.agents/skills/sv-doc-gen/SKILL.md`
 - **Schema Reference**: `.agents/skills/sv-doc-gen/references/module_schema.md`
-- **Helper CLI**: `python3 .agents/skills/sv-doc-gen/scripts/sv_doc_manager.py {status|sync|show|render}`
-- **When to Use**: Activate whenever the user asks to document SystemVerilog modules, sync or update RTL documentation after modifying `.sv` files, or rebuild `docs/RTL_Documentation.pdf`.
+- **Helper CLI**: `python3 .agents/skills/sv-doc-gen/scripts/sv_doc_manager.py {status|sync|check|show|render}`
+- **When to Use**: Activate whenever the user asks to document SystemVerilog modules, sync or update RTL documentation after modifying `.sv` files (`sync --modified` + `check <Mod> --stamp`), or rebuild `docs/RTL_Documentation.pdf` (`render` can be deferred during iterative RTL↔DV loops).
 
 ### B. Black-Box Verilator Design Verification Engineer (`verilator-dv`)
+
 - **Skill Definition**: `.agents/skills/verilator-dv/SKILL.md`
 - **C++ DV Guide**: `.agents/skills/verilator-dv/references/verilator_cpp_guide.md`
 - **Helper CLI**: `python3 .agents/skills/verilator-dv/scripts/dv_manager.py {list|spec|scaffold|run|regress}`
-- **When to Use**: Activate whenever the user asks to verify a hardware module, create or run a C++ Verilator testbench in `verif/<Stage>/<ModuleName>/`, or perform black-box design verification.
+- **Clean-Room DV Wrapper**: `run_workflow(ScriptPath=".agents/skills/verilator-dv/scripts/clean_dv_workflow.py", Args={"module": "<ModuleName>", "mode": "clean|update|regress", "num_seeds": 10})`
+- **Hard Isolation Hook**: `.agents/hooks.json` → `.agents/hooks/dv_blackbox_guard.py` (automatically enforces RTL/git path and command blocks for `[CLEAN-ROOM-DV-SESSION]` agents without affecting designer sessions)
+- **When to Use**: Activate whenever the user asks to verify a hardware module, create or run a C++ Verilator testbench in `verif/<Stage>/<ModuleName>/`, or perform black-box design verification. When invoking DV from a designer session, prefer the Clean-Room DV Wrapper so no designer prose leaks into the DV prompt.
 
 ---
 

@@ -85,6 +85,7 @@ verif/
 ```
 
 - **DV Helper CLI**: [dv_manager.py](./scripts/dv_manager.py)
+- **Clean-Room DV Workflow**: [clean_dv_workflow.py](./scripts/clean_dv_workflow.py) — invokes DV with a data-only `Args` payload (`module`/`modules`, `mode: "clean"|"update"|"regress"`, `num_seeds`, `seed`), enforces the `sv_doc_manager.py check` pre-flight gate, and tags the DV agent with `[CLEAN-ROOM-DV-SESSION]` so `.agents/hooks/dv_blackbox_guard.py` hard-blocks `rtl/`, `.sv`/`.v`, `V*___024root*`, and `git` commands.
 - **C++ Verilator Guide**: [verilator_cpp_guide.md](./references/verilator_cpp_guide.md)
 
 ---

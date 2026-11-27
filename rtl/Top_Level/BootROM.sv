@@ -1,6 +1,6 @@
 `timescale 1ns/1ps
 module BootROM_AXI #(
-    parameter DEPTH = 64, // 64 Words = 256 Bytes
+    parameter DEPTH = 128, // 128 Words = 512 Bytes
     parameter ADDR_WIDTH = 32,
     parameter DATA_WIDTH = 32
 )(
@@ -132,11 +132,77 @@ module BootROM_AXI #(
         rom[18] = 32'h80004637; // lui x12, 0x80004      (x12 = 0x8000_4000)
         rom[19] = 32'h00262023; // sw  x2, 0x000(x12)    (MISS! Forces Way 0 Eviction -> AXI Write!)
 
+        // --- 5. Int <-> FP Conversions, Raw Moves & f0 Writability (Single) ---
+        rom[20] = 32'hd0010053; // fcvt.s.w  f0, x2, rne        (f0 = 10.0f = 41200000; tests f0 writability)
+        rom[21] = 32'hd00300d3; // fcvt.s.w  f1, x6, rne        (f1 = -7.0f = C0E00000; signed int -> float)
+        rom[22] = 32'hfff00693; // addi      x13, x0, -1        (x13 = 0xFFFFFFFF)
+        rom[23] = 32'hd0168153; // fcvt.s.wu f2, x13, rne       (f2 = 4294967296.0f = 4F800000; Int->FP fwd + NX)
+        rom[24] = 32'h3fc00737; // lui       x14, 0x3FC00       (x14 = 0x3FC00000 = 1.5f bits)
+        rom[25] = 32'hf00701d3; // fmv.w.x   f3, x14            (f3 = 1.5f = 3FC00000; Int->FP fwd + NaN-box)
+        rom[26] = 32'he00187d3; // fmv.x.w   x15, f3            (x15 = 0x3FC00000; FP->Int raw bit move)
+
+        // --- 6. Single-Precision Arithmetic & Back-to-Back FP Forwarding ---
+        rom[27] = 32'h00300253; // fadd.s    f4, f0, f3, rne    (f4 = 10.0 + 1.5 = 11.5f = 41380000; f0 fwd)
+        rom[28] = 32'h081202d3; // fsub.s    f5, f4, f1, rne    (f5 = 11.5 - (-7.0) = 18.5f = 41940000; f4 fwd)
+        rom[29] = 32'h10300353; // fmul.s    f6, f0, f3, rne    (f6 = 10.0 * 1.5 = 15.0f = 41700000; FMA_Core)
+        rom[30] = 32'h183303d3; // fdiv.s    f7, f6, f3, rne    (f7 = 15.0 / 1.5 = 10.0f = 41200000; DIV_SQRT)
+        rom[31] = 32'h00030453; // fadd.s    f8, f6, f0, rne    (f8 = 15.0 + 10.0 = 25.0f = 41C80000)
+        rom[32] = 32'h580404d3; // fsqrt.s   f9, f8, rne        (f9 = sqrt(25.0) = 5.0f = 40A00000; DIV_SQRT)
+
+        // --- 7. Single-Precision Fused Multiply-Add (All 4 R4 Ops + rs3 Forwarding) ---
+        rom[33] = 32'h48300543; // fmadd.s   f10, f0, f3, f9    (f10 = +(10.0*1.5)+5.0 = +20.0f = 41A00000; rs3 fwd)
+        rom[34] = 32'h483005c7; // fmsub.s   f11, f0, f3, f9    (f11 = +(10.0*1.5)-5.0 = +10.0f = 41200000)
+        rom[35] = 32'h4830064b; // fnmsub.s  f12, f0, f3, f9    (f12 = -(10.0*1.5)+5.0 = -10.0f = C1200000)
+        rom[36] = 32'h483006cf; // fnmadd.s  f13, f0, f3, f9    (f13 = -(10.0*1.5)-5.0 = -20.0f = C1A00000)
+
+        // --- 8. Sign-Inject, Min/Max, Compare, Classify, Rounding Modes & FP->Branch ---
+        rom[37] = 32'h20100753; // fsgnj.s   f14, f0, f1        (f14 = copysign(10.0, -7.0) = -10.0f = C1200000)
+        rom[38] = 32'h201097d3; // fsgnjn.s  f15, f1, f1        (f15 = -(-7.0) = +7.0f = 40E00000)
+        rom[39] = 32'h20172853; // fsgnjx.s  f16, f14, f1       (f16 = xor_sign(-10.0, -7.0) = +10.0f = 41200000)
+        rom[40] = 32'h281008d3; // fmin.s    f17, f0, f1        (f17 = min(10.0, -7.0) = -7.0f = C0E00000)
+        rom[41] = 32'h28101953; // fmax.s    f18, f0, f1        (f18 = max(10.0, -7.0) = 10.0f = 41200000)
+        rom[42] = 32'ha0702853; // feq.s     x16, f0, f7        (x16 = (10.0 == 10.0) = 1)
+        rom[43] = 32'ha00098d3; // flt.s     x17, f1, f0        (x17 = (-7.0 < 10.0) = 1)
+        rom[44] = 32'ha0100953; // fle.s     x18, f0, f1        (x18 = (10.0 <= -7.0) = 0)
+        rom[45] = 32'he00099d3; // fclass.s  x19, f1            (x19 = 0x002; negative normal)
+        rom[46] = 32'hc0021a53; // fcvt.w.s  x20, f4, rtz       (x20 = trunc(11.5f) = 11)
+        rom[47] = 32'hc0020ad3; // fcvt.w.s  x21, f4, rne       (x21 = rne(11.5f) = 12)
+        rom[48] = 32'hc0022b53; // fcvt.w.s  x22, f4, rdn       (x22 = floor(11.5f) = 11)
+        rom[49] = 32'hc0023bd3; // fcvt.w.s  x23, f4, rup       (x23 = ceil(11.5f) = 12)
+        rom[50] = 32'hc0127c53; // fcvt.wu.s x24, f4, dyn       (x24 = dyn->rne(11.5f) = 12; tests frm_csr)
+        rom[51] = 32'h00080463; // beq       x16, x0, +8        (1 == 0? False; tests FP->Int compare)
+        rom[52] = 32'h00089463; // bne       x17, x0, +8        (1 != 0? True! Skip next instruction)
+        rom[53] = 32'h06300813; // addi      x16, x0, 99        (flushed if FP compare branch works)
+
+        // --- 9. Double-Precision (RV32D) Arithmetic, FMA, Div/Sqrt, Convert & Classify ---
+        rom[54] = 32'hd20289d3; // fcvt.d.w  f19, x5, rne       (f19 = 100.0 = 40590000_00000000)
+        rom[55] = 32'h42018a53; // fcvt.d.s  f20, f3, rne       (f20 = 1.5 = 3FF80000_00000000)
+        rom[56] = 32'h03498ad3; // fadd.d    f21, f19, f20, rne (f21 = 101.5 = 40596000_00000000)
+        rom[57] = 32'h0b498b53; // fsub.d    f22, f19, f20, rne (f22 = 98.5 = 4058A000_00000000)
+        rom[58] = 32'h13498bd3; // fmul.d    f23, f19, f20, rne (f23 = 150.0 = 4062C000_00000000)
+        rom[59] = 32'h1b4b8c53; // fdiv.d    f24, f23, f20, rne (f24 = 100.0 = 40590000_00000000)
+        rom[60] = 32'h5a0c0cd3; // fsqrt.d   f25, f24, rne      (f25 = sqrt(100.0) = 10.0 = 40240000_00000000)
+        rom[61] = 32'hcb4c8d43; // fmadd.d   f26, f25, f20, f25 (f26 = 10.0*1.5+10.0 = 25.0 = 40390000_00000000)
+        rom[62] = 32'h401d0dd3; // fcvt.s.d  f27, f26, rne      (f27 = 25.0f = FFFFFFFF_41C80000)
+        rom[63] = 32'hc20a9cd3; // fcvt.w.d  x25, f21, rtz      (x25 = trunc(101.5) = 101)
+        rom[64] = 32'ha389ad53; // feq.d     x26, f19, f24      (x26 = (100.0 == 100.0) = 1)
+        rom[65] = 32'he20d1dd3; // fclass.d  x27, f26           (x27 = 0x040; positive normal)
+
+        // --- 10. FP Memory (FSW/FLW/FSD/FLD) & FP Load-Use Hazard (Set 4: 0x8000_0040..4F) ---
+        rom[66] = 32'h0440a027; // fsw       f4, 0x40(x1)       (Store 11.5f to lower 32-bit lane 0x8000_0040)
+        rom[67] = 32'h0410a227; // fsw       f1, 0x44(x1)       (Store -7.0f to upper 32-bit lane 0x8000_0044)
+        rom[68] = 32'h0550b427; // fsd       f21, 0x48(x1)      (Store 101.5 double to 0x8000_0048)
+        rom[69] = 32'h0400ae07; // flw       f28, 0x40(x1)      (Load 11.5f lower lane -> NaN-boxed)
+        rom[70] = 32'h0440ae87; // flw       f29, 0x44(x1)      (Load -7.0f upper lane -> NaN-boxed)
+        rom[71] = 32'h01ce8f53; // fadd.s    f30, f29, f28, rne (LOAD-USE HAZARD on f29! -7.0+11.5 = 4.5f = 40900000)
+        rom[72] = 32'h0480bf87; // fld       f31, 0x48(x1)      (Load 101.5 double from 0x8000_0048)
+        rom[73] = 32'h0b9f8e53; // fsub.d    f28, f31, f25, rne (LOAD-USE HAZARD on f31! 101.5-10.0 = 91.5 = 4056E000_00000000)
+
         // --- End of Test ---
-        rom[20] = 32'h0000006f; // hang: jal x0, hang    (Infinite loop)
+        rom[74] = 32'h0000006f; // hang: jal x0, hang    (Infinite loop)
         
         // Fill the rest with NOPs
-        for (int i = 21; i < DEPTH; i++) begin
+        for (int i = 75; i < DEPTH; i++) begin
             rom[i] = 32'h00000013; 
         end
     end

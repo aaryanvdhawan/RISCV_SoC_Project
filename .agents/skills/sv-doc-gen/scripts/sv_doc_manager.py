@@ -3,13 +3,15 @@
 sv_doc_manager.py - Incremental SystemVerilog Documentation & Single-PDF Compiler
 
 Subcommands:
-  status                        Show documentation status for all SV modules/interfaces.
-  sync [targets...] [--all]     Extract/refresh SV structure (ports, params, FSMs, hierarchy)
-                                for target module names or .sv files while preserving
-                                existing semantic descriptions.
-  show <module_or_file>         Print the JSON documentation path and current contents for a module.
-  render [--output <pdf_path>]  Compile all documented modules in docs/rtl_docs_db/ into a single
-                                bookmarked, hyperlinked PDF grouped by RTL directory.
+  status                                  Show documentation status for all SV modules/interfaces.
+  sync [targets...] [--all|--modified]    Extract/refresh SV structure (ports, params, FSMs, hierarchy)
+                                          for target module names or .sv files while preserving
+                                          existing semantic descriptions and printing structural deltas.
+  check [targets...] [--all] [--stamp]    Verify DV-readiness (SHA freshness + 100% semantic coverage)
+                                          and optionally stamp `documented_sha256` after doc edits.
+  show <module_or_file>                   Print the JSON documentation path and current contents for a module.
+  render [--output <pdf_path>]            Compile all documented modules in docs/rtl_docs_db/ into a single
+                                          bookmarked, hyperlinked PDF grouped by RTL directory.
 """
 
 import argparse
@@ -144,25 +146,45 @@ def extract_balanced_parens(text: str, start_idx: int, open_ch: str = "(", close
     return text[pos + 1 :], len(text)
 
 
-def parse_typedefs(clean_text: str) -> List[Dict[str, str]]:
-    """Extract typedef struct and typedef enum declarations."""
+def parse_typedefs(raw_text: str) -> List[Dict[str, Any]]:
+    """Extract typedef struct and typedef enum declarations, preserving inline // comments."""
     results = []
+    masked = strip_comments_same_len(raw_text)
     pattern = re.compile(
         r"typedef\s+(enum|struct)\s+([^\{;]*)\{(.*?)\}\s*([A-Za-z_][A-Za-z0-9_]*)\s*;",
         re.DOTALL,
     )
-    for m in pattern.finditer(clean_text):
+    for m in pattern.finditer(masked):
         kind = m.group(1).strip()
         qualifiers = " ".join(m.group(2).split())
-        body = m.group(3).strip()
+        raw_body = raw_text[m.start(3) : m.end(3)]
+        clean_body = m.group(3).strip()
         name = m.group(4).strip()
+
+        # Capture inline // comments keyed by line text before //
+        member_comments: Dict[str, str] = {}
+        for line in raw_body.splitlines():
+            if "//" in line:
+                code_part, comment_part = line.split("//", 1)
+                comment_str = comment_part.strip().strip("-").strip()
+                if comment_str and code_part.strip():
+                    for tok in re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", code_part):
+                        member_comments.setdefault(tok, comment_str)
+
+        # Also check trailing inline comment on the closing `} name; // ...` line
+        tail_end = raw_text.find("\n", m.end())
+        tail_line = raw_text[m.end() : tail_end if tail_end != -1 else len(raw_text)]
+        td_comment = ""
+        if "//" in tail_line:
+            td_comment = tail_line.split("//", 1)[1].strip().strip("-").strip()
+
         if kind == "enum":
-            members = [x.strip() for x in split_top_level_commas(body) if x.strip()]
+            members = [x.strip() for x in split_top_level_commas(clean_body) if x.strip()]
             definition = f"enum {qualifiers} {{ {', '.join(members)} }}".replace("  ", " ")
         else:
             fields = [
                 " ".join(f.strip().split()) + ";"
-                for f in body.split(";")
+                for f in clean_body.split(";")
                 if f.strip()
             ]
             definition = f"struct {qualifiers} {{ {' '.join(fields)} }}".replace("  ", " ")
@@ -172,16 +194,31 @@ def parse_typedefs(clean_text: str) -> List[Dict[str, str]]:
                 "kind": kind,
                 "definition": definition,
                 "members": members if kind == "enum" else fields,
-                "description": "",
+                "member_comments": member_comments,
+                "description": td_comment,
             }
         )
     return results
 
 
+def _extract_inline_comments_by_ident(raw_text: str) -> Dict[str, str]:
+    """Map identifiers on lines with trailing // comments to their comment text."""
+    comments: Dict[str, str] = {}
+    for line in raw_text.splitlines():
+        if "//" in line:
+            code_part, comment_part = line.split("//", 1)
+            comment_str = comment_part.strip().strip("-").strip()
+            if comment_str and code_part.strip():
+                for tok in re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", code_part):
+                    comments.setdefault(tok, comment_str)
+    return comments
+
+
 def parse_header_parameters(param_block: str) -> List[Dict[str, str]]:
-    """Parse #(parameter ...) header block."""
+    """Parse #(parameter ...) header block, preserving inline // comments."""
     if not param_block.strip():
         return []
+    inline_comments = _extract_inline_comments_by_ident(param_block)
     clean = strip_comments_keep_lines(param_block)
     items = split_top_level_commas(clean)
     params = []
@@ -206,14 +243,16 @@ def parse_header_parameters(param_block: str) -> List[Dict[str, str]]:
                 "kind": "parameter",
                 "type": ptype,
                 "default": default_val,
-                "description": "",
+                "description": inline_comments.get(name, ""),
             }
         )
     return params
 
 
-def parse_body_localparams(body_clean: str) -> List[Dict[str, str]]:
-    """Parse localparam and body-level parameter statements."""
+def parse_body_localparams(body_raw: str) -> List[Dict[str, str]]:
+    """Parse localparam and body-level parameter statements, preserving inline // comments."""
+    inline_comments = _extract_inline_comments_by_ident(body_raw)
+    body_clean = strip_comments_keep_lines(body_raw)
     params = []
     pattern = re.compile(r"\b(localparam|parameter)\s+([^;]+);")
     for m in pattern.finditer(body_clean):
@@ -233,7 +272,7 @@ def parse_body_localparams(body_clean: str) -> List[Dict[str, str]]:
                     "kind": kind,
                     "type": ptype,
                     "default": val.strip(),
-                    "description": "",
+                    "description": inline_comments.get(name, ""),
                 }
             )
     return params
@@ -392,6 +431,7 @@ def extract_fsms(typedefs: List[Dict[str, Any]], body_clean: str) -> List[Dict[s
     fsms = []
     for td in typedefs:
         if td["kind"] == "enum":
+            m_comments = td.get("member_comments", {})
             states = []
             for idx, member in enumerate(td.get("members", [])):
                 if "=" in member:
@@ -402,7 +442,7 @@ def extract_fsms(typedefs: List[Dict[str, Any]], body_clean: str) -> List[Dict[s
                     {
                         "name": sname,
                         "encoding": sval,
-                        "behavior": "",
+                        "behavior": m_comments.get(sname, ""),
                         "transitions": "",
                     }
                 )
@@ -410,7 +450,7 @@ def extract_fsms(typedefs: List[Dict[str, Any]], body_clean: str) -> List[Dict[s
                 {
                     "name": td["name"],
                     "state_enum": td["definition"],
-                    "summary": "",
+                    "summary": td.get("description", ""),
                     "states": states,
                 }
             )
@@ -475,9 +515,9 @@ def parse_sv_file(
     category = parts[1] if len(parts) >= 3 and parts[0] == "rtl" else "Other"
 
     # File-level typedefs outside modules (e.g. fp_data_t)
-    first_mod_match = re.search(r"\b(module|interface)\s+[A-Za-z_]", clean_text)
-    preamble_clean = clean_text[: first_mod_match.start()] if first_mod_match else ""
-    file_typedefs = parse_typedefs(preamble_clean)
+    first_mod_match = re.search(r"\b(module|interface)\s+[A-Za-z_]", masked_text)
+    preamble_raw = raw_text[: first_mod_match.start()] if first_mod_match else ""
+    file_typedefs = parse_typedefs(preamble_raw)
 
     units: List[Dict[str, Any]] = []
     block_pattern = re.compile(
@@ -531,7 +571,7 @@ def parse_sv_file(
                 imported_pkgs.append(bm.group(1))
 
         header_params = parse_header_parameters(param_block)
-        body_params = parse_body_localparams(body_clean)
+        body_params = parse_body_localparams(body_raw)
         all_params = header_params + body_params
 
         imported_typedefs: List[Dict[str, str]] = []
@@ -543,7 +583,7 @@ def parse_sv_file(
                         imported_typedefs.append(dict(td))
                         seen_td_names.add(td["name"])
 
-        unit_typedefs = file_typedefs + imported_typedefs + parse_typedefs(body_clean)
+        unit_typedefs = file_typedefs + imported_typedefs + parse_typedefs(body_raw)
         ports = parse_ports(port_block)
         if unit_kind == "interface" and not ports:
             ports = parse_interface_signals_as_ports(body_clean)
@@ -592,12 +632,13 @@ def discover_all_sv_units() -> Tuple[List[Dict[str, Any]], Dict[str, List[Dict[s
     package_typedefs: Dict[str, List[Dict[str, str]]] = {}
     pkg_pattern = re.compile(r"\bpackage\s+([A-Za-z_][A-Za-z0-9_]*)\s*;(.*?)\bendpackage\b", re.DOTALL)
     for f in sv_files:
-        clean = strip_comments_keep_lines(f.read_text(encoding="utf-8", errors="replace"))
-        for m in re.finditer(r"\b(?:module|interface)\s+([A-Za-z_][A-Za-z0-9_]*)", clean):
+        raw = f.read_text(encoding="utf-8", errors="replace")
+        masked = strip_comments_same_len(raw)
+        for m in re.finditer(r"\b(?:module|interface)\s+([A-Za-z_][A-Za-z0-9_]*)", masked):
             known_names.add(m.group(1))
-        for pm in pkg_pattern.finditer(clean):
+        for pm in pkg_pattern.finditer(masked):
             pkg_name = pm.group(1)
-            package_typedefs[pkg_name] = parse_typedefs(pm.group(2))
+            package_typedefs[pkg_name] = parse_typedefs(raw[pm.start(2) : pm.end(2)])
 
     # Pass 2: parse each unit with known_names and package_typedefs
     all_units: List[Dict[str, Any]] = []
@@ -632,9 +673,27 @@ def get_db_path(category: str, module_name: str) -> Path:
     return DB_ROOT / category / f"{module_name}.json"
 
 
+def get_documented_sha(doc: Dict[str, Any]) -> str:
+    """Return the semantic documentation SHA stamp (backward-compatible with legacy JSONs)."""
+    if "documented_sha256" in doc:
+        return doc.get("documented_sha256") or ""
+    # Legacy JSONs without documented_sha256 treat module_sha256 as documented if populated
+    return doc.get("module_sha256", "") if is_unit_fully_documented(doc) else ""
+
+
 def merge_unit_with_existing(parsed: Dict[str, Any], existing: Dict[str, Any]) -> Dict[str, Any]:
-    """Merge newly extracted SV structural info with existing semantic documentation."""
+    """Merge newly extracted SV structural info with existing semantic documentation.
+
+    Preserves `documented_sha256` from the existing record when the SV module SHA changed,
+    so `status` and `check` continue to flag stale semantic docs until explicitly stamped.
+    """
     merged = dict(parsed)
+    old_doc_sha = get_documented_sha(existing)
+    if old_doc_sha:
+        merged["documented_sha256"] = old_doc_sha
+    else:
+        merged["documented_sha256"] = ""
+
     if existing.get("overview"):
         merged["overview"] = existing["overview"]
 
@@ -693,14 +752,109 @@ def merge_unit_with_existing(parsed: Dict[str, Any], existing: Dict[str, Any]) -
     return merged
 
 
+def compute_structural_delta(old_doc: Optional[Dict[str, Any]], new_doc: Dict[str, Any]) -> List[str]:
+    """Return a compact list of structural changes (+/-/changed ports, params, types, FSM states)."""
+    if old_doc is None:
+        return [
+            f"new({len(new_doc.get('ports', []))} ports, "
+            f"{len(new_doc.get('parameters', []))} params, "
+            f"{len(new_doc.get('state_machines', []))} fsms)"
+        ]
+    changes: List[str] = []
+
+    def _diff_named(label: str, old_list: List[Dict[str, Any]], new_list: List[Dict[str, Any]], sig_keys: Tuple[str, ...]) -> None:
+        old_map = {x["name"]: x for x in old_list}
+        new_map = {x["name"]: x for x in new_list}
+        for name in new_map:
+            if name not in old_map:
+                changes.append(f"+{label}:{name}")
+            else:
+                for k in sig_keys:
+                    if old_map[name].get(k) != new_map[name].get(k):
+                        changes.append(f"~{label}:{name}({k}:{old_map[name].get(k)}->{new_map[name].get(k)})")
+        for name in old_map:
+            if name not in new_map:
+                changes.append(f"-{label}:{name}")
+
+    _diff_named("port", old_doc.get("ports", []), new_doc.get("ports", []), ("direction", "type", "width"))
+    _diff_named("param", old_doc.get("parameters", []), new_doc.get("parameters", []), ("default", "type"))
+    _diff_named("type", old_doc.get("custom_types", []), new_doc.get("custom_types", []), ("definition",))
+
+    old_states = {
+        f"{f['name']}.{s['name']}"
+        for f in old_doc.get("state_machines", [])
+        for s in f.get("states", [])
+    }
+    new_states = {
+        f"{f['name']}.{s['name']}"
+        for f in new_doc.get("state_machines", [])
+        for s in f.get("states", [])
+    }
+    for st in sorted(new_states - old_states):
+        changes.append(f"+state:{st}")
+    for st in sorted(old_states - new_states):
+        changes.append(f"-state:{st}")
+
+    return changes
+
+
+def collect_missing_semantic_fields(doc: Dict[str, Any]) -> List[str]:
+    """Return all missing or placeholder semantic documentation fields for DV-readiness checking."""
+    missing: List[str] = []
+
+    def _is_empty(val: Any) -> bool:
+        s = str(val or "").strip()
+        return not s or "TODO" in s.upper()
+
+    if _is_empty(doc.get("overview")):
+        missing.append("overview")
+    for p in doc.get("ports", []):
+        if _is_empty(p.get("description")):
+            missing.append(f"port:{p['name']}")
+    for p in doc.get("parameters", []):
+        if _is_empty(p.get("description")):
+            missing.append(f"param:{p['name']}")
+    for t in doc.get("custom_types", []):
+        if _is_empty(t.get("description")):
+            missing.append(f"type:{t['name']}")
+    for sub in doc.get("hierarchy", {}).get("submodules", []):
+        if _is_empty(sub.get("description")):
+            missing.append(f"submodule:{sub.get('instance_name', sub.get('module_type', '?'))}")
+    for fsm in doc.get("state_machines", []):
+        if _is_empty(fsm.get("summary")):
+            missing.append(f"fsm:{fsm['name']}.summary")
+        for st in fsm.get("states", []):
+            if _is_empty(st.get("behavior")):
+                missing.append(f"fsm:{fsm['name']}.{st['name']}.behavior")
+            if _is_empty(st.get("transitions")):
+                missing.append(f"fsm:{fsm['name']}.{st['name']}.transitions")
+    if doc.get("unit_kind") != "interface" and not doc.get("datapath_and_logic"):
+        missing.append("datapath_and_logic")
+    return missing
+
+
 def is_unit_fully_documented(doc: Dict[str, Any]) -> bool:
-    """Check whether semantic documentation fields have been populated."""
+    """Check whether core semantic documentation fields have been populated."""
     if not doc.get("overview") or "TODO" in doc.get("overview", ""):
         return False
     ports = doc.get("ports", [])
     if ports and sum(1 for p in ports if p.get("description")) < max(1, len(ports) // 2):
         return False
     return True
+
+
+def is_pdf_stale(pdf_path: Path = DEFAULT_PDF_PATH) -> Tuple[bool, str]:
+    """Check whether the compiled PDF is missing or older than any JSON in DB_ROOT."""
+    if not pdf_path.exists():
+        return True, "not built yet"
+    pdf_mtime = pdf_path.stat().st_mtime
+    newest_json_mtime = 0.0
+    if DB_ROOT.exists():
+        for jpath in DB_ROOT.rglob("*.json"):
+            newest_json_mtime = max(newest_json_mtime, jpath.stat().st_mtime)
+    if newest_json_mtime > pdf_mtime:
+        return True, "stale (JSON DB newer -- run 'render' when ready)"
+    return False, "up-to-date"
 
 
 # ============================================================================
@@ -1559,49 +1713,58 @@ def resolve_targets(all_units: List[Dict[str, Any]], targets: List[str], sync_al
     return selected
 
 
+def classify_unit_status(u: Dict[str, Any]) -> Tuple[str, str, Optional[Dict[str, Any]]]:
+    """Return (short_code, display_label, existing_doc_or_None) for a parsed SV unit."""
+    jpath = get_db_path(u["category"], u["module_name"])
+    if not jpath.exists():
+        return "UNDOCUMENTED", "UNDOCUMENTED", None
+    existing = json.loads(jpath.read_text(encoding="utf-8"))
+    doc_sha = get_documented_sha(existing)
+    if existing.get("module_sha256") != u["module_sha256"]:
+        return "MODIFIED", "MODIFIED (SV changed since last sync)", existing
+    if doc_sha != u["module_sha256"]:
+        return "STALE_DOCS", "STALE_DOCS (synced structure; update semantic docs & check --stamp)", existing
+    if not is_unit_fully_documented(existing):
+        return "SKELETON", "SKELETON (needs semantic descriptions)", existing
+    return "UP_TO_DATE", "UP_TO_DATE", existing
+
+
 def cmd_status(args: argparse.Namespace) -> int:
     all_units, _ = discover_all_sv_units()
+    _, pdf_status = is_pdf_stale(DEFAULT_PDF_PATH)
     print(f"Project Root : {PROJECT_ROOT}")
     print(f"Docs DB Root : {DB_ROOT}")
-    print(f"PDF Output   : {DEFAULT_PDF_PATH} ({'exists' if DEFAULT_PDF_PATH.exists() else 'not built yet'})")
-    print("-" * 88)
+    print(f"PDF Output   : {DEFAULT_PDF_PATH} ({pdf_status})")
+    print("-" * 96)
     print(f"{'Category':<12} {'Module / Interface':<24} {'Source File':<32} {'Status'}")
-    print("-" * 88)
+    print("-" * 96)
 
-    counts = {"UP_TO_DATE": 0, "MODIFIED": 0, "SKELETON": 0, "UNDOCUMENTED": 0}
+    counts = {"UP_TO_DATE": 0, "MODIFIED": 0, "STALE_DOCS": 0, "SKELETON": 0, "UNDOCUMENTED": 0}
     for u in sorted(all_units, key=lambda x: (CATEGORY_ORDER.index(x["category"]) if x["category"] in CATEGORY_ORDER else 99, x["module_name"])):
-        jpath = get_db_path(u["category"], u["module_name"])
-        if not jpath.exists():
-            status = "UNDOCUMENTED"
-        else:
-            existing = json.loads(jpath.read_text(encoding="utf-8"))
-            if existing.get("module_sha256") != u["module_sha256"]:
-                status = "MODIFIED (SV changed since last sync)"
-                counts["MODIFIED"] += 1
-            elif not is_unit_fully_documented(existing):
-                status = "SKELETON (needs semantic descriptions)"
-                counts["SKELETON"] += 1
-            else:
-                status = "UP_TO_DATE"
-                counts["UP_TO_DATE"] += 1
-        if status == "UNDOCUMENTED":
-            counts["UNDOCUMENTED"] += 1
-        print(f"{u['category']:<12} {u['module_name']:<24} {u['source_file']:<32} {status}")
+        code, label, _ = classify_unit_status(u)
+        counts[code] += 1
+        print(f"{u['category']:<12} {u['module_name']:<24} {u['source_file']:<32} {label}")
 
-    print("-" * 88)
+    print("-" * 96)
     print(
         f"Total Units: {len(all_units)}  |  Up-to-date: {counts['UP_TO_DATE']}  |  "
-        f"Modified: {counts['MODIFIED']}  |  Skeleton: {counts['SKELETON']}  |  "
-        f"Undocumented: {counts['UNDOCUMENTED']}"
+        f"Modified: {counts['MODIFIED']}  |  Stale Docs: {counts['STALE_DOCS']}  |  "
+        f"Skeleton: {counts['SKELETON']}  |  Undocumented: {counts['UNDOCUMENTED']}"
     )
     return 0
 
 
 def cmd_sync(args: argparse.Namespace) -> int:
     all_units, _ = discover_all_sv_units()
-    targets = resolve_targets(all_units, args.targets, args.all)
+    if args.modified:
+        targets = [u for u in all_units if classify_unit_status(u)[0] != "UP_TO_DATE"]
+        if not targets:
+            print("All SV modules are already UP_TO_DATE.")
+            return 0
+    else:
+        targets = resolve_targets(all_units, args.targets, args.all)
     if not targets:
-        print("Error: Specify one or more module names / .sv file paths, or pass --all.", file=sys.stderr)
+        print("Error: Specify one or more module names / .sv file paths, or pass --all / --modified.", file=sys.stderr)
         return 1
 
     for u in targets:
@@ -1610,12 +1773,23 @@ def cmd_sync(args: argparse.Namespace) -> int:
         if jpath.exists():
             existing = json.loads(jpath.read_text(encoding="utf-8"))
             merged = merge_unit_with_existing(u, existing)
+            delta = compute_structural_delta(existing, merged)
             action = "Updated"
         else:
-            merged = u
+            existing = None
+            merged = dict(u)
+            merged["documented_sha256"] = ""
+            delta = compute_structural_delta(None, merged)
             action = "Created"
         jpath.write_text(json.dumps(merged, indent=2) + "\n", encoding="utf-8")
-        print(f"[{action}] {u['module_name']} -> {jpath.relative_to(PROJECT_ROOT)}")
+        missing = collect_missing_semantic_fields(merged)
+        delta_str = ", ".join(delta) if delta else "no structural changes"
+        print(f"[{action}] {u['module_name']} -> {jpath.relative_to(PROJECT_ROOT)} | delta: {delta_str}")
+        if missing:
+            preview = ", ".join(missing[:8]) + (f" (+{len(missing) - 8} more)" if len(missing) > 8 else "")
+            print(f"          missing semantic fields ({len(missing)}): {preview}")
+        elif get_documented_sha(merged) != merged["module_sha256"]:
+            print("          semantic fields present; review RTL diff & run `check <Module> --stamp` to mark UP_TO_DATE.")
 
     # Also refresh reverse hierarchy (`instantiated_by`) on any already-existing DB entries
     for u in all_units:
@@ -1627,6 +1801,67 @@ def cmd_sync(args: argparse.Namespace) -> int:
                 jpath.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
     return 0
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    """Verify DV-readiness (SHA freshness + 100% semantic coverage) and optionally stamp documented_sha256."""
+    all_units, _ = discover_all_sv_units()
+    targets = resolve_targets(all_units, args.targets, args.all)
+    if not targets:
+        print("Error: Specify one or more module names / .sv file paths, or pass --all.", file=sys.stderr)
+        return 1
+
+    results: List[Dict[str, Any]] = []
+    any_failed = False
+
+    for u in targets:
+        jpath = get_db_path(u["category"], u["module_name"])
+        issues: List[str] = []
+        if not jpath.exists():
+            issues.append("UNDOCUMENTED: JSON spec does not exist (run `sync`)")
+            results.append({"module": u["module_name"], "ready": False, "issues": issues})
+            any_failed = True
+            continue
+
+        doc = json.loads(jpath.read_text(encoding="utf-8"))
+        if doc.get("module_sha256") != u["module_sha256"]:
+            issues.append("MODIFIED: SV source changed since last `sync` (run `sync` first)")
+
+        missing = collect_missing_semantic_fields(doc)
+        if missing:
+            issues.append(f"INCOMPLETE: missing semantic fields: {', '.join(missing)}")
+
+        doc_sha = get_documented_sha(doc)
+        if not issues and args.stamp:
+            doc["documented_sha256"] = u["module_sha256"]
+            doc["last_updated"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+            jpath.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+            doc_sha = u["module_sha256"]
+
+        if doc_sha != u["module_sha256"] and not any(i.startswith("MODIFIED:") for i in issues):
+            issues.append("STALE_DOCS: semantic docs not stamped for current SV SHA (review & run `check --stamp`)")
+
+        ready = len(issues) == 0
+        if not ready:
+            any_failed = True
+        results.append({
+            "module": u["module_name"],
+            "json_path": str(jpath.relative_to(PROJECT_ROOT)),
+            "ready": ready,
+            "stamped": bool(ready and args.stamp),
+            "issues": issues,
+        })
+
+    if args.json:
+        print(json.dumps({"ok": not any_failed, "results": results}, indent=2))
+    else:
+        for r in results:
+            tag = "READY (stamped)" if r.get("stamped") else ("READY" if r["ready"] else "NOT_READY")
+            print(f"[{tag}] {r['module']}" + (f" ({r['json_path']})" if r.get("json_path") else ""))
+            for iss in r["issues"]:
+                print(f"    - {iss}")
+
+    return 0 if not any_failed else 1
 
 
 def cmd_show(args: argparse.Namespace) -> int:
@@ -1663,10 +1898,20 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
     p_sync = sub.add_parser(
         "sync",
-        help="Extract/update SV structure for specific module(s)/file(s) or --all while preserving descriptions",
+        help="Extract/update SV structure for specific module(s)/file(s), --modified, or --all while preserving descriptions",
     )
     p_sync.add_argument("targets", nargs="*", help="Module name(s) or .sv file path(s)")
     p_sync.add_argument("--all", action="store_true", help="Sync all SV modules in rtl/")
+    p_sync.add_argument("--modified", action="store_true", help="Sync all modules that are not UP_TO_DATE")
+
+    p_check = sub.add_parser(
+        "check",
+        help="Verify DV-readiness (SHA freshness + 100% semantic completeness) and optionally --stamp",
+    )
+    p_check.add_argument("targets", nargs="*", help="Module name(s) or .sv file path(s)")
+    p_check.add_argument("--all", action="store_true", help="Check all SV modules in rtl/")
+    p_check.add_argument("--stamp", action="store_true", help="Stamp documented_sha256 if complete and synced")
+    p_check.add_argument("--json", action="store_true", help="Output machine-readable JSON")
 
     p_show = sub.add_parser("show", help="Display the JSON documentation record for a module")
     p_show.add_argument("target", help="Module name or .sv file path")
@@ -1687,6 +1932,8 @@ def main() -> int:
         return cmd_status(args)
     if args.subcommand == "sync":
         return cmd_sync(args)
+    if args.subcommand == "check":
+        return cmd_check(args)
     if args.subcommand == "show":
         return cmd_show(args)
     if args.subcommand == "render":

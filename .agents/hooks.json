@@ -1,0 +1,17 @@
+{
+  "dv-blackbox-guard": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./hooks/dv_blackbox_guard.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

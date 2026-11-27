@@ -25,49 +25,43 @@ Reusing this skill incrementally updates **only the targeted or modified module(
 
 ## Step-by-Step Workflow
 
-### Step 1: Check Module Documentation Status
+### Step 1: Sync Structural Metadata & Inspect Deltas
 
-Run the `status` command to inspect all `.sv` modules across `rtl/` and see which modules are `UNDOCUMENTED`, `SKELETON`, `MODIFIED` (meaning the `.sv` file's SHA-256 changed since its documentation was last updated), or `UP_TO_DATE`:
+You can jump straight to `sync` (skipping a separate `status` call when you already know the target module or want all stale modules):
 
 ```bash
+# Sync specific module(s) or .sv file(s) (prints structural delta + missing fields):
+python3 .agents/skills/sv-doc-gen/scripts/sv_doc_manager.py sync <ModuleOrFile> [MoreModules...]
+
+# Or automatically sync all MODIFIED / STALE_DOCS / SKELETON / UNDOCUMENTED modules:
+python3 .agents/skills/sv-doc-gen/scripts/sv_doc_manager.py sync --modified
+
+# Optional full status overview (also reports whether RTL_Documentation.pdf is stale):
 python3 .agents/skills/sv-doc-gen/scripts/sv_doc_manager.py status
 ```
 
-- If the user asked to document or update **specific module(s) or `.sv` file(s)**, target only those modules.
-- If the user asked to "update documentation" without naming a module, target all modules marked `MODIFIED`, `SKELETON`, or `UNDOCUMENTED`.
+- `sync` preserves existing semantic descriptions and captures inline `//` comments for ports, parameters, `localparam`s, `typedef`s, and FSM enum states automatically.
+- `sync` does **not** prematurely stamp `documented_sha256` when a `.sv` file changes—the module stays `STALE_DOCS` until you review/update semantic descriptions and run `check --stamp`.
+- When a `.sv` file contains multiple modules (for example, `rtl/Execute/ACU_Core.sv` defines `ACU_Core`, `LZC_64`, and `FPU_Rounding_Unit`), passing the file path syncs all modules in that file, whereas passing a module name syncs only that module.
 
-### Step 2: Sync Structural Metadata from SystemVerilog Source
+### Step 2: Populate or Update Semantic Documentation for Target Module(s)
 
-Extract or refresh the ports, parameters, `localparam`s, `typedef struct`/`enum` definitions, FSM state skeletons, and cross-module hierarchy (`instantiated_by` and `submodules`) for the target module(s):
+1. For incremental updates to an already-documented module, inspect `git diff <source_file>` alongside the `sync` delta summary so you only patch affected JSON fields; for new modules, read the `.sv` source file.
+2. Read [module_schema.md](./references/module_schema.md) if you need the exact JSON structure and quality guidelines.
+3. Edit `docs/rtl_docs_db/<Category>/<ModuleName>.json` to populate or update any missing/affected fields (`overview`, `hierarchy.submodules[*].description`, `parameters[*].description`, `custom_types[*].description`, `ports[*].description`, `state_machines[*]`, `datapath_and_logic`).
+
+### Step 3: Validate DV-Readiness & Stamp
+
+Verify 100% semantic completeness and stamp `documented_sha256` so the module is ready for clean-room DV:
 
 ```bash
-# Sync specific module(s) or .sv file(s) (preserves existing descriptions):
-python3 .agents/skills/sv-doc-gen/scripts/sv_doc_manager.py sync <ModuleOrFile> [MoreModules...]
-
-# Or sync all modules across rtl/:
-python3 .agents/skills/sv-doc-gen/scripts/sv_doc_manager.py sync --all
+python3 .agents/skills/sv-doc-gen/scripts/sv_doc_manager.py check <ModuleName> --stamp
 ```
 
-> **Note**: When a `.sv` file contains multiple modules (for example, `rtl/Execute/ACU_Core.sv` defines `ACU_Core`, `LZC_64`, and `FPU_Rounding_Unit`), passing the file path `rtl/Execute/ACU_Core.sv` syncs all modules in that file, whereas passing a module name like `ACU_Core` syncs only that specific module.
+### Step 4: Compile the Single PDF (Milestone / On-Demand)
 
-### Step 3: Populate or Update Semantic Documentation for Target Module(s)
-
-1. Read the `.sv` source file(s) of the target module(s) to understand their functional behavior, control encodings, state transitions, and datapath logic.
-2. Read [module_schema.md](./references/module_schema.md) if you need the exact JSON structure and quality guidelines.
-3. Edit the corresponding JSON file(s) at `docs/rtl_docs_db/<Category>/<ModuleName>.json` to populate or update:
-   - `overview`: Concise architectural overview and operational behavior.
-   - `hierarchy.submodules[*].description`: Role of each child instance.
-   - `parameters[*].description` & `custom_types[*].description`: Meaning of each parameter and struct/enum type.
-   - `ports[*].description`: Clear description of each port, bit width/encoding, and handshake behavior.
-   - `state_machines[*]`: `summary`, plus `behavior` and `transitions` for each FSM state.
-   - `datapath_and_logic`: Key combinational/sequential logic blocks, pipeline behavior, or corner cases.
-
-### Step 4: Compile the Single PDF & Verify
-
-Render all documented modules in `docs/rtl_docs_db/` into the single PDF:
+During iterative RTL ↔ DV loops, you can **skip `render`** (`verilator-dv` reads `docs/rtl_docs_db/*.json` directly via `dv_manager.py spec`). Run `render` when the user asks to rebuild the PDF, at milestones, or before committing (`status` flags when the PDF is stale):
 
 ```bash
 python3 .agents/skills/sv-doc-gen/scripts/sv_doc_manager.py render
 ```
-
-Verify the update by running `status` again to confirm the target module(s) report `UP_TO_DATE` and that `docs/RTL_Documentation.pdf` was generated cleanly.

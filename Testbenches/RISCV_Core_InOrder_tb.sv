@@ -44,10 +44,9 @@ module RISCV_Core_tb;
         start = 1; // Unfreeze the PC
         
         // Let the simulation run. 
-        // Our BootROM does: 100 / -7 = -14 (rem 2), and stores them.
-        // It takes roughly ~60 cycles for the cache misses, division, and write-backs.
-        // Let the simulation run for enough time to finish the BootROM
-        #4000; 
+        // Our BootROM runs RV32I, RV32M, Cache Eviction, and holistic RV32F/RV32D verification.
+        // Allow plenty of cycles for L1I/L1D fills, SRT division, and FPU DIV/SQRT operations.
+        #20000; 
         $display("Simulation Complete. Checking Results...");
 
         $display("----------------------------------------");
@@ -117,6 +116,116 @@ module RISCV_Core_tb;
             $display("PASS: Write-Back Policy Verified! Data correctly held in cache without leaking to AXI.");
         end else begin
             $error("FAIL: Write-Through detected! Data prematurely leaked to AXI RAM.");
+        end
+
+        $display("----------------------------------------");
+        $display("    VERIFYING RV32F/RV32D FPU SUITE     ");
+        $display("----------------------------------------");
+
+        // --- 7. Verify Int <-> FP Conversions, Raw Moves & f0 Writability ---
+        if (dut.fp_reg_file.f_regs[0] === 64'hFFFFFFFF_41200000 &&
+            dut.fp_reg_file.f_regs[1] === 64'hFFFFFFFF_C0E00000 &&
+            dut.fp_reg_file.f_regs[2] === 64'hFFFFFFFF_4F800000 &&
+            dut.fp_reg_file.f_regs[3] === 64'hFFFFFFFF_3FC00000 &&
+            dut.reg_file.regs[15]     === 32'h3FC00000) begin
+            $display("PASS: Int<->FP Conversions, FMV.W.X/FMV.X.W & f0 Writability Verified!");
+        end else begin
+            $error("FAIL: Int<->FP Conv/Move mismatch. f0=%h f1=%h f2=%h f3=%h x15=%h",
+                    dut.fp_reg_file.f_regs[0], dut.fp_reg_file.f_regs[1],
+                    dut.fp_reg_file.f_regs[2], dut.fp_reg_file.f_regs[3],
+                    dut.reg_file.regs[15]);
+        end
+
+        // --- 8. Verify Single-Precision Arithmetic & Forwarding (ACU, FMA, DIV_SQRT) ---
+        if (dut.fp_reg_file.f_regs[4] === 64'hFFFFFFFF_41380000 && // 11.5f
+            dut.fp_reg_file.f_regs[5] === 64'hFFFFFFFF_41940000 && // 18.5f
+            dut.fp_reg_file.f_regs[6] === 64'hFFFFFFFF_41700000 && // 15.0f
+            dut.fp_reg_file.f_regs[7] === 64'hFFFFFFFF_41200000 && // 10.0f
+            dut.fp_reg_file.f_regs[8] === 64'hFFFFFFFF_41C80000 && // 25.0f
+            dut.fp_reg_file.f_regs[9] === 64'hFFFFFFFF_40A00000) begin // 5.0f
+            $display("PASS: Single-Precision Arithmetic (FADD/FSUB/FMUL/FDIV/FSQRT.S) Verified!");
+        end else begin
+            $error("FAIL: Single-Precision Arith mismatch. f4=%h f5=%h f6=%h f7=%h f8=%h f9=%h",
+                    dut.fp_reg_file.f_regs[4], dut.fp_reg_file.f_regs[5],
+                    dut.fp_reg_file.f_regs[6], dut.fp_reg_file.f_regs[7],
+                    dut.fp_reg_file.f_regs[8], dut.fp_reg_file.f_regs[9]);
+        end
+
+        // --- 9. Verify Single-Precision FMA (FMADD/FMSUB/FNMSUB/FNMADD + rs3 Forwarding) ---
+        if (dut.fp_reg_file.f_regs[10] === 64'hFFFFFFFF_41A00000 && // +20.0f
+            dut.fp_reg_file.f_regs[11] === 64'hFFFFFFFF_41200000 && // +10.0f
+            dut.fp_reg_file.f_regs[12] === 64'hFFFFFFFF_C1200000 && // -10.0f
+            dut.fp_reg_file.f_regs[13] === 64'hFFFFFFFF_C1A00000) begin // -20.0f
+            $display("PASS: Single-Precision FMA (FMADD/FMSUB/FNMSUB/FNMADD.S) Verified!");
+        end else begin
+            $error("FAIL: Single-Precision FMA mismatch. f10=%h f11=%h f12=%h f13=%h",
+                    dut.fp_reg_file.f_regs[10], dut.fp_reg_file.f_regs[11],
+                    dut.fp_reg_file.f_regs[12], dut.fp_reg_file.f_regs[13]);
+        end
+
+        // --- 10. Verify Sign-Inject, Min/Max, Compare, Classify, Rounding Modes & FP->Branch ---
+        if (dut.fp_reg_file.f_regs[14] === 64'hFFFFFFFF_C1200000 && // -10.0f
+            dut.fp_reg_file.f_regs[15] === 64'hFFFFFFFF_40E00000 && // +7.0f
+            dut.fp_reg_file.f_regs[16] === 64'hFFFFFFFF_41200000 && // +10.0f
+            dut.fp_reg_file.f_regs[17] === 64'hFFFFFFFF_C0E00000 && // -7.0f
+            dut.fp_reg_file.f_regs[18] === 64'hFFFFFFFF_41200000 && // 10.0f
+            dut.reg_file.regs[16]      === 32'd1 &&                 // FEQ.S=1 (and addi 99 flushed!)
+            dut.reg_file.regs[17]      === 32'd1 &&                 // FLT.S=1
+            dut.reg_file.regs[18]      === 32'd0 &&                 // FLE.S=0
+            dut.reg_file.regs[19]      === 32'h00000002 &&          // FCLASS.S(-7.0f) = neg normal
+            dut.reg_file.regs[20]      === 32'd11 &&                // RTZ(11.5) = 11
+            dut.reg_file.regs[21]      === 32'd12 &&                // RNE(11.5) = 12
+            dut.reg_file.regs[22]      === 32'd11 &&                // RDN(11.5) = 11
+            dut.reg_file.regs[23]      === 32'd12 &&                // RUP(11.5) = 12
+            dut.reg_file.regs[24]      === 32'd12) begin            // DYN(11.5) = 12
+            $display("PASS: FSGNJ/FMINMAX/FCMP/FCLASS/Rounding Modes & FP->Branch Verified!");
+        end else begin
+            $error("FAIL: Single Misc/Cmp/Rounding mismatch. f14=%h f15=%h f16=%h f17=%h f18=%h x16=%0d x17=%0d x18=%0d x19=%h x20..24=%0d,%0d,%0d,%0d,%0d",
+                    dut.fp_reg_file.f_regs[14], dut.fp_reg_file.f_regs[15],
+                    dut.fp_reg_file.f_regs[16], dut.fp_reg_file.f_regs[17],
+                    dut.fp_reg_file.f_regs[18],
+                    dut.reg_file.regs[16], dut.reg_file.regs[17], dut.reg_file.regs[18],
+                    dut.reg_file.regs[19], dut.reg_file.regs[20], dut.reg_file.regs[21],
+                    dut.reg_file.regs[22], dut.reg_file.regs[23], dut.reg_file.regs[24]);
+        end
+
+        // --- 11. Verify Double-Precision (RV32D) Arithmetic, FMA, Div/Sqrt, Convert & Classify ---
+        if (dut.fp_reg_file.f_regs[19] === 64'h40590000_00000000 && // 100.0
+            dut.fp_reg_file.f_regs[20] === 64'h3FF80000_00000000 && // 1.5
+            dut.fp_reg_file.f_regs[21] === 64'h40596000_00000000 && // 101.5
+            dut.fp_reg_file.f_regs[22] === 64'h4058A000_00000000 && // 98.5
+            dut.fp_reg_file.f_regs[23] === 64'h4062C000_00000000 && // 150.0
+            dut.fp_reg_file.f_regs[24] === 64'h40590000_00000000 && // 100.0
+            dut.fp_reg_file.f_regs[25] === 64'h40240000_00000000 && // 10.0
+            dut.fp_reg_file.f_regs[26] === 64'h40390000_00000000 && // 25.0
+            dut.fp_reg_file.f_regs[27] === 64'hFFFFFFFF_41C80000 && // 25.0f NaN-boxed
+            dut.reg_file.regs[25]      === 32'd101 &&               // FCVT.W.D(101.5)
+            dut.reg_file.regs[26]      === 32'd1 &&                 // FEQ.D(100.0, 100.0)
+            dut.reg_file.regs[27]      === 32'h00000040) begin      // FCLASS.D(+25.0) = pos normal
+            $display("PASS: Double-Precision (RV32D) Arithmetic, FMA, Div/Sqrt, Convert & Classify Verified!");
+        end else begin
+            $error("FAIL: Double-Precision mismatch. f19=%h f20=%h f21=%h f22=%h f23=%h f24=%h f25=%h f26=%h f27=%h x25=%0d x26=%0d x27=%h",
+                    dut.fp_reg_file.f_regs[19], dut.fp_reg_file.f_regs[20],
+                    dut.fp_reg_file.f_regs[21], dut.fp_reg_file.f_regs[22],
+                    dut.fp_reg_file.f_regs[23], dut.fp_reg_file.f_regs[24],
+                    dut.fp_reg_file.f_regs[25], dut.fp_reg_file.f_regs[26],
+                    dut.fp_reg_file.f_regs[27],
+                    dut.reg_file.regs[25], dut.reg_file.regs[26], dut.reg_file.regs[27]);
+        end
+
+        // --- 12. Verify FP Memory (FSW/FLW/FSD/FLD), NaN-Boxing & FP Load-Use Hazards ---
+        if (dut.fp_reg_file.f_regs[29] === 64'hFFFFFFFF_C0E00000 && // FLW upper lane (-7.0f) NaN-boxed
+            dut.fp_reg_file.f_regs[30] === 64'hFFFFFFFF_40900000 && // FLW load-use -> FADD.S = 4.5f
+            dut.fp_reg_file.f_regs[31] === 64'h40596000_00000000 && // FLD 101.5
+            dut.fp_reg_file.f_regs[28] === 64'h4056E000_00000000 && // FLD load-use -> FSUB.D = 91.5
+            dut.fflags_csr             === 5'b00001 &&              // NX set by FCVT.S.WU / FCVT.W.*
+            (dut.pc_IF >= 32'h00000128 && dut.pc_IF <= 32'h00000130)) begin // Spinning in hang loop (rom[74] = 0x128)
+            $display("PASS: FP Memory (FSW/FLW/FSD/FLD), Load-Use Hazards & fflags_csr (NX=1) Verified!");
+        end else begin
+            $error("FAIL: FP Memory/Hazard/Flags mismatch. f28=%h f29=%h f30=%h f31=%h fflags=%b pc_IF=%h",
+                    dut.fp_reg_file.f_regs[28], dut.fp_reg_file.f_regs[29],
+                    dut.fp_reg_file.f_regs[30], dut.fp_reg_file.f_regs[31],
+                    dut.fflags_csr, dut.pc_IF);
         end
 
         $display("----------------------------------------");
