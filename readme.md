@@ -15,6 +15,39 @@ This project is/was being developed using Google Gemini IE Generative AI. I am u
 
 ---
 
+## Project Progress Status
+
+*Checkpoint Date: November 26, 2026*
+
+### 1. RTL Implementation (`rtl/`)
+
+- **Single-Core `RV32IMFD` 5-Stage Pipelined SoC (`RISCV_SoC_Top` / `RISCV_Core`) — Implemented**:
+  - **Top-Level & Bus**: `RISCV_SoC_Top`, `RISCV_Core`, `HazardUnit`, `AXI_Interconnect`, `axi4_if`, `BootROM_AXI` (with built-in RV32IMFD, forwarding/hazard, and IEEE-754 special-value self-test), and `Dummy_AXI_RAM` / `Dummy_AXI_RAM_Top`.
+  - **Fetch & Memory**: `L1I_Cache` (2-way set-associative instruction cache) and `L1D_Cache_64` (4-way 64-bit write-back data cache).
+  - **Decode**: `ControlUnit`, `ALUControl`, `RegFile`, `FP_RegFile`, and `SignExtend`.
+  - **Execute**: `ALU`, `RV32M` (with `SRT_Radix4_Divider`), and IEEE-754 single/double-precision `FPU` (`ACU_Core`, `FMA_Core`, `DIV_SQRT_Core`, `FPU_Rounding_Unit`, `LZC_64`).
+- **Remaining SoC Subsystems — Planned / Not Started**:
+  - Dual-core CPU integration & shared L2 cache.
+  - USB Controller.
+  - Small GPU.
+
+### 2. Documentation (`docs/`)
+
+- **RTL Documentation Database & PDF**: **24 / 24** RTL modules and interfaces are documented and up-to-date in `docs/rtl_docs_db/` and compiled into [`docs/RTL_Documentation.pdf`](docs/RTL_Documentation.pdf).
+
+### 3. Verification (`verif/` & `Testbenches/`)
+
+- **Black-Box Verilator C++ DV (`verif/`)**: **6 / 24** units have layered C++ testbenches implemented:
+  - **Completed**: `ACU_Core`, `DIV_SQRT_Core`, `FMA_Core`, `FPU`, `RV32M`, `L1D_Cache_64`.
+  - **Pending**: `ALU`, `SRT_Radix4_Divider`, `FPU_Rounding_Unit`, `LZC_64`, `L1I_Cache`, all `Decode/` modules (`ALUControl`, `ControlUnit`, `FP_RegFile`, `RegFile`, `SignExtend`), all `Top_Level/` units (`AXI_Interconnect`, `BootROM_AXI`, `Dummy_AXI_RAM_Top`, `HazardUnit`, `RISCV_Core`, `RISCV_SoC_Top`, `axi4_if`), and `Dummy_AXI_RAM`.
+- **System-Level Simulation (`Testbenches/`)**: Standalone SystemVerilog testbench [`Testbenches/RISCV_Core_InOrder_tb.sv`](Testbenches/RISCV_Core_InOrder_tb.sv) exercising the `BootROM_AXI` BIST suite.
+
+### 4. ASIC & SRAM Flow (`LibreLane/`, `OpenRAM/`)
+
+- **Toolchain Smoke Runs**: Verified via `LibreLane/test_run/` and `OpenRAM/test_run/`. Full-SoC synthesis/PnR and custom OpenRAM macro integration into caches and register files remain pending.
+
+---
+
 ## Tools Used
 
 - **Verilator**: For linting, C++ cycle-accurate simulation, VCD waveform tracing, and black-box design verification of the RTL design.

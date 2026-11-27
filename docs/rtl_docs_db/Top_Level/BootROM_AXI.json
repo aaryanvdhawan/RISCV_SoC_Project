@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/BootROM.sv",
-  "file_sha256": "8d3066eed5b6c0741fa9538109d106ca5afa0f554bb155ecd7d4b346fcad5b87",
-  "module_sha256": "34e9a6574610011405f7f82adafc2c8f37f80c8865ab2388ab665dab8d54c825",
-  "last_updated": "2026-11-27 00:33 UTC",
+  "file_sha256": "923af6b0df627645c782ea6e391d0ba9dfc219e6cfae1b473e4e411c8fe930a4",
+  "module_sha256": "148c592c569032db939b13d33078f4af1eeb20ca4ccc803166ee2a40ce5044ed",
+  "last_updated": "2026-11-27 02:47 UTC",
   "overview": "Synchronous AXI4 read-only Boot ROM slave storing 128 x 32-bit words (512 bytes) at base address `0x0000_0000`. Implements a 3-state AXI4 burst read controller (`IDLE`, `READ_SRAM`, `SEND_DATA`) that models a 1-cycle synchronous SRAM read latency per beat and comes pre-initialized with a holistic RV32IMFD self-test program covering integer ALU forwarding, RV32M division/remainder, conditional branches, 4-way L1D cache eviction, and comprehensive single/double-precision floating-point arithmetic, FMA, conversions, rounding modes, and FP load-use hazards.",
   "hierarchy": {
     "instantiated_by": [
@@ -108,7 +108,12 @@
     },
     {
       "section": "Built-In Self-Test Boot Image (Holistic RV32F / RV32D Suite)",
-      "description": "Initializes `rom[20..74]` (terminating in a `JAL x0, hang` loop at `0x128`, with `rom[75..127]` NOP-padded) to verify `f0` writability, Int-to-FP/FP-to-Int conversions and moves (`FCVT.S/D.W(U)`, `FCVT.W(U).S/D`, `FCVT.S.D`/`FCVT.D.S`, `FMV.W.X`/`FMV.X.W`), single/double arithmetic (`FADD`, `FSUB`, `FMUL`, `FDIV`, `FSQRT`), all four R4-type FMA ops (`FMADD`/`FMSUB`/`FNMSUB`/`FNMADD` with `rs3` forwarding), `FSGNJ`/`FMIN`/`FMAX`/`FEQ`/`FLT`/`FLE`/`FCLASS`, static (`RTZ`/`RNE`/`RDN`/`RUP`) and dynamic (`DYN` via `frm_csr`) rounding modes, FP-compare-driven branching, `fflags_csr` (`NX`) accumulation, and Set 4 (`0x8000_0040..0x8000_004F`) `FSW`/`FLW`/`FSD`/`FLD` lane access, NaN-boxing, and FP load-use hazard stalls."
+      "description": "Initializes `rom[20..73]` to verify `f0` writability, Int-to-FP/FP-to-Int conversions and moves (`FCVT.S/D.W(U)`, `FCVT.W(U).S/D`, `FCVT.S.D`/`FCVT.D.S`, `FMV.W.X`/`FMV.X.W`), single/double arithmetic (`FADD`, `FSUB`, `FMUL`, `FDIV`, `FSQRT`), all four R4-type FMA ops (`FMADD`/`FMSUB`/`FNMSUB`/`FNMADD` with `rs3` forwarding), `FSGNJ`/`FMIN`/`FMAX`/`FEQ`/`FLT`/`FLE`/`FCLASS`, static (`RTZ`/`RNE`/`RDN`/`RUP`) and dynamic (`DYN` via `frm_csr`) rounding modes, FP-compare-driven branching, `fflags_csr` (`NX`) accumulation, and Set 4 (`0x8000_0040..0x8000_004F`) `FSW`/`FLW`/`FSD`/`FLD` lane access, NaN-boxing, and FP load-use hazard stalls."
+    },
+    {
+      "section": "Built-In Self-Test Boot Image (FP Forwarding, Multi-Hazard Stress & Special Values)",
+      "description": "Initializes `rom[74..110]` (Set 5: `0x8000_0050..0x8000_005F`) to stress simultaneous 3-operand MEM-to-EX and WB-to-EX FP forwarding on `f0`, FPU-to-`FSW` store-data forwarding (MEM-to-EX and WB-to-EX), exact-zero cancellation, FP load-use hazards on `rs2`, `rs3`, and `FSW` `rs2`, FP-to-Int MEM-to-EX forwarding (`rs1` and `rs2`) with `BGE` flushing an in-flight `FDIV.S`, Int `LW`-to-FP load-use, and IEEE-754 special values/exception flags (`DZ`, `NV`, `+Inf`, `qNaN`, and FMA/DIV/SQRT zero/NaN fast-paths). Terminates with `JAL x0, hang` at `rom[111]` (`PC = 0x0000_01BC`), with `rom[112..127]` NOP-padded."
     }
-  ]
+  ],
+  "documented_sha256": "148c592c569032db939b13d33078f4af1eeb20ca4ccc803166ee2a40ce5044ed"
 }
