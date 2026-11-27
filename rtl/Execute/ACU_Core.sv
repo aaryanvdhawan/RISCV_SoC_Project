@@ -18,10 +18,6 @@ module ACU_Core
     output logic        done
 );
 
-    // Unused sink for guaranteed-zero lower padding bits and upper re-bias bits
-    logic _unused_acu;
-    assign _unused_acu = &{1'b0, shifted_frac[6:0], round_exp_s[10:8]};
-
     // --- Helper: Pack an already-valid unpacked fp_data_t to Single (NaN-boxed) or Double ---
     function automatic logic [63:0] pack_fp_data(
         input fp_data_t d,
@@ -717,6 +713,10 @@ module ACU_Core
     assign result = fast_path_active ? fast_result : fsm_result_reg;
     assign done   = fast_path_active ? 1'b1        : fsm_done_reg;
     assign fflags = fast_path_active ? fast_fflags : flags_reg;
+
+    // Unused sink for guaranteed-zero lower padding bits and upper re-bias bits
+    logic _unused_acu;
+    assign _unused_acu = &{1'b0, shifted_frac[6:0], round_exp_s[10:8]};
 
 endmodule
 

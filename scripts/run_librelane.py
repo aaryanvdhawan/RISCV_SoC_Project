@@ -73,12 +73,13 @@ EXAMPLE CLI USAGE
 
 import os
 import sys
+import json
 import yaml
 import shutil
 import argparse
 import subprocess
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 
 # Add scripts directory to path to import flow_utils
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -126,20 +127,23 @@ def prompt_test_run() -> bool:
 
 
 def prompt_flow_mode() -> str:
-    """Interactively prompts the user to select between synthesis only or entire flow."""
+    """Interactively prompts the user to select between synthesis, synth+STA, or entire flow."""
     print(f"\n{BOLD}{CYAN}Select LibreLane Flow:{RESET}")
-    print(f"  [{BOLD}1{RESET}] {BOLD}Synthesis only{RESET} (Fast RTL -> Gate-level Netlist via Yosys)")
-    print(f"  [{BOLD}2{RESET}] {BOLD}Entire flow{RESET}    (Full RTL -> Floorplan -> Placement -> CTS -> Route -> GDSII)")
+    print(f"  [{BOLD}1{RESET}] {BOLD}Synthesis only{RESET}   (Fast RTL -> Gate-level Netlist via Yosys)")
+    print(f"  [{BOLD}2{RESET}] {BOLD}Synth + Pre-PnR STA{RESET} (Synthesis + OpenSTA timing / Fmax estimate)")
+    print(f"  [{BOLD}3{RESET}] {BOLD}Entire flow{RESET}      (Full RTL -> Floorplan -> Placement -> CTS -> Route -> GDSII)")
 
     while True:
         try:
-            choice = input(f"\nEnter choice [{BOLD}1{RESET}/2] (default: 1): ").strip()
+            choice = input(f"\nEnter choice [{BOLD}1{RESET}/2/3] (default: 1): ").strip().lower()
             if choice in ("", "1", "s", "synth", "synthesis"):
                 return "synthesis"
-            elif choice in ("2", "f", "full", "entire"):
+            elif choice in ("2", "sta", "timing"):
+                return "sta"
+            elif choice in ("3", "f", "full", "entire"):
                 return "entire"
             else:
-                print(f"{YELLOW}Invalid selection. Please enter 1 for synthesis or 2 for entire flow.{RESET}")
+                print(f"{YELLOW}Invalid selection. Please enter 1 (synth), 2 (synth+STA), or 3 (entire flow).{RESET}")
         except (KeyboardInterrupt, EOFError):
             print("\nAborted by user.")
             sys.exit(1)
@@ -175,6 +179,57 @@ def resolve_file(path_str: str, project_root: Path) -> Path:
     raise FileNotFoundError(f"Verilog file not found: '{path_str}'")
 
 
+def parse_filelist(filelist_path: Path, excludes: Optional[List[str]] = None) -> List[Path]:
+    """Reads a .f RTL filelist (relative to the filelist's directory), skipping comments and excluded patterns."""
+    if not filelist_path.is_file():
+        raise FileNotFoundError(f"Filelist not found: '{filelist_path}'")
+
+    base_dir = filelist_path.resolve().parent
+    exclude_patterns = excludes or []
+    result: List[Path] = []
+    for raw_line in filelist_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("//") or line.startswith("#") or line.startswith("-"):
+            continue
+        candidate = Path(line)
+        if not candidate.is_absolute():
+            candidate = (base_dir / candidate).resolve()
+        else:
+            candidate = candidate.resolve()
+        if any(pat in str(candidate) or pat in candidate.name for pat in exclude_patterns):
+            continue
+        if not candidate.is_file():
+            raise FileNotFoundError(f"File from filelist '{filelist_path}' not found: '{candidate}'")
+        if candidate not in result:
+            result.append(candidate)
+    return result
+
+
+def parse_sta_metrics(state_json_path: Path, clock_period: float) -> Optional[Dict[str, Any]]:
+    """Extracts TT and SS setup timing metrics from LibreLane's OpenROAD.STAPrePNR state_out.json."""
+    if not state_json_path.is_file():
+        return None
+    try:
+        data = json.loads(state_json_path.read_text(encoding="utf-8"))
+        metrics = data.get("metrics", {})
+        out: Dict[str, Any] = {}
+        for tag, corner in (("tt", "nom_tt_025C_1v80"), ("ss", "nom_ss_100C_1v60")):
+            ws = metrics.get(f"timing__setup__ws__corner:{corner}")
+            r2r = metrics.get(f"timing__setup_r2r__ws__corner:{corner}")
+            tns = metrics.get(f"timing__setup__tns__corner:{corner}")
+            vios = metrics.get(f"timing__setup_vio__count__corner:{corner}")
+            if ws is not None:
+                entry: Dict[str, Any] = {"ws": ws, "tns": tns, "vios": vios}
+                eff_slack = r2r if (isinstance(r2r, (int, float)) and abs(r2r) < 1e9) else ws
+                entry["r2r_ws"] = r2r if (isinstance(r2r, (int, float)) and abs(r2r) < 1e9) else None
+                min_period = clock_period - eff_slack
+                entry["fmax_mhz"] = (1000.0 / min_period) if min_period > 0 else None
+                out[tag] = entry
+        return out if out else None
+    except Exception:
+        return None
+
+
 def generate_config_yaml(
     design_name: str,
     rtl_files: List[Path],
@@ -184,6 +239,7 @@ def generate_config_yaml(
     density: float,
     pdk: str,
     scl: str,
+    use_slang: bool = False,
     run_dir: Optional[Path] = None,
     project_root: Optional[Path] = None,
 ) -> dict:
@@ -201,24 +257,29 @@ def generate_config_yaml(
 
     density_pct = int(round(density * 100)) if float(density) <= 1.0 else int(round(density))
 
-    config = {
+    config: Dict[str, Any] = {
         "DESIGN_NAME": design_name,
         "VERILOG_FILES": verilog_entries,
         "CLOCK_PERIOD": float(clock_period),
         "CLOCK_PORT": clock_port if clock_port else None,
         "FP_CORE_UTIL": int(core_util),
         "PL_TARGET_DENSITY_PCT": density_pct,
-        f"pdk::{pdk}*": {
-            f"scl::{scl}": {
-                "FP_CORE_UTIL": int(core_util),
-            }
-        },
+    }
+    if use_slang:
+        config["USE_SLANG"] = True
+
+    config[f"pdk::{pdk}*"] = {
+        f"scl::{scl}": {
+            "FP_CORE_UTIL": int(core_util),
+        }
     }
     return config
 
 
 def run_librelane(
     files: List[str],
+    filelist: Optional[str] = None,
+    excludes: Optional[List[str]] = None,
     module_name: Optional[str] = None,
     is_test: Optional[bool] = None,
     mode: Optional[str] = None,
@@ -227,6 +288,7 @@ def run_librelane(
     clock_period: float = 10.0,
     core_util: int = 40,
     density: float = 0.50,
+    use_slang: bool = False,
     pdk: str = "sky130A",
     scl: str = "sky130_fd_sc_hd",
     run_dir: Optional[str] = None,
@@ -243,14 +305,30 @@ def run_librelane(
         f"Project Root: {project_root}"
     )
 
-    # 1. Resolve specified Verilog files explicitly (no guessing)
+    # 1. Resolve specified Verilog files (and optional -F filelist) explicitly
     resolved_files: List[Path] = []
-    for f_str in files:
+    if filelist:
+        fl_path = Path(filelist)
+        if not fl_path.is_file():
+            fl_path = project_root / filelist
         try:
-            resolved_files.append(resolve_file(f_str, project_root))
+            resolved_files.extend(parse_filelist(fl_path, excludes=excludes))
         except FileNotFoundError as e:
             print_error(str(e))
             return 1
+
+    for f_str in files:
+        try:
+            p = resolve_file(f_str, project_root)
+            if p not in resolved_files:
+                resolved_files.append(p)
+        except FileNotFoundError as e:
+            print_error(str(e))
+            return 1
+
+    if not resolved_files:
+        print_error("No Verilog/SystemVerilog files resolved.")
+        return 1
 
     primary_file = resolved_files[0]
     design_name = module_name or primary_file.stem
@@ -274,7 +352,7 @@ def run_librelane(
         else:
             effective_clk = None
 
-    # 4. Flow mode selection (Synthesis only vs Entire Flow)
+    # 4. Flow mode selection (Synthesis only vs Synth+STA vs Entire Flow)
     if mode is None:
         if sys.stdin.isatty():
             mode = prompt_flow_mode()
@@ -285,10 +363,12 @@ def run_librelane(
         mode = mode.lower()
         if mode in ("synth", "synthesis", "1"):
             mode = "synthesis"
-        elif mode in ("full", "entire", "2"):
+        elif mode in ("sta", "timing"):
+            mode = "sta"
+        elif mode in ("full", "entire", "2", "3"):
             mode = "entire"
         else:
-            print_error(f"Unknown mode '{mode}'. Please specify 'synthesis' or 'entire'.")
+            print_error(f"Unknown mode '{mode}'. Please specify 'synthesis', 'sta', or 'entire'.")
             return 1
 
     # 5. Setup Run Directory adhering to .gitignore rules
@@ -313,6 +393,7 @@ def run_librelane(
         density=density,
         pdk=pdk,
         scl=scl,
+        use_slang=use_slang,
         run_dir=module_run_dir,
         project_root=project_root,
     )
@@ -329,11 +410,14 @@ def run_librelane(
         if is_test
         else f"{BOLD}{YELLOW}PRODUCTION RUN (Tracked by git){RESET}"
     )
-    print_info("Flow Mode", f"{BOLD}{GREEN if mode == 'synthesis' else CYAN}{mode.upper()}{RESET}")
+    print_info("Flow Mode", f"{BOLD}{GREEN if mode in ('synthesis', 'sta') else CYAN}{mode.upper()}{RESET}")
+    print_info("SystemVerilog Slang", f"{BOLD}{GREEN if use_slang else DIM}{'ENABLED (USE_SLANG: true)' if use_slang else 'disabled'}{RESET}")
+    print_info("RTL File Count", f"{len(resolved_files)} file(s)")
     print_info("Primary Verilog File", f"{primary_file.relative_to(project_root) if primary_file.is_relative_to(project_root) else primary_file}")
     if len(resolved_files) > 1:
         extra_rtl = [str(p.relative_to(project_root) if p.is_relative_to(project_root) else p) for p in resolved_files[1:]]
-        print_info("Additional RTL Files", f"{', '.join(extra_rtl)}")
+        preview = ", ".join(extra_rtl[:5]) + (f", ... (+{len(extra_rtl) - 5} more)" if len(extra_rtl) > 5 else "")
+        print_info("Additional RTL Files", preview)
     print_info("Clock Configuration", f"{effective_clk or 'None (Combinational)'} @ {clock_period} ns")
     print_info("Target PDK / SCL", f"{pdk} / {scl}")
     print_info("Run Working Dir", f"{module_run_dir}")
@@ -355,6 +439,8 @@ def run_librelane(
     cmd = [librelane_bin]
     if mode == "synthesis":
         cmd.extend(["--to", "Yosys.Synthesis"])
+    elif mode == "sta":
+        cmd.extend(["--to", "OpenROAD.STAPrePNR"])
     if run_tag:
         cmd.extend(["--run-tag", run_tag])
     if extra_args:
@@ -416,6 +502,22 @@ def run_librelane(
             if netlist.is_file():
                 print_info("Synthesized Netlist", f"{netlist}")
 
+        sta_dirs = sorted(latest_run.glob("*-openroad-staprepnr"))
+        if sta_dirs:
+            sta_dir = sta_dirs[-1]
+            sta_metrics = parse_sta_metrics(sta_dir / "state_out.json", clock_period)
+            if sta_metrics:
+                print(f"\n{BOLD}{CYAN}--- Pre-PnR Static Timing Summary (Target: {clock_period:.2f} ns / {1000.0/clock_period:.1f} MHz) ---{RESET}")
+                for tag, label in (("tt", "TT (25C, 1.80V)"), ("ss", "SS (100C, 1.60V)")):
+                    if tag in sta_metrics:
+                        m = sta_metrics[tag]
+                        r2r_str = f" | R2R Slack: {m['r2r_ws']:+.3f} ns" if m["r2r_ws"] is not None else ""
+                        fmax_str = f" | Est. Fmax: {BOLD}{m['fmax_mhz']:.1f} MHz{RESET}" if m["fmax_mhz"] else ""
+                        print_info(label, f"Setup WS: {m['ws']:+.3f} ns{r2r_str}{fmax_str}")
+                summary_rpt = sta_dir / "summary.rpt"
+                if summary_rpt.is_file():
+                    print_info("STA Summary Report", f"{summary_rpt}")
+
         if mode == "entire" and final_dir.is_dir():
             print(f"\n{BOLD}{CYAN}--- Signoff Artifacts ---{RESET}")
             gds_files = list(final_dir.glob("**/*.gds"))
@@ -465,11 +567,30 @@ Examples:
         help="Primary Verilog file (alternative to positional argument).",
     )
     parser.add_argument(
+        "-F",
+        "--filelist",
+        dest="filelist",
+        help="Path to an RTL filelist (.f, e.g. .vscode/rtl.f).",
+    )
+    parser.add_argument(
+        "--exclude",
+        action="append",
+        default=[],
+        help="Exclude file(s) matching substring from --filelist (repeatable).",
+    )
+    parser.add_argument(
         "-m",
         "--module",
         "--top",
         dest="module_name",
         help="Explicit design / module name (defaults to file stem, e.g. ALU.sv -> ALU).",
+    )
+    parser.add_argument(
+        "--slang",
+        "--use-slang",
+        dest="use_slang",
+        action="store_true",
+        help="Enable LibreLane's SystemVerilog slang frontend (USE_SLANG: true).",
     )
 
     # Test run vs Production run
@@ -499,6 +620,13 @@ Examples:
         dest="synth_only",
         action="store_true",
         help="Run synthesis only (stops at Yosys.Synthesis).",
+    )
+    flow_group.add_argument(
+        "--sta",
+        "--synth-sta",
+        dest="sta_mode",
+        action="store_true",
+        help="Run synthesis + pre-PnR static timing analysis (stops at OpenROAD.STAPrePNR).",
     )
     flow_group.add_argument(
         "--full",
@@ -560,9 +688,9 @@ Examples:
     if args.flag_file:
         input_files.insert(0, args.flag_file)
 
-    if not input_files:
+    if not input_files and not args.filelist:
         parser.print_help()
-        print_error("You must explicitly specify the Verilog module file path.")
+        print_error("You must explicitly specify Verilog file path(s) or --filelist (-F).")
         sys.exit(1)
 
     extra_args = [arg for arg in unknown if arg != "--"]
@@ -578,11 +706,15 @@ Examples:
     mode = None
     if args.synth_only:
         mode = "synthesis"
+    elif args.sta_mode:
+        mode = "sta"
     elif args.entire_flow:
         mode = "entire"
 
     ret = run_librelane(
         files=input_files,
+        filelist=args.filelist,
+        excludes=args.exclude,
         module_name=args.module_name,
         is_test=is_test,
         mode=mode,
@@ -591,6 +723,7 @@ Examples:
         clock_period=args.clock_period,
         core_util=args.core_util,
         density=args.density,
+        use_slang=args.use_slang,
         run_dir=args.run_dir,
         run_tag=args.run_tag,
         dry_run=args.dry_run,

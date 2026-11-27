@@ -48,6 +48,60 @@ This project is/was being developed using Google Gemini IE Generative AI. I am u
 
 ---
 
+## Architecture & Development Roadmap
+
+The project follows a staged progression: solidify and physically characterize the **single-core `RV32IMFD` processor** first, scale its microarchitecture and privileged/system capabilities, and then expand into **dual-core / multithreading** and full **SoC integration**.
+
+### Phase 0: Baseline Single-Core Stabilization, OpenRAM SRAMs & Silicon Characterization *(Current Focus)*
+
+- [x] 5-stage in-order `RV32IMFD` core (`RISCV_Core` / `RISCV_SoC_Top`) with full integer/FP forwarding, load-use & multi-cycle hazard stalls, `L1I_Cache`, `L1D_Cache_64`, `AXI_Interconnect`, and `BootROM_AXI` BIST
+- [x] Complete RTL documentation database (`24/24` modules) compiled to [`docs/RTL_Documentation.pdf`](docs/RTL_Documentation.pdf)
+- [ ] Generate Sky130 **OpenRAM SRAM macros** for `L1I_Cache` and `L1D_Cache_64` (plus `./flow.py openram` automation) and refactor cache data arrays from flip-flops to synchronous SRAMs
+- [ ] Obtain real **LibreLane area & timing estimates** (standard-cell area, SRAM macro area, die estimate, and Fmax / critical-path analysis) for the current `RISCV_SoC_Top`
+- [ ] Fix the 64-bit vs. 32-bit AXI4 data-width/burst mismatch across `L1D_Cache_64`, `AXI_Interconnect`, `RISCV_SoC_Top`, and `Dummy_AXI_RAM`
+- [ ] Expand black-box Verilator C++ DV coverage across remaining core and bus modules (`verif/` — currently `6/24`)
+
+### Phase 1: Single-Core Branch Prediction & Front-End Optimization
+
+- [ ] Branch Target Buffer (**BTB**) for zero-cycle `IF`-stage redirects on taken branches and jumps
+- [ ] Two-level adaptive direction predictor (**Gshare** GHR + 2-bit saturating counter PHT; optional McFarling Tournament hybrid predictor)
+- [ ] Return Address Stack (**RAS**) with speculative TOS checkpoint/rollback for `JAL`/`JALR` calls and returns
+- [ ] Indirect jump target prediction and hardware performance counters (`cycles`, `instret`, branch mispredicts, cache misses)
+
+### Phase 2: Privileged Architecture, Interrupts, Error Handling & System I/O
+
+- [ ] Full **CSR file** (`fcsr`/`frm`/`fflags`, `mstatus`/`sstatus`, `mtvec`, `mepc`, `mcause`, `mtval`, `mie`/`mip`, `satp`, performance counters) and `SYSTEM` instructions (`CSRRW`/`CSRRS`/`CSRRC`, `ECALL`, `EBREAK`, `MRET`/`SRET`)
+- [ ] **Privilege modes** (`M-mode` → `S-mode` → `U-mode`)
+- [ ] **Precise exception & error handling** across the pipeline (illegal instruction, misaligned address, AXI bus access faults via `rresp`/`bresp`, page faults)
+- [ ] **Interrupt controllers**: local timer/software interrupts (CLINT) and external interrupt routing (PLIC)
+- [ ] **Memory-mapped I/O (MMIO)** peripheral fabric and baseline peripherals (UART, GPIO, Timer, SPI)
+
+### Phase 3: Single-Core Memory Hierarchy & Virtual Memory (`Sv32`)
+
+- [ ] Unified **PIPT L2 Cache** (write-back, PLRU, OpenRAM-backed, coherence-ready inclusive/NINE policy)
+- [ ] Split **I-TLB** and **D-TLB** (ASID-tagged, `R/W/X/U` permission checks, `SFENCE.VMA` invalidation)
+- [ ] Hardware **Sv32** 2-level Page Table Walker (**PTW**) with precise page-fault reporting
+- [ ] **VIPT** `L1I_Cache` and `L1D_Cache_64` integration (exploiting zero-synonym geometry where way size ≤ 4 KB page size)
+- [ ] Optional cache bandwidth/latency optimizations (write buffer, non-blocking MSHRs, hardware OBL tagged prefetcher)
+
+### Phase 4: Single-Core Out-of-Order Execution & Superscalar Scaling
+
+- [ ] **Register Renaming**: Register Alias Table (**RAT**) with branch checkpointing, Physical Register File (**PRF**), and Free List
+- [ ] **Reorder Buffer (ROB)** supporting out-of-order execution/completion with strictly in-order architectural commit and precise exception/misprediction rollback
+- [ ] Distributed Reservation Stations / Issue Queues (`INT`, `FP`, `MEM`) with tag-broadcast wakeup and select arbitration
+- [ ] Split **Load-Store Queue (LSQ)**: Load Queue + Store Queue with ROB-gated store commits, store-to-load forwarding, and dynamic memory disambiguation / ordering replay
+- [ ] **Superscalar pipeline** scaling (e.g., 2-wide fetch/decode/rename/issue/commit with multi-instruction aligned fetch buffer)
+
+### Phase 5: Dual-Core, Multithreading & Full SoC Integration
+
+- [ ] **Dual-Core CPU** connected to the shared L2 cache with hardware **cache coherency** (bus-snooping `MSI`/`MESI` + inclusive L2 back-invalidation)
+- [ ] RISC-V `RV32A` atomic instructions (`LR`/`SC`, `AMO*`) and `FENCE` memory consistency support
+- [ ] **Hardware multithreading** (Fine/Coarse-Grained MT or 2-way SMT with `ICOUNT` fetch policy and context-tagged TLB/RAT)
+- [ ] Full SoC subsystem integration: **USB Controller** and **Small GPU** on the AXI4 fabric
+- [ ] Full-SoC physical implementation in LibreLane (floorplan, SRAM macro placement, CTS, routing, DRC/LVS signoff)
+
+---
+
 ## Tools Used
 
 - **Verilator**: For linting, C++ cycle-accurate simulation, VCD waveform tracing, and black-box design verification of the RTL design.

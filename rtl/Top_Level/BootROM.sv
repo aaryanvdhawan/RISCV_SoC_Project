@@ -250,11 +250,21 @@ module BootROM_AXI #(
         rom[109] = 32'h58000053; // fsqrt.s   f0, f0, rne         (sqrt(qNaN) = qNaN; SQRT NaN fast-path)
         rom[110] = 32'hd0010053; // fcvt.s.w  f0, x2, rne         (Restore f0 = 10.0f = 41200000)
 
+        // --- 12. Full 16-Byte (64b<->32b AXI) Eviction & Refill Verification (Set 4: 0x8000_0040..4F) ---
+        // Set 4 Way 0 holds dirty 16B line: [0x40]=11.5f, [0x44]=-7.0f, [0x48..4F]=101.5 double.
+        // Write 4 conflicting lines to Set 4 to evict Way 0 to MainMem, then reload via FLD & FLW.
+        rom[111] = 32'h0424a023; // sw        x2, 0x40(x9)        (0x8000_1040 -> Way 1)
+        rom[112] = 32'h04352023; // sw        x3, 0x40(x10)       (0x8000_2040 -> Way 2)
+        rom[113] = 32'h0445a023; // sw        x4, 0x40(x11)       (0x8000_3040 -> Way 3; Set 4 full)
+        rom[114] = 32'h04562023; // sw        x5, 0x40(x12)       (0x8000_4040 -> EVICTS 0x8000_0040..4F to RAM!)
+        rom[115] = 32'h0480bf87; // fld       f31, 0x48(x1)       (MISS -> REFILLS 16B line from RAM; f31=101.5)
+        rom[116] = 32'h0440ae87; // flw       f29, 0x44(x1)       (HIT on refilled upper 32b lane; f29=-7.0f)
+
         // --- End of Test ---
-        rom[111] = 32'h0000006f; // hang: jal x0, hang            (Infinite loop at PC = 0x000001BC)
+        rom[117] = 32'h0000006f; // hang: jal x0, hang            (Infinite loop at PC = 0x000001D4)
         
         // Fill the rest with NOPs
-        for (int i = 112; i < DEPTH; i++) begin
+        for (int i = 118; i < DEPTH; i++) begin
             rom[i] = 32'h00000013; 
         end
     end

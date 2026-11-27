@@ -13,7 +13,7 @@ Subcommands:
                                to the 'librelane' subcommand automatically.
   verilator [opts]             Run Verilator simulation (VCD enabled by default),
                                black-box DV flows, or RTL lint (scripts/run_verilator.py).
-  openram [opts]               Invoke the OpenRAM macro compiler workflow (planned).
+  openram [opts]               Compile Sky130 SRAM macros via OpenRAM (scripts/run_openram.py).
   pathfinder [opts]            Generate .vscode/rtl.f, .slang/server.json, and
                                sv-pathfinder VS Code settings (alias: ide).
   -h, --help                   Display help message and usage examples.
@@ -79,7 +79,7 @@ Usage:
   ./flow.py librelane <verilog_file(s)> [options]
   ./flow.py <verilog_file> [options]                (shorthand for librelane)
   ./flow.py verilator <module|tb.sv> [options]      (simulate with VCD waveform dump, DV, or lint)
-  ./flow.py openram [options]                       (planned next step)
+  ./flow.py openram <config.py> [options]           (compile Sky130 OpenRAM SRAM macro)
   ./flow.py pathfinder [options]                    (generate .vscode/rtl.f & sv-pathfinder config)
 
 Run Types:
@@ -124,6 +124,7 @@ def main():
     librelane_script = SCRIPTS_DIR / "run_librelane.py"
     pathfinder_script = SCRIPTS_DIR / "setup_sv_pathfinder.py"
     verilator_script = SCRIPTS_DIR / "run_verilator.py"
+    openram_script = SCRIPTS_DIR / "run_openram.py"
 
     if cmd == "librelane":
         proc = subprocess.run([sys.executable, str(librelane_script)] + args)
@@ -135,8 +136,8 @@ def main():
         proc = subprocess.run([sys.executable, str(verilator_script)] + args)
         sys.exit(proc.returncode)
     elif cmd == "openram":
-        print("\n[OpenRAM Automation] Ready for implementation in the next step.\n")
-        sys.exit(0)
+        proc = subprocess.run([sys.executable, str(openram_script)] + args)
+        sys.exit(proc.returncode)
     elif cmd.endswith(".sv") or cmd.endswith(".v") or "/" in cmd or "\\" in cmd:
         # Shorthand: ./flow.py rtl/Execute/ALU.sv -> forwards directly to librelane
         proc = subprocess.run([sys.executable, str(librelane_script), cmd] + args)

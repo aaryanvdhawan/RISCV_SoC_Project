@@ -214,18 +214,31 @@ module RISCV_Core_tb;
         end
 
         // --- 12. Verify FP Memory (FSW/FLW/FSD/FLD), NaN-Boxing & FP Load-Use Hazards ---
-        if (dut.fp_reg_file.f_regs[29] === 64'hFFFFFFFF_C0E00000 && // FLW upper lane (-7.0f) NaN-boxed
+        if (dut.fp_reg_file.f_regs[29] === 64'hFFFFFFFF_C0E00000 && // FLW upper lane (-7.0f) NaN-boxed (reloaded post-eviction)
             dut.fp_reg_file.f_regs[30] === 64'hFFFFFFFF_40900000 && // FLW load-use -> FADD.S = 4.5f
-            dut.fp_reg_file.f_regs[31] === 64'h40596000_00000000 && // FLD 101.5
+            dut.fp_reg_file.f_regs[31] === 64'h40596000_00000000 && // FLD 101.5 (reloaded post-eviction)
             dut.fp_reg_file.f_regs[28] === 64'h4056E000_00000000 && // FLD load-use -> FSUB.D = 91.5
             dut.fflags_csr             === 5'b11001 &&              // NV=1, DZ=1, NX=1 accumulated
-            (dut.pc_IF >= 32'h000001BC && dut.pc_IF <= 32'h000001C4)) begin // Spinning in hang loop (rom[111] = 0x1BC)
+            (dut.pc_IF >= 32'h000001D4 && dut.pc_IF <= 32'h000001DC)) begin // Spinning in hang loop (rom[117] = 0x1D4)
             $display("PASS: FP Memory (FSW/FLW/FSD/FLD), Load-Use Hazards & fflags_csr (NV|DZ|NX) Verified!");
         end else begin
             $error("FAIL: FP Memory/Hazard/Flags mismatch. f28=%h f29=%h f30=%h f31=%h fflags=%b pc_IF=%h",
                     dut.fp_reg_file.f_regs[28], dut.fp_reg_file.f_regs[29],
                     dut.fp_reg_file.f_regs[30], dut.fp_reg_file.f_regs[31],
                     dut.fflags_csr, dut.pc_IF);
+        end
+
+        // --- 12B. Verify Full 16-Byte (64b<->32b AXI) Eviction & Refill in MainMem (0x8000_0040..4F) ---
+        // Word indices 16..19 correspond to byte addresses 0x8000_0040, 0x44, 0x48, 0x4C
+        if (dummy_ram.memory[16] === 32'h41380000 && // [0x40] 11.5f (beat 0 low)
+            dummy_ram.memory[17] === 32'hC0E00000 && // [0x44] -7.0f (beat 0 high)
+            dummy_ram.memory[18] === 32'h00000000 && // [0x48] 101.5 low  (beat 1 low)
+            dummy_ram.memory[19] === 32'h40596000) begin // [0x4C] 101.5 high (beat 1 high)
+            $display("PASS: Full 16-Byte 64b<->32b AXI Eviction & Refill Verified! RAM[0x40..4C] = %h, %h, %h, %h.",
+                    dummy_ram.memory[16], dummy_ram.memory[17], dummy_ram.memory[18], dummy_ram.memory[19]);
+        end else begin
+            $error("FAIL: 16-Byte AXI Eviction mismatch! RAM[0x40..4C] = %h, %h, %h, %h (Expected 41380000, C0E00000, 00000000, 40596000)",
+                    dummy_ram.memory[16], dummy_ram.memory[17], dummy_ram.memory[18], dummy_ram.memory[19]);
         end
 
         // --- 13. Verify FP Forwarding, Multi-Hazard Stress & Special-Value Suite (Set 5: 0x8000_0050..5F) ---
