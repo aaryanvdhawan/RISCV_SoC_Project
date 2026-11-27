@@ -198,11 +198,63 @@ module BootROM_AXI #(
         rom[72] = 32'h0480bf87; // fld       f31, 0x48(x1)      (Load 101.5 double from 0x8000_0048)
         rom[73] = 32'h0b9f8e53; // fsub.d    f28, f31, f25, rne (LOAD-USE HAZARD on f31! 101.5-10.0 = 91.5 = 4056E000_00000000)
 
+        // --- 11. FP Forwarding, Multi-Hazard Stress & Special-Value Suite (Set 5: 0x8000_0050..5F) ---
+        // 11A. Simultaneous 3-Operand MEM->EX FP Forwarding on f0 (forwardA/B/C_fp_EX == 2'b10)
+        rom[74]  = 32'h00318053; // fadd.s    f0, f3, f3, rne     (f0 = 1.5 + 1.5 = 3.0f = 40400000)
+        rom[75]  = 32'h00000043; // fmadd.s   f0, f0, f0, f0, rne (3-op MEM->EX fwd on f0; f0 = 3*3+3 = 12.0f = 41400000)
+
+        // 11B. Simultaneous 3-Operand WB->EX FP Forwarding on f0 (forwardA/B/C_fp_EX == 2'b01)
+        rom[76]  = 32'h00100e13; // addi      x28, x0, 1          (1-cycle Int op -> advances fmadd.s f0 to WB)
+        rom[77]  = 32'h00000047; // fmsub.s   f0, f0, f0, f0, rne (3-op WB->EX fwd on f0; f0 = 12*12-12 = 132.0f = 43040000)
+
+        // 11C. FPU -> FSW MEM->EX Store-Data Forwarding (forwardB_fp_EX == 2'b10)
+        rom[78]  = 32'h0400a827; // fsw       f0, 0x50(x1)        (MEM->EX fwd into FSW data; [0x50] = 132.0f)
+
+        // 11D. Exact-Zero Cancellation + FPU -> 1-Cycle Int -> FSW WB->EX Store-Data Forwarding
+        rom[79]  = 32'h08000053; // fsub.s    f0, f0, f0, rne     (Exact-zero cancel; f0 = +0.0f = 00000000)
+        rom[80]  = 32'h001e0e13; // addi      x28, x28, 1         (1-cycle Int op -> advances fsub.s f0 to WB)
+        rom[81]  = 32'h0400aa27; // fsw       f0, 0x54(x1)        (WB->EX fwd into FSW data; [0x54] = +0.0f)
+
+        // 11E. FP Load-Use Hazards on rs2, rs3, and FSW rs2 (all targeting writable f0)
+        rom[82]  = 32'h0500a007; // flw       f0, 0x50(x1)        (Load 132.0f into f0)
+        rom[83]  = 32'h08018053; // fsub.s    f0, f3, f0, rne     (FP LOAD-USE on rs2 w/ f0! 1.5-132.0 = -130.5f = C3028000)
+        rom[84]  = 32'h0400a827; // fsw       f0, 0x50(x1)        (MEM->EX fwd; [0x50] = -130.5f)
+        rom[85]  = 32'h0500a007; // flw       f0, 0x50(x1)        (Load -130.5f into f0)
+        rom[86]  = 32'h00318043; // fmadd.s   f0, f3, f3, f0, rne (FP LOAD-USE on rs3 w/ f0! 1.5*1.5-130.5 = -128.25f = C3004000)
+        rom[87]  = 32'h0400a827; // fsw       f0, 0x50(x1)        (MEM->EX fwd; [0x50] = -128.25f)
+        rom[88]  = 32'h0500a007; // flw       f0, 0x50(x1)        (Load -128.25f into f0)
+        rom[89]  = 32'h0400ac27; // fsw       f0, 0x58(x1)        (FP LOAD-USE on FSW rs2 w/ f0! [0x58] = -128.25f)
+
+        // 11F. FP->Int MEM->EX Forwarding (rs1 & rs2), BGE Flushing In-Flight FPU, Int LW->FP Load-Use
+        rom[90]  = 32'he0000ed3; // fmv.x.w   x29, f0             (x29 = 0xC3004000)
+        rom[91]  = 32'h000e8f13; // addi      x30, x29, 0         (FP->Int MEM->EX fwd on rs1; x30 = 0xC3004000)
+        rom[92]  = 32'hc0001fd3; // fcvt.w.s  x31, f0, rtz        (x31 = -128 = 0xFFFFFF80)
+        rom[93]  = 32'h01f05463; // bge       x0, x31, +8         (FP->Int MEM->EX fwd on rs2 + BGE taken: 0 >= -128)
+        rom[94]  = 32'h18300053; // fdiv.s    f0, f0, f3, rne     (SHADOW: flushed by taken BGE!)
+        rom[95]  = 32'h0580ae03; // lw        x28, 0x58(x1)       (Int LW; x28 = 0xC3004000)
+        rom[96]  = 32'hf00e0053; // fmv.w.x   f0, x28             (Int LOAD-USE into FP! f0 = -128.25f)
+        rom[97]  = 32'h00300053; // fadd.s    f0, f0, f3, rne     (MEM->EX fwd; f0 = -128.25 + 1.5 = -126.75f = C2FD8000)
+        rom[98]  = 32'h0400a827; // fsw       f0, 0x50(x1)        (MEM->EX fwd; [0x50] = -126.75f = C2FD8000)
+
+        // 11G. IEEE-754 Special Values & Exception Flags (DZ, NV, Inf, NaN, Zero Fast-Paths)
+        rom[99]  = 32'h0540a007; // flw       f0, 0x54(x1)        (Load +0.0f into f0)
+        rom[100] = 32'h18018053; // fdiv.s    f0, f3, f0, rne     (FP LOAD-USE + 1.5/+0.0 = +Inf = 7F800000; sets DZ)
+        rom[101] = 32'h0400ae27; // fsw       f0, 0x5C(x1)        (MEM->EX fwd; [0x5C] = +Inf = 7F800000)
+        rom[102] = 32'hc0001e53; // fcvt.w.s  x28, f0, rtz        (fcvt(+Inf) = 0x7FFFFFFF; sets NV)
+        rom[103] = 32'h08000053; // fsub.s    f0, f0, f0, rne     (+Inf - +Inf = qNaN = 7FC00000; sets NV)
+        rom[104] = 32'h58008053; // fsqrt.s   f0, f1, rne         (sqrt(-7.0f) = qNaN = 7FC00000; sets NV)
+        rom[105] = 32'h28300053; // fmin.s    f0, f0, f3, rne     (fmin(qNaN, 1.5f) = 1.5f; MEM->EX qNaN fwd)
+        rom[106] = 32'hd0000053; // fcvt.s.w  f0, x0, rne         (f0 = +0.0f from int 0)
+        rom[107] = 32'h00300043; // fmadd.s   f0, f0, f3, f0, rne (0.0*1.5 + 0.0 = +0.0f; FMA zero fast-path)
+        rom[108] = 32'h18000053; // fdiv.s    f0, f0, f0, rne     (0.0 / 0.0 = qNaN; DIV 0/0 fast-path)
+        rom[109] = 32'h58000053; // fsqrt.s   f0, f0, rne         (sqrt(qNaN) = qNaN; SQRT NaN fast-path)
+        rom[110] = 32'hd0010053; // fcvt.s.w  f0, x2, rne         (Restore f0 = 10.0f = 41200000)
+
         // --- End of Test ---
-        rom[74] = 32'h0000006f; // hang: jal x0, hang    (Infinite loop)
+        rom[111] = 32'h0000006f; // hang: jal x0, hang            (Infinite loop at PC = 0x000001BC)
         
         // Fill the rest with NOPs
-        for (int i = 75; i < DEPTH; i++) begin
+        for (int i = 112; i < DEPTH; i++) begin
             rom[i] = 32'h00000013; 
         end
     end
