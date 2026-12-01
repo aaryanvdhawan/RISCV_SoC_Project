@@ -5,7 +5,7 @@
 //   Supports: FMUL, FMADD, FMSUB, FNMSUB, FNMADD (.S and .D)
 //   - Single-cycle combinational fast path for NaNs, Infs, 0*Inf, FMUL-by-0,
 //     and FMA with zero product (0*b +/- c)
-//   - 5-stage FSM (IDLE -> MUL -> ADD -> NORM -> ROUND -> IDLE) for finite ops
+//   - 9-stage FSM (IDLE -> MUL_PP -> MUL_SUM -> ADD_LO -> ADD_HI -> LZC -> SHIFT -> SUBNORM -> ROUND -> IDLE)
 //   - Full 163-bit exact intermediate precision with single IEEE-754 rounding
 //   - All 5 IEEE-754 rounding modes (RNE, RTZ, RDN, RUP, RMM) and gradual underflow
 // ============================================================================
@@ -109,6 +109,32 @@ module FMA_Core
         return {valid, cnt};
     endfunction
 
+    // 3-Segment Carry-Select 81-bit Adder: returns 82-bit {carry_out, sum[80:0]}
+    // Cuts 81-bit ripple-carry chain into three 27-bit segments (~27-bit carry depth).
+    function automatic logic [81:0] add81_cs(
+        input logic [80:0] a,
+        input logic [80:0] b,
+        input logic        cin
+    );
+        logic        c0;
+        logic [26:0] s0;
+        logic        c1_0, c1_1, c1;
+        logic [26:0] s1_0, s1_1, s1;
+        logic        c2_0, c2_1, c2;
+        logic [26:0] s2_0, s2_1, s2;
+
+        {c0, s0}     = {1'b0, a[26:0]}  + {1'b0, b[26:0]}  + {27'd0, cin};
+        {c1_0, s1_0} = {1'b0, a[53:27]} + {1'b0, b[53:27]};
+        {c1_1, s1_1} = {1'b0, a[53:27]} + {1'b0, b[53:27]} + 28'd1;
+        c1           = c0 ? c1_1 : c1_0;
+        s1           = c0 ? s1_1 : s1_0;
+        {c2_0, s2_0} = {1'b0, a[80:54]} + {1'b0, b[80:54]};
+        {c2_1, s2_1} = {1'b0, a[80:54]} + {1'b0, b[80:54]} + 28'd1;
+        c2           = c1 ? c2_1 : c2_0;
+        s2           = c1 ? s2_1 : s2_0;
+        return {c2, s2, s1, s0};
+    endfunction
+
     // ========================================================================
     // Operation Decode & Sign Determination
     //   FPU_FMUL   = 5'b00010 : +(a * b)
@@ -156,13 +182,17 @@ module FMA_Core
     assign prod_zero    = a_zero || b_zero;
 
     // ========================================================================
-    // FSM Definition (IDLE -> MUL -> ADD -> NORM -> ROUND -> IDLE)
+    // FSM Definition (IDLE -> MUL_PP -> MUL_SUM -> ADD_LO -> ADD_HI -> LZC -> SHIFT -> SUBNORM -> ROUND -> IDLE)
     // ========================================================================
-    typedef enum logic [2:0] {
+    typedef enum logic [3:0] {
         IDLE,
-        MUL,
-        ADD,
-        NORM,
+        MUL_PP,
+        MUL_SUM,
+        ADD_LO,
+        ADD_HI,
+        LZC,
+        SHIFT,
+        SUBNORM,
         ROUND
     } state_t;
 
@@ -251,17 +281,21 @@ module FMA_Core
     logic [2:0]         rm_q;
 
     // ========================================================================
-    // STAGE 1 (MUL): 53x53 Product || 162-bit Alignment of C
+    // STAGE 1 (MUL_PP): 4x 27x27 Partial Products || 162-bit Alignment of C
     // ========================================================================
-    logic [105:0]       mul_prod_comb;
+    logic [53:0]        pp_ll_comb;
+    logic [52:0]        pp_lh_comb, pp_hl_comb;
+    logic [51:0]        pp_hh_comb;
     logic signed [12:0] p_exp_comb;
     logic signed [12:0] exp_diff_comb;
     logic               c_dominant_comb;
     logic signed [12:0] anchor_exp_comb;
-    logic [161:0]       p_vec_comb;
     logic [161:0]       c_vec_comb;
 
-    assign mul_prod_comb = a_norm_q * b_norm_q;
+    assign pp_ll_comb    = a_norm_q[26:0]  * b_norm_q[26:0];
+    assign pp_lh_comb    = a_norm_q[26:0]  * b_norm_q[52:27];
+    assign pp_hl_comb    = a_norm_q[52:27] * b_norm_q[26:0];
+    assign pp_hh_comb    = a_norm_q[52:27] * b_norm_q[52:27];
     assign p_exp_comb    = a_exp_q + b_exp_q - 13'sd1023;
     assign exp_diff_comb = p_exp_comb - c_exp_q;
 
@@ -284,17 +318,14 @@ module FMA_Core
         if (!use_c_q) begin
             // FMUL or FMA with C == 0: pass product directly
             anchor_exp_comb = p_exp_comb + 13'sd56;
-            p_vec_comb      = {55'd0, mul_prod_comb, 1'b0};
             c_vec_comb      = 162'd0;
         end else if (c_dominant_comb) begin
             // C >> P (c_exp - p_exp >= 57): P collapses cleanly into sticky bit 0
             anchor_exp_comb = c_exp_q;
-            p_vec_comb      = 162'd1;
             c_vec_comb      = c_ext;
         end else begin
             // Aligned on P's grid: bit 161 has weight 2^(p_exp + 56), P[105:0] at [106:1]
             anchor_exp_comb = p_exp_comb + 13'sd56;
-            p_vec_comb      = {55'd0, mul_prod_comb, 1'b0};
             if (shamt >= 8'd161) begin
                 c_vec_comb = 162'd1; // C != 0 shifted completely into sticky bit 0
             end else begin
@@ -306,47 +337,90 @@ module FMA_Core
         end
     end
 
-    // Registers latched on MUL -> ADD
-    logic [161:0]       p_vec_q, c_vec_q;
+    // Registers latched on MUL_PP -> MUL_SUM
+    logic [53:0]        pp_ll_q;
+    logic [52:0]        pp_lh_q, pp_hl_q;
+    logic [51:0]        pp_hh_q;
+    logic               c_dominant_q;
+    logic [161:0]       c_vec_q;
     logic signed [12:0] anchor_exp_q;
 
     // ========================================================================
-    // STAGE 2 (ADD): 162-bit Magnitude Add / Subtract
+    // STAGE 2 (MUL_SUM): 3:2 CSA + 79-bit Carry-Select Recombination -> p_vec_q
     // ========================================================================
-    logic [162:0] sum_abs_comb;
-    logic         res_sign_comb;
+    logic [78:0]  csa_a, csa_b, csa_c, csa_sum, csa_carry;
+    logic [81:0]  mul_upper_82;
+    logic [105:0] mul_prod_comb;
+    logic [161:0] p_vec_comb;
 
     always_comb begin
-        logic [162:0] diff_pc;
-        diff_pc = 163'd0;
+        csa_a        = {pp_hh_q, pp_ll_q[53:27]};
+        csa_b        = {26'd0, pp_lh_q};
+        csa_c        = {26'd0, pp_hl_q};
+        csa_sum      = csa_a ^ csa_b ^ csa_c;
+        csa_carry    = {((csa_a[77:0] & csa_b[77:0]) | (csa_b[77:0] & csa_c[77:0]) | (csa_a[77:0] & csa_c[77:0])), 1'b0};
+        mul_upper_82 = add81_cs({2'b00, csa_sum}, {2'b00, csa_carry}, 1'b0);
+        mul_prod_comb = {mul_upper_82[78:0], pp_ll_q[26:0]};
+        p_vec_comb    = c_dominant_q ? 162'd1 : {55'd0, mul_prod_comb, 1'b0};
+    end
+
+    // Register latched on MUL_SUM -> ADD_LO
+    logic [161:0] p_vec_q;
+
+    // ========================================================================
+    // STAGE 3 (ADD_LO) & STAGE 4 (ADD_HI): Split 163-bit Magnitude Add / Sub
+    //   Each stage uses 3-segment carry-select (27-bit carry depth).
+    // ========================================================================
+    logic [81:0] add_pc_lo_comb, sub_cp_lo_comb;
+    always_comb begin
         if (!eff_sub_q || !use_c_q) begin
-            sum_abs_comb  = {1'b0, p_vec_q} + {1'b0, c_vec_q};
-            res_sign_comb = prod_sign_q;
+            add_pc_lo_comb = add81_cs(p_vec_q[80:0], c_vec_q[80:0], 1'b0);
+            sub_cp_lo_comb = 82'd0;
         end else begin
-            diff_pc = {1'b0, p_vec_q} - {1'b0, c_vec_q};
-            if (!diff_pc[162]) begin
-                sum_abs_comb  = diff_pc;
+            add_pc_lo_comb = add81_cs(p_vec_q[80:0], ~c_vec_q[80:0], 1'b1);
+            sub_cp_lo_comb = add81_cs(c_vec_q[80:0], ~p_vec_q[80:0], 1'b1);
+        end
+    end
+
+    // Registers latched on ADD_LO -> ADD_HI
+    logic [80:0] sum_pc_lo_q, sum_cp_lo_q;
+    logic        add_c_lo_q,  sub_cp_c_lo_q;
+
+    logic [162:0] sum_abs_comb;
+    logic         res_sign_comb;
+    logic [81:0]  add_pc_hi_comb, sub_cp_hi_comb;
+
+    always_comb begin
+        if (!eff_sub_q || !use_c_q) begin
+            add_pc_hi_comb = add81_cs(p_vec_q[161:81], c_vec_q[161:81], add_c_lo_q);
+            sub_cp_hi_comb = 82'd0;
+            sum_abs_comb   = {add_pc_hi_comb, sum_pc_lo_q};
+            res_sign_comb  = prod_sign_q;
+        end else begin
+            add_pc_hi_comb = add81_cs(p_vec_q[161:81], ~c_vec_q[161:81], add_c_lo_q);
+            sub_cp_hi_comb = add81_cs(c_vec_q[161:81], ~p_vec_q[161:81], sub_cp_c_lo_q);
+            if (add_pc_hi_comb[81]) begin
+                sum_abs_comb  = {1'b0, add_pc_hi_comb[80:0], sum_pc_lo_q};
                 res_sign_comb = prod_sign_q;
             end else begin
-                sum_abs_comb  = {1'b0, c_vec_q} - {1'b0, p_vec_q};
+                sum_abs_comb  = {1'b0, sub_cp_hi_comb[80:0], sum_cp_lo_q};
                 res_sign_comb = c_sign_q;
             end
         end
     end
 
-    // Registers latched on ADD -> NORM
+    // Registers latched on ADD_HI -> LZC
     logic [162:0]       sum_abs_q;
     logic               res_sign_q;
     logic signed [12:0] top_exp_q;
 
     // ========================================================================
-    // STAGE 3 (NORM): 163-bit Leading Zero Count & Left Normalization Shift
+    // STAGE 5 (LZC): 163-bit Leading Zero Count
     // ========================================================================
     logic [191:0]       lzc_in_192;
     logic [6:0]         lzc_hi, lzc_mid, lzc_lo;
     logic               lzc_valid_comb;
     logic [7:0]         lzc_cnt_comb;
-    logic [162:0]       norm_sig_comb;
     logic signed [12:0] norm_exp_comb;
 
     assign lzc_in_192 = {sum_abs_q, 29'd0};
@@ -361,24 +435,32 @@ module FMA_Core
         else                 lzc_cnt_comb = 8'd128 + {2'd0, lzc_lo[5:0]};
     end
 
-    assign norm_sig_comb = sum_abs_q << lzc_cnt_comb;
     assign norm_exp_comb = top_exp_q - $signed({5'd0, lzc_cnt_comb});
 
-    // Registers latched on NORM -> ROUND
-    logic [54:0]        norm_top_q;    // norm_sig[162:108] = 53-bit sig + G + R
-    logic               norm_sticky_q; // |norm_sig[107:0]
+    // Registers latched on LZC -> SHIFT
+    logic [7:0]         lzc_cnt_q;
     logic signed [12:0] norm_exp_q;
     logic               norm_zero_q;
 
     // ========================================================================
-    // STAGE 4 (ROUND): Gradual Underflow Right-Shift, IEEE-754 Rounding & Pack
+    // STAGE 6 (SHIFT): 163-bit Left Normalization Shift & 108-bit Sticky OR
+    // ========================================================================
+    logic [162:0] norm_sig_comb;
+    assign norm_sig_comb = sum_abs_q << lzc_cnt_q;
+
+    // Registers latched on SHIFT -> SUBNORM
+    logic [54:0] norm_top_q;    // norm_sig[162:108] = 53-bit sig + G + R
+    logic        norm_sticky_q; // |norm_sig[107:0]
+
+    // ========================================================================
+    // STAGE 7 (SUBNORM): Gradual Underflow Right-Shift & Sticky Computation
     // ========================================================================
     logic signed [12:0] min_norm_exp;
     logic               subnormal_path;
     logic signed [12:0] sub_rshift_s;
-    logic [52:0]        round_frac_in;
-    logic               round_g_in, round_r_in, round_s_in;
-    logic signed [12:0] round_exp_in;
+    logic [52:0]        sub_frac_comb;
+    logic               sub_g_comb, sub_r_comb, sub_s_comb;
+    logic signed [12:0] sub_exp_comb;
 
     assign min_norm_exp   = fmt_q ? 13'sd1 : 13'sd897;
     assign subnormal_path = !norm_zero_q && (norm_exp_q < min_norm_exp);
@@ -396,31 +478,39 @@ module FMA_Core
         sub_sticky_out = 1'b0;
 
         if (subnormal_path) begin
-            round_exp_in = min_norm_exp;
+            sub_exp_comb = min_norm_exp;
             if (sub_rshift_s >= 13'sd56) begin
-                round_frac_in = 53'd0;
-                round_g_in    = 1'b0;
-                round_r_in    = 1'b0;
-                round_s_in    = 1'b1; // Guaranteed non-zero magnitude
+                sub_frac_comb = 53'd0;
+                sub_g_comb    = 1'b0;
+                sub_r_comb    = 1'b0;
+                sub_s_comb    = 1'b1; // Guaranteed non-zero magnitude
             end else begin
                 sub_shifted    = sub_in >> sub_rshift_s[5:0];
                 sub_mask       = ~(56'hFF_FFFF_FFFF_FFFF << sub_rshift_s[5:0]);
                 sub_sticky_out = |(sub_in & sub_mask);
-                round_frac_in  = sub_shifted[55:3];
-                round_g_in     = sub_shifted[2];
-                round_r_in     = sub_shifted[1];
-                round_s_in     = sub_shifted[0] | sub_sticky_out;
+                sub_frac_comb  = sub_shifted[55:3];
+                sub_g_comb     = sub_shifted[2];
+                sub_r_comb     = sub_shifted[1];
+                sub_s_comb     = sub_shifted[0] | sub_sticky_out;
             end
         end else begin
-            round_exp_in  = norm_exp_q;
-            round_frac_in = norm_top_q[54:2];
-            round_g_in    = norm_top_q[1];
-            round_r_in    = norm_top_q[0];
-            round_s_in    = norm_sticky_q;
+            sub_exp_comb  = norm_exp_q;
+            sub_frac_comb = norm_top_q[54:2];
+            sub_g_comb    = norm_top_q[1];
+            sub_r_comb    = norm_top_q[0];
+            sub_s_comb    = norm_sticky_q;
         end
     end
 
-    // IEEE-754 Rounding Logic (Single & Double, All 5 Rounding Modes)
+    // Registers latched on SUBNORM -> ROUND
+    logic [52:0]        round_frac_q;
+    logic               round_g_q, round_r_q, round_s_q;
+    logic signed [12:0] round_exp_q;
+    logic               round_subnorm_q;
+
+    // ========================================================================
+    // STAGE 8 (ROUND): IEEE-754 Rounding (Single & Double) & Pack
+    // ========================================================================
     logic               rnd_lsb, rnd_g, rnd_r, rnd_s;
     logic               round_nx, round_up, mant_ovf;
     logic [52:0]        round_frac_out;
@@ -430,15 +520,15 @@ module FMA_Core
 
     always_comb begin
         if (fmt_q) begin
-            rnd_lsb = round_frac_in[0];
-            rnd_g   = round_g_in;
-            rnd_r   = round_r_in;
-            rnd_s   = round_s_in;
+            rnd_lsb = round_frac_q[0];
+            rnd_g   = round_g_q;
+            rnd_r   = round_r_q;
+            rnd_s   = round_s_q;
         end else begin
-            rnd_lsb = round_frac_in[29];
-            rnd_g   = round_frac_in[28];
-            rnd_r   = round_frac_in[27];
-            rnd_s   = (|round_frac_in[26:0]) | round_g_in | round_r_in | round_s_in;
+            rnd_lsb = round_frac_q[29];
+            rnd_g   = round_frac_q[28];
+            rnd_r   = round_frac_q[27];
+            rnd_s   = (|round_frac_q[26:0]) | round_g_q | round_r_q | round_s_q;
         end
     end
 
@@ -455,11 +545,11 @@ module FMA_Core
         endcase
     end
 
-    assign mant_ovf       = (fmt_q ? (&round_frac_in) : (&round_frac_in[52:29])) & round_up;
+    assign mant_ovf       = (fmt_q ? (&round_frac_q) : (&round_frac_q[52:29])) & round_up;
     assign round_frac_out = mant_ovf ? {1'b1, 52'd0}
-                                     : (fmt_q ? (round_frac_in + {52'd0, round_up})
-                                              : {round_frac_in[52:29] + {23'd0, round_up}, 29'd0});
-    assign round_exp_out  = mant_ovf ? (round_exp_in + 13'sd1) : round_exp_in;
+                                     : (fmt_q ? (round_frac_q + {52'd0, round_up})
+                                              : {round_frac_q[52:29] + {23'd0, round_up}, 29'd0});
+    assign round_exp_out  = mant_ovf ? (round_exp_q + 13'sd1) : round_exp_q;
 
     assign round_ovf_to_inf = (rm_q == RM_RNE) || (rm_q == RM_RMM) ||
                               ((rm_q == RM_RDN) &&  res_sign_q) ||
@@ -474,34 +564,19 @@ module FMA_Core
     logic [4:0]  flags_reg;
     logic        fsm_done_reg;
 
+    // Control & Output Registers (async reset)
     always_ff @(posedge clk or posedge reset) begin
         if (reset) begin
             state          <= IDLE;
             fsm_done_reg   <= 1'b0;
             flags_reg      <= 5'd0;
             fsm_result_reg <= 64'd0;
-            a_norm_q       <= 53'd0;
-            b_norm_q       <= 53'd0;
-            c_norm_q       <= 53'd0;
-            a_exp_q        <= 13'sd0;
-            b_exp_q        <= 13'sd0;
-            c_exp_q        <= 13'sd0;
             prod_sign_q    <= 1'b0;
             c_sign_q       <= 1'b0;
             eff_sub_q      <= 1'b0;
             use_c_q        <= 1'b0;
             fmt_q          <= 1'b0;
             rm_q           <= 3'd0;
-            p_vec_q        <= 162'd0;
-            c_vec_q        <= 162'd0;
-            anchor_exp_q   <= 13'sd0;
-            sum_abs_q      <= 163'd0;
-            res_sign_q     <= 1'b0;
-            top_exp_q      <= 13'sd0;
-            norm_top_q     <= 55'd0;
-            norm_sticky_q  <= 1'b0;
-            norm_exp_q     <= 13'sd0;
-            norm_zero_q    <= 1'b0;
         end else begin
             state <= next_state;
 
@@ -511,12 +586,6 @@ module FMA_Core
                     flags_reg    <= 5'd0;
 
                     if (start && !is_fast_op) begin
-                        a_norm_q    <= a_norm_comb;
-                        b_norm_q    <= b_norm_comb;
-                        c_norm_q    <= c_norm_comb;
-                        a_exp_q     <= a_exp_comb;
-                        b_exp_q     <= b_exp_comb;
-                        c_exp_q     <= c_exp_comb;
                         prod_sign_q <= prod_sign_in;
                         c_sign_q    <= c_sign_in;
                         eff_sub_q   <= eff_sub_in;
@@ -526,26 +595,8 @@ module FMA_Core
                     end
                 end
 
-                MUL: begin
+                MUL_PP, MUL_SUM, ADD_LO, ADD_HI, LZC, SHIFT, SUBNORM: begin
                     fsm_done_reg <= 1'b0;
-                    p_vec_q      <= p_vec_comb;
-                    c_vec_q      <= c_vec_comb;
-                    anchor_exp_q <= anchor_exp_comb;
-                end
-
-                ADD: begin
-                    fsm_done_reg <= 1'b0;
-                    sum_abs_q    <= sum_abs_comb;
-                    res_sign_q   <= res_sign_comb;
-                    top_exp_q    <= anchor_exp_q + 13'sd1;
-                end
-
-                NORM: begin
-                    fsm_done_reg  <= 1'b0;
-                    norm_top_q    <= norm_sig_comb[162:108];
-                    norm_sticky_q <= |norm_sig_comb[107:0];
-                    norm_exp_q    <= norm_exp_comb;
-                    norm_zero_q   <= !lzc_valid_comb;
                 end
 
                 ROUND: begin
@@ -554,7 +605,7 @@ module FMA_Core
                         // Exact cancellation to zero (IEEE-754 Section 6.3 sign rule)
                         fsm_result_reg <= pack_zero(rm_q == RM_RDN, fmt_q);
                         flags_reg      <= 5'b00000;
-                    end else if (subnormal_path) begin
+                    end else if (round_subnorm_q) begin
                         if (round_frac_out[52]) begin
                             // Rounded up from max subnormal to min normal (tininess after rounding: UF=0)
                             fsm_result_reg <= fmt_q ? {res_sign_q, 11'd1, 52'd0}
@@ -586,14 +637,83 @@ module FMA_Core
         end
     end
 
+    // Wide Internal Datapath Registers (no async reset to minimize reset fanout & area)
+    always_ff @(posedge clk) begin
+        case (state)
+            IDLE: begin
+                if (start && !is_fast_op) begin
+                    a_norm_q <= a_norm_comb;
+                    b_norm_q <= b_norm_comb;
+                    c_norm_q <= c_norm_comb;
+                    a_exp_q  <= a_exp_comb;
+                    b_exp_q  <= b_exp_comb;
+                    c_exp_q  <= c_exp_comb;
+                end
+            end
+
+            MUL_PP: begin
+                pp_ll_q      <= pp_ll_comb;
+                pp_lh_q      <= pp_lh_comb;
+                pp_hl_q      <= pp_hl_comb;
+                pp_hh_q      <= pp_hh_comb;
+                c_dominant_q <= c_dominant_comb;
+                c_vec_q      <= c_vec_comb;
+                anchor_exp_q <= anchor_exp_comb;
+            end
+
+            MUL_SUM: begin
+                p_vec_q <= p_vec_comb;
+            end
+
+            ADD_LO: begin
+                sum_pc_lo_q   <= add_pc_lo_comb[80:0];
+                add_c_lo_q    <= add_pc_lo_comb[81];
+                sum_cp_lo_q   <= sub_cp_lo_comb[80:0];
+                sub_cp_c_lo_q <= sub_cp_lo_comb[81];
+            end
+
+            ADD_HI: begin
+                sum_abs_q  <= sum_abs_comb;
+                res_sign_q <= res_sign_comb;
+                top_exp_q  <= anchor_exp_q + 13'sd1;
+            end
+
+            LZC: begin
+                lzc_cnt_q   <= lzc_cnt_comb;
+                norm_exp_q  <= norm_exp_comb;
+                norm_zero_q <= !lzc_valid_comb;
+            end
+
+            SHIFT: begin
+                norm_top_q    <= norm_sig_comb[162:108];
+                norm_sticky_q <= |norm_sig_comb[107:0];
+            end
+
+            SUBNORM: begin
+                round_frac_q    <= sub_frac_comb;
+                round_g_q       <= sub_g_comb;
+                round_r_q       <= sub_r_comb;
+                round_s_q       <= sub_s_comb;
+                round_exp_q     <= sub_exp_comb;
+                round_subnorm_q <= subnormal_path;
+            end
+
+            default: ;
+        endcase
+    end
+
     // FSM Next-State Logic
     always_comb begin
         next_state = state;
         case (state)
-            IDLE:    if (start && !is_fast_op) next_state = MUL;
-            MUL:     next_state = ADD;
-            ADD:     next_state = NORM;
-            NORM:    next_state = ROUND;
+            IDLE:    if (start && !is_fast_op) next_state = MUL_PP;
+            MUL_PP:  next_state = MUL_SUM;
+            MUL_SUM: next_state = ADD_LO;
+            ADD_LO:  next_state = ADD_HI;
+            ADD_HI:  next_state = LZC;
+            LZC:     next_state = SHIFT;
+            SHIFT:   next_state = SUBNORM;
+            SUBNORM: next_state = ROUND;
             ROUND:   next_state = IDLE;
             default: next_state = IDLE;
         endcase
@@ -602,6 +722,7 @@ module FMA_Core
     // Unused-signal sink for Verilator -Wall cleanliness
     logic _unused_fma;
     assign _unused_fma = &{1'b0, lzc_a_res[6], lzc_b_res[6], lzc_c_res[6],
+                           mul_upper_82[81:79], sub_cp_hi_comb[81],
                            round_exp_out[12:11], round_exp_s[10:8], sub_rshift_s[12:6]};
 
     // Output Routing

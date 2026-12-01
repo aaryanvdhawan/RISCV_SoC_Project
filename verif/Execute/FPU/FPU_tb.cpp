@@ -586,7 +586,7 @@ static GoldenResult golden_fma_subcore(uint8_t ctrl, uint8_t fmt, uint8_t rm,
         return g;
     }
 
-    g.expected_latency = 6;
+    g.expected_latency = 10;
     uint64_t sigA = 0, sigB = 0, sigC = 0;
     int expA = 0, expB = 0, expC = 0;
     normalize_finite_operand(opA, fmt, sigA, expA);
@@ -709,7 +709,7 @@ static GoldenResult golden_div_round_pack(uint8_t sign, int32_t e_res, uint64_t 
                                           uint8_t g, uint8_t r, uint8_t s,
                                           uint8_t fmt, uint8_t rm) {
     GoldenResult gr{};
-    gr.expected_latency = fmt ? 30ULL : 15ULL;
+    gr.expected_latency = fmt ? 32ULL : 17ULL;
 
     const int p     = fmt ? 53 : 24;
     const int e_min = fmt ? -1022 : -126;
@@ -933,7 +933,7 @@ static GoldenResult golden_acu_subcore(uint8_t ctrl, uint8_t f3, uint8_t fmt, ui
             break;
         }
         case CTRL_FCVT_I2F: {
-            g.expected_latency = 2;
+            g.expected_latency = 3;
             uint8_t  i2f_sign = rs2s ? 0U : (uint8_t)((rs1_int >> 31) & 1U);
             uint32_t i2f_abs  = i2f_sign ? (0U - rs1_int) : rs1_int;
             if (i2f_abs == 0U) {
@@ -961,7 +961,7 @@ static GoldenResult golden_acu_subcore(uint8_t ctrl, uint8_t f3, uint8_t fmt, ui
             break;
         }
         case CTRL_FCVT_F2I: {
-            g.expected_latency = 2;
+            g.expected_latency = 3;
             const uint64_t SAT_SMAX = 0x000000007FFFFFFFULL;
             const uint64_t SAT_SMIN = 0xFFFFFFFF80000000ULL;
             const uint64_t SAT_UMAX = 0xFFFFFFFFFFFFFFFFULL;
@@ -1038,6 +1038,7 @@ static GoldenResult golden_acu_subcore(uint8_t ctrl, uint8_t f3, uint8_t fmt, ui
                 else if (a_is_inf)  { g.result = pack_inf(a.sign, 0); g.fflags = 0; }
                 else if (a_is_zero) { g.result = pack_zero(a.sign, 0); g.fflags = 0; }
                 else if (a_exp_eff < 897U) {
+                    g.expected_latency = 3;
                     uint32_t shift = 897U - (uint32_t)a_exp_eff;
                     uint64_t frac_in = 0;
                     uint8_t sticky = 0;
@@ -1057,6 +1058,7 @@ static GoldenResult golden_acu_subcore(uint8_t ctrl, uint8_t f3, uint8_t fmt, ui
                         g.fflags = r.inexact ? (FLAG_UF | FLAG_NX) : 0;
                     }
                 } else {
+                    g.expected_latency = 3;
                     RoundOut r = golden_round_unit(0, a.sign, rm, a_exp_eff, a_frac53, 0, 0, 0);
                     if (r.exp_out >= 1151U) {
                         g.result = ovf_to_inf(rm, a.sign) ? pack_inf(a.sign, 0) : pack_max_finite(a.sign, 0);
@@ -1090,7 +1092,7 @@ static GoldenResult golden_acu_subcore(uint8_t ctrl, uint8_t f3, uint8_t fmt, ui
                 }
                 break;
             }
-            g.expected_latency = 4;
+            g.expected_latency = 5;
             bool swap_ab = a_mag_lt_b;
             uint16_t algn_exp       = swap_ab ? b_exp_eff : a_exp_eff;
             uint16_t small_exp_eff  = swap_ab ? a_exp_eff : b_exp_eff;
@@ -1372,7 +1374,7 @@ public:
             push_op("ACU", "FCLASS sNaN", CTRL_FMV_CLASS, 1, fmt, sn);
             push_op("ACU", "FCLASS qNaN", CTRL_FMV_CLASS, 1, fmt, qn);
 
-            // FADD / FSUB special (3c), normal, cancel, overflow, subnormal (6c)
+            // FADD / FSUB special (3c), normal, cancel, overflow, subnormal (7c)
             push_op("ACU", "FADD +Inf+-Inf", CTRL_FADD, RM_RNE, fmt, pi, ni);
             push_op("ACU", "FADD 1+sNaN",    CTRL_FADD, RM_RNE, fmt, p1, sn);
             for (uint8_t rm = 0; rm <= 4; ++rm) {
@@ -1424,7 +1426,7 @@ public:
             push_op("FMA", "FMADD 0*1 + 3.0",          CTRL_FMADD,  RM_RNE, fmt, p0, p1, p3);
             push_op("FMA", "FMSUB +0*1 - +0 (RDN)",    CTRL_FMSUB,  RM_RDN, fmt, p0, p1, p0);
 
-            // Finite non-zero all 5 ops (8c total FPU)
+            // Finite non-zero all 5 ops (12c total FPU)
             push_op("FMA", "FMUL 1.5*3.0",            CTRL_FMUL,   RM_RNE, fmt, p15, p3, sn);
             push_op("FMA", "FMADD 1.5*2.0+3.0",       CTRL_FMADD,  RM_RNE, fmt, p15, p2, p3);
             push_op("FMA", "FMSUB 1.5*2.0-3.0 (RDN)", CTRL_FMSUB,  RM_RDN, fmt, p15, p2, p3);
@@ -1469,7 +1471,7 @@ public:
             push_op("DIV", "FSQRT +Inf -> +Inf",       CTRL_FSQRT, RM_RNE, fmt, pi, sn);
             push_op("DIV", "FSQRT -Inf -> qNaN NV",    CTRL_FSQRT, RM_RNE, fmt, ni, p0);
 
-            // Finite multi-cycle (17c Single, 32c Double)
+            // Finite multi-cycle (19c Single, 34c Double)
             push_op("DIV", "FSQRT 4.0 (ignores sNaN B)", CTRL_FSQRT, RM_RNE, fmt, p4, sn);
             push_op("DIV", "FSQRT 2.0 (inexact)",        CTRL_FSQRT, RM_RNE, fmt, p2, p0);
             push_op("DIV", "FSQRT min_sub",              CTRL_FSQRT, RM_RNE, fmt, sb, p0);
@@ -1528,10 +1530,10 @@ public:
 
         // 4d. Downstream stall_mem Hold in WRITE_BACK (All 3 Sub-Cores)
         push_op("STALL_MEM", "ACU fast-path + 3c stall_mem", CTRL_FSGNJ,  1,      1, d_p1_5, d_n7_5, 0, 0, 0, RM_RNE, 3);
-        push_op("STALL_MEM", "ACU 6c FADD + 4c stall_mem",   CTRL_FADD,   RM_RNE, 1, d_p1_5, d_p3,   0, 0, 0, RM_RNE, 4);
-        push_op("STALL_MEM", "FMA 8c FMADD + 3c stall_mem",  CTRL_FMADD,  RM_RNE, 1, d_p1_5, d_p2,   d_p3, 0, 0, RM_RNE, 3);
-        push_op("STALL_MEM", "DIV 17c FDIV.S + 5c stall_mem",CTRL_FDIV,   RM_RNE, 0, s_p1,   s_p3,   0, 0, 0, RM_RNE, 5);
-        push_op("STALL_MEM", "DIV 32c FSQRT.D + 2c stall_mem",CTRL_FSQRT, RM_RNE, 1, d_p2,   0,      0, 0, 0, RM_RNE, 2);
+        push_op("STALL_MEM", "ACU 7c FADD + 4c stall_mem",   CTRL_FADD,   RM_RNE, 1, d_p1_5, d_p3,   0, 0, 0, RM_RNE, 4);
+        push_op("STALL_MEM", "FMA 12c FMADD + 3c stall_mem", CTRL_FMADD,  RM_RNE, 1, d_p1_5, d_p2,   d_p3, 0, 0, RM_RNE, 3);
+        push_op("STALL_MEM", "DIV 19c FDIV.S + 5c stall_mem",CTRL_FDIV,   RM_RNE, 0, s_p1,   s_p3,   0, 0, 0, RM_RNE, 5);
+        push_op("STALL_MEM", "DIV 34c FSQRT.D + 2c stall_mem",CTRL_FSQRT, RM_RNE, 1, d_p2,   0,      0, 0, 0, RM_RNE, 2);
 
         // 4e. Boundary Operand Latch Isolation (Mutate EX Inputs While fpu_stall == 1)
         push_op("ISOLATE", "ACU FADD.D boundary isolation",  CTRL_FADD,  RM_RNE, 1, d_p1_5, d_p3, 0,    0, 0, RM_RNE, 1, true);

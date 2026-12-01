@@ -12,10 +12,6 @@
       {
         "parent_module": "L1D_Cache_64",
         "instance_name": "u_data_sram"
-      },
-      {
-        "parent_module": "L1D_Cache_64_PD",
-        "instance_name": "u_data_sram"
       }
     ],
     "submodules": []

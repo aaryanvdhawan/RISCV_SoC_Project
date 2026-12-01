@@ -11,7 +11,7 @@
 //   - Special cases (1c fast path): qNaN, sNaN, 0*Inf (+qNaN -> NV=1),
 //     (+Inf)+(-Inf), same-sign Infs, FMUL ignoring opC (even sNaN/Inf),
 //     signed zeros (+0/-0 under RDN vs other modes), 0 + finite C
-//   - Finite non-zero path (6c / 5 clock edges): exact cancellation to zero,
+//   - Finite non-zero path (10c / 9 clock edges): exact cancellation to zero,
 //     single-rounding precision, subnormal inputs (standard & raw exp==0),
 //     gradual underflow, tininess-after-rounding (max_sub -> min_norm, UF=0),
 //     intermediate product overflow/underflow with opC, C-dominant/P-dominant
@@ -403,7 +403,7 @@ struct UInt256 {
 struct GoldenResult {
     uint64_t result = 0;
     uint8_t  fflags = 0;
-    uint64_t exp_latency = 1; // 1c fast path, 6c finite non-zero path
+    uint64_t exp_latency = 1; // 1c fast path, 10c finite non-zero path
 };
 
 static void normalize_finite_operand(const FpUnpacked& fp, uint8_t fmt,
@@ -499,8 +499,8 @@ static GoldenResult golden_fma(uint8_t ctrl, uint8_t fmt, uint8_t rm,
         return g;
     }
 
-    // Finite non-zero path: 5 clock edges / 6c inclusive
-    g.exp_latency = 6;
+    // Finite non-zero path: 9 clock edges / 10c inclusive
+    g.exp_latency = 10;
 
     uint64_t sigA = 0, sigB = 0, sigC = 0;
     int expA = 0, expB = 0, expC = 0;
@@ -1181,10 +1181,10 @@ public:
             rst_tx.opC     = fp_from_ieee64(D_ONE);
             rst_tx.desc    = "mid-fsm-async-reset";
             rst_tx.inject_mid_reset   = true;
-            rst_tx.reset_after_cycles = 2; // assert reset in ADD state
+            rst_tx.reset_after_cycles = 4; // assert reset mid-FSM (ADD_HI state)
             tx_queue.push(rst_tx);
             // Immediately follow with normal finite & fast-path ops to confirm clean recovery
-            push_d(CTRL_FMADD, RM_RNE, D_TWO, D_THREE, D_ONE, "post-reset-6c-D");
+            push_d(CTRL_FMADD, RM_RNE, D_TWO, D_THREE, D_ONE, "post-reset-10c-D");
             push_s(CTRL_FMUL,  RM_RNE, S_PZERO, S_THREE, S_ONE, "post-reset-1c-S");
         }
 
@@ -1568,7 +1568,7 @@ int main(int argc, char** argv) {
 
     uint64_t sim_time = 0;
     uint64_t cycle = 0;
-    const uint64_t max_cycles = 50000;
+    const uint64_t max_cycles = 60000;
     int idle_drain = 0;
 
     dut->clk = 0;

@@ -12,7 +12,7 @@
 //     qNaN, sNaN, 0/0, Inf/Inf, Inf/finite, Inf/0 (DZ=0), finite/0 (DZ=1),
 //     0/finite, 0/Inf, finite/Inf, FSQRT(+/-0, +Inf, -Inf, -finite, NaN)
 //   - FSQRT opB isolation (sNaN/qNaN/0/Inf on opB completely ignored)
-//   - Multi-cycle Radix-4 restoring FSM (15c Single, 30c Double):
+//   - Multi-cycle 5-state Radix-4 restoring FSM (17c Single, 32c Double):
 //     exact & inexact normals, exact halfway ties (RNE vs RMM), subnormal
 //     inputs (standard & raw exp==0), gradual underflow, tininess-after-
 //     rounding (max_sub -> min_norm with UF=0, NX=1), overflow saturation
@@ -323,7 +323,7 @@ static uint64_t isqrt128(__uint128_t n) {
 struct GoldenResult {
     uint64_t result = 0;
     uint8_t  fflags = 0;
-    uint64_t expected_latency = 1; // 1c fast path, 15c Single, 30c Double
+    uint64_t expected_latency = 1; // 1c fast path, 17c Single, 32c Double
 };
 
 static void normalize_finite_nonzero(const FpUnpacked& fp, uint8_t fmt,
@@ -346,7 +346,7 @@ static GoldenResult round_and_pack(uint8_t sign, int32_t e_res, uint64_t sig_p,
                                    uint8_t g, uint8_t r, uint8_t s,
                                    uint8_t fmt, uint8_t rm) {
     GoldenResult gr;
-    gr.expected_latency = fmt ? 30ULL : 15ULL;
+    gr.expected_latency = fmt ? 32ULL : 17ULL;
 
     const int p     = fmt ? 53 : 24;
     const int e_min = fmt ? -1022 : -126;
@@ -770,8 +770,8 @@ public:
             << "  Passed=" << passed
             << "  Failed=" << failed
             << "  (Fast1c=" << total_fast
-            << ", Single15c=" << total_single
-            << ", Double30c=" << total_double << ")\n";
+            << ", Single17c=" << total_single
+            << ", Double32c=" << total_double << ")\n";
         ofs << "========================================================================================================================================\n";
         ofs.close();
     }
@@ -1086,12 +1086,18 @@ public:
         }
 
         // --------------------------------------------------------------------
-        // 6. Asynchronous Reset Mid-FSM Recovery Test
+        // 6. Asynchronous Reset Mid-FSM Recovery Test (PRE_ALIGN, ITER, NORM, ROUND)
         // --------------------------------------------------------------------
+        push_d(CTRL_FDIV,  RM_RNE, D_ONE, D_THREE, "FDIV.D aborted in PRE_ALIGN by async reset", false, false, true, 0);
+        push_d(CTRL_FDIV,  RM_RNE, D_FOUR, D_TWO,  "FDIV.D post-PRE_ALIGN reset recovery");
         push_d(CTRL_FDIV,  RM_RNE, D_ONE, D_THREE, "FDIV.D aborted mid-ITER by async reset", false, false, true, 7);
-        push_d(CTRL_FDIV,  RM_RNE, D_FOUR, D_TWO,  "FDIV.D post-reset recovery check");
+        push_d(CTRL_FDIV,  RM_RNE, D_FOUR, D_TWO,  "FDIV.D post-ITER reset recovery");
         push_s(CTRL_FSQRT, RM_RNE, S_TWO, S_PZERO, "FSQRT.S aborted mid-ITER by async reset", false, false, true, 5);
-        push_s(CTRL_FSQRT, RM_RNE, S_FOUR, S_PZERO,"FSQRT.S post-reset recovery check");
+        push_s(CTRL_FSQRT, RM_RNE, S_FOUR, S_PZERO,"FSQRT.S post-ITER reset recovery");
+        push_s(CTRL_FDIV,  RM_RNE, S_ONE, S_THREE, "FDIV.S aborted in NORM by async reset", false, false, true, 13);
+        push_s(CTRL_FDIV,  RM_RNE, S_THREE, S_TWO, "FDIV.S post-NORM reset recovery");
+        push_s(CTRL_FSQRT, RM_RNE, S_THREE, S_PZERO, "FSQRT.S aborted in ROUND by async reset", false, false, true, 14);
+        push_s(CTRL_FSQRT, RM_RNE, S_ONE, S_PZERO,   "FSQRT.S post-ROUND reset recovery");
 
         // --------------------------------------------------------------------
         // 7. Seeded Constrained-Random Stress (400 randomized transactions)
@@ -1222,8 +1228,8 @@ public:
         v.passed = res_ok && fl_ok && lat_ok;
 
         if (gr.expected_latency == 1)       fast_count++;
-        else if (gr.expected_latency == 15) single_count++;
-        else if (gr.expected_latency == 30) double_count++;
+        else if (gr.expected_latency == 17) single_count++;
+        else if (gr.expected_latency == 32) double_count++;
 
         if (v.passed) {
             pass_count++;
@@ -1575,8 +1581,8 @@ int main(int argc, char** argv) {
               << std::dec << std::nouppercase << " (" << seed << ")\n";
     std::cout << " Sequences Verified      : " << (chk.pass_count + chk.fail_count) << "\n";
     std::cout << "   Fast Path (1c)        : " << chk.fast_count << "\n";
-    std::cout << "   Single FSM (15c)      : " << chk.single_count << "\n";
-    std::cout << "   Double FSM (30c)      : " << chk.double_count << "\n";
+    std::cout << "   Single FSM (17c)      : " << chk.single_count << "\n";
+    std::cout << "   Double FSM (32c)      : " << chk.double_count << "\n";
     std::cout << " Passed                  : " << chk.pass_count << "\n";
     std::cout << " Failed                  : " << chk.fail_count << "\n";
     std::cout << " Total Cycles            : " << cycle << "\n";

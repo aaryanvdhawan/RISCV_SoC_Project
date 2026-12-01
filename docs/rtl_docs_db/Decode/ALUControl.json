@@ -10,10 +10,6 @@
   "hierarchy": {
     "instantiated_by": [
       {
-        "parent_module": "RISCV_Core_PD",
-        "instance_name": "alu_control"
-      },
-      {
         "parent_module": "RISCV_Core",
         "instance_name": "alu_control"
       }

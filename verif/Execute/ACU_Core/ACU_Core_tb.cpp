@@ -566,7 +566,7 @@ public:
         push_idle("Idle between fast-path and conversion suites");
 
         // ====================================================================
-        // 5. Registered IDLE Path (2c): FCVT.S/D.W & FCVT.S/D.WU (All 5 RMs)
+        // 5. Registered Path (3c: IDLE -> ROUND -> IDLE): FCVT.S/D.W & FCVT.S/D.WU (All 5 RMs)
         // ====================================================================
         const std::vector<uint32_t> i2f_vals = {
             0x00000000U, 0x00000001U, 0xFFFFFFFFU, 0x00000002U, 0xFFFFFFFEU,
@@ -589,7 +589,7 @@ public:
         }
 
         // ====================================================================
-        // 6. Registered IDLE Path (2c): FCVT.W(U).S/D (All 5 RMs, Round-Before-Range)
+        // 6. Registered Path (3c: IDLE -> ROUND -> IDLE): FCVT.W(U).S/D (All 5 RMs, Round-Before-Range)
         // ====================================================================
         const std::vector<double> f2i_double_vals = {
             0.0, -0.0, 0.25, -0.25, 0.5, -0.5, 0.75, -0.75,
@@ -630,7 +630,7 @@ public:
         }
 
         // ====================================================================
-        // 7. Registered IDLE Path (2c): FCVT.D.S & FCVT.S.D (All 5 RMs)
+        // 7. Registered Path (2c exact/special, 3c finite FCVT.S.D): FCVT.D.S & FCVT.S.D (All 5 RMs)
         // ====================================================================
         // FCVT.D.S (fmt=1, rs2_subop=0): Single -> Double
         const std::vector<FpUnpacked> cvt_ds_vals = {
@@ -679,7 +679,7 @@ public:
         push_idle("Idle before FADD/FSUB directed suite");
 
         // ====================================================================
-        // 8. FADD.S/D & FSUB.S/D (Special 1c, Normal/Round/OF/UF/Cancel 4c)
+        // 8. FADD.S/D & FSUB.S/D (Special 1c, Normal/Round/OF/UF/Cancel 5c)
         // ====================================================================
         // 8a. Special cases (1c) for both Single and Double
         for (uint8_t fmt = 0; fmt <= 1; ++fmt) {
@@ -889,7 +889,7 @@ public:
 struct GoldenResult {
     uint64_t result = 0;
     uint8_t  fflags = 0;
-    uint64_t expected_latency = 1; // 1=comb fast path, 2=1-edge IDLE reg, 4=3-edge FSM
+    uint64_t expected_latency = 1; // 1=comb fast path, 2=1-edge IDLE reg, 3=2-edge IDLE->ROUND->IDLE, 5=4-edge FSM
 };
 
 struct RoundOut {
@@ -1096,9 +1096,9 @@ public:
                 }
                 break;
             }
-            // --- REGISTERED IDLE PATH (2c): FCVT.S/D.W(U) ---
+            // --- REGISTERED PATH (3c: IDLE -> ROUND -> IDLE): FCVT.S/D.W(U) ---
             case CTRL_FCVT_I2F: {
-                g.expected_latency = 2;
+                g.expected_latency = 3;
                 uint8_t  i2f_sign = rs2s ? 0U : (uint8_t)((tx.rs1_int >> 31) & 1U);
                 uint32_t i2f_abs  = i2f_sign ? (0U - tx.rs1_int) : tx.rs1_int;
                 if (i2f_abs == 0U) {
@@ -1129,9 +1129,9 @@ public:
                 }
                 break;
             }
-            // --- REGISTERED IDLE PATH (2c): FCVT.W(U).S/D (Round Before Range Check) ---
+            // --- REGISTERED PATH (3c: IDLE -> ROUND -> IDLE): FCVT.W(U).S/D (Round Before Range Check) ---
             case CTRL_FCVT_F2I: {
-                g.expected_latency = 2;
+                g.expected_latency = 3;
                 const uint64_t SAT_SMAX = 0x000000007FFFFFFFULL;
                 const uint64_t SAT_SMIN = 0xFFFFFFFF80000000ULL;
                 const uint64_t SAT_UMAX = 0xFFFFFFFFFFFFFFFFULL;
@@ -1218,10 +1218,10 @@ public:
                 }
                 break;
             }
-            // --- REGISTERED IDLE PATH (2c): FCVT.S.D & FCVT.D.S ---
+            // --- REGISTERED PATH (2c exact/special, 3c finite FCVT.S.D): FCVT.S.D & FCVT.D.S ---
             case CTRL_FCVT_SD: {
                 g.expected_latency = 2;
-                if (fmt == 1) { // FCVT.D.S (Single -> Double, exact)
+                if (fmt == 1) { // FCVT.D.S (Single -> Double, exact, 2c)
                     if (a_is_nan) {
                         g.result = canonical_qnan(1);
                         g.fflags = a_is_snan ? FLAG_NV : 0;
@@ -1244,7 +1244,7 @@ public:
                         g.result = pack_fp_result(a, a.sign, 1);
                         g.fflags = 0;
                     }
-                } else { // FCVT.S.D (Double -> Single, 5-mode rounded)
+                } else { // FCVT.S.D (Double -> Single: 2c NaN/Inf/Zero, 3c finite rounded)
                     if (a_is_nan) {
                         g.result = canonical_qnan(0);
                         g.fflags = a_is_snan ? FLAG_NV : 0;
@@ -1255,6 +1255,7 @@ public:
                         g.result = pack_zero(a.sign, 0);
                         g.fflags = 0;
                     } else if (a_exp_eff < 897U) {
+                        g.expected_latency = 3;
                         // Single subnormal / underflow path
                         uint32_t shift = 897U - (uint32_t)a_exp_eff;
                         uint64_t frac_in = 0;
@@ -1278,6 +1279,7 @@ public:
                             g.fflags = r.inexact ? (FLAG_UF | FLAG_NX) : 0;
                         }
                     } else {
+                        g.expected_latency = 3;
                         RoundOut r = golden_round_unit(0, a.sign, rm, a_exp_eff, a_frac53, 0, 0, 0);
                         if (r.exp_out >= 1151U) {
                             g.result = ovf_to_inf(rm, a.sign) ? pack_inf(a.sign, 0) : pack_max_finite(a.sign, 0);
@@ -1293,7 +1295,7 @@ public:
                 }
                 break;
             }
-            // --- FADD / FSUB (1c special fast path, 4c / 3-edge normal FSM) ---
+            // --- FADD / FSUB (1c special fast path, 5c / 4-edge normal FSM) ---
             case CTRL_FADD:
             case CTRL_FSUB: {
                 uint8_t b_eff_sign = (ctrl == CTRL_FSUB) ? (b.sign ^ 1U) : b.sign;
@@ -1321,7 +1323,7 @@ public:
                     break;
                 }
 
-                g.expected_latency = 4;
+                g.expected_latency = 5;
 
                 bool     swap_ab        = a_mag_lt_b;
                 uint16_t algn_exp       = swap_ab ? b_exp_eff : a_exp_eff;
@@ -1833,9 +1835,15 @@ public:
                     event_str = "COMPLETE (" + std::to_string(out_s.latency_cycles) + "c) -> " + verdict;
                 }
             } else {
-                event_str = (ctrl == CTRL_FCVT_I2F || ctrl == CTRL_FCVT_F2I || ctrl == CTRL_FCVT_SD)
-                                ? "LAUNCH (2c reg)"
-                                : "LAUNCH (IDLE -> EXEC)";
+                if (ctrl == CTRL_FCVT_SD) {
+                    FpUnpacked a_tmp = unpack_fp_data_t(in_s.opA);
+                    bool is_2c_cvt = (in_s.fmt == 1) || (a_tmp.is_nan || a_tmp.is_inf || a_tmp.is_zero);
+                    event_str = is_2c_cvt ? "LAUNCH (2c reg)" : "LAUNCH (IDLE -> ROUND)";
+                } else if (ctrl == CTRL_FCVT_I2F || ctrl == CTRL_FCVT_F2I) {
+                    event_str = "LAUNCH (IDLE -> ROUND)";
+                } else {
+                    event_str = "LAUNCH (IDLE -> EXEC)";
+                }
             }
         }
 

@@ -78,9 +78,10 @@ module ACU_Core
     assign is_mv_f2i_class = (FPUCtrl == FPU_FMV_CLASS); // FMV.X.W (Funct3=000) or FCLASS (Funct3=001)
     assign is_mv_i2f       = (FPUCtrl == FPU_FMV_I2F);   // FMV.W.X (Funct3=000)
 
-    // --- 3-State Execution FSM (IDLE -> EXEC -> ROUND -> IDLE) ---
-    // Alignment for FADD/FSUB is folded into IDLE on start; PACK is eliminated.
-    typedef enum logic [1:0] {IDLE, EXEC, ROUND} state_t;
+    // --- 4-State Execution FSM (IDLE -> EXEC -> NORM -> ROUND -> IDLE) ---
+    // Alignment for FADD/FSUB is folded into IDLE on start; FPU_Rounding_Unit is
+    // driven strictly by registered round_*_q inputs in ROUND for high Fmax.
+    typedef enum logic [1:0] {IDLE, EXEC, NORM, ROUND} state_t;
     state_t state, next_state;
 
     logic [63:0] fsm_result_reg;
@@ -240,14 +241,14 @@ module ACU_Core
         end
     end
 
-    // --- FCVT.F2I Combinational Datapath (FCVT.W(U).S/D with full IEEE-754 rm, saturation & NX) ---
+    // --- FCVT.F2I Stage 1 Combinational Datapath (IDLE: Shift & Special-Case Detect) ---
     logic signed [11:0] f2i_exp_unbias;
     logic [84:0]        f2i_shifted;
     logic [32:0]        f2i_int_mag;
-    logic               f2i_g, f2i_rs, f2i_inexact, f2i_round_up;
-    logic [33:0]        f2i_mag_rounded;
-    logic [31:0]        f2i_out_u32;
-    logic               f2i_nv, f2i_nx;
+    logic               f2i_g, f2i_rs;
+    logic               f2i_special;
+    logic [31:0]        f2i_special_res;
+    logic               f2i_special_nv;
 
     always_comb begin
         f2i_exp_unbias  = $signed({1'b0, a_exp_eff}) - 12'sd1023;
@@ -255,98 +256,65 @@ module ACU_Core
         f2i_int_mag     = 33'd0;
         f2i_g           = 1'b0;
         f2i_rs          = 1'b0;
-        f2i_inexact     = 1'b0;
-        f2i_round_up    = 1'b0;
-        f2i_mag_rounded = 34'd0;
-        f2i_out_u32     = 32'd0;
-        f2i_nv          = 1'b0;
-        f2i_nx          = 1'b0;
+        f2i_special     = 1'b0;
+        f2i_special_res = 32'd0;
+        f2i_special_nv  = 1'b0;
 
         if (a_is_nan) begin
-            f2i_out_u32 = rs2_subop ? 32'hFFFF_FFFF : 32'h7FFF_FFFF;
-            f2i_nv      = 1'b1;
+            f2i_special     = 1'b1;
+            f2i_special_res = rs2_subop ? 32'hFFFF_FFFF : 32'h7FFF_FFFF;
+            f2i_special_nv  = 1'b1;
         end else if (a_is_inf) begin
-            if (rs2_subop)
-                f2i_out_u32 = opA.sign ? 32'h0000_0000 : 32'hFFFF_FFFF;
-            else
-                f2i_out_u32 = opA.sign ? 32'h8000_0000 : 32'h7FFF_FFFF;
-            f2i_nv = 1'b1;
+            f2i_special     = 1'b1;
+            f2i_special_res = rs2_subop ? (opA.sign ? 32'h0000_0000 : 32'hFFFF_FFFF)
+                                        : (opA.sign ? 32'h8000_0000 : 32'h7FFF_FFFF);
+            f2i_special_nv  = 1'b1;
         end else if (a_is_zero) begin
-            f2i_out_u32 = 32'd0;
+            f2i_special     = 1'b1;
+            f2i_special_res = 32'd0;
+            f2i_special_nv  = 1'b0;
         end else if (f2i_exp_unbias >= 12'sd33) begin
             // Guaranteed out-of-range for both signed and unsigned 32-bit integers
-            if (rs2_subop)
-                f2i_out_u32 = opA.sign ? 32'h0000_0000 : 32'hFFFF_FFFF;
-            else
-                f2i_out_u32 = opA.sign ? 32'h8000_0000 : 32'h7FFF_FFFF;
-            f2i_nv = 1'b1;
+            f2i_special     = 1'b1;
+            f2i_special_res = rs2_subop ? (opA.sign ? 32'h0000_0000 : 32'hFFFF_FFFF)
+                                        : (opA.sign ? 32'h8000_0000 : 32'h7FFF_FFFF);
+            f2i_special_nv  = 1'b1;
+        end else if (f2i_exp_unbias < -12'sd1) begin
+            f2i_int_mag = 33'd0;
+            f2i_g       = 1'b0;
+            f2i_rs      = 1'b1; // Non-zero finite value < 0.5
+        end else if (f2i_exp_unbias == -12'sd1) begin
+            f2i_int_mag = 33'd0;
+            f2i_g       = opA.frac[52];
+            f2i_rs      = |opA.frac[51:0];
         end else begin
-            // Extract 33-bit integer magnitude + guard (2^-1) + sticky (< 2^-1)
-            if (f2i_exp_unbias < -12'sd1) begin
-                f2i_int_mag = 33'd0;
-                f2i_g       = 1'b0;
-                f2i_rs      = 1'b1; // Non-zero finite value < 0.5
-            end else if (f2i_exp_unbias == -12'sd1) begin
-                f2i_int_mag = 33'd0;
-                f2i_g       = opA.frac[52];
-                f2i_rs      = |opA.frac[51:0];
-            end else begin
-                // 0 <= f2i_exp_unbias <= 32
-                f2i_shifted = {32'd0, opA.frac} << f2i_exp_unbias[5:0];
-                f2i_int_mag = f2i_shifted[84:52];
-                f2i_g       = f2i_shifted[51];
-                f2i_rs      = |f2i_shifted[50:0];
-            end
-
-            f2i_inexact = f2i_g | f2i_rs;
-            case (rm)
-                RM_RNE:  f2i_round_up = f2i_g & (f2i_rs | f2i_int_mag[0]);
-                RM_RTZ:  f2i_round_up = 1'b0;
-                RM_RDN:  f2i_round_up = opA.sign & f2i_inexact;
-                RM_RUP:  f2i_round_up = (~opA.sign) & f2i_inexact;
-                RM_RMM:  f2i_round_up = f2i_g;
-                default: f2i_round_up = 1'b0;
-            endcase
-
-            f2i_mag_rounded = {1'b0, f2i_int_mag} + {33'd0, f2i_round_up};
-
-            // Range check AFTER rounding (per RISC-V ISA specification)
-            if (rs2_subop) begin
-                // Unsigned 32-bit (FCVT.WU.S/D)
-                if (opA.sign && (f2i_mag_rounded != 34'd0)) begin
-                    f2i_out_u32 = 32'h0000_0000;
-                    f2i_nv      = 1'b1;
-                end else if (f2i_mag_rounded > 34'h0_FFFF_FFFF) begin
-                    f2i_out_u32 = 32'hFFFF_FFFF;
-                    f2i_nv      = 1'b1;
-                end else begin
-                    f2i_out_u32 = f2i_mag_rounded[31:0];
-                    f2i_nx      = f2i_inexact;
-                end
-            end else begin
-                // Signed 32-bit (FCVT.W.S/D)
-                if (!opA.sign) begin
-                    if (f2i_mag_rounded > 34'h0_7FFF_FFFF) begin
-                        f2i_out_u32 = 32'h7FFF_FFFF;
-                        f2i_nv      = 1'b1;
-                    end else begin
-                        f2i_out_u32 = f2i_mag_rounded[31:0];
-                        f2i_nx      = f2i_inexact;
-                    end
-                end else begin
-                    if (f2i_mag_rounded > 34'h0_8000_0000) begin
-                        f2i_out_u32 = 32'h8000_0000;
-                        f2i_nv      = 1'b1;
-                    end else begin
-                        f2i_out_u32 = ~f2i_mag_rounded[31:0] + 32'd1;
-                        f2i_nx      = f2i_inexact;
-                    end
-                end
-            end
+            // 0 <= f2i_exp_unbias <= 32
+            f2i_shifted = {32'd0, opA.frac} << f2i_exp_unbias[5:0];
+            f2i_int_mag = f2i_shifted[84:52];
+            f2i_g       = f2i_shifted[51];
+            f2i_rs      = |f2i_shifted[50:0];
         end
     end
 
-    // --- Shared Normalization & Rounding Units ---
+    // --- EXEC Stage: 2-Segment Carry-Select 57-bit Adder/Subtractor ---
+    // Cuts 57-bit ripple-carry chain in half (~29-bit carry depth, 0 extra cycles).
+    logic [56:0] exec_a_57, exec_b_57, exec_b_eff;
+    logic [27:0] exec_sum_lo;
+    logic        exec_c_lo;
+    logic [28:0] exec_sum_hi_0, exec_sum_hi_1;
+    logic [56:0] exec_frac_next;
+
+    always_comb begin
+        exec_a_57  = {1'b0, algn_frac_big};
+        exec_b_57  = {1'b0, algn_frac_small};
+        exec_b_eff = algn_eff_sub ? ~exec_b_57 : exec_b_57;
+        {exec_c_lo, exec_sum_lo} = {1'b0, exec_a_57[27:0]} + {1'b0, exec_b_eff[27:0]} + {28'd0, algn_eff_sub};
+        exec_sum_hi_0  = exec_a_57[56:28] + exec_b_eff[56:28];
+        exec_sum_hi_1  = exec_a_57[56:28] + exec_b_eff[56:28] + 29'd1;
+        exec_frac_next = {exec_c_lo ? exec_sum_hi_1 : exec_sum_hi_0, exec_sum_lo};
+    end
+
+    // --- Shared Normalization Unit (IDLE for FCVT.I2F/FCVT.D.S, NORM for FADD/FSUB) ---
     logic        lzc_sel_i2f;
     logic        lzc_sel_cvt_ds;
     logic [63:0] lzc_in;
@@ -357,16 +325,6 @@ module ACU_Core
     logic        subnormal_path;
     logic [5:0]  norm_shift_amt;
     logic [63:0] shifted_frac;
-
-    logic        round_fmt_in;
-    logic        round_sign_in;
-    logic [11:0] round_exp_in;
-    logic [52:0] round_frac_in;
-    logic        round_g_in, round_r_in, round_s_in;
-    logic [11:0] round_exp_out;
-    logic [52:0] round_frac_out;
-    logic        round_nx;
-    logic        round_ovf_to_inf;
 
     assign lzc_sel_i2f    = (state == IDLE) && is_cvt_i2f;
     assign lzc_sel_cvt_ds = (state == IDLE) && is_cvt_sd && fmt; // FCVT.D.S (subnormal normalization)
@@ -389,60 +347,117 @@ module ACU_Core
     // Clamp left shift at exp_above_min for IEEE-754 gradual underflow (Single & Double)
     assign exp_bias_offset = fmt ? 11'd0 : 11'd896;
     assign exp_above_min   = algn_exp - exp_bias_offset;
-    assign subnormal_path  = (state == ROUND) && ({5'b0, lzc_count} > exp_above_min);
+    assign subnormal_path  = (state == NORM) && ({5'b0, lzc_count} > exp_above_min);
     assign norm_shift_amt  = subnormal_path ? exp_above_min[5:0] : lzc_count;
     assign shifted_frac    = lzc_in << norm_shift_amt;
 
-    // Multiplex shared FPU_Rounding_Unit across ROUND (FADD/FSUB), IDLE FCVT.S.W(U), and IDLE FCVT.S.D
+    // --- Pipeline Registers Feeding ROUND Stage (Isolates FPU_Rounding_Unit & F2I Round) ---
+    logic        round_is_f2i_q;
+    logic        round_fmt_q;
+    logic        round_sign_q;
+    logic [2:0]  round_rm_q;
+    logic [11:0] round_exp_q;
+    logic [52:0] round_frac_q;
+    logic        round_g_q, round_r_q, round_s_q;
+    logic        round_subnorm_q;
+    logic        round_zero_q;
+    logic        round_zero_sign_q;
+    // FCVT.F2I Stage 2 Pipeline Registers
+    logic        f2i_unsigned_q;
+    logic        f2i_special_q;
+    logic        f2i_special_nv_q;
+    logic [32:0] f2i_int_mag_q;
+    logic        f2i_g_q, f2i_rs_q;
+
+    // --- FCVT.F2I Stage 2 Combinational Datapath (ROUND: Round, Range Check, 2's Comp) ---
+    logic        f2i_inexact, f2i_round_up;
+    logic [33:0] f2i_mag_rounded;
+    logic [31:0] f2i_out_u32;
+    logic        f2i_nv, f2i_nx;
+
     always_comb begin
-        if ((state == IDLE) && is_cvt_i2f) begin
-            round_fmt_in  = fmt;
-            round_sign_in = i2f_sign;
-            round_exp_in  = 12'd1054 - {6'b0, lzc_count};
-            round_frac_in = shifted_frac[63:11];
-            round_g_in    = 1'b0;
-            round_r_in    = 1'b0;
-            round_s_in    = 1'b0;
-        end else if ((state == IDLE) && is_cvt_sd && !fmt) begin
-            // FCVT.S.D (Double -> Single)
-            round_fmt_in  = 1'b0;
-            round_sign_in = opA.sign;
-            round_exp_in  = cvt_s_d_exp_in;
-            round_frac_in = cvt_s_d_frac_in;
-            round_g_in    = 1'b0;
-            round_r_in    = 1'b0;
-            round_s_in    = cvt_s_d_sticky;
+        f2i_inexact     = f2i_g_q | f2i_rs_q;
+        f2i_round_up    = 1'b0;
+        f2i_mag_rounded = 34'd0;
+        f2i_out_u32     = 32'd0;
+        f2i_nv          = 1'b0;
+        f2i_nx          = 1'b0;
+
+        if (f2i_special_q) begin
+            f2i_out_u32 = f2i_int_mag_q[31:0];
+            f2i_nv      = f2i_special_nv_q;
         end else begin
-            // FADD / FSUB (ROUND state)
-            round_fmt_in  = fmt;
-            round_sign_in = algn_sign;
-            round_exp_in  = subnormal_path ? (fmt ? 12'd1 : 12'd897)
-                                           : ({1'b0, algn_exp} + 12'd1 - {6'b0, lzc_count});
-            round_frac_in = shifted_frac[63:11];
-            round_g_in    = shifted_frac[10];
-            round_r_in    = shifted_frac[9];
-            round_s_in    = |shifted_frac[8:7];
+            case (round_rm_q)
+                RM_RNE:  f2i_round_up = f2i_g_q & (f2i_rs_q | f2i_int_mag_q[0]);
+                RM_RTZ:  f2i_round_up = 1'b0;
+                RM_RDN:  f2i_round_up = round_sign_q & f2i_inexact;
+                RM_RUP:  f2i_round_up = (~round_sign_q) & f2i_inexact;
+                RM_RMM:  f2i_round_up = f2i_g_q;
+                default: f2i_round_up = 1'b0;
+            endcase
+
+            f2i_mag_rounded = {1'b0, f2i_int_mag_q} + {33'd0, f2i_round_up};
+
+            // Range check AFTER rounding (per RISC-V ISA specification)
+            if (f2i_unsigned_q) begin
+                // Unsigned 32-bit (FCVT.WU.S/D)
+                if (round_sign_q && (f2i_mag_rounded != 34'd0)) begin
+                    f2i_out_u32 = 32'h0000_0000;
+                    f2i_nv      = 1'b1;
+                end else if (f2i_mag_rounded > 34'h0_FFFF_FFFF) begin
+                    f2i_out_u32 = 32'hFFFF_FFFF;
+                    f2i_nv      = 1'b1;
+                end else begin
+                    f2i_out_u32 = f2i_mag_rounded[31:0];
+                    f2i_nx      = f2i_inexact;
+                end
+            end else begin
+                // Signed 32-bit (FCVT.W.S/D)
+                if (!round_sign_q) begin
+                    if (f2i_mag_rounded > 34'h0_7FFF_FFFF) begin
+                        f2i_out_u32 = 32'h7FFF_FFFF;
+                        f2i_nv      = 1'b1;
+                    end else begin
+                        f2i_out_u32 = f2i_mag_rounded[31:0];
+                        f2i_nx      = f2i_inexact;
+                    end
+                end else begin
+                    if (f2i_mag_rounded > 34'h0_8000_0000) begin
+                        f2i_out_u32 = 32'h8000_0000;
+                        f2i_nv      = 1'b1;
+                    end else begin
+                        f2i_out_u32 = ~f2i_mag_rounded[31:0] + 32'd1;
+                        f2i_nx      = f2i_inexact;
+                    end
+                end
+            end
         end
     end
 
+    // --- Shared Rounding Unit (Driven Exclusively by Registered round_*_q Inputs) ---
+    logic [11:0] round_exp_out;
+    logic [52:0] round_frac_out;
+    logic        round_nx;
+    logic        round_ovf_to_inf;
+
     FPU_Rounding_Unit round_unit (
-        .fmt(round_fmt_in),
-        .sign(round_sign_in),
-        .rm(rm),
-        .exp_in(round_exp_in),
-        .frac_in(round_frac_in),
-        .guard(round_g_in),
-        .round(round_r_in),
-        .sticky(round_s_in),
+        .fmt(round_fmt_q),
+        .sign(round_sign_q),
+        .rm(round_rm_q),
+        .exp_in(round_exp_q),
+        .frac_in(round_frac_q),
+        .guard(round_g_q),
+        .round(round_r_q),
+        .sticky(round_s_q),
         .exp_out(round_exp_out),
         .frac_out(round_frac_out),
         .inexact_flag(round_nx)
     );
 
     // IEEE-754 overflow destination: +/-Inf vs +/-MAX_FINITE depending on rounding mode & sign
-    assign round_ovf_to_inf = (rm == RM_RNE) || (rm == RM_RMM) ||
-                              ((rm == RM_RDN) &&  round_sign_in) ||
-                              ((rm == RM_RUP) && !round_sign_in);
+    assign round_ovf_to_inf = (round_rm_q == RM_RNE) || (round_rm_q == RM_RMM) ||
+                              ((round_rm_q == RM_RDN) &&  round_sign_q) ||
+                              ((round_rm_q == RM_RUP) && !round_sign_q);
 
     // Re-biased Single exponent for normal rounded results
     logic [10:0] round_exp_s;
@@ -528,14 +543,17 @@ module ACU_Core
     end
 
     // ========================================================================
-    // MULTI-CYCLE PATH FSM (IDLE -> EXEC -> ROUND -> IDLE)
-    //   - FCVT.I2F / FCVT.F2I / FCVT.S.D / FCVT.D.S: 1 clock edge (2c inclusive)
-    //   - Normal FADD / FSUB (.S and .D):             3 clock edges (4c inclusive):
+    // MULTI-CYCLE PATH FSM (IDLE -> EXEC -> NORM -> ROUND -> IDLE)
+    //   - FCVT.D.S (exact) / FCVT.S.D special cases: 1 clock edge  (2c inclusive)
+    //   - FCVT.I2F / FCVT.F2I / FCVT.S.D (finite):  2 clock edges (3c inclusive)
+    //   - Normal FADD / FSUB (.S and .D):           4 clock edges (5c inclusive):
     //       Cycle 1 (IDLE, start=1): Align & latch -> EXEC
-    //       Cycle 2 (EXEC):          Add/Sub       -> ROUND
-    //       Cycle 3 (ROUND):         Norm/Round    -> IDLE (fsm_done_reg <= 1)
-    //       Cycle 4 (IDLE):          Present result & flags with done = 1
+    //       Cycle 2 (EXEC):          57b Carry-Select Add/Sub -> NORM
+    //       Cycle 3 (NORM):          LZC_64 + 64b Shift -> ROUND
+    //       Cycle 4 (ROUND):         FPU_Rounding_Unit + Pack -> IDLE (fsm_done_reg <= 1)
+    //       Cycle 5 (IDLE):          Present result & flags with done = 1
     // ========================================================================
+    // Control & Output Registers (async reset)
     always_ff @(posedge clk or posedge reset) begin
         if (reset) begin
             state          <= IDLE;
@@ -550,143 +568,82 @@ module ACU_Core
                     fsm_done_reg <= 1'b0;
                     flags_reg    <= 5'b0;
 
-                    if (start && !is_fast_op) begin
-                        if (is_add_sub) begin
-                            algn_exp        <= align_big_exp;
-                            algn_sign       <= align_res_sign;
-                            // IEEE-754 Section 6.3 exact-zero sign rule across all rounding modes
-                            if (both_zero)
-                                algn_zero_sign <= (opA.sign == b_eff_sign_addsub) ? opA.sign : (rm == RM_RDN);
-                            else
-                                algn_zero_sign <= (rm == RM_RDN);
-                            algn_eff_sub    <= eff_sub_addsub;
-                            algn_frac_big   <= align_big_aligned;
-                            algn_frac_small <= align_small_aligned;
-
-                        end else if (is_cvt_i2f) begin
-                            if (!lzc_valid) begin
-                                fsm_result_reg <= pack_zero(1'b0, fmt);
+                    if (start && !is_fast_op && is_cvt_sd) begin
+                        if (fmt) begin
+                            // FCVT.D.S (Single -> Double: always exact for finite values)
+                            if (a_is_nan) begin
+                                fsm_result_reg <= CANONICAL_QNAN_D;
+                                flags_reg      <= {a_is_snan, 4'b0000};
+                            end else if (a_is_inf) begin
+                                fsm_result_reg <= pack_inf(opA.sign, 1'b1);
                                 flags_reg      <= 5'b00000;
-                            end else if (fmt) begin
-                                // FCVT.D.W / FCVT.D.WU (32-bit int fits exactly in 53-bit Double)
+                            end else if (a_is_zero) begin
+                                fsm_result_reg <= pack_zero(opA.sign, 1'b1);
+                                flags_reg      <= 5'b00000;
+                            end else if (a_is_sub) begin
+                                // Single subnormal -> Double normal (normalized via LZC_64)
                                 fsm_result_reg <= {
-                                    i2f_sign,
-                                    (11'd1054 - {5'd0, lzc_count}),
+                                    opA.sign,
+                                    (11'd897 - {5'd0, lzc_count}),
                                     shifted_frac[62:11]
                                 };
                                 flags_reg      <= 5'b00000;
                             end else begin
-                                // FCVT.S.W / FCVT.S.WU (uses FPU_Rounding_Unit)
-                                fsm_result_reg <= {
-                                    32'hFFFFFFFF,
-                                    i2f_sign,
-                                    round_exp_s[7:0],
-                                    round_frac_out[51:29]
-                                };
-                                flags_reg      <= {4'b0000, round_nx};
+                                fsm_result_reg <= {opA.sign, a_exp_eff, opA.frac[51:0]};
+                                flags_reg      <= 5'b00000;
                             end
                             fsm_done_reg <= 1'b1;
-
-                        end else if (is_cvt_f2i) begin
-                            fsm_result_reg <= {{32{f2i_out_u32[31]}}, f2i_out_u32};
-                            flags_reg      <= {f2i_nv, 3'b000, f2i_nx};
-                            fsm_done_reg   <= 1'b1;
-
-                        end else if (is_cvt_sd) begin
-                            if (fmt) begin
-                                // FCVT.D.S (Single -> Double: always exact for finite values)
-                                if (a_is_nan) begin
-                                    fsm_result_reg <= CANONICAL_QNAN_D;
-                                    flags_reg      <= {a_is_snan, 4'b0000};
-                                end else if (a_is_inf) begin
-                                    fsm_result_reg <= pack_inf(opA.sign, 1'b1);
-                                    flags_reg      <= 5'b00000;
-                                end else if (a_is_zero) begin
-                                    fsm_result_reg <= pack_zero(opA.sign, 1'b1);
-                                    flags_reg      <= 5'b00000;
-                                end else if (a_is_sub) begin
-                                    // Single subnormal -> Double normal (normalized via LZC_64)
-                                    fsm_result_reg <= {
-                                        opA.sign,
-                                        (11'd897 - {5'd0, lzc_count}),
-                                        shifted_frac[62:11]
-                                    };
-                                    flags_reg      <= 5'b00000;
-                                end else begin
-                                    fsm_result_reg <= {opA.sign, a_exp_eff, opA.frac[51:0]};
-                                    flags_reg      <= 5'b00000;
-                                end
+                        end else if (a_is_nan || a_is_inf || a_is_zero) begin
+                            // FCVT.S.D special cases (no rounding required)
+                            if (a_is_nan) begin
+                                fsm_result_reg <= CANONICAL_QNAN_S;
+                                flags_reg      <= {a_is_snan, 4'b0000};
+                            end else if (a_is_inf) begin
+                                fsm_result_reg <= pack_inf(opA.sign, 1'b0);
+                                flags_reg      <= 5'b00000;
                             end else begin
-                                // FCVT.S.D (Double -> Single: uses FPU_Rounding_Unit)
-                                if (a_is_nan) begin
-                                    fsm_result_reg <= CANONICAL_QNAN_S;
-                                    flags_reg      <= {a_is_snan, 4'b0000};
-                                end else if (a_is_inf) begin
-                                    fsm_result_reg <= pack_inf(opA.sign, 1'b0);
-                                    flags_reg      <= 5'b00000;
-                                end else if (a_is_zero) begin
-                                    fsm_result_reg <= pack_zero(opA.sign, 1'b0);
-                                    flags_reg      <= 5'b00000;
-                                end else if (cvt_s_d_is_sub) begin
-                                    if (round_frac_out[52]) begin
-                                        // Rounded up from max subnormal to min normal (tininess after rounding: UF=0)
-                                        fsm_result_reg <= {32'hFFFFFFFF, opA.sign, 8'd1, 23'd0};
-                                        flags_reg      <= {4'b0000, round_nx};
-                                    end else begin
-                                        fsm_result_reg <= {32'hFFFFFFFF, opA.sign, 8'd0, round_frac_out[51:29]};
-                                        flags_reg      <= {3'b000, round_nx, round_nx};
-                                    end
-                                end else if (round_exp_out >= 12'd1151) begin
-                                    // Overflow to +/-Inf or +/-MAX_FINITE_S per rounding mode (OF | NX)
-                                    fsm_result_reg <= round_ovf_to_inf ? pack_inf(opA.sign, 1'b0)
-                                                                       : pack_max_finite(opA.sign, 1'b0);
-                                    flags_reg      <= 5'b00101;
-                                end else begin
-                                    fsm_result_reg <= {32'hFFFFFFFF, opA.sign, round_exp_s[7:0], round_frac_out[51:29]};
-                                    flags_reg      <= {4'b0000, round_nx};
-                                end
+                                fsm_result_reg <= pack_zero(opA.sign, 1'b0);
+                                flags_reg      <= 5'b00000;
                             end
                             fsm_done_reg <= 1'b1;
                         end
                     end
                 end
 
-                EXEC: begin
+                EXEC, NORM: begin
                     fsm_done_reg <= 1'b0;
-                    // Single 57-bit adder/subtractor (algn_frac_big >= algn_frac_small guaranteed)
-                    if (algn_eff_sub)
-                        exec_frac_res <= {1'b0, algn_frac_big} - {1'b0, algn_frac_small};
-                    else
-                        exec_frac_res <= {1'b0, algn_frac_big} + {1'b0, algn_frac_small};
                 end
 
                 ROUND: begin
                     fsm_done_reg <= 1'b1;
-                    if (!lzc_valid) begin
+                    if (round_is_f2i_q) begin
+                        fsm_result_reg <= {{32{f2i_out_u32[31]}}, f2i_out_u32};
+                        flags_reg      <= {f2i_nv, 3'b000, f2i_nx};
+                    end else if (round_zero_q) begin
                         // Exact zero result (IEEE-754 signed-zero & exact cancellation rules)
-                        fsm_result_reg <= pack_zero(algn_zero_sign, fmt);
+                        fsm_result_reg <= pack_zero(round_zero_sign_q, round_fmt_q);
                         flags_reg      <= 5'b00000;
-                    end else if (subnormal_path) begin
+                    end else if (round_subnorm_q) begin
                         if (round_frac_out[52]) begin
                             // Rounded up from max subnormal to minimum normal (tininess after rounding: UF=0)
-                            fsm_result_reg <= fmt ? {algn_sign, 11'd1, 52'd0}
-                                                  : {32'hFFFFFFFF, algn_sign, 8'd1, 23'd0};
+                            fsm_result_reg <= round_fmt_q ? {round_sign_q, 11'd1, 52'd0}
+                                                          : {32'hFFFFFFFF, round_sign_q, 8'd1, 23'd0};
                             flags_reg      <= {4'b0000, round_nx};
                         end else begin
                             // Gradual underflow: IEEE-754 subnormal (or underflow to signed zero)
-                            fsm_result_reg <= fmt ? {algn_sign, 11'd0, round_frac_out[51:0]}
-                                                  : {32'hFFFFFFFF, algn_sign, 8'd0, round_frac_out[51:29]};
+                            fsm_result_reg <= round_fmt_q ? {round_sign_q, 11'd0, round_frac_out[51:0]}
+                                                          : {32'hFFFFFFFF, round_sign_q, 8'd0, round_frac_out[51:29]};
                             flags_reg      <= {3'b000, round_nx, round_nx};
                         end
-                    end else if (round_exp_out >= (fmt ? 12'd2047 : 12'd1151)) begin
+                    end else if (round_exp_out >= (round_fmt_q ? 12'd2047 : 12'd1151)) begin
                         // Overflow to +/-Inf or +/-MAX_FINITE per rounding mode (OF | NX)
-                        fsm_result_reg <= round_ovf_to_inf ? pack_inf(algn_sign, fmt)
-                                                           : pack_max_finite(algn_sign, fmt);
+                        fsm_result_reg <= round_ovf_to_inf ? pack_inf(round_sign_q, round_fmt_q)
+                                                           : pack_max_finite(round_sign_q, round_fmt_q);
                         flags_reg      <= 5'b00101;
                     end else begin
                         // Normal IEEE-754 Single (NaN-boxed) or Double result
-                        fsm_result_reg <= fmt ? {algn_sign, round_exp_out[10:0], round_frac_out[51:0]}
-                                              : {32'hFFFFFFFF, algn_sign, round_exp_s[7:0], round_frac_out[51:29]};
+                        fsm_result_reg <= round_fmt_q ? {round_sign_q, round_exp_out[10:0], round_frac_out[51:0]}
+                                                      : {32'hFFFFFFFF, round_sign_q, round_exp_s[7:0], round_frac_out[51:29]};
                         flags_reg      <= {4'b0000, round_nx};
                     end
                 end
@@ -698,12 +655,101 @@ module ACU_Core
         end
     end
 
+    // Wide Internal Datapath Registers (no async reset to minimize reset fanout & area)
+    always_ff @(posedge clk) begin
+        case (state)
+            IDLE: begin
+                if (start && !is_fast_op) begin
+                    if (is_add_sub) begin
+                        algn_exp        <= align_big_exp;
+                        algn_sign       <= align_res_sign;
+                        // IEEE-754 Section 6.3 exact-zero sign rule across all rounding modes
+                        if (both_zero)
+                            algn_zero_sign <= (opA.sign == b_eff_sign_addsub) ? opA.sign : (rm == RM_RDN);
+                        else
+                            algn_zero_sign <= (rm == RM_RDN);
+                        algn_eff_sub    <= eff_sub_addsub;
+                        algn_frac_big   <= align_big_aligned;
+                        algn_frac_small <= align_small_aligned;
+                    end else if (is_cvt_i2f) begin
+                        round_is_f2i_q    <= 1'b0;
+                        round_fmt_q       <= fmt;
+                        round_sign_q      <= i2f_sign;
+                        round_rm_q        <= rm;
+                        round_exp_q       <= 12'd1054 - {6'b0, lzc_count};
+                        round_frac_q      <= shifted_frac[63:11];
+                        round_g_q         <= 1'b0;
+                        round_r_q         <= 1'b0;
+                        round_s_q         <= 1'b0;
+                        round_subnorm_q   <= 1'b0;
+                        round_zero_q      <= !lzc_valid;
+                        round_zero_sign_q <= 1'b0;
+                    end else if (is_cvt_f2i) begin
+                        round_is_f2i_q   <= 1'b1;
+                        round_sign_q     <= opA.sign;
+                        round_rm_q       <= rm;
+                        f2i_unsigned_q   <= rs2_subop;
+                        f2i_special_q    <= f2i_special;
+                        f2i_special_nv_q <= f2i_special_nv;
+                        f2i_int_mag_q    <= f2i_special ? {1'b0, f2i_special_res} : f2i_int_mag;
+                        f2i_g_q          <= f2i_g;
+                        f2i_rs_q         <= f2i_rs;
+                    end else if (is_cvt_sd && !fmt && !(a_is_nan || a_is_inf || a_is_zero)) begin
+                        round_is_f2i_q    <= 1'b0;
+                        round_fmt_q       <= 1'b0;
+                        round_sign_q      <= opA.sign;
+                        round_rm_q        <= rm;
+                        round_exp_q       <= cvt_s_d_exp_in;
+                        round_frac_q      <= cvt_s_d_frac_in;
+                        round_g_q         <= 1'b0;
+                        round_r_q         <= 1'b0;
+                        round_s_q         <= cvt_s_d_sticky;
+                        round_subnorm_q   <= cvt_s_d_is_sub;
+                        round_zero_q      <= 1'b0;
+                        round_zero_sign_q <= 1'b0;
+                    end
+                end
+            end
+
+            EXEC: begin
+                exec_frac_res <= exec_frac_next;
+            end
+
+            NORM: begin
+                round_is_f2i_q    <= 1'b0;
+                round_fmt_q       <= fmt;
+                round_sign_q      <= algn_sign;
+                round_rm_q        <= rm;
+                round_exp_q       <= subnormal_path ? (fmt ? 12'd1 : 12'd897)
+                                                    : ({1'b0, algn_exp} + 12'd1 - {6'b0, lzc_count});
+                round_frac_q      <= shifted_frac[63:11];
+                round_g_q         <= shifted_frac[10];
+                round_r_q         <= shifted_frac[9];
+                round_s_q         <= |shifted_frac[8:7];
+                round_subnorm_q   <= subnormal_path;
+                round_zero_q      <= !lzc_valid;
+                round_zero_sign_q <= algn_zero_sign;
+            end
+
+            default: ;
+        endcase
+    end
+
     // FSM Next-State Logic
     always_comb begin
         next_state = state;
         case (state)
-            IDLE:    if (start && is_add_sub && !addsub_special_case) next_state = EXEC;
-            EXEC:    next_state = ROUND;
+            IDLE: begin
+                if (start && !is_fast_op) begin
+                    if (is_add_sub)
+                        next_state = EXEC;
+                    else if (is_cvt_i2f || is_cvt_f2i ||
+                             (is_cvt_sd && !fmt && !(a_is_nan || a_is_inf || a_is_zero)))
+                        next_state = ROUND;
+                end
+            end
+            EXEC:    next_state = NORM;
+            NORM:    next_state = ROUND;
             ROUND:   next_state = IDLE;
             default: next_state = IDLE;
         endcase

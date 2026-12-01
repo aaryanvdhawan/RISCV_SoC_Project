@@ -6,8 +6,8 @@
 //   - Single-cycle combinational fast path for NaNs, Infs, Zeros, 0/0,
 //     Inf/Inf, finite/0 (DZ), and negative non-zero FSQRT (NV)
 //   - Shared Radix-4 restoring digit-recurrence engine (2 bits/cycle):
-//       * Single Precision: 12 iterations (14 clock edges / 15c inclusive)
-//       * Double Precision: 27 iterations (29 clock edges / 30c inclusive)
+//       * Single Precision: 12 iterations (16 clock edges / 17c inclusive)
+//       * Double Precision: 27 iterations (31 clock edges / 32c inclusive)
 //   - Full subnormal input/output support (gradual underflow, tininess after
 //     rounding) and all 5 IEEE-754 rounding modes (RNE, RTZ, RDN, RUP, RMM)
 // ============================================================================
@@ -84,6 +84,18 @@ module DIV_SQRT_Core
         return {valid, cnt};
     endfunction
 
+    // 2-Segment Carry-Select 59-bit Subtractor: {1'b0, a} - {1'b0, b}
+    // Cuts 59-bit ripple-carry chain in half (~30-bit carry depth, 0 extra cycles).
+    function automatic logic [58:0] sub59_cs(input logic [57:0] a, input logic [57:0] b);
+        logic        c_lo;
+        logic [28:0] lo;
+        logic [29:0] hi_0, hi_1;
+        {c_lo, lo} = {1'b0, a[28:0]} + {1'b0, ~b[28:0]} + 30'd1;
+        hi_0       = {1'b0, a[57:29]} + {1'b1, ~b[57:29]};
+        hi_1       = {1'b0, a[57:29]} + {1'b1, ~b[57:29]} + 30'd1;
+        return {c_lo ? hi_1 : hi_0, lo};
+    endfunction
+
     // ========================================================================
     // Operation Decode & Operand Classification
     //   FPU_FDIV  = 5'b00011 : opA / opB
@@ -109,11 +121,13 @@ module DIV_SQRT_Core
     assign b_zero = !is_sqrt && opB.is_zero;
 
     // ========================================================================
-    // FSM Definition (IDLE -> ITER -> ROUND -> IDLE)
+    // FSM Definition (IDLE -> PRE_ALIGN -> ITER -> NORM -> ROUND -> IDLE)
     // ========================================================================
-    typedef enum logic [1:0] {
+    typedef enum logic [2:0] {
         IDLE,
+        PRE_ALIGN,
         ITER,
+        NORM,
         ROUND
     } state_t;
 
@@ -179,7 +193,7 @@ module DIV_SQRT_Core
     end
 
     // ========================================================================
-    // STAGE 0 (IDLE): Subnormal Pre-Normalization & Recurrence Initialization
+    // STAGE 0 (IDLE): Subnormal Pre-Normalization (LZC + 53-bit Left-Shift)
     //   Guarantees a_norm[52] = 1 and b_norm[52] = 1 for all finite non-zero
     //   inputs so quotient/root always starts with leading bit Q[0] = 1.
     // ========================================================================
@@ -201,61 +215,71 @@ module DIV_SQRT_Core
     assign a_exp_comb  = $signed({2'b00, a_exp_eff}) - $signed({7'd0, lzc_a});
     assign b_exp_comb  = $signed({2'b00, b_exp_eff}) - $signed({7'd0, lzc_b});
 
-    // FDIV initial alignment: ensure N0 in [b_norm, 2*b_norm) so Q in [1, 2)
-    logic               div_a_lt_b;
-    logic [53:0]        div_n0;
-    logic [53:0]        div_rem0;
-    logic [54:0]        div_b3_comb;
-    logic signed [12:0] div_exp_init;
-
-    assign div_a_lt_b   = (a_norm_comb < b_norm_comb);
-    assign div_n0       = div_a_lt_b ? {a_norm_comb, 1'b0} : {1'b0, a_norm_comb};
-    assign div_rem0     = div_n0 - {1'b0, b_norm_comb};
-    assign div_b3_comb  = {2'b00, b_norm_comb} + {1'b0, b_norm_comb, 1'b0};
-    assign div_exp_init = a_exp_comb - b_exp_comb + (div_a_lt_b ? 13'sd1022 : 13'sd1023);
-
-    // FSQRT initial alignment: unbiased e = a_exp_comb - 1023; even iff a_exp_comb[0]==1
-    logic signed [12:0] sqrt_exp_init;
-    logic [55:0]        sqrt_rem0;
-    logic [51:0]        sqrt_rad0;
-
-    assign sqrt_exp_init = (a_exp_comb + 13'sd1023) >>> 1;
-    assign sqrt_rem0     = a_exp_comb[0] ? 56'd0
-                                         : {54'd0, a_norm_comb[51] ? 2'd2 : 2'd1};
-    assign sqrt_rad0     = a_exp_comb[0] ? a_norm_comb[51:0]
-                                         : {a_norm_comb[50:0], 1'b0};
-
     // Iteration & Control Registers
     logic               is_sqrt_q;
     logic               fmt_q;
     logic [2:0]         rm_q;
     logic               res_sign_q;
     logic signed [12:0] res_exp_q;
+    logic signed [12:0] b_exp_q;
     logic [4:0]         iter_cnt_q;
 
+    logic [52:0]        a_norm_q; // Normalized A captured in IDLE for PRE_ALIGN
     logic [54:0]        q_q;      // Quotient / Root accumulator (up to 55 bits)
+    logic [54:0]        q3_q;     // Incremental 3 * Q (eliminates 58b adder in ITER)
+    logic [54:0]        q3_p1_q;  // Incremental 3 * Q + 1 (t3 = {q3_p1_q, 3'b001})
     logic [55:0]        rem_q;    // Non-negative partial remainder (up to 56 bits)
     logic [51:0]        rad_q;    // Remaining radicand fractional bits (FSQRT)
     logic [52:0]        b_q;      // Normalized divisor B (FDIV)
     logic [54:0]        b3_q;     // Precomputed 3 * B (FDIV)
 
     // ========================================================================
-    // STAGE 1 (ITER): Shared Radix-4 Restoring Step (2 bits / cycle)
+    // STAGE 1 (PRE_ALIGN): Recurrence Initialization on Registered Operands
+    // ========================================================================
+    // FDIV initial alignment: ensure N0 in [b_q, 2*b_q) so Q in [1, 2)
+    logic               div_a_lt_b;
+    logic [53:0]        div_n0;
+    logic [53:0]        div_rem0;
+    logic [54:0]        div_b3_comb;
+    logic signed [12:0] div_exp_init;
+
+    assign div_a_lt_b   = (a_norm_q < b_q);
+    assign div_n0       = div_a_lt_b ? {a_norm_q, 1'b0} : {1'b0, a_norm_q};
+    assign div_rem0     = div_n0 - {1'b0, b_q};
+    assign div_b3_comb  = {2'b00, b_q} + {1'b0, b_q, 1'b0};
+    assign div_exp_init = res_exp_q - b_exp_q + (div_a_lt_b ? 13'sd1022 : 13'sd1023);
+
+    // FSQRT initial alignment: unbiased e = res_exp_q - 1023; even iff res_exp_q[0]==1
+    logic signed [12:0] sqrt_exp_init;
+    logic [55:0]        sqrt_rem0;
+    logic [51:0]        sqrt_rad0;
+
+    assign sqrt_exp_init = (res_exp_q + 13'sd1023) >>> 1;
+    assign sqrt_rem0     = res_exp_q[0] ? 56'd0
+                                        : {54'd0, a_norm_q[51] ? 2'd2 : 2'd1};
+    assign sqrt_rad0     = res_exp_q[0] ? a_norm_q[51:0]
+                                        : {a_norm_q[50:0], 1'b0};
+
+    // ========================================================================
+    // STAGE 2 (ITER): Shared Radix-4 Restoring Step (2 bits / cycle)
     //   FDIV : W = 4*rem,                  T_k = k*B            (k = 1, 2, 3)
     //   FSQRT: W = 16*rem + rad[51:48],    T_k = 8*k*Q + k^2    (k = 1, 2, 3)
+    //          T_3 = 24*Q + 9 = 8*(3*Q + 1) + 1 = {q3_p1_q, 3'b001} (0 adders!)
     // ========================================================================
     logic [57:0] w_comb;
     logic [57:0] t1_comb, t2_comb, t3_comb;
     logic [58:0] d1_comb, d2_comb, d3_comb;
     logic [1:0]  digit_comb;
     logic [55:0] rem_next_comb;
+    logic [52:0] q3_plus1, q3_plus2;
+    logic [54:0] q3_next_comb, q3_p1_next_comb;
 
     always_comb begin
         if (is_sqrt_q) begin
             w_comb  = {rem_q[53:0], rad_q[51:48]};
             t1_comb = {2'b00, q_q[52:0], 3'b001};
             t2_comb = {1'b0,  q_q[52:0], 4'b0100};
-            t3_comb = {1'b0,  q_q[52:0], 4'b0000} + {2'b00, q_q[52:0], 3'b000} + 58'd9;
+            t3_comb = {q3_p1_q[54:0], 3'b001};
         end else begin
             w_comb  = {3'b000, rem_q[52:0], 2'b00};
             t1_comb = {5'b00000, b_q};
@@ -263,9 +287,9 @@ module DIV_SQRT_Core
             t3_comb = {3'b000,   b3_q};
         end
 
-        d1_comb = {1'b0, w_comb} - {1'b0, t1_comb};
-        d2_comb = {1'b0, w_comb} - {1'b0, t2_comb};
-        d3_comb = {1'b0, w_comb} - {1'b0, t3_comb};
+        d1_comb = sub59_cs(w_comb, t1_comb);
+        d2_comb = sub59_cs(w_comb, t2_comb);
+        d3_comb = sub59_cs(w_comb, t3_comb);
 
         if (!d3_comb[58]) begin
             digit_comb    = 2'd3;
@@ -280,19 +304,29 @@ module DIV_SQRT_Core
             digit_comb    = 2'd0;
             rem_next_comb = w_comb[55:0];
         end
+
+        // Precompute q3+1 and q3+2 in parallel with d1/d2/d3; pure 4:1 mux on digit_comb
+        q3_plus1 = q3_q[52:0] + 53'd1;
+        q3_plus2 = q3_q[52:0] + 53'd2;
+        case (digit_comb)
+            2'd0: begin q3_next_comb = {q3_q[52:0], 2'b00}; q3_p1_next_comb = {q3_q[52:0], 2'b01}; end
+            2'd1: begin q3_next_comb = {q3_q[52:0], 2'b11}; q3_p1_next_comb = {q3_plus1,   2'b00}; end
+            2'd2: begin q3_next_comb = {q3_plus1,   2'b10}; q3_p1_next_comb = {q3_plus1,   2'b11}; end
+            2'd3: begin q3_next_comb = {q3_plus2,   2'b01}; q3_p1_next_comb = {q3_plus2,   2'b10}; end
+        endcase
     end
 
     // ========================================================================
-    // STAGE 2 (ROUND): Gradual Underflow Right-Shift, IEEE-754 Rounding & Pack
+    // STAGE 3 (NORM): Gradual Underflow Right-Shift & Sticky Computation
     // ========================================================================
     logic               rem_nz;
     logic [55:0]        sub_in;
     logic signed [12:0] min_norm_exp;
     logic               subnormal_path;
     logic signed [12:0] sub_rshift_s;
-    logic [52:0]        round_frac_in;
-    logic               round_g_in, round_r_in, round_s_in;
-    logic signed [12:0] round_exp_in;
+    logic [52:0]        norm_frac_comb;
+    logic               norm_g_comb, norm_r_comb, norm_s_comb;
+    logic signed [12:0] norm_exp_comb;
 
     assign rem_nz         = |rem_q;
     assign sub_in         = fmt_q ? {q_q[54:2], q_q[1], q_q[0], rem_nz}
@@ -311,31 +345,39 @@ module DIV_SQRT_Core
         sub_sticky_out = 1'b0;
 
         if (subnormal_path) begin
-            round_exp_in = min_norm_exp;
+            norm_exp_comb = min_norm_exp;
             if (sub_rshift_s >= 13'sd56) begin
-                round_frac_in = 53'd0;
-                round_g_in    = 1'b0;
-                round_r_in    = 1'b0;
-                round_s_in    = 1'b1; // Guaranteed non-zero magnitude
+                norm_frac_comb = 53'd0;
+                norm_g_comb    = 1'b0;
+                norm_r_comb    = 1'b0;
+                norm_s_comb    = 1'b1; // Guaranteed non-zero magnitude
             end else begin
                 sub_shifted    = sub_in >> sub_rshift_s[5:0];
                 sub_mask       = ~(56'hFF_FFFF_FFFF_FFFF << sub_rshift_s[5:0]);
                 sub_sticky_out = |(sub_in & sub_mask);
-                round_frac_in  = sub_shifted[55:3];
-                round_g_in     = sub_shifted[2];
-                round_r_in     = sub_shifted[1];
-                round_s_in     = sub_shifted[0] | sub_sticky_out;
+                norm_frac_comb = sub_shifted[55:3];
+                norm_g_comb    = sub_shifted[2];
+                norm_r_comb    = sub_shifted[1];
+                norm_s_comb    = sub_shifted[0] | sub_sticky_out;
             end
         end else begin
-            round_exp_in  = res_exp_q;
-            round_frac_in = sub_in[55:3];
-            round_g_in    = sub_in[2];
-            round_r_in    = sub_in[1];
-            round_s_in    = sub_in[0];
+            norm_exp_comb  = res_exp_q;
+            norm_frac_comb = sub_in[55:3];
+            norm_g_comb    = sub_in[2];
+            norm_r_comb    = sub_in[1];
+            norm_s_comb    = sub_in[0];
         end
     end
 
-    // IEEE-754 Rounding Logic (Single & Double, All 5 Rounding Modes)
+    // Registers latched on NORM -> ROUND
+    logic [52:0]        round_frac_q;
+    logic               round_g_q, round_r_q, round_s_q;
+    logic signed [12:0] round_exp_q;
+    logic               round_subnorm_q;
+
+    // ========================================================================
+    // STAGE 4 (ROUND): IEEE-754 Rounding (Single & Double) & Pack
+    // ========================================================================
     logic               rnd_lsb, rnd_g, rnd_r, rnd_s;
     logic               round_nx, round_up, mant_ovf;
     logic [52:0]        round_frac_out;
@@ -345,15 +387,15 @@ module DIV_SQRT_Core
 
     always_comb begin
         if (fmt_q) begin
-            rnd_lsb = round_frac_in[0];
-            rnd_g   = round_g_in;
-            rnd_r   = round_r_in;
-            rnd_s   = round_s_in;
+            rnd_lsb = round_frac_q[0];
+            rnd_g   = round_g_q;
+            rnd_r   = round_r_q;
+            rnd_s   = round_s_q;
         end else begin
-            rnd_lsb = round_frac_in[29];
-            rnd_g   = round_frac_in[28];
-            rnd_r   = round_frac_in[27];
-            rnd_s   = (|round_frac_in[26:0]) | round_g_in | round_r_in | round_s_in;
+            rnd_lsb = round_frac_q[29];
+            rnd_g   = round_frac_q[28];
+            rnd_r   = round_frac_q[27];
+            rnd_s   = (|round_frac_q[26:0]) | round_g_q | round_r_q | round_s_q;
         end
     end
 
@@ -370,11 +412,11 @@ module DIV_SQRT_Core
         endcase
     end
 
-    assign mant_ovf       = (fmt_q ? (&round_frac_in) : (&round_frac_in[52:29])) & round_up;
+    assign mant_ovf       = (fmt_q ? (&round_frac_q) : (&round_frac_q[52:29])) & round_up;
     assign round_frac_out = mant_ovf ? {1'b1, 52'd0}
-                                     : (fmt_q ? (round_frac_in + {52'd0, round_up})
-                                              : {round_frac_in[52:29] + {23'd0, round_up}, 29'd0});
-    assign round_exp_out  = mant_ovf ? (round_exp_in + 13'sd1) : round_exp_in;
+                                     : (fmt_q ? (round_frac_q + {52'd0, round_up})
+                                              : {round_frac_q[52:29] + {23'd0, round_up}, 29'd0});
+    assign round_exp_out  = mant_ovf ? (round_exp_q + 13'sd1) : round_exp_q;
 
     assign round_ovf_to_inf = (rm_q == RM_RNE) || (rm_q == RM_RMM) ||
                               ((rm_q == RM_RDN) &&  res_sign_q) ||
@@ -389,6 +431,7 @@ module DIV_SQRT_Core
     logic [4:0]  flags_reg;
     logic        fsm_done_reg;
 
+    // Control & Output Registers (async reset)
     always_ff @(posedge clk or posedge reset) begin
         if (reset) begin
             state          <= IDLE;
@@ -399,13 +442,7 @@ module DIV_SQRT_Core
             fmt_q          <= 1'b0;
             rm_q           <= 3'd0;
             res_sign_q     <= 1'b0;
-            res_exp_q      <= 13'sd0;
             iter_cnt_q     <= 5'd0;
-            q_q            <= 55'd0;
-            rem_q          <= 56'd0;
-            rad_q          <= 52'd0;
-            b_q            <= 53'd0;
-            b3_q           <= 55'd0;
         end else begin
             state <= next_state;
 
@@ -418,38 +455,23 @@ module DIV_SQRT_Core
                         is_sqrt_q  <= is_sqrt;
                         fmt_q      <= fmt;
                         rm_q       <= rm;
+                        res_sign_q <= is_sqrt ? 1'b0 : div_sign_in;
                         iter_cnt_q <= fmt ? 5'd27 : 5'd12;
-                        q_q        <= 55'd1;
-
-                        if (is_sqrt) begin
-                            res_sign_q <= 1'b0;
-                            res_exp_q  <= sqrt_exp_init;
-                            rem_q      <= sqrt_rem0;
-                            rad_q      <= sqrt_rad0;
-                            b_q        <= 53'd0;
-                            b3_q       <= 55'd0;
-                        end else begin
-                            res_sign_q <= div_sign_in;
-                            res_exp_q  <= div_exp_init;
-                            rem_q      <= {2'b00, div_rem0};
-                            rad_q      <= 52'd0;
-                            b_q        <= b_norm_comb;
-                            b3_q       <= div_b3_comb;
-                        end
                     end
+                end
+
+                PRE_ALIGN, NORM: begin
+                    fsm_done_reg <= 1'b0;
                 end
 
                 ITER: begin
                     fsm_done_reg <= 1'b0;
-                    q_q          <= {q_q[52:0], digit_comb};
-                    rem_q        <= rem_next_comb;
-                    rad_q        <= {rad_q[47:0], 4'b0000};
                     iter_cnt_q   <= iter_cnt_q - 5'd1;
                 end
 
                 ROUND: begin
                     fsm_done_reg <= 1'b1;
-                    if (subnormal_path) begin
+                    if (round_subnorm_q) begin
                         if (round_frac_out[52]) begin
                             // Rounded up from max subnormal to min normal (tininess after rounding: UF=0)
                             fsm_result_reg <= fmt_q ? {res_sign_q, 11'd1, 52'd0}
@@ -481,14 +503,66 @@ module DIV_SQRT_Core
         end
     end
 
+    // Wide Internal Datapath Registers (no async reset to minimize reset fanout & area)
+    always_ff @(posedge clk) begin
+        case (state)
+            IDLE: begin
+                if (start && !is_fast_op) begin
+                    a_norm_q  <= a_norm_comb;
+                    b_q       <= b_norm_comb;
+                    res_exp_q <= a_exp_comb;
+                    b_exp_q   <= b_exp_comb;
+                end
+            end
+
+            PRE_ALIGN: begin
+                q_q     <= 55'd1;
+                q3_q    <= 55'd3;
+                q3_p1_q <= 55'd4;
+                if (is_sqrt_q) begin
+                    res_exp_q <= sqrt_exp_init;
+                    rem_q     <= sqrt_rem0;
+                    rad_q     <= sqrt_rad0;
+                    b3_q      <= 55'd0;
+                end else begin
+                    res_exp_q <= div_exp_init;
+                    rem_q     <= {2'b00, div_rem0};
+                    rad_q     <= 52'd0;
+                    b3_q      <= div_b3_comb;
+                end
+            end
+
+            ITER: begin
+                q_q     <= {q_q[52:0], digit_comb};
+                q3_q    <= q3_next_comb;
+                q3_p1_q <= q3_p1_next_comb;
+                rem_q   <= rem_next_comb;
+                rad_q   <= {rad_q[47:0], 4'b0000};
+            end
+
+            NORM: begin
+                round_frac_q    <= norm_frac_comb;
+                round_g_q       <= norm_g_comb;
+                round_r_q       <= norm_r_comb;
+                round_s_q       <= norm_s_comb;
+                round_exp_q     <= norm_exp_comb;
+                round_subnorm_q <= subnormal_path;
+            end
+
+            default: ;
+        endcase
+    end
+
     // FSM Next-State Logic
     always_comb begin
         next_state = state;
         case (state)
-            IDLE:    if (start && !is_fast_op) next_state = ITER;
-            ITER:    if (iter_cnt_q == 5'd1)   next_state = ROUND;
-            ROUND:   next_state = IDLE;
-            default: next_state = IDLE;
+            IDLE:      if (start && !is_fast_op) next_state = PRE_ALIGN;
+            PRE_ALIGN: next_state = ITER;
+            ITER:      if (iter_cnt_q == 5'd1)   next_state = NORM;
+            NORM:      next_state = ROUND;
+            ROUND:     next_state = IDLE;
+            default:   next_state = IDLE;
         endcase
     end
 
@@ -496,7 +570,7 @@ module DIV_SQRT_Core
     logic _unused_div;
     assign _unused_div = &{1'b0, lzc_a_res[6], lzc_b_res[6],
                            d1_comb[57:56], d2_comb[57:56], d3_comb[57:56],
-                           w_comb[57:56], round_exp_out[12:11],
+                           w_comb[57:56], q3_q[54:53], round_exp_out[12:11],
                            round_exp_s[10:8], sub_rshift_s[12:6]};
 
     // Output Routing
