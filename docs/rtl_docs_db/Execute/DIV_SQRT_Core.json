@@ -3,10 +3,10 @@
   "unit_kind": "module",
   "category": "Execute",
   "source_file": "rtl/Execute/DIV_SQRT_Core.sv",
-  "file_sha256": "5d9d1d7482fd93da4104f0de047f200d6a6fd86f6b809659288786b69ef60dc6",
-  "module_sha256": "ca8fb70a7bb4abbc913b20265eae4450082b776149634bbf70ee56cdb30dc547",
-  "last_updated": "2026-11-26 20:54 UTC",
-  "overview": "Full RV32F/RV32D IEEE-754 Single- and Double-Precision Floating-Point Division and Square Root execution sub-core (`DIV_SQRT_Core`) instantiated inside `FPU`, importing shared types and control encodings from `fp_pkg`. Executes `FDIV.S`, `FDIV.D`, `FSQRT.S`, and `FSQRT.D` with exact IEEE-754 rounding across all five RISC-V rounding modes (`RNE`, `RTZ`, `RDN`, `RUP`, `RMM`), Single-precision NaN-boxing (`32'hFFFF_FFFF` upper word), full subnormal input/output support (gradual underflow with tininess detected after rounding), and rounding-mode-aware overflow (`+/-Inf` vs. `+/-MAX_FINITE`). Implements a 1-cycle combinational fast path (`1c` inclusive, 0 clock edges) for NaNs, Infinities, Zeros, `0/0`, `Inf/Inf`, `finite/0` (`DZ`), and negative non-zero `FSQRT` (`NV`), and a shared 3-state (2-bit) Radix-4 restoring digit-recurrence FSM (`IDLE`, `ITER`, `ROUND`) producing 2 bits per cycle (`14` clock edges / `15c` inclusive for Single; `29` clock edges / `30c` inclusive for Double).",
+  "file_sha256": "57af4511de579c2ae511125f1b10026c640a822b6734665f1ec6c8aac91869b8",
+  "module_sha256": "5a74669c964bceaf5e0a0cb812ecf5469eebfb26f858b5854936721c051daa3a",
+  "last_updated": "2026-12-02 23:07 UTC",
+  "overview": "Full RV32F/RV32D IEEE-754 Single- and Double-Precision Floating-Point Division and Square Root execution sub-core (`DIV_SQRT_Core`) instantiated inside `FPU`, importing shared types and control encodings from `fp_pkg`. Executes `FDIV.S`, `FDIV.D`, `FSQRT.S`, and `FSQRT.D` with exact IEEE-754 rounding across all five RISC-V rounding modes (`RNE`, `RTZ`, `RDN`, `RUP`, `RMM`), Single-precision NaN-boxing (`32'hFFFF_FFFF` upper word), full subnormal input/output support (gradual underflow with tininess detected after rounding), and rounding-mode-aware overflow (`+/-Inf` vs. `+/-MAX_FINITE`). Implements a 1-cycle combinational fast path (`1c` inclusive, 0 clock edges) for NaNs, Infinities, Zeros, `0/0`, `Inf/Inf`, `finite/0` (`DZ`), and negative non-zero `FSQRT` (`NV`), and a shared Carry-Save SRT Radix-4 engine (`q_i in {-2,-1,0,+1,+2}`, 2 bits/cycle, zero wide carry-propagating adders in `ITER`) with a 6-state (3-bit) FSM (`IDLE`, `PRE_ALIGN`, `ITER`, `CPA`, `NORM`, `ROUND`): `FDIV.S` 13 iters (`19c` inclusive), `FSQRT.S` 11 iters (`17c` inclusive), `FDIV.D` 28 iters (`34c` inclusive), `FSQRT.D` 26 iters (`32c` inclusive).",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -27,8 +27,8 @@
     {
       "name": "state_t",
       "kind": "enum",
-      "definition": "enum logic [1:0] { IDLE, ITER, ROUND }",
-      "description": "2-bit, 3-state multi-cycle execution FSM enumeration (`IDLE`, `ITER`, `ROUND`) orchestrating subnormal pre-normalization and recurrence initialization, iterative Radix-4 restoring division/square-root steps (12 iterations for Single, 27 for Double), and gradual-underflow IEEE-754 rounding/packing."
+      "definition": "enum logic [2:0] { IDLE, PRE_ALIGN, ITER, CPA, NORM, ROUND }",
+      "description": "3-bit, 6-state multi-cycle execution FSM enumeration (`IDLE`, `PRE_ALIGN`, `ITER`, `CPA`, `NORM`, `ROUND`) pipelining subnormal LZC/shift (`IDLE`), SRT-4 initialization (`PRE_ALIGN`), Carry-Save SRT Radix-4 iterations (`ITER`: 9-bit QDS + 3:2 CSA + On-The-Fly Q/QM1 conversion), final 62-bit carry-propagate add & sign restoration (`CPA`), gradual-underflow right-shift (`NORM`), and IEEE-754 rounding/packing (`ROUND`)."
     }
   ],
   "ports": [
@@ -37,28 +37,28 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "System clock driving the 3-state DIV/SQRT FSM and internal recurrence/output registers (`q_q`, `rem_q`, `rad_q`, `b_q`, `b3_q`, `iter_cnt_q`, `res_sign_q`, `res_exp_q`, `fsm_result_reg`, `flags_reg`, `fsm_done_reg`)."
+      "description": "System clock driving the 6-state Carry-Save SRT Radix-4 FSM and internal registers (`rem_s_q`, `rem_c_q`, `q_fp_q`, `qm1_fp_q`, `m_fp_q`, `q_final_q`, `round_*_q`, `iter_cnt_q`, `fsm_result_reg`, `flags_reg`, `fsm_done_reg`)."
     },
     {
       "name": "reset",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high asynchronous reset (`posedge reset`) returning `state` to `IDLE` and clearing all internal recurrence registers, `fsm_done_reg`, `flags_reg`, and `fsm_result_reg` to zero."
+      "description": "Active-high asynchronous reset (`posedge reset`) returning `state` to `IDLE` and clearing control/output registers (`fsm_done_reg`, `flags_reg`, `fsm_result_reg`, `is_sqrt_q`, `fmt_q`, `rm_q`, `res_sign_q`, `iter_cnt_q`); wide datapath registers omit async reset to minimize reset fanout."
     },
     {
       "name": "start",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high 1-cycle start strobe from `FPU`. When `state == IDLE`, triggers 1-cycle combinational fast-path completion (`done = 1` immediately) for special cases, or initializes the Radix-4 recurrence registers and transitions `IDLE -> ITER` for finite non-zero operations."
+      "description": "Active-high 1-cycle start strobe from `FPU`. When `state == IDLE`, triggers 1-cycle combinational fast-path completion (`done = 1` immediately) for special cases, or latches pre-normalized operands and transitions `IDLE -> PRE_ALIGN` for finite non-zero operations."
     },
     {
       "name": "fmt",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Precision format selector (`0` = Single binary32 NaN-boxed, `1` = Double binary64). Latched into `fmt_q` on `IDLE -> ITER` and selects iteration count (`12` for Single, `27` for Double), rounding width, subnormal/overflow exponent thresholds, and canonical NaN/Inf/Zero/Max-Finite packing."
+      "description": "Precision format selector (`0` = Single binary32 NaN-boxed, `1` = Double binary64). Latched into `fmt_q` on `IDLE -> PRE_ALIGN` and selects SRT-4 iteration count (`13`/`11` for Single `FDIV`/`FSQRT`, `28`/`26` for Double `FDIV`/`FSQRT`), rounding width, subnormal/overflow exponent thresholds, and canonical NaN/Inf/Zero/Max-Finite packing."
     },
     {
       "name": "opA",
@@ -113,25 +113,43 @@
   "state_machines": [
     {
       "name": "state_t",
-      "state_enum": "enum logic [1:0] { IDLE, ITER, ROUND }",
-      "summary": "3-state (2-bit) IEEE-754 Radix-4 restoring DIV/SQRT execution FSM. Latencies (inclusive from launch cycle with `start=1` to `done=1` cycle): `1c` (0 clock edges) for combinational fast-path special cases; `15c` (14 clock edges: `IDLE -> 12x ITER -> ROUND -> IDLE`) for finite Single `FDIV.S`/`FSQRT.S`; `30c` (29 clock edges: `IDLE -> 27x ITER -> ROUND -> IDLE`) for finite Double `FDIV.D`/`FSQRT.D`.",
+      "state_enum": "enum logic [2:0] { IDLE, PRE_ALIGN, ITER, CPA, NORM, ROUND }",
+      "summary": "6-state (3-bit) Carry-Save SRT Radix-4 DIV/SQRT execution FSM. Latencies (inclusive from launch cycle with `start=1` to `done=1` cycle): `1c` (0 clock edges) for combinational fast-path special cases; `19c` (18 edges: `13x ITER`) for finite `FDIV.S`; `17c` (16 edges: `11x ITER`) for finite `FSQRT.S`; `34c` (33 edges: `28x ITER`) for finite `FDIV.D`; `32c` (31 edges: `26x ITER`) for finite `FSQRT.D`.",
       "states": [
         {
           "name": "IDLE",
           "encoding": "0",
-          "behavior": "Clears `fsm_done_reg <= 1'b0` and `flags_reg <= 5'd0` by default. When `start && is_fast_op`, `fast_path_active` asserts combinationally (`done = 1`, `result = fast_result`, `fflags = fast_fflags`) in `1c` without leaving `IDLE`. When `start && !is_fast_op`, pre-normalizes subnormal `opA` (and `opB` for `FDIV`) via internal `lzc64` so normalized significands have `frac[52] == 1`, initializes `q_q <= 55'd1` (leading integer bit `1`), sets `iter_cnt_q <= fmt ? 5'd27 : 5'd12`, latches `is_sqrt_q`, `fmt_q`, `rm_q`, and initializes `res_sign_q`, 13-bit signed `res_exp_q`, `rem_q`, `rad_q`, `b_q`, and `b3_q` (`3 * b_norm`).",
-          "transitions": "If `start && !is_fast_op`, transitions to `ITER`; otherwise remains in `IDLE`."
+          "behavior": "Clears `fsm_done_reg <= 1'b0` and `flags_reg <= 5'd0` by default. When `start && is_fast_op`, `fast_path_active` asserts combinationally (`done = 1`, `result = fast_result`, `fflags = fast_fflags`) in `1c` without leaving `IDLE`. When `start && !is_fast_op`, pre-normalizes subnormal `opA` (and `opB` for `FDIV`) via internal `lzc64` and 53-bit left-shift, latching `a_norm_q`, `b_q`, `res_exp_q` (`a_exp_comb`), `b_exp_q`, `is_sqrt_q`, `fmt_q`, `rm_q`, `res_sign_q`, and `iter_cnt_q` (`13`/`28` for `FDIV.S`/`D`, `11`/`26` for `FSQRT.S`/`D`).",
+          "transitions": "If `start && !is_fast_op`, transitions to `PRE_ALIGN`; otherwise remains in `IDLE`."
+        },
+        {
+          "name": "PRE_ALIGN",
+          "encoding": "1",
+          "behavior": "Initializes the Carry-Save SRT Radix-4 state (`rem_c_q <= 0`) from registered `a_norm_q`, `b_q`, `res_exp_q`, and `b_exp_q`: for `FDIV`, computes `div_a_lt_b`, `div_exp_init`, `rem_s_q <= N0/4`, `q_fp_q <= 0`, `qm1_fp_q <= 0`, `m_fp_q <= 1 << 56`; for `FSQRT`, computes `sqrt_exp_init`, selects 5-entry initial root `S_1 in {1.00, 1.25, 1.50, 1.75, 2.00}` from top 5 bits of `X`, initializes `rem_s_q <= 2*(X - S_1^2)`, `q_fp_q <= S_1`, `qm1_fp_q <= S_1 - 0.25`, `m_fp_q <= 1 << 52`.",
+          "transitions": "Unconditionally transitions to `ITER` on the next clock edge."
         },
         {
           "name": "ITER",
-          "encoding": "1",
-          "behavior": "Executes one shared Radix-4 restoring digit-recurrence step per clock cycle (producing 2 quotient/root bits per cycle). Forms 58-bit `w_comb` (`{rem_q[53:0], rad_q[51:48]}` for `FSQRT`; `{3'b000, rem_q[52:0], 2'b00}` for `FDIV`) and compares against 3 parallel trial multiples `t1_comb`, `t2_comb`, `t3_comb` (`8*Q+1`, `16*Q+4`, `24*Q+9` for `FSQRT`; `1*B`, `2*B`, `3*B` for `FDIV`) via 59-bit subtractors (`d1_comb`, `d2_comb`, `d3_comb`) to select `digit_comb` in `{0,1,2,3}` and non-negative `rem_next_comb`. Shifts `q_q <= {q_q[52:0], digit_comb}`, updates `rem_q <= rem_next_comb`, shifts `rad_q <= {rad_q[47:0], 4'b0000}`, and decrements `iter_cnt_q`.",
-          "transitions": "Transitions to `ROUND` when `iter_cnt_q == 5'd1`; otherwise remains in `ITER`."
+          "encoding": "2",
+          "behavior": "Executes one Carry-Save SRT Radix-4 step per cycle (2 bits/cycle, zero wide carry-propagating adders): forms 9-bit signed `r_hat` from the top 9 bits of `4*(rem_s_q, rem_c_q)`, selects digit `q_dig in {-2,-1,0,+1,+2}` via `srt4_qds(r_hat, d_idx)`, updates redundant remainder `(rem_s_q, rem_c_q)` with a 1-level 3:2 CSA, updates `q_fp_q`/`qm1_fp_q` via On-The-Fly Conversion using one-hot `m_fp_q`, shifts `m_fp_q >>= 2`, and decrements `iter_cnt_q`.",
+          "transitions": "Transitions to `CPA` when `iter_cnt_q == 5'd1`; otherwise remains in `ITER`."
+        },
+        {
+          "name": "CPA",
+          "encoding": "3",
+          "behavior": "Computes the final 62-bit carry-propagate sum `rem_final = add62_cs(rem_s_q, rem_c_q)` (4-segment 15/16-bit carry-select), restores the exact non-negative quotient/root (`rem_final[61] ? qm1_fp_q : q_fp_q`), and latches `q_final_q` (55-bit DP or 25-bit SP) and exact sticky bit `rem_nz_q <= |rem_final`.",
+          "transitions": "Unconditionally transitions to `NORM` on the next clock edge."
+        },
+        {
+          "name": "NORM",
+          "encoding": "4",
+          "behavior": "Forms the exact 56-bit pre-shift vector `sub_in` from `q_final_q` and `rem_nz_q`, performs gradual-underflow right-shift by `min_norm_exp - res_exp_q` (clamped at 56 with sticky preservation) when `res_exp_q < (fmt_q ? 13'sd1 : 13'sd897)`, and latches `round_frac_q`, `round_g_q`, `round_r_q`, `round_s_q`, `round_exp_q`, and `round_subnorm_q`.",
+          "transitions": "Unconditionally transitions to `ROUND` on the next clock edge."
         },
         {
           "name": "ROUND",
-          "encoding": "2",
-          "behavior": "Forms the exact 56-bit pre-shift vector `sub_in` from `q_q` and exact sticky bit `rem_nz = |rem_q` (`{q_q[54:2], q_q[1], q_q[0], rem_nz}` for Double; `{q_q[24:1], q_q[0], 28'd0, 2'b00, rem_nz}` for Single). Performs gradual-underflow right-shift by `min_norm_exp - res_exp_q` (clamped at 56 with sticky preservation) when `res_exp_q < (fmt_q ? 13'sd1 : 13'sd897)`, applies 5-mode IEEE-754 rounding (`RNE`, `RTZ`, `RDN`, `RUP`, `RMM`), asserts `fsm_done_reg <= 1'b1`, and packs `fsm_result_reg` and `flags_reg`: (1) `subnormal_path` -> if `round_frac_out[52]` packs minimum normal with `UF=0, NX=round_nx` (tininess after rounding), else packs subnormal or signed zero with `UF=round_nx, NX=round_nx`; (2) `round_exp_out >= (fmt_q ? 13'sd2047 : 13'sd1151)` -> `round_ovf_to_inf ? pack_inf : pack_max_finite` with `OF=1, NX=1` (`5'b00101`); (3) normal -> Double or NaN-boxed Single with `NX=round_nx`.",
+          "encoding": "5",
+          "behavior": "Applies 5-mode IEEE-754 rounding (`RNE`, `RTZ`, `RDN`, `RUP`, `RMM`) to registered `round_*_q`, asserts `fsm_done_reg <= 1'b1`, and packs `fsm_result_reg` and `flags_reg`: (1) `round_subnorm_q` -> if `round_frac_out[52]` packs minimum normal with `UF=0, NX=round_nx` (tininess after rounding), else packs subnormal or signed zero with `UF=round_nx, NX=round_nx`; (2) `round_exp_out >= (fmt_q ? 13'sd2047 : 13'sd1151)` -> `round_ovf_to_inf ? pack_inf : pack_max_finite` with `OF=1, NX=1` (`5'b00101`); (3) normal -> Double or NaN-boxed Single with `NX=round_nx`.",
           "transitions": "Unconditionally transitions to `IDLE` on the next clock edge with `fsm_done_reg <= 1'b1`."
         }
       ]
@@ -143,12 +161,13 @@
       "description": "Active when `fast_path_active = (state == IDLE) && start && is_fast_op`, asserting `done = 1'b1` immediately. For `FSQRT` (ignoring `opB`): `NaN -> canonical qNaN` (`NV=a_snan`), `+0/-0 -> +0/-0` (`fflags=0`, preserving `-0` sign without `NV`), negative non-zero (finite or `-Inf`) `-> canonical qNaN` (`NV=1`), `+Inf -> +Inf` (`fflags=0`). For `FDIV`: `NaN -> canonical qNaN` (`NV=a_snan||b_snan`), `0/0` or `Inf/Inf -> canonical qNaN` (`NV=1`), `Inf/finite` or `Inf/0 -> pack_inf(div_sign)` (`DZ=0`), `finite_nonzero/0 -> pack_inf(div_sign)` (`DZ=1`), and `0/finite`, `0/Inf`, or `finite/Inf -> pack_zero(div_sign)` (`fflags=0`)."
     },
     {
-      "section": "Subnormal Pre-Normalization & Leading-1 Recurrence Alignment",
-      "description": "Pre-normalizing `opA` (and `opB` for `FDIV`) in `IDLE` via the internal `lzc64` helper guarantees `a_norm[52] = b_norm[52] = 1` with signed 13-bit biased exponents (`-51..2046`). For `FDIV`, doubling `a_norm` when `a_norm < b_norm` (and decrementing `res_exp` by 1) ensures `N0 in [B, 2B)` so the exact quotient is always in `[1, 2)` with initial `Q=1` and `rem0 = N0 - B`. For `FSQRT`, parity of unbiased exponent `e = a_exp - 1023` (even iff `a_exp[0] == 1`) selects radicand `X in [1, 2)` (`rem0=0`) vs. `2*X in [2, 4)` (`rem0 = {1, a_norm[51]} - 1`), guaranteeing `sqrt(X) in [1, 2)` with `res_exp = (a_exp + 1023) >>> 1` and initial `Q=1`."
+      "section": "Subnormal Pre-Normalization (`IDLE`) & SRT-4 Initialization (`PRE_ALIGN`)",
+      "description": "Pre-normalizing `opA` (and `opB` for `FDIV`) in `IDLE` via `lzc64` guarantees `a_norm[52] = b_norm[52] = 1` with signed 13-bit biased exponents (`-51..2046`). In `PRE_ALIGN`: for `FDIV`, doubling `a_norm_q` when `a_norm_q < b_q` ensures `N0 in [B, 2B)` and initializes `rem_s_q <= N0/4 in [0.25*B, 0.5*B) <= (2/3)*B` with `m_fp_q <= 1 << 56`; for `FSQRT`, parity of unbiased exponent forms `X in [1, 4)`, a 5-entry LUT on `X[53:49]` selects initial root `S_1 in {1.00, 1.25, 1.50, 1.75, 2.00}` guaranteeing `|P_1|/S_1 <= 0.55 < 2/3`, and initializes `rem_s_q <= 2*(X - S_1^2)` with `m_fp_q <= 1 << 52`."
     },
     {
-      "section": "Shared Radix-4 Restoring Digit-Recurrence & Exact Rounding",
-      "description": "Shares three parallel 59-bit trial subtractors across `FDIV` (`W = 4*rem`, `T_k = k*B`) and `FSQRT` (`W = 16*rem + rad[51:48]`, `T_k = 8*k*Q + k^2`), generating 2 exact bits per cycle with a strictly non-negative partial remainder. After 12 iterations (Single: 24-bit sig + Guard) or 27 iterations (Double: 53-bit sig + Guard + Round), all radicand bits are consumed and `rem_q != 0` provides the exact infinite-precision sticky bit for single-step IEEE-754 gradual-underflow shifting and 5-mode rounding."
+      "section": "Shared Carry-Save SRT Radix-4 Engine (`ITER`) & Final CPA / Exact Rounding (`CPA -> NORM -> ROUND`)",
+      "description": "Maintains the 62-bit partial remainder (`F=57` fractional bits) in redundant Carry-Save form `(rem_s_q, rem_c_q)` so `ITER` contains zero wide carry-propagating adders: a 9-bit signed `r_hat` adder and 9-entry `srt4_qds` LUT select `q_dig in {-2,-1,0,+1,+2}`, a 1-level 3:2 CSA updates `(rem_s_q, rem_c_q)`, and On-The-Fly Conversion updates `(q_fp_q, qm1_fp_q)` via one-hot `m_fp_q`. After `13`/`28` iterations (`FDIV.S`/`D`) or `11`/`26` iterations (`FSQRT.S`/`D`), `CPA` sums `rem_s_q + rem_c_q` via 4-segment carry-select `add62_cs`, restores `qm1_fp_q` if negative, and derives the exact infinite-precision sticky bit `rem_nz_q = |rem_final` for pipelined gradual-underflow shifting (`NORM`) and 5-mode IEEE-754 rounding (`ROUND`)."
     }
-  ]
+  ],
+  "documented_sha256": "5a74669c964bceaf5e0a0cb812ecf5469eebfb26f858b5854936721c051daa3a"
 }

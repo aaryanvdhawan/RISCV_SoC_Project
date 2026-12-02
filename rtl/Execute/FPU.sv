@@ -134,16 +134,11 @@ module FPU
         endcase
     end
 
-    // Sequential State Transitions & Operand/Result Registers
+    // Sequential State Transitions & Control Registers (async reset on control/output FFs only)
     always_ff @(posedge clk or posedge reset) begin
         if (reset) begin
             State          <= IDLE;
             active_core    <= 2'b00;
-            opA_q          <= '0;
-            opB_q          <= '0;
-            opC_q          <= '0;
-            raw_a_lo_q     <= 32'd0;
-            rs1_int_q      <= 32'd0;
             FPUCtrl_q      <= FPU_INVALID;
             Funct3_q       <= 3'd0;
             rm_q           <= 3'd0;
@@ -155,12 +150,7 @@ module FPU
             case (State)
                 IDLE: begin
                     if (FPUCtrl != FPU_INVALID) begin
-                        // Capture unpacked operands & control cleanly at FPU boundary
-                        opA_q       <= opA_in;
-                        opB_q       <= opB_in;
-                        opC_q       <= opC_in;
-                        raw_a_lo_q  <= SR_A_fp_EX[31:0];
-                        rs1_int_q   <= rs1_int_EX;
+                        // Capture control cleanly at FPU boundary
                         FPUCtrl_q   <= FPUCtrl;
                         Funct3_q    <= Funct3_EX;
                         rm_q        <= rm_in;
@@ -204,6 +194,17 @@ module FPU
 
                 default: State <= IDLE;
             endcase
+        end
+    end
+
+    // Wide Operand Datapath Registers (no async reset to reduce reset fanout & area)
+    always_ff @(posedge clk) begin
+        if (State == IDLE && FPUCtrl != FPU_INVALID) begin
+            opA_q      <= opA_in;
+            opB_q      <= opB_in;
+            opC_q      <= opC_in;
+            raw_a_lo_q <= SR_A_fp_EX[31:0];
+            rs1_int_q  <= rs1_int_EX;
         end
     end
 

@@ -10,10 +10,6 @@
   "hierarchy": {
     "instantiated_by": [
       {
-        "parent_module": "RISCV_Core_PD",
-        "instance_name": "bus_matrix_inst"
-      },
-      {
         "parent_module": "RISCV_Core",
         "instance_name": "bus_matrix_inst"
       }

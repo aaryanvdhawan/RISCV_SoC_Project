@@ -72,6 +72,7 @@ EXAMPLE CLI USAGE
 """
 
 import os
+import re
 import sys
 import json
 import yaml
@@ -79,7 +80,7 @@ import shutil
 import argparse
 import subprocess
 from pathlib import Path
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Set, Tuple
 
 # Add scripts directory to path to import flow_utils
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -127,26 +128,161 @@ def prompt_test_run() -> bool:
 
 
 def prompt_flow_mode() -> str:
-    """Interactively prompts the user to select between synthesis, synth+STA, or entire flow."""
+    """Interactively prompts the user to select between synthesis, synth+STA, mid-PnR, or entire flow."""
     print(f"\n{BOLD}{CYAN}Select LibreLane Flow:{RESET}")
-    print(f"  [{BOLD}1{RESET}] {BOLD}Synthesis only{RESET}   (Fast RTL -> Gate-level Netlist via Yosys)")
+    print(f"  [{BOLD}1{RESET}] {BOLD}Synthesis only{RESET}      (Fast RTL -> Gate-level Netlist via Yosys)")
     print(f"  [{BOLD}2{RESET}] {BOLD}Synth + Pre-PnR STA{RESET} (Synthesis + OpenSTA timing / Fmax estimate)")
-    print(f"  [{BOLD}3{RESET}] {BOLD}Entire flow{RESET}      (Full RTL -> Floorplan -> Placement -> CTS -> Route -> GDSII)")
+    print(f"  [{BOLD}3{RESET}] {BOLD}Mid-PnR Buffered{RESET}    (Stops at OpenROAD.STAMidPNR-1 post-RepairDesign + CTS)")
+    print(f"  [{BOLD}4{RESET}] {BOLD}Entire flow{RESET}         (Full RTL -> Floorplan -> Placement -> CTS -> Route -> GDSII)")
 
     while True:
         try:
-            choice = input(f"\nEnter choice [{BOLD}1{RESET}/2/3] (default: 1): ").strip().lower()
+            choice = input(f"\nEnter choice [{BOLD}1{RESET}/2/3/4] (default: 1): ").strip().lower()
             if choice in ("", "1", "s", "synth", "synthesis"):
                 return "synthesis"
             elif choice in ("2", "sta", "timing"):
                 return "sta"
-            elif choice in ("3", "f", "full", "entire"):
+            elif choice in ("3", "mid", "mid-pnr", "mid_pnr", "midpnr"):
+                return "mid_pnr"
+            elif choice in ("4", "f", "full", "entire"):
                 return "entire"
             else:
-                print(f"{YELLOW}Invalid selection. Please enter 1 (synth), 2 (synth+STA), or 3 (entire flow).{RESET}")
+                print(f"{YELLOW}Invalid selection. Please enter 1 (synth), 2 (STA), 3 (mid-PnR), or 4 (entire flow).{RESET}")
         except (KeyboardInterrupt, EOFError):
             print("\nAborted by user.")
             sys.exit(1)
+
+
+def strip_sv_comments(text: str) -> str:
+    """Removes SystemVerilog // line comments and /* ... */ block comments."""
+    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+    text = re.sub(r"//[^\n]*", " ", text)
+    return text
+
+
+def index_rtl_units(project_root: Path) -> Tuple[Dict[str, Path], Dict[str, str]]:
+    """
+    Scans rtl/**/*.{sv,v} and returns:
+      - unit_to_file: maps module/interface/package name -> resolved Path
+      - unit_to_kind: maps unit name -> 'module' | 'interface' | 'package'
+    """
+    rtl_root = project_root / "rtl"
+    unit_to_file: Dict[str, Path] = {}
+    unit_to_kind: Dict[str, str] = {}
+    if not rtl_root.is_dir():
+        return unit_to_file, unit_to_kind
+
+    decl_re = re.compile(
+        r"\b(module|interface|package)\s+(?:automatic\s+|static\s+)?([A-Za-z_]\w*)\b"
+    )
+    for ext in ("*.sv", "*.v"):
+        for path in sorted(rtl_root.rglob(ext)):
+            try:
+                src = strip_sv_comments(path.read_text(encoding="utf-8", errors="ignore"))
+            except OSError:
+                continue
+            for kind, name in decl_re.findall(src):
+                if name not in unit_to_file:
+                    unit_to_file[name] = path.resolve()
+                    unit_to_kind[name] = kind
+    return unit_to_file, unit_to_kind
+
+
+def resolve_rtl_hierarchy(
+    seed_files: List[Path],
+    project_root: Path,
+    excludes: Optional[List[str]] = None,
+) -> List[Path]:
+    """
+    Recursively discovers all packages, interfaces, and submodules referenced by seed_files
+    under rtl/ and returns a deduplicated, dependency-ordered list (packages first, leaf
+    dependencies before parents, top module last).
+    """
+    unit_to_file, unit_to_kind = index_rtl_units(project_root)
+    exclude_patterns = excludes or []
+
+    def is_excluded(p: Path) -> bool:
+        return any(pat in str(p) or pat in p.name for pat in exclude_patterns)
+
+    # Pre-compile instantiation/reference patterns against known RTL unit names
+    all_units = set(unit_to_file.keys())
+    pkg_units = {u for u, k in unit_to_kind.items() if k == "package"}
+    non_pkg_units = all_units - pkg_units
+
+    import_re = re.compile(r"\bimport\s+([A-Za-z_]\w*)::")
+    scope_re = re.compile(r"\b([A-Za-z_]\w*)::")
+    # Matches module/interface instantiations (with optional #(...) params) or interface port types (axi4_if.master)
+    ident_re = re.compile(r"\b([A-Za-z_]\w*)\b")
+
+    file_deps_cache: Dict[Path, Tuple[List[Path], List[Path]]] = {}
+
+    def get_file_deps(f_path: Path) -> Tuple[List[Path], List[Path]]:
+        if f_path in file_deps_cache:
+            return file_deps_cache[f_path]
+        try:
+            src = strip_sv_comments(f_path.read_text(encoding="utf-8", errors="ignore"))
+        except OSError:
+            file_deps_cache[f_path] = ([], [])
+            return ([], [])
+
+        pkg_deps: List[Path] = []
+        mod_deps: List[Path] = []
+
+        # 1. Packages via `import pkg::` or `pkg::sym`
+        for pkg_name in import_re.findall(src) + scope_re.findall(src):
+            if pkg_name in pkg_units:
+                dep_p = unit_to_file[pkg_name]
+                if dep_p != f_path and not is_excluded(dep_p) and dep_p not in pkg_deps:
+                    pkg_deps.append(dep_p)
+
+        # 2. Submodules and interfaces referenced in this file
+        # Find units declared inside this same file so we don't self-match
+        local_decl = set(
+            re.findall(
+                r"\b(?:module|interface|package)\s+(?:automatic\s+|static\s+)?([A-Za-z_]\w*)\b",
+                src,
+            )
+        )
+        candidate_names = (set(ident_re.findall(src)) & non_pkg_units) - local_decl
+        for uname in sorted(candidate_names):
+            # Confirm actual instantiation `uname #(...) inst (` or `uname inst (` or interface port `uname.modport`
+            inst_pat = re.compile(
+                rf"\b{re.escape(uname)}\s*(?:#\s*\(|[A-Za-z_]\w*\s*(?:\[[^\]]*\]\s*)?\(|\.\s*[A-Za-z_]\w*\b)"
+            )
+            if inst_pat.search(src):
+                dep_p = unit_to_file[uname]
+                if dep_p != f_path and not is_excluded(dep_p) and dep_p not in mod_deps:
+                    mod_deps.append(dep_p)
+
+        file_deps_cache[f_path] = (pkg_deps, mod_deps)
+        return (pkg_deps, mod_deps)
+
+    ordered_pkgs: List[Path] = []
+    ordered_mods: List[Path] = []
+    visited: Set[Path] = set()
+
+    def dfs(f_path: Path) -> None:
+        if f_path in visited:
+            return
+        visited.add(f_path)
+        pkg_deps, mod_deps = get_file_deps(f_path)
+        for p in pkg_deps:
+            dfs(p)
+        for m in mod_deps:
+            dfs(m)
+        # Check whether this file defines a package
+        is_pkg_file = any(unit_to_file.get(pk) == f_path for pk in pkg_units)
+        if is_pkg_file:
+            if f_path not in ordered_pkgs:
+                ordered_pkgs.append(f_path)
+        else:
+            if f_path not in ordered_mods:
+                ordered_mods.append(f_path)
+
+    for sf in seed_files:
+        dfs(sf.resolve())
+
+    return ordered_pkgs + ordered_mods
 
 
 def prompt_clock_port() -> Optional[str]:
@@ -159,24 +295,36 @@ def prompt_clock_port() -> Optional[str]:
         sys.exit(1)
 
 
-def resolve_file(path_str: str, project_root: Path) -> Path:
-    """Resolves an explicitly provided file path without guessing."""
-    p = Path(path_str)
-    # Check exact path as provided
+def resolve_file_or_module(
+    spec_str: str,
+    project_root: Path,
+    unit_to_file: Optional[Dict[str, Path]] = None,
+) -> Tuple[Path, Optional[str]]:
+    """
+    Resolves either a Verilog/SystemVerilog file path OR a bare module name (e.g. 'FPU').
+    Returns (resolved_path, inferred_module_name_or_None).
+    """
+    p = Path(spec_str)
     if p.is_file():
-        return p.resolve()
+        return p.resolve(), None
 
-    # Check relative to project root
-    p_proj = project_root / path_str
+    p_proj = project_root / spec_str
     if p_proj.is_file():
-        return p_proj.resolve()
+        return p_proj.resolve(), None
 
-    # Check inside 'rtl'
-    p_rtl = project_root / "rtl" / path_str
+    p_rtl = project_root / "rtl" / spec_str
     if p_rtl.is_file():
-        return p_rtl.resolve()
+        return p_rtl.resolve(), None
 
-    raise FileNotFoundError(f"Verilog file not found: '{path_str}'")
+    # Try resolving as a bare module/unit name in rtl/
+    if unit_to_file is None:
+        unit_to_file, _ = index_rtl_units(project_root)
+    if spec_str in unit_to_file:
+        return unit_to_file[spec_str], spec_str
+
+    raise FileNotFoundError(
+        f"Verilog file or RTL module not found: '{spec_str}'"
+    )
 
 
 def parse_filelist(filelist_path: Path, excludes: Optional[List[str]] = None) -> List[Path]:
@@ -240,6 +388,13 @@ def generate_config_yaml(
     pdk: str,
     scl: str,
     use_slang: bool = False,
+    hierarchy_mode: str = "keep",
+    synth_strategy: Optional[str] = None,
+    synth_mul_booth: bool = False,
+    pl_timing_driven: bool = False,
+    post_grt_resizer: bool = False,
+    max_fanout: Optional[int] = 16,
+    exclude_delay_fanout: bool = True,
     run_dir: Optional[Path] = None,
     project_root: Optional[Path] = None,
 ) -> dict:
@@ -264,9 +419,25 @@ def generate_config_yaml(
         "CLOCK_PORT": clock_port if clock_port else None,
         "FP_CORE_UTIL": int(core_util),
         "PL_TARGET_DENSITY_PCT": density_pct,
+        "SYNTH_HIERARCHY_MODE": hierarchy_mode,
     }
     if use_slang:
         config["USE_SLANG"] = True
+    if synth_strategy:
+        config["SYNTH_STRATEGY"] = synth_strategy
+    if synth_mul_booth:
+        config["SYNTH_MUL_BOOTH"] = True
+    if pl_timing_driven:
+        config["PL_TIMING_DRIVEN"] = True
+    if post_grt_resizer:
+        config["RUN_POST_GRT_RESIZER_TIMING"] = True
+    if max_fanout is not None:
+        config["MAX_FANOUT_CONSTRAINT"] = int(max_fanout)
+    if exclude_delay_fanout and scl == "sky130_fd_sc_hd":
+        config["EXTRA_EXCLUDED_CELLS"] = [
+            "sky130_fd_sc_hd__clkdlybuf*",
+            "sky130_fd_sc_hd__dlymetal6s4s_1",
+        ]
 
     config[f"pdk::{pdk}*"] = {
         f"scl::{scl}": {
@@ -281,6 +452,7 @@ def run_librelane(
     filelist: Optional[str] = None,
     excludes: Optional[List[str]] = None,
     module_name: Optional[str] = None,
+    auto_deps: bool = True,
     is_test: Optional[bool] = None,
     mode: Optional[str] = None,
     clock_port: Optional[str] = None,
@@ -288,7 +460,14 @@ def run_librelane(
     clock_period: float = 10.0,
     core_util: int = 40,
     density: float = 0.50,
-    use_slang: bool = False,
+    use_slang: Optional[bool] = None,
+    hierarchy_mode: str = "keep",
+    synth_strategy: Optional[str] = None,
+    synth_mul_booth: bool = False,
+    pl_timing_driven: bool = False,
+    post_grt_resizer: bool = False,
+    max_fanout: Optional[int] = 16,
+    exclude_delay_fanout: bool = True,
     pdk: str = "sky130A",
     scl: str = "sky130_fd_sc_hd",
     run_dir: Optional[str] = None,
@@ -296,7 +475,7 @@ def run_librelane(
     dry_run: bool = False,
     extra_args: Optional[List[str]] = None,
 ) -> int:
-    """Executes the LibreLane flow for explicitly specified Verilog module(s)."""
+    """Executes the LibreLane flow for specified Verilog module(s) with optional automatic hierarchy discovery."""
     project_root = find_project_root()
     env = setup_environment(project_root)
 
@@ -305,33 +484,55 @@ def run_librelane(
         f"Project Root: {project_root}"
     )
 
-    # 1. Resolve specified Verilog files (and optional -F filelist) explicitly
-    resolved_files: List[Path] = []
+    # 1. Resolve specified Verilog files / bare module names (and optional -F filelist)
+    unit_to_file, _ = index_rtl_units(project_root)
+    seed_files: List[Path] = []
+    inferred_module: Optional[str] = None
+
     if filelist:
         fl_path = Path(filelist)
         if not fl_path.is_file():
             fl_path = project_root / filelist
         try:
-            resolved_files.extend(parse_filelist(fl_path, excludes=excludes))
+            seed_files.extend(parse_filelist(fl_path, excludes=excludes))
         except FileNotFoundError as e:
             print_error(str(e))
             return 1
 
-    for f_str in files:
+    # Allow `-m <ModuleName>` with no positional files
+    target_specs = list(files)
+    if not target_specs and not seed_files and module_name:
+        target_specs = [module_name]
+
+    for spec in target_specs:
         try:
-            p = resolve_file(f_str, project_root)
-            if p not in resolved_files:
-                resolved_files.append(p)
+            p, mod = resolve_file_or_module(spec, project_root, unit_to_file=unit_to_file)
+            if mod and inferred_module is None:
+                inferred_module = mod
+            if p not in seed_files:
+                seed_files.append(p)
         except FileNotFoundError as e:
             print_error(str(e))
             return 1
 
-    if not resolved_files:
-        print_error("No Verilog/SystemVerilog files resolved.")
+    if not seed_files:
+        print_error("No Verilog/SystemVerilog files or RTL module names resolved.")
         return 1
 
-    primary_file = resolved_files[0]
-    design_name = module_name or primary_file.stem
+    primary_file = seed_files[0]
+    design_name = module_name or inferred_module or primary_file.stem
+
+    # Automatically inherit packages & submodule hierarchy unless disabled or using explicit -F filelist
+    if auto_deps and not filelist:
+        resolved_files = resolve_rtl_hierarchy(seed_files, project_root, excludes=excludes)
+    else:
+        resolved_files = seed_files
+
+    # Auto-enable Slang whenever SystemVerilog (.sv) files are present unless explicitly forced off
+    if use_slang is None:
+        effective_slang = any(p.suffix.lower() == ".sv" for p in resolved_files)
+    else:
+        effective_slang = bool(use_slang)
 
     # 2. Test Run vs Production Run selection
     if is_test is None:
@@ -346,13 +547,12 @@ def run_librelane(
     elif clock_port is not None:
         effective_clk = clock_port if clock_port.lower() != "null" else None
     else:
-        # If not specified via flag, prompt user if in interactive terminal
         if sys.stdin.isatty():
             effective_clk = prompt_clock_port()
         else:
             effective_clk = None
 
-    # 4. Flow mode selection (Synthesis only vs Synth+STA vs Entire Flow)
+    # 4. Flow mode selection (Synthesis only vs Synth+STA vs Mid-PnR vs Entire Flow)
     if mode is None:
         if sys.stdin.isatty():
             mode = prompt_flow_mode()
@@ -365,17 +565,18 @@ def run_librelane(
             mode = "synthesis"
         elif mode in ("sta", "timing"):
             mode = "sta"
-        elif mode in ("full", "entire", "2", "3"):
+        elif mode in ("mid", "mid-pnr", "mid_pnr", "midpnr"):
+            mode = "mid_pnr"
+        elif mode in ("full", "entire", "2", "3", "4"):
             mode = "entire"
         else:
-            print_error(f"Unknown mode '{mode}'. Please specify 'synthesis', 'sta', or 'entire'.")
+            print_error(f"Unknown mode '{mode}'. Please specify 'synthesis', 'sta', 'mid_pnr', or 'entire'.")
             return 1
 
     # 5. Setup Run Directory adhering to .gitignore rules
     if run_dir:
         module_run_dir = Path(run_dir).resolve()
     else:
-        # LibreLane/<module_name>/test_run/ (ignored by git) or LibreLane/<module_name>/run/ (tracked)
         tool_module_dir = project_root / "LibreLane" / design_name
         folder_name = "test_run" if is_test else "run"
         module_run_dir = tool_module_dir / folder_name
@@ -393,7 +594,14 @@ def run_librelane(
         density=density,
         pdk=pdk,
         scl=scl,
-        use_slang=use_slang,
+        use_slang=effective_slang,
+        hierarchy_mode=hierarchy_mode,
+        synth_strategy=synth_strategy,
+        synth_mul_booth=synth_mul_booth,
+        pl_timing_driven=pl_timing_driven,
+        post_grt_resizer=post_grt_resizer,
+        max_fanout=max_fanout,
+        exclude_delay_fanout=exclude_delay_fanout,
         run_dir=module_run_dir,
         project_root=project_root,
     )
@@ -410,14 +618,24 @@ def run_librelane(
         if is_test
         else f"{BOLD}{YELLOW}PRODUCTION RUN (Tracked by git){RESET}"
     )
-    print_info("Flow Mode", f"{BOLD}{GREEN if mode in ('synthesis', 'sta') else CYAN}{mode.upper()}{RESET}")
-    print_info("SystemVerilog Slang", f"{BOLD}{GREEN if use_slang else DIM}{'ENABLED (USE_SLANG: true)' if use_slang else 'disabled'}{RESET}")
-    print_info("RTL File Count", f"{len(resolved_files)} file(s)")
-    print_info("Primary Verilog File", f"{primary_file.relative_to(project_root) if primary_file.is_relative_to(project_root) else primary_file}")
-    if len(resolved_files) > 1:
-        extra_rtl = [str(p.relative_to(project_root) if p.is_relative_to(project_root) else p) for p in resolved_files[1:]]
-        preview = ", ".join(extra_rtl[:5]) + (f", ... (+{len(extra_rtl) - 5} more)" if len(extra_rtl) > 5 else "")
-        print_info("Additional RTL Files", preview)
+    print_info("Flow Mode", f"{BOLD}{GREEN if mode in ('synthesis', 'sta', 'mid_pnr') else CYAN}{mode.upper()}{RESET}")
+    print_info("SystemVerilog Slang", f"{BOLD}{GREEN if effective_slang else DIM}{'ENABLED (USE_SLANG: true)' if effective_slang else 'disabled'}{RESET}")
+    print_info("Hierarchy Mode", f"{hierarchy_mode}")
+    if synth_strategy or synth_mul_booth or pl_timing_driven or post_grt_resizer:
+        perf_bits = []
+        if synth_strategy:
+            perf_bits.append(f"SYNTH_STRATEGY={synth_strategy}")
+        if synth_mul_booth:
+            perf_bits.append("BOOTH=on")
+        if pl_timing_driven:
+            perf_bits.append("PL_TIMING_DRIVEN=on")
+        if post_grt_resizer:
+            perf_bits.append("POST_GRT_RESIZER=on")
+        print_info("Timing Optimization", f"{BOLD}{CYAN}{', '.join(perf_bits)}{RESET}")
+    print_info("Fanout / Delay-Cell Guard", f"MAX_FANOUT={max_fanout} | exclude_dly_buf={'ON' if exclude_delay_fanout else 'off'}")
+    print_info("RTL File Count", f"{len(resolved_files)} file(s)" + (" (auto-inherited hierarchy)" if auto_deps and not filelist and len(resolved_files) > len(seed_files) else ""))
+    rel_list = [str(p.relative_to(project_root) if p.is_relative_to(project_root) else p) for p in resolved_files]
+    print_info("Resolved RTL Files", ", ".join(rel_list[:6]) + (f", ... (+{len(rel_list) - 6} more)" if len(rel_list) > 6 else ""))
     print_info("Clock Configuration", f"{effective_clk or 'None (Combinational)'} @ {clock_period} ns")
     print_info("Target PDK / SCL", f"{pdk} / {scl}")
     print_info("Run Working Dir", f"{module_run_dir}")
@@ -441,6 +659,8 @@ def run_librelane(
         cmd.extend(["--to", "Yosys.Synthesis"])
     elif mode == "sta":
         cmd.extend(["--to", "OpenROAD.STAPrePNR"])
+    elif mode == "mid_pnr":
+        cmd.extend(["--to", "OpenROAD.STAMidPNR-1"])
     if run_tag:
         cmd.extend(["--run-tag", run_tag])
     if extra_args:
@@ -502,21 +722,26 @@ def run_librelane(
             if netlist.is_file():
                 print_info("Synthesized Netlist", f"{netlist}")
 
-        sta_dirs = sorted(latest_run.glob("*-openroad-staprepnr"))
-        if sta_dirs:
-            sta_dir = sta_dirs[-1]
-            sta_metrics = parse_sta_metrics(sta_dir / "state_out.json", clock_period)
-            if sta_metrics:
-                print(f"\n{BOLD}{CYAN}--- Pre-PnR Static Timing Summary (Target: {clock_period:.2f} ns / {1000.0/clock_period:.1f} MHz) ---{RESET}")
-                for tag, label in (("tt", "TT (25C, 1.80V)"), ("ss", "SS (100C, 1.60V)")):
-                    if tag in sta_metrics:
-                        m = sta_metrics[tag]
-                        r2r_str = f" | R2R Slack: {m['r2r_ws']:+.3f} ns" if m["r2r_ws"] is not None else ""
-                        fmax_str = f" | Est. Fmax: {BOLD}{m['fmax_mhz']:.1f} MHz{RESET}" if m["fmax_mhz"] else ""
-                        print_info(label, f"Setup WS: {m['ws']:+.3f} ns{r2r_str}{fmax_str}")
-                summary_rpt = sta_dir / "summary.rpt"
-                if summary_rpt.is_file():
-                    print_info("STA Summary Report", f"{summary_rpt}")
+        for sta_glob, sta_title in (
+            ("*-openroad-staprepnr", "Pre-PnR Static Timing Summary"),
+            ("*-openroad-stamidpnr-1", "Mid-PnR Buffered + CTS Timing Summary"),
+            ("*-openroad-stapostpnr", "Post-PnR Routed Signoff Timing Summary"),
+        ):
+            sta_dirs = sorted(latest_run.glob(sta_glob))
+            if sta_dirs:
+                sta_dir = sta_dirs[-1]
+                sta_metrics = parse_sta_metrics(sta_dir / "state_out.json", clock_period)
+                if sta_metrics:
+                    print(f"\n{BOLD}{CYAN}--- {sta_title} (Target: {clock_period:.2f} ns / {1000.0/clock_period:.1f} MHz) ---{RESET}")
+                    for tag, label in (("tt", "TT (25C, 1.80V)"), ("ss", "SS (100C, 1.60V)")):
+                        if tag in sta_metrics:
+                            m = sta_metrics[tag]
+                            r2r_str = f" | R2R Slack: {m['r2r_ws']:+.3f} ns" if m["r2r_ws"] is not None else ""
+                            fmax_str = f" | Est. Fmax: {BOLD}{m['fmax_mhz']:.1f} MHz{RESET}" if m["fmax_mhz"] else ""
+                            print_info(label, f"Setup WS: {m['ws']:+.3f} ns{r2r_str}{fmax_str}")
+                    summary_rpt = sta_dir / "summary.rpt"
+                    if summary_rpt.is_file():
+                        print_info("STA Summary Report", f"{summary_rpt}")
 
         if mode == "entire" and final_dir.is_dir():
             print(f"\n{BOLD}{CYAN}--- Signoff Artifacts ---{RESET}")
@@ -558,13 +783,13 @@ Examples:
     parser.add_argument(
         "files",
         nargs="*",
-        help="Path(s) to the Verilog / SystemVerilog file(s).",
+        help="Target RTL module name (e.g. 'FPU') or Verilog/SystemVerilog file path(s).",
     )
     parser.add_argument(
         "-f",
         "--file",
         dest="flag_file",
-        help="Primary Verilog file (alternative to positional argument).",
+        help="Primary Verilog file or RTL module name (alternative to positional argument).",
     )
     parser.add_argument(
         "-F",
@@ -576,21 +801,36 @@ Examples:
         "--exclude",
         action="append",
         default=[],
-        help="Exclude file(s) matching substring from --filelist (repeatable).",
+        help="Exclude file(s) matching substring from --filelist or auto-hierarchy (repeatable).",
     )
     parser.add_argument(
         "-m",
         "--module",
         "--top",
         dest="module_name",
-        help="Explicit design / module name (defaults to file stem, e.g. ALU.sv -> ALU).",
+        help="Explicit design / module name (can be passed alone to auto-resolve hierarchy).",
     )
     parser.add_argument(
+        "--no-auto-deps",
+        dest="no_auto_deps",
+        action="store_true",
+        help="Disable automatic package/submodule hierarchy inheritance (use only explicitly passed files).",
+    )
+
+    slang_group = parser.add_mutually_exclusive_group()
+    slang_group.add_argument(
         "--slang",
         "--use-slang",
         dest="use_slang",
         action="store_true",
-        help="Enable LibreLane's SystemVerilog slang frontend (USE_SLANG: true).",
+        default=None,
+        help="Force-enable LibreLane's SystemVerilog slang frontend (auto-enabled for .sv files).",
+    )
+    slang_group.add_argument(
+        "--no-slang",
+        dest="no_slang",
+        action="store_true",
+        help="Disable LibreLane's SystemVerilog slang frontend even for .sv files.",
     )
 
     # Test run vs Production run
@@ -627,6 +867,13 @@ Examples:
         dest="sta_mode",
         action="store_true",
         help="Run synthesis + pre-PnR static timing analysis (stops at OpenROAD.STAPrePNR).",
+    )
+    flow_group.add_argument(
+        "--mid-pnr",
+        "--mid_pnr",
+        dest="mid_pnr_mode",
+        action="store_true",
+        help="Run through post-RepairDesign + CTS buffered STA (stops at OpenROAD.STAMidPNR-1).",
     )
     flow_group.add_argument(
         "--full",
@@ -668,6 +915,57 @@ Examples:
         help="PL_TARGET_DENSITY_PCT target placement density (fraction 0.0-1.0 or percentage 1-100, default: 0.50 -> 50%%).",
     )
     parser.add_argument(
+        "--perf",
+        "--timing-opt",
+        dest="perf_preset",
+        action="store_true",
+        help="Enable high-Fmax preset: SYNTH_STRATEGY='DELAY 4', SYNTH_MUL_BOOTH=true, PL_TIMING_DRIVEN=true, RUN_POST_GRT_RESIZER_TIMING=true.",
+    )
+    parser.add_argument(
+        "--hierarchy-mode",
+        dest="hierarchy_mode",
+        choices=("keep", "flatten", "deferred_flatten"),
+        default="keep",
+        help="Yosys SYNTH_HIERARCHY_MODE (default: keep, for readable timing nets and per-submodule stats).",
+    )
+    parser.add_argument(
+        "--synth-strategy",
+        dest="synth_strategy",
+        default=None,
+        help="Override Yosys SYNTH_STRATEGY (e.g. 'DELAY 4', 'AREA 0').",
+    )
+    parser.add_argument(
+        "--booth",
+        dest="synth_mul_booth",
+        action="store_true",
+        help="Enable Yosys Booth multiplier synthesis (SYNTH_MUL_BOOTH: true).",
+    )
+    parser.add_argument(
+        "--timing-driven",
+        dest="pl_timing_driven",
+        action="store_true",
+        help="Enable timing-driven global placement (PL_TIMING_DRIVEN: true).",
+    )
+    parser.add_argument(
+        "--post-grt-resizer",
+        dest="post_grt_resizer",
+        action="store_true",
+        help="Enable post-global-route timing resizer (RUN_POST_GRT_RESIZER_TIMING: true).",
+    )
+    parser.add_argument(
+        "--max-fanout",
+        dest="max_fanout",
+        type=int,
+        default=16,
+        help="MAX_FANOUT_CONSTRAINT (default: 16).",
+    )
+    parser.add_argument(
+        "--allow-delay-fanout",
+        dest="allow_delay_fanout",
+        action="store_true",
+        help="Do not add Sky130 clkdlybuf*/dlymetal6s4s_1 to EXTRA_EXCLUDED_CELLS.",
+    )
+    parser.add_argument(
         "--run-dir",
         help="Override run directory path.",
     )
@@ -688,9 +986,9 @@ Examples:
     if args.flag_file:
         input_files.insert(0, args.flag_file)
 
-    if not input_files and not args.filelist:
+    if not input_files and not args.filelist and not args.module_name:
         parser.print_help()
-        print_error("You must explicitly specify Verilog file path(s) or --filelist (-F).")
+        print_error("Specify an RTL module name (e.g. 'FPU'), Verilog file path(s), -m <Module>, or -F <filelist>.")
         sys.exit(1)
 
     extra_args = [arg for arg in unknown if arg != "--"]
@@ -708,14 +1006,30 @@ Examples:
         mode = "synthesis"
     elif args.sta_mode:
         mode = "sta"
+    elif args.mid_pnr_mode:
+        mode = "mid_pnr"
     elif args.entire_flow:
         mode = "entire"
+
+    # Determine slang override (None = auto-detect from .sv files)
+    use_slang_opt: Optional[bool] = None
+    if args.use_slang:
+        use_slang_opt = True
+    elif args.no_slang:
+        use_slang_opt = False
+
+    # Resolve --perf preset + explicit per-flag overrides
+    synth_strategy = args.synth_strategy or ("DELAY 4" if args.perf_preset else None)
+    synth_mul_booth = args.synth_mul_booth or args.perf_preset
+    pl_timing_driven = args.pl_timing_driven or args.perf_preset
+    post_grt_resizer = args.post_grt_resizer or args.perf_preset
 
     ret = run_librelane(
         files=input_files,
         filelist=args.filelist,
         excludes=args.exclude,
         module_name=args.module_name,
+        auto_deps=not args.no_auto_deps,
         is_test=is_test,
         mode=mode,
         clock_port=args.clock_port,
@@ -723,7 +1037,14 @@ Examples:
         clock_period=args.clock_period,
         core_util=args.core_util,
         density=args.density,
-        use_slang=args.use_slang,
+        use_slang=use_slang_opt,
+        hierarchy_mode=args.hierarchy_mode,
+        synth_strategy=synth_strategy,
+        synth_mul_booth=synth_mul_booth,
+        pl_timing_driven=pl_timing_driven,
+        post_grt_resizer=post_grt_resizer,
+        max_fanout=args.max_fanout,
+        exclude_delay_fanout=not args.allow_delay_fanout,
         run_dir=args.run_dir,
         run_tag=args.run_tag,
         dry_run=args.dry_run,

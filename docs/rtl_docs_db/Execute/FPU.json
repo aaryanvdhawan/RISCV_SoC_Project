@@ -3,16 +3,12 @@
   "unit_kind": "module",
   "category": "Execute",
   "source_file": "rtl/Execute/FPU.sv",
-  "file_sha256": "edeea9ee5070ee11ce52aafe6f6a5993576fe8041de40d7cfb91d0ed76db5d4f",
-  "module_sha256": "f28eae6a2c2e5d519453bff4a5e68ba4e7295b07a527972b58a0b88b4a5540e8",
-  "last_updated": "2026-11-26 05:30 UTC",
+  "file_sha256": "b09225a2c58e9a8c9ddf9387eee0af1a76b3e489abd1caa10562faf242bab2e4",
+  "module_sha256": "11f450000db836374f0f6c32b4ed6eb8b485cd51d97538cf464e6e88c7a9eacd",
+  "last_updated": "2026-12-02 23:07 UTC",
   "overview": "Top-level IEEE-754 Single/Double-Precision (RV32FD) Floating-Point Unit in the EX stage, importing shared types and `unpack_fp` from `fp_pkg`. Unpacks 64-bit operands (`SR_A_fp_EX`, `SR_B_fp_EX`, `SR_C_fp_EX`) with NaN-boxing validation into 70-bit `fp_data_t` structs, resolves dynamic rounding mode (`frm_in`), latches operands and control at the FPU boundary so EX-stage inputs remain stable while MEM/WB drain, dispatches to `ACU_Core`, `FMA_Core`, and `DIV_SQRT_Core` via a 4-state coordinator FSM (`IDLE`, `LAUNCH`, `BUSY`, `WRITE_BACK`), and holds outputs in `WRITE_BACK` while `stall_mem` is asserted.",
   "hierarchy": {
     "instantiated_by": [
-      {
-        "parent_module": "RISCV_Core_PD",
-        "instance_name": "fpu_unit"
-      },
       {
         "parent_module": "RISCV_Core",
         "instance_name": "fpu_unit"
@@ -64,7 +60,7 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high asynchronous reset returning `State` to `IDLE`, `FPUCtrl_q` to `FPU_INVALID`, and clearing all boundary and output registers."
+      "description": "Active-high asynchronous reset returning `State` to `IDLE`, `FPUCtrl_q` to `FPU_INVALID`, and clearing control and output registers (wide operand datapath latches `opA_q`/`opB_q`/`opC_q`/`raw_a_lo_q`/`rs1_int_q` omit async reset to minimize reset fanout)."
     },
     {
       "name": "SR_A_fp_EX",
@@ -207,5 +203,6 @@
       "section": "Boundary Operand Latching & Sub-Core Dispatch",
       "description": "Registers all unpacked operands and control signals in `IDLE -> LAUNCH` so EX inputs remain isolated while MEM/WB drain during `fpu_stall`. Dispatches to `ACU_Core` (`2'b00`), `FMA_Core` (`2'b01`), or `DIV_SQRT_Core` (`2'b10`) and multiplexes completion signals (`active_done`, `active_res`, `active_flags`) into registered outputs."
     }
-  ]
+  ],
+  "documented_sha256": "11f450000db836374f0f6c32b4ed6eb8b485cd51d97538cf464e6e88c7a9eacd"
 }

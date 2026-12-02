@@ -12,12 +12,13 @@
 //     qNaN, sNaN, 0/0, Inf/Inf, Inf/finite, Inf/0 (DZ=0), finite/0 (DZ=1),
 //     0/finite, 0/Inf, finite/Inf, FSQRT(+/-0, +Inf, -Inf, -finite, NaN)
 //   - FSQRT opB isolation (sNaN/qNaN/0/Inf on opB completely ignored)
-//   - Multi-cycle Radix-4 restoring FSM (15c Single, 30c Double):
-//     exact & inexact normals, exact halfway ties (RNE vs RMM), subnormal
-//     inputs (standard & raw exp==0), gradual underflow, tininess-after-
-//     rounding (max_sub -> min_norm with UF=0, NX=1), overflow saturation
-//     (+/-Inf vs +/-MAX_FINITE across all 5 RMs)
-//   - Asynchronous reset mid-FSM recovery & high-volume seeded random stress
+//   - Multi-cycle 6-state Carry-Save SRT Radix-4 FSM (FDIV.S 19c, FSQRT.S 17c,
+//     FDIV.D 34c, FSQRT.D 32c): exact & inexact normals, exact halfway ties
+//     (RNE vs RMM), subnormal inputs (standard & raw exp==0), gradual underflow,
+//     tininess-after-rounding (max_sub -> min_norm with UF=0, NX=1), overflow
+//     saturation (+/-Inf vs +/-MAX_FINITE across all 5 RMs), QDS/CPA restoration
+//   - Asynchronous reset mid-FSM recovery (PRE_ALIGN, ITER, CPA, NORM, ROUND)
+//     & high-volume seeded random stress
 //
 // Architecture (Strict Passive Pin-Level Monitoring):
 //   1. DIV_SQRT_Core_Generator  : Directed, corner-case, & seeded random items
@@ -323,7 +324,7 @@ static uint64_t isqrt128(__uint128_t n) {
 struct GoldenResult {
     uint64_t result = 0;
     uint8_t  fflags = 0;
-    uint64_t expected_latency = 1; // 1c fast path, 15c Single, 30c Double
+    uint64_t expected_latency = 1; // 1c fast path, 19c FDIV.S, 17c FSQRT.S, 34c FDIV.D, 32c FSQRT.D
 };
 
 static void normalize_finite_nonzero(const FpUnpacked& fp, uint8_t fmt,
@@ -344,9 +345,13 @@ static void normalize_finite_nonzero(const FpUnpacked& fp, uint8_t fmt,
 
 static GoldenResult round_and_pack(uint8_t sign, int32_t e_res, uint64_t sig_p,
                                    uint8_t g, uint8_t r, uint8_t s,
-                                   uint8_t fmt, uint8_t rm) {
+                                   uint8_t fmt, uint8_t rm, bool is_sqrt) {
     GoldenResult gr;
-    gr.expected_latency = fmt ? 30ULL : 15ULL;
+    if (is_sqrt) {
+        gr.expected_latency = fmt ? 32ULL : 17ULL;
+    } else {
+        gr.expected_latency = fmt ? 34ULL : 19ULL;
+    }
 
     const int p     = fmt ? 53 : 24;
     const int e_min = fmt ? -1022 : -126;
@@ -506,13 +511,13 @@ static GoldenResult compute_golden(const FpUnpacked& a, const FpUnpacked& b,
             uint8_t  g     = (uint8_t)((q55 >> 1) & 1ULL);
             uint8_t  r     = (uint8_t)(q55 & 1ULL);
             uint8_t  s     = rem_nz ? 1U : 0U;
-            return round_and_pack(0, e_res, sig53, g, r, s, fmt, rm);
+            return round_and_pack(0, e_res, sig53, g, r, s, fmt, rm, true);
         } else {
             uint64_t sig24 = q55 >> 31;
             uint8_t  g     = (uint8_t)((q55 >> 30) & 1ULL);
             uint8_t  r     = (uint8_t)((q55 >> 29) & 1ULL);
             uint8_t  s     = (((q55 & ((1ULL << 29) - 1ULL)) != 0) || rem_nz) ? 1U : 0U;
-            return round_and_pack(0, e_res, sig24, g, r, s, fmt, rm);
+            return round_and_pack(0, e_res, sig24, g, r, s, fmt, rm, true);
         }
     } else {
         // FDIV (opA / opB)
@@ -574,7 +579,7 @@ static GoldenResult compute_golden(const FpUnpacked& a, const FpUnpacked& b,
         uint8_t  g     = (uint8_t)((q_p >> 1) & 1ULL);
         uint8_t  r     = (uint8_t)(q_p & 1ULL);
         uint8_t  s     = rem_nz ? 1U : 0U;
-        return round_and_pack(div_sign, e_res, sig_p, g, r, s, fmt, rm);
+        return round_and_pack(div_sign, e_res, sig_p, g, r, s, fmt, rm, false);
     }
 }
 
@@ -763,15 +768,19 @@ public:
             << note << "\n";
     }
 
-    void close(int passed, int failed, int total_fast, int total_single, int total_double) {
+    void close(int passed, int failed, int total_fast,
+               int total_fdiv_s, int total_fsqrt_s,
+               int total_fdiv_d, int total_fsqrt_d) {
         flush_run();
         ofs << "========================================================================================================================================\n";
         ofs << " Summary: Verified=" << (passed + failed)
             << "  Passed=" << passed
             << "  Failed=" << failed
             << "  (Fast1c=" << total_fast
-            << ", Single15c=" << total_single
-            << ", Double30c=" << total_double << ")\n";
+            << ", FDIV.S_19c=" << total_fdiv_s
+            << ", FSQRT.S_17c=" << total_fsqrt_s
+            << ", FDIV.D_34c=" << total_fdiv_d
+            << ", FSQRT.D_32c=" << total_fsqrt_d << ")\n";
         ofs << "========================================================================================================================================\n";
         ofs.close();
     }
@@ -1086,12 +1095,43 @@ public:
         }
 
         // --------------------------------------------------------------------
-        // 6. Asynchronous Reset Mid-FSM Recovery Test
+        // 5b. SRT-4 QDS / Initial-Root / Negative-Remainder CPA Restoration Cases
         // --------------------------------------------------------------------
+        // FDIV boundary ratios near 1.0, 2.0-ulp, and across divisor intervals
+        push_s(CTRL_FDIV, RM_RNE, 0x3F800000U, 0x3FFFFFFFU, "FDIV.S 1.0/(2-ulp) CPA restore");
+        push_s(CTRL_FDIV, RM_RNE, 0x3FFFFFFFU, 0x3F800001U, "FDIV.S (2-ulp)/(1+ulp)");
+        push_s(CTRL_FDIV, RM_RNE, 0x3FC00000U, 0x3FC00001U, "FDIV.S 1.5/(1.5+ulp)");
+        push_d(CTRL_FDIV, RM_RNE, 0x3FF0000000000000ULL, 0x3FFFFFFFFFFFFFFFULL, "FDIV.D 1.0/(2-ulp) CPA restore");
+        push_d(CTRL_FDIV, RM_RNE, 0x3FFFFFFFFFFFFFFFULL, 0x3FF0000000000001ULL, "FDIV.D (2-ulp)/(1+ulp)");
+        push_d(CTRL_FDIV, RM_RNE, 0x3FF8000000000000ULL, 0x3FF8000000000001ULL, "FDIV.D 1.5/(1.5+ulp)");
+
+        // FSQRT across all 5 initial-root regions S_1 in {1.00, 1.25, 1.50, 1.75, 2.00}
+        push_s(CTRL_FSQRT, RM_RNE, 0x3F800001U, S_PZERO, "FSQRT.S sqrt(1+ulp)");
+        push_s(CTRL_FSQRT, RM_RNE, 0x3FC80000U, S_PZERO, "FSQRT.S sqrt(1.5625) exact 1.25");
+        push_s(CTRL_FSQRT, RM_RNE, 0x40100000U, S_PZERO, "FSQRT.S sqrt(2.25) exact 1.50");
+        push_s(CTRL_FSQRT, RM_RNE, 0x40440000U, S_PZERO, "FSQRT.S sqrt(3.0625) exact 1.75");
+        push_s(CTRL_FSQRT, RM_RNE, 0x407FFFFFU, S_PZERO, "FSQRT.S sqrt(4-ulp) S_1=2.00 restore");
+        push_d(CTRL_FSQRT, RM_RNE, 0x3FF0000000000001ULL, D_PZERO, "FSQRT.D sqrt(1+ulp)");
+        push_d(CTRL_FSQRT, RM_RNE, 0x3FF9000000000000ULL, D_PZERO, "FSQRT.D sqrt(1.5625) exact 1.25");
+        push_d(CTRL_FSQRT, RM_RNE, 0x4002000000000000ULL, D_PZERO, "FSQRT.D sqrt(2.25) exact 1.50");
+        push_d(CTRL_FSQRT, RM_RNE, 0x4008800000000000ULL, D_PZERO, "FSQRT.D sqrt(3.0625) exact 1.75");
+        push_d(CTRL_FSQRT, RM_RNE, 0x400FFFFFFFFFFFFFULL, D_PZERO, "FSQRT.D sqrt(4-ulp) S_1=2.00 restore");
+
+        // --------------------------------------------------------------------
+        // 6. Asynchronous Reset Mid-FSM Recovery Test (PRE_ALIGN, ITER, CPA, NORM, ROUND)
+        // --------------------------------------------------------------------
+        push_d(CTRL_FDIV,  RM_RNE, D_ONE, D_THREE, "FDIV.D aborted in PRE_ALIGN by async reset", false, false, true, 0);
+        push_d(CTRL_FDIV,  RM_RNE, D_FOUR, D_TWO,  "FDIV.D post-PRE_ALIGN reset recovery");
         push_d(CTRL_FDIV,  RM_RNE, D_ONE, D_THREE, "FDIV.D aborted mid-ITER by async reset", false, false, true, 7);
-        push_d(CTRL_FDIV,  RM_RNE, D_FOUR, D_TWO,  "FDIV.D post-reset recovery check");
+        push_d(CTRL_FDIV,  RM_RNE, D_FOUR, D_TWO,  "FDIV.D post-ITER reset recovery");
         push_s(CTRL_FSQRT, RM_RNE, S_TWO, S_PZERO, "FSQRT.S aborted mid-ITER by async reset", false, false, true, 5);
-        push_s(CTRL_FSQRT, RM_RNE, S_FOUR, S_PZERO,"FSQRT.S post-reset recovery check");
+        push_s(CTRL_FSQRT, RM_RNE, S_FOUR, S_PZERO,"FSQRT.S post-ITER reset recovery");
+        push_s(CTRL_FDIV,  RM_RNE, S_ONE, S_THREE, "FDIV.S aborted in CPA by async reset", false, false, true, 14);
+        push_s(CTRL_FDIV,  RM_RNE, S_THREE, S_TWO, "FDIV.S post-CPA reset recovery");
+        push_s(CTRL_FDIV,  RM_RNE, S_ONE, S_THREE, "FDIV.S aborted in NORM by async reset", false, false, true, 15);
+        push_s(CTRL_FDIV,  RM_RNE, S_THREE, S_TWO, "FDIV.S post-NORM reset recovery");
+        push_s(CTRL_FSQRT, RM_RNE, S_THREE, S_PZERO, "FSQRT.S aborted in ROUND by async reset", false, false, true, 14);
+        push_s(CTRL_FSQRT, RM_RNE, S_ONE, S_PZERO,   "FSQRT.S post-ROUND reset recovery");
 
         // --------------------------------------------------------------------
         // 7. Seeded Constrained-Random Stress (400 randomized transactions)
@@ -1181,11 +1221,13 @@ public:
 class DIV_SQRT_Core_Checker {
 public:
     std::map<uint64_t, DIV_SQRT_Core_InTx> pending_in;
-    int pass_count   = 0;
-    int fail_count   = 0;
-    int fast_count   = 0;
-    int single_count = 0;
-    int double_count = 0;
+    int pass_count    = 0;
+    int fail_count    = 0;
+    int fast_count    = 0;
+    int fdiv_s_count  = 0;
+    int fsqrt_s_count = 0;
+    int fdiv_d_count  = 0;
+    int fsqrt_d_count = 0;
     std::vector<std::string> failure_logs;
 
     void write_input(const DIV_SQRT_Core_InTx& in_tx) {
@@ -1222,8 +1264,10 @@ public:
         v.passed = res_ok && fl_ok && lat_ok;
 
         if (gr.expected_latency == 1)       fast_count++;
-        else if (gr.expected_latency == 15) single_count++;
-        else if (gr.expected_latency == 30) double_count++;
+        else if (gr.expected_latency == 19) fdiv_s_count++;
+        else if (gr.expected_latency == 17) fsqrt_s_count++;
+        else if (gr.expected_latency == 34) fdiv_d_count++;
+        else if (gr.expected_latency == 32) fsqrt_d_count++;
 
         if (v.passed) {
             pass_count++;
@@ -1560,7 +1604,9 @@ int main(int argc, char** argv) {
                         std::to_string(chk.pending_in.size()) + " pending transaction(s)!");
     }
 
-    logger.close(chk.pass_count, chk.fail_count, chk.fast_count, chk.single_count, chk.double_count);
+    logger.close(chk.pass_count, chk.fail_count, chk.fast_count,
+                 chk.fdiv_s_count, chk.fsqrt_s_count,
+                 chk.fdiv_d_count, chk.fsqrt_d_count);
 
     if (tfp) {
         tfp->close();
@@ -1575,8 +1621,10 @@ int main(int argc, char** argv) {
               << std::dec << std::nouppercase << " (" << seed << ")\n";
     std::cout << " Sequences Verified      : " << (chk.pass_count + chk.fail_count) << "\n";
     std::cout << "   Fast Path (1c)        : " << chk.fast_count << "\n";
-    std::cout << "   Single FSM (15c)      : " << chk.single_count << "\n";
-    std::cout << "   Double FSM (30c)      : " << chk.double_count << "\n";
+    std::cout << "   FDIV.S FSM (19c)      : " << chk.fdiv_s_count << "\n";
+    std::cout << "   FSQRT.S FSM (17c)     : " << chk.fsqrt_s_count << "\n";
+    std::cout << "   FDIV.D FSM (34c)      : " << chk.fdiv_d_count << "\n";
+    std::cout << "   FSQRT.D FSM (32c)     : " << chk.fsqrt_d_count << "\n";
     std::cout << " Passed                  : " << chk.pass_count << "\n";
     std::cout << " Failed                  : " << chk.fail_count << "\n";
     std::cout << " Total Cycles            : " << cycle << "\n";
