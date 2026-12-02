@@ -5,7 +5,7 @@
   "source_file": "rtl/Execute/ACU_Core.sv",
   "file_sha256": "6c20ceff3f9c7941c6eaea623c66150a986f68dbf31b5c762c183928f8e9ba18",
   "module_sha256": "3a473287d9ed128cc7eacc8db5cd365ef70427ac1956f4320aafc63af742c025",
-  "last_updated": "2026-12-01 03:19 UTC",
+  "last_updated": "2026-12-02 23:07 UTC",
   "overview": "Purely combinational 64-bit hierarchical tree Leading Zero Counter (`LZC_64`) submodule instantiated by `ACU_Core` (`norm_lzc`). Scans a 64-bit input vector (`in`) using an O(log N) 3-level nibble/16-bit/64-bit tree to compute the leading-zero count (`cnt`) from MSB bit 63 down to 0 and non-zero indicator (`valid`).",
   "hierarchy": {
     "instantiated_by": [

@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Execute",
   "source_file": "rtl/Execute/FMA_Core.sv",
-  "file_sha256": "b340ef034af6bbb0ad93c6a4fdc725da4266a8447118ab354ec99d8303b4b116",
-  "module_sha256": "c42326e3f273badafb4855c16fb51fe734a41ba20a6eb06b055f57c3bab91276",
-  "last_updated": "2026-12-01 03:15 UTC",
+  "file_sha256": "f8a0abc80e9ba74fed6b3f283681f20305aea0cfa9ac036181c12230f4a5ccff",
+  "module_sha256": "483e8a39953c0a712e7690d100e35a5ec92aec49f2685083ec2529dbd3d68dfd",
+  "last_updated": "2026-12-02 23:07 UTC",
   "overview": "Full RV32F/RV32D IEEE-754 Single- and Double-Precision Floating-Point Multiply and Fused Multiply-Add Core (`FMA_Core`) instantiated inside `FPU`, importing shared types and control encodings from `fp_pkg`. Executes `FMUL`, `FMADD`, `FMSUB`, `FNMSUB`, and `FNMADD` with full 163-bit exact intermediate precision and a single IEEE-754 rounding step across all five RISC-V rounding modes (`RNE`, `RTZ`, `RDN`, `RUP`, `RMM`), Single-precision NaN-boxing (`32'hFFFF_FFFF` upper word), gradual underflow with tininess detected after rounding, and rounding-mode-aware overflow (`+/-Inf` vs. `+/-MAX_FINITE`). Implements a 1-cycle combinational fast path (`1c` inclusive, 0 clock edges) for NaNs, `0 * Inf`, Infinities, `FMUL` with zero, and FMA with zero product (`0 * b +/- c`), and a pipelined 9-state (4-bit) FSM (`IDLE`, `MUL_PP`, `MUL_SUM`, `ADD_LO`, `ADD_HI`, `LZC`, `SHIFT`, `SUBNORM`, `ROUND`) taking 9 clock edges (`10c` inclusive, `done=1` on return to `IDLE`) for finite non-zero operations.",
   "hierarchy": {
     "instantiated_by": [
@@ -37,28 +37,28 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "System clock driving the 5-state FMA FSM and internal stage registers (`a/b/c_norm_q`, `a/b/c_exp_q`, `p/c_vec_q`, `sum_abs_q`, `norm_*_q`, `fsm_result_reg`, `flags_reg`, `fsm_done_reg`)."
+      "description": "System clock driving the 9-state FMA FSM and internal pipeline registers (`a/b/c_norm_q`, `a/b/c_exp_q`, `pp00..22_q`, `p/c_vec_q`, `sum_pc/cp_lo_q`, `sum_abs_q`, `lzc_cnt_q`, `norm_*_q`, `round_*_q`, `fsm_result_reg`, `flags_reg`, `fsm_done_reg`)."
     },
     {
       "name": "reset",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high asynchronous reset (`posedge reset`) returning `state` to `IDLE` and clearing all internal pipeline registers, `fsm_done_reg`, `flags_reg`, and `fsm_result_reg` to zero."
+      "description": "Active-high asynchronous reset (`posedge reset`) returning `state` to `IDLE` and clearing control/output registers (`fsm_done_reg`, `flags_reg`, `fsm_result_reg`, `prod_sign_q`, `c_sign_q`, `eff_sub_q`, `use_c_q`, `fmt_q`, `rm_q`); wide internal datapath registers omit async reset to minimize reset fanout."
     },
     {
       "name": "start",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high 1-cycle start strobe from `FPU`. When `state == IDLE`, triggers 1-cycle combinational fast-path completion (`done = 1` immediately) for special/zero-product cases, or latches pre-normalized operands and transitions `IDLE -> MUL` for finite non-zero operations."
+      "description": "Active-high 1-cycle start strobe from `FPU`. When `state == IDLE`, triggers 1-cycle combinational fast-path completion (`done = 1` immediately) for special/zero-product cases, or latches pre-normalized operands and transitions `IDLE -> MUL_PP` for finite non-zero operations."
     },
     {
       "name": "fmt",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Precision format selector (`0` = Single binary32 NaN-boxed, `1` = Double binary64). Latched into `fmt_q` on `IDLE -> MUL` and controls rounding width, subnormal/overflow exponent thresholds, and canonical NaN/Inf/Zero/Max-Finite packing."
+      "description": "Precision format selector (`0` = Single binary32 NaN-boxed, `1` = Double binary64). Latched into `fmt_q` on `IDLE -> MUL_PP` and controls rounding width, subnormal/overflow exponent thresholds, and canonical NaN/Inf/Zero/Max-Finite packing."
     },
     {
       "name": "opA",
@@ -132,19 +132,19 @@
         {
           "name": "MUL_PP",
           "encoding": "1",
-          "behavior": "Computes four parallel <=27x27 partial products (`pp_ll_q`, `pp_lh_q`, `pp_hl_q`, `pp_hh_q`) from `a_norm_q` and `b_norm_q` while simultaneously aligning `c_norm_q` on the 162-bit grid (`c_vec_q`, `anchor_exp_q`, `c_dominant_q`).",
+          "behavior": "Computes nine parallel <=18x18 partial products (`pp00_q`..`pp22_q`, 53 = 18+18+17) from `a_norm_q` and `b_norm_q` while simultaneously aligning `c_norm_q` on the 162-bit grid (`c_vec_q`, `anchor_exp_q`, `c_dominant_q`).",
           "transitions": "Unconditionally transitions to `MUL_SUM` on the next clock edge."
         },
         {
           "name": "MUL_SUM",
           "encoding": "2",
-          "behavior": "Compresses `pp_hh_q`/`pp_ll_q[53:27]`/`pp_lh_q`/`pp_hl_q` via a 3:2 CSA and 79-bit carry-select adder (`add81_cs`) to form 106-bit `mul_prod_comb` and latches 162-bit `p_vec_q`.",
+          "behavior": "Compresses the 9 partial products arranged as 5 non-overlapping 88-bit rows via a 3-level 3:2 CSA tree and 6-segment 88-bit carry-select adder (`add88_cs`) to form 106-bit `mul_prod_comb` and latches 162-bit `p_vec_q`.",
           "transitions": "Unconditionally transitions to `ADD_LO` on the next clock edge."
         },
         {
           "name": "ADD_LO",
           "encoding": "3",
-          "behavior": "Computes the lower 81-bit segment of `p_vec_q +/- c_vec_q` (and `c_vec_q - p_vec_q` in parallel for effective subtract) using 3-segment carry-select `add81_cs` and latches `sum_pc_lo_q`, `add_c_lo_q`, `sum_cp_lo_q`, and `sub_cp_c_lo_q`.",
+          "behavior": "Computes the lower 81-bit segment of `p_vec_q +/- c_vec_q` (and `c_vec_q - p_vec_q` in parallel for effective subtract) using 5-segment carry-select `add81_cs` (16/17-bit carry depth) and latches `sum_pc_lo_q`, `add_c_lo_q`, `sum_cp_lo_q`, and `sub_cp_c_lo_q`.",
           "transitions": "Unconditionally transitions to `ADD_HI` on the next clock edge."
         },
         {
@@ -194,5 +194,5 @@
       "description": "Normalizes the 163-bit magnitude `sum_abs_q` using three instances of the internal `lzc64` helper function (zero submodule name collisions with `ACU_Core.sv`). Gradual underflow right-shifts the normalized 55-bit top + sticky vector by `min_norm_exp - norm_exp_q` (clamped at 56) before single-step IEEE-754 rounding, ensuring exact tininess-after-rounding (`UF = 0` when max subnormal rounds up to min normal) and rounding-mode-aware overflow (`+/-Inf` vs. `+/-MAX_FINITE`)."
     }
   ],
-  "documented_sha256": "c42326e3f273badafb4855c16fb51fe734a41ba20a6eb06b055f57c3bab91276"
+  "documented_sha256": "483e8a39953c0a712e7690d100e35a5ec92aec49f2685083ec2529dbd3d68dfd"
 }

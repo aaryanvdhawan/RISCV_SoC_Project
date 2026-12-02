@@ -5,7 +5,7 @@
   "source_file": "rtl/Execute/ACU_Core.sv",
   "file_sha256": "6c20ceff3f9c7941c6eaea623c66150a986f68dbf31b5c762c183928f8e9ba18",
   "module_sha256": "42cdae553a4a53f1fa5ba38a99928ca594a1d2f1c7349feef486dec5839dfbb3",
-  "last_updated": "2026-12-01 03:19 UTC",
+  "last_updated": "2026-12-02 23:07 UTC",
   "overview": "Purely combinational dual-precision (Single binary32 and Double binary64) IEEE-754 rounding unit instantiated by `ACU_Core` (`round_unit`) and reusable across FPU subcores. Supports all five RISC-V/IEEE-754 rounding modes (`RM_RNE`, `RM_RTZ`, `RM_RDN`, `RM_RUP`, `RM_RMM`) using a parallel speculative exponent increment (`exp_in + 1`) and `(&sig) & round_up` mantissa-overflow detection to keep the significand carry chain off the exponent path.",
   "hierarchy": {
     "instantiated_by": [

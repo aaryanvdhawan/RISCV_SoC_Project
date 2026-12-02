@@ -707,9 +707,9 @@ static GoldenResult golden_fma_subcore(uint8_t ctrl, uint8_t fmt, uint8_t rm,
 
 static GoldenResult golden_div_round_pack(uint8_t sign, int32_t e_res, uint64_t sig_p,
                                           uint8_t g, uint8_t r, uint8_t s,
-                                          uint8_t fmt, uint8_t rm) {
+                                          uint8_t fmt, uint8_t rm, bool is_sqrt) {
     GoldenResult gr{};
-    gr.expected_latency = fmt ? 32ULL : 17ULL;
+    gr.expected_latency = is_sqrt ? (fmt ? 32ULL : 17ULL) : (fmt ? 34ULL : 19ULL);
 
     const int p     = fmt ? 53 : 24;
     const int e_min = fmt ? -1022 : -126;
@@ -796,11 +796,11 @@ static GoldenResult golden_div_subcore(uint8_t ctrl, uint8_t fmt, uint8_t rm,
         bool rem_nz   = ((__uint128_t)q55 * (__uint128_t)q55 != R);
         if (fmt) {
             return golden_div_round_pack(0, e_res, q55 >> 2, (uint8_t)((q55 >> 1) & 1ULL),
-                                         (uint8_t)(q55 & 1ULL), rem_nz ? 1U : 0U, fmt, rm);
+                                         (uint8_t)(q55 & 1ULL), rem_nz ? 1U : 0U, fmt, rm, true);
         } else {
             uint8_t s = (((q55 & ((1ULL << 29) - 1ULL)) != 0) || rem_nz) ? 1U : 0U;
             return golden_div_round_pack(0, e_res, q55 >> 31, (uint8_t)((q55 >> 30) & 1ULL),
-                                         (uint8_t)((q55 >> 29) & 1ULL), s, fmt, rm);
+                                         (uint8_t)((q55 >> 29) & 1ULL), s, fmt, rm, true);
         }
     } else {
         uint8_t div_sign = (uint8_t)((a.sign ^ b.sign) & 1U);
@@ -833,7 +833,7 @@ static GoldenResult golden_div_subcore(uint8_t ctrl, uint8_t fmt, uint8_t rm,
         uint64_t q_p = (uint64_t)(num_scaled / (__uint128_t)m_b);
         bool rem_nz  = (num_scaled % (__uint128_t)m_b) != 0;
         return golden_div_round_pack(div_sign, e_res, q_p >> 2, (uint8_t)((q_p >> 1) & 1ULL),
-                                     (uint8_t)(q_p & 1ULL), rem_nz ? 1U : 0U, fmt, rm);
+                                     (uint8_t)(q_p & 1ULL), rem_nz ? 1U : 0U, fmt, rm, false);
     }
 }
 
@@ -893,7 +893,7 @@ static GoldenResult golden_acu_subcore(uint8_t ctrl, uint8_t f3, uint8_t fmt, ui
             } else if (f3 == 0)       g.result = a_lt_b ? pack_a : pack_b;
             else                      g.result = a_lt_b ? pack_b : pack_a;
             g.fflags = (a_is_snan || b_is_snan) ? FLAG_NV : 0;
-            g.expected_latency = 1;
+            g.expected_latency = 2;
             break;
         }
         case CTRL_FMV_CLASS: {
@@ -919,7 +919,7 @@ static GoldenResult golden_acu_subcore(uint8_t ctrl, uint8_t f3, uint8_t fmt, ui
             break;
         }
         case CTRL_FCMP: {
-            g.expected_latency = 1;
+            g.expected_latency = 2;
             if (a_is_nan || b_is_nan) {
                 g.result = 0;
                 if (f3 == 0 || f3 == 1) g.fflags = FLAG_NV;
@@ -933,7 +933,7 @@ static GoldenResult golden_acu_subcore(uint8_t ctrl, uint8_t f3, uint8_t fmt, ui
             break;
         }
         case CTRL_FCVT_I2F: {
-            g.expected_latency = 3;
+            g.expected_latency = 4;
             uint8_t  i2f_sign = rs2s ? 0U : (uint8_t)((rs1_int >> 31) & 1U);
             uint32_t i2f_abs  = i2f_sign ? (0U - rs1_int) : rs1_int;
             if (i2f_abs == 0U) {
@@ -961,7 +961,7 @@ static GoldenResult golden_acu_subcore(uint8_t ctrl, uint8_t f3, uint8_t fmt, ui
             break;
         }
         case CTRL_FCVT_F2I: {
-            g.expected_latency = 3;
+            g.expected_latency = 4;
             const uint64_t SAT_SMAX = 0x000000007FFFFFFFULL;
             const uint64_t SAT_SMIN = 0xFFFFFFFF80000000ULL;
             const uint64_t SAT_UMAX = 0xFFFFFFFFFFFFFFFFULL;
@@ -1022,6 +1022,7 @@ static GoldenResult golden_acu_subcore(uint8_t ctrl, uint8_t f3, uint8_t fmt, ui
                 else if (a_is_inf)  { g.result = pack_inf(a.sign, 1); g.fflags = 0; }
                 else if (a_is_zero) { g.result = pack_zero(a.sign, 1); g.fflags = 0; }
                 else if (a_is_sub) {
+                    g.expected_latency = 3;
                     uint64_t lzc_in = a_frac53 << 11;
                     uint32_t lzc_cnt = (uint32_t)__builtin_clzll(lzc_in);
                     uint64_t shifted = lzc_in << lzc_cnt;
@@ -1092,7 +1093,7 @@ static GoldenResult golden_acu_subcore(uint8_t ctrl, uint8_t f3, uint8_t fmt, ui
                 }
                 break;
             }
-            g.expected_latency = 5;
+            g.expected_latency = 7;
             bool swap_ab = a_mag_lt_b;
             uint16_t algn_exp       = swap_ab ? b_exp_eff : a_exp_eff;
             uint16_t small_exp_eff  = swap_ab ? a_exp_eff : b_exp_eff;
@@ -1374,7 +1375,7 @@ public:
             push_op("ACU", "FCLASS sNaN", CTRL_FMV_CLASS, 1, fmt, sn);
             push_op("ACU", "FCLASS qNaN", CTRL_FMV_CLASS, 1, fmt, qn);
 
-            // FADD / FSUB special (3c), normal, cancel, overflow, subnormal (7c)
+            // FADD / FSUB special (3c), normal, cancel, overflow, subnormal (9c)
             push_op("ACU", "FADD +Inf+-Inf", CTRL_FADD, RM_RNE, fmt, pi, ni);
             push_op("ACU", "FADD 1+sNaN",    CTRL_FADD, RM_RNE, fmt, p1, sn);
             for (uint8_t rm = 0; rm <= 4; ++rm) {
@@ -1471,7 +1472,7 @@ public:
             push_op("DIV", "FSQRT +Inf -> +Inf",       CTRL_FSQRT, RM_RNE, fmt, pi, sn);
             push_op("DIV", "FSQRT -Inf -> qNaN NV",    CTRL_FSQRT, RM_RNE, fmt, ni, p0);
 
-            // Finite multi-cycle (19c Single, 34c Double)
+            // Finite multi-cycle (19c FSQRT.S, 21c FDIV.S, 34c FSQRT.D, 36c FDIV.D)
             push_op("DIV", "FSQRT 4.0 (ignores sNaN B)", CTRL_FSQRT, RM_RNE, fmt, p4, sn);
             push_op("DIV", "FSQRT 2.0 (inexact)",        CTRL_FSQRT, RM_RNE, fmt, p2, p0);
             push_op("DIV", "FSQRT min_sub",              CTRL_FSQRT, RM_RNE, fmt, sb, p0);
@@ -1530,9 +1531,9 @@ public:
 
         // 4d. Downstream stall_mem Hold in WRITE_BACK (All 3 Sub-Cores)
         push_op("STALL_MEM", "ACU fast-path + 3c stall_mem", CTRL_FSGNJ,  1,      1, d_p1_5, d_n7_5, 0, 0, 0, RM_RNE, 3);
-        push_op("STALL_MEM", "ACU 7c FADD + 4c stall_mem",   CTRL_FADD,   RM_RNE, 1, d_p1_5, d_p3,   0, 0, 0, RM_RNE, 4);
+        push_op("STALL_MEM", "ACU 9c FADD + 4c stall_mem",   CTRL_FADD,   RM_RNE, 1, d_p1_5, d_p3,   0, 0, 0, RM_RNE, 4);
         push_op("STALL_MEM", "FMA 12c FMADD + 3c stall_mem", CTRL_FMADD,  RM_RNE, 1, d_p1_5, d_p2,   d_p3, 0, 0, RM_RNE, 3);
-        push_op("STALL_MEM", "DIV 19c FDIV.S + 5c stall_mem",CTRL_FDIV,   RM_RNE, 0, s_p1,   s_p3,   0, 0, 0, RM_RNE, 5);
+        push_op("STALL_MEM", "DIV 21c FDIV.S + 5c stall_mem",CTRL_FDIV,   RM_RNE, 0, s_p1,   s_p3,   0, 0, 0, RM_RNE, 5);
         push_op("STALL_MEM", "DIV 34c FSQRT.D + 2c stall_mem",CTRL_FSQRT, RM_RNE, 1, d_p2,   0,      0, 0, 0, RM_RNE, 2);
 
         // 4e. Boundary Operand Latch Isolation (Mutate EX Inputs While fpu_stall == 1)

@@ -5,7 +5,7 @@
   "source_file": "rtl/Execute/FPU.sv",
   "file_sha256": "b09225a2c58e9a8c9ddf9387eee0af1a76b3e489abd1caa10562faf242bab2e4",
   "module_sha256": "11f450000db836374f0f6c32b4ed6eb8b485cd51d97538cf464e6e88c7a9eacd",
-  "last_updated": "2026-12-01 03:15 UTC",
+  "last_updated": "2026-12-02 23:07 UTC",
   "overview": "Top-level IEEE-754 Single/Double-Precision (RV32FD) Floating-Point Unit in the EX stage, importing shared types and `unpack_fp` from `fp_pkg`. Unpacks 64-bit operands (`SR_A_fp_EX`, `SR_B_fp_EX`, `SR_C_fp_EX`) with NaN-boxing validation into 70-bit `fp_data_t` structs, resolves dynamic rounding mode (`frm_in`), latches operands and control at the FPU boundary so EX-stage inputs remain stable while MEM/WB drain, dispatches to `ACU_Core`, `FMA_Core`, and `DIV_SQRT_Core` via a 4-state coordinator FSM (`IDLE`, `LAUNCH`, `BUSY`, `WRITE_BACK`), and holds outputs in `WRITE_BACK` while `stall_mem` is asserted.",
   "hierarchy": {
     "instantiated_by": [

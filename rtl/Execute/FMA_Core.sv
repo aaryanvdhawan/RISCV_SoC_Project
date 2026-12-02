@@ -109,30 +109,82 @@ module FMA_Core
         return {valid, cnt};
     endfunction
 
-    // 3-Segment Carry-Select 81-bit Adder: returns 82-bit {carry_out, sum[80:0]}
-    // Cuts 81-bit ripple-carry chain into three 27-bit segments (~27-bit carry depth).
+    // 5-Segment Carry-Select 81-bit Adder: returns 82-bit {carry_out, sum[80:0]}
+    // Cuts 81-bit carry chain into five 16/17-bit segments for 100+ MHz TT.
     function automatic logic [81:0] add81_cs(
         input logic [80:0] a,
         input logic [80:0] b,
         input logic        cin
     );
         logic        c0;
-        logic [26:0] s0;
+        logic [16:0] s0;
         logic        c1_0, c1_1, c1;
-        logic [26:0] s1_0, s1_1, s1;
+        logic [15:0] s1_0, s1_1, s1;
         logic        c2_0, c2_1, c2;
-        logic [26:0] s2_0, s2_1, s2;
+        logic [15:0] s2_0, s2_1, s2;
+        logic        c3_0, c3_1, c3;
+        logic [15:0] s3_0, s3_1, s3;
+        logic        c4_0, c4_1, c4;
+        logic [15:0] s4_0, s4_1, s4;
 
-        {c0, s0}     = {1'b0, a[26:0]}  + {1'b0, b[26:0]}  + {27'd0, cin};
-        {c1_0, s1_0} = {1'b0, a[53:27]} + {1'b0, b[53:27]};
-        {c1_1, s1_1} = {1'b0, a[53:27]} + {1'b0, b[53:27]} + 28'd1;
+        {c0, s0}     = {1'b0, a[16:0]}  + {1'b0, b[16:0]}  + {17'd0, cin};
+        {c1_0, s1_0} = {1'b0, a[32:17]} + {1'b0, b[32:17]};
+        {c1_1, s1_1} = {1'b0, a[32:17]} + {1'b0, b[32:17]} + 17'd1;
         c1           = c0 ? c1_1 : c1_0;
         s1           = c0 ? s1_1 : s1_0;
-        {c2_0, s2_0} = {1'b0, a[80:54]} + {1'b0, b[80:54]};
-        {c2_1, s2_1} = {1'b0, a[80:54]} + {1'b0, b[80:54]} + 28'd1;
+        {c2_0, s2_0} = {1'b0, a[48:33]} + {1'b0, b[48:33]};
+        {c2_1, s2_1} = {1'b0, a[48:33]} + {1'b0, b[48:33]} + 17'd1;
         c2           = c1 ? c2_1 : c2_0;
         s2           = c1 ? s2_1 : s2_0;
-        return {c2, s2, s1, s0};
+        {c3_0, s3_0} = {1'b0, a[64:49]} + {1'b0, b[64:49]};
+        {c3_1, s3_1} = {1'b0, a[64:49]} + {1'b0, b[64:49]} + 17'd1;
+        c3           = c2 ? c3_1 : c3_0;
+        s3           = c2 ? s3_1 : s3_0;
+        {c4_0, s4_0} = {1'b0, a[80:65]} + {1'b0, b[80:65]};
+        {c4_1, s4_1} = {1'b0, a[80:65]} + {1'b0, b[80:65]} + 17'd1;
+        c4           = c3 ? c4_1 : c4_0;
+        s4           = c3 ? s4_1 : s4_0;
+        return {c4, s4, s3, s2, s1, s0};
+    endfunction
+
+    // 6-Segment Carry-Select 88-bit Adder for MUL_SUM final CSA recombination (~15b carry depth)
+    function automatic logic [87:0] add88_cs(
+        input logic [87:0] a,
+        input logic [87:0] b
+    );
+        logic        c0;
+        logic [14:0] s0;
+        logic        c1_0, c1_1, c1;
+        logic [14:0] s1_0, s1_1, s1;
+        logic        c2_0, c2_1, c2;
+        logic [14:0] s2_0, s2_1, s2;
+        logic        c3_0, c3_1, c3;
+        logic [14:0] s3_0, s3_1, s3;
+        logic        c4_0, c4_1, c4;
+        logic [13:0] s4_0, s4_1, s4;
+        logic [13:0] s5_0, s5_1, s5;
+
+        {c0, s0}     = {1'b0, a[14:0]}  + {1'b0, b[14:0]};
+        {c1_0, s1_0} = {1'b0, a[29:15]} + {1'b0, b[29:15]};
+        {c1_1, s1_1} = {1'b0, a[29:15]} + {1'b0, b[29:15]} + 16'd1;
+        c1           = c0 ? c1_1 : c1_0;
+        s1           = c0 ? s1_1 : s1_0;
+        {c2_0, s2_0} = {1'b0, a[44:30]} + {1'b0, b[44:30]};
+        {c2_1, s2_1} = {1'b0, a[44:30]} + {1'b0, b[44:30]} + 16'd1;
+        c2           = c1 ? c2_1 : c2_0;
+        s2           = c1 ? s2_1 : s2_0;
+        {c3_0, s3_0} = {1'b0, a[59:45]} + {1'b0, b[59:45]};
+        {c3_1, s3_1} = {1'b0, a[59:45]} + {1'b0, b[59:45]} + 16'd1;
+        c3           = c2 ? c3_1 : c3_0;
+        s3           = c2 ? s3_1 : s3_0;
+        {c4_0, s4_0} = {1'b0, a[73:60]} + {1'b0, b[73:60]};
+        {c4_1, s4_1} = {1'b0, a[73:60]} + {1'b0, b[73:60]} + 15'd1;
+        c4           = c3 ? c4_1 : c4_0;
+        s4           = c3 ? s4_1 : s4_0;
+        s5_0         = a[87:74] + b[87:74];
+        s5_1         = a[87:74] + b[87:74] + 14'd1;
+        s5           = c4 ? s5_1 : s5_0;
+        return {s5, s4, s3, s2, s1, s0};
     endfunction
 
     // ========================================================================
@@ -281,21 +333,27 @@ module FMA_Core
     logic [2:0]         rm_q;
 
     // ========================================================================
-    // STAGE 1 (MUL_PP): 4x 27x27 Partial Products || 162-bit Alignment of C
+    // STAGE 1 (MUL_PP): 9x <=18x18 Partial Products || 162-bit Alignment of C
+    //   53 = 18 + 18 + 17: same 2,916 bit-products as 4x 27x27, ~30% shallower!
     // ========================================================================
-    logic [53:0]        pp_ll_comb;
-    logic [52:0]        pp_lh_comb, pp_hl_comb;
-    logic [51:0]        pp_hh_comb;
+    logic [35:0]        pp00_comb, pp01_comb, pp10_comb, pp11_comb;
+    logic [34:0]        pp02_comb, pp20_comb, pp12_comb, pp21_comb;
+    logic [33:0]        pp22_comb;
     logic signed [12:0] p_exp_comb;
     logic signed [12:0] exp_diff_comb;
     logic               c_dominant_comb;
     logic signed [12:0] anchor_exp_comb;
     logic [161:0]       c_vec_comb;
 
-    assign pp_ll_comb    = a_norm_q[26:0]  * b_norm_q[26:0];
-    assign pp_lh_comb    = a_norm_q[26:0]  * b_norm_q[52:27];
-    assign pp_hl_comb    = a_norm_q[52:27] * b_norm_q[26:0];
-    assign pp_hh_comb    = a_norm_q[52:27] * b_norm_q[52:27];
+    assign pp00_comb     = a_norm_q[17:0]  * b_norm_q[17:0];
+    assign pp01_comb     = a_norm_q[17:0]  * b_norm_q[35:18];
+    assign pp10_comb     = a_norm_q[35:18] * b_norm_q[17:0];
+    assign pp02_comb     = a_norm_q[17:0]  * b_norm_q[52:36];
+    assign pp11_comb     = a_norm_q[35:18] * b_norm_q[35:18];
+    assign pp20_comb     = a_norm_q[52:36] * b_norm_q[17:0];
+    assign pp12_comb     = a_norm_q[35:18] * b_norm_q[52:36];
+    assign pp21_comb     = a_norm_q[52:36] * b_norm_q[35:18];
+    assign pp22_comb     = a_norm_q[52:36] * b_norm_q[52:36];
     assign p_exp_comb    = a_exp_q + b_exp_q - 13'sd1023;
     assign exp_diff_comb = p_exp_comb - c_exp_q;
 
@@ -338,29 +396,38 @@ module FMA_Core
     end
 
     // Registers latched on MUL_PP -> MUL_SUM
-    logic [53:0]        pp_ll_q;
-    logic [52:0]        pp_lh_q, pp_hl_q;
-    logic [51:0]        pp_hh_q;
+    logic [35:0]        pp00_q, pp01_q, pp10_q, pp11_q;
+    logic [34:0]        pp02_q, pp20_q, pp12_q, pp21_q;
+    logic [33:0]        pp22_q;
     logic               c_dominant_q;
     logic [161:0]       c_vec_q;
     logic signed [12:0] anchor_exp_q;
 
     // ========================================================================
-    // STAGE 2 (MUL_SUM): 3:2 CSA + 79-bit Carry-Select Recombination -> p_vec_q
+    // STAGE 2 (MUL_SUM): 5-Row 3:2 CSA Tree + 88-bit Carry-Select -> p_vec_q
     // ========================================================================
-    logic [78:0]  csa_a, csa_b, csa_c, csa_sum, csa_carry;
-    logic [81:0]  mul_upper_82;
+    logic [87:0]  mul_row_a, mul_row_b, mul_row_c, mul_row_d, mul_row_e;
+    logic [87:0]  csa1_s, csa1_c, csa2_s, csa2_c, csa3_s, csa3_c;
+    logic [87:0]  mul_upper_88;
     logic [105:0] mul_prod_comb;
     logic [161:0] p_vec_comb;
 
     always_comb begin
-        csa_a        = {pp_hh_q, pp_ll_q[53:27]};
-        csa_b        = {26'd0, pp_lh_q};
-        csa_c        = {26'd0, pp_hl_q};
-        csa_sum      = csa_a ^ csa_b ^ csa_c;
-        csa_carry    = {((csa_a[77:0] & csa_b[77:0]) | (csa_b[77:0] & csa_c[77:0]) | (csa_a[77:0] & csa_c[77:0])), 1'b0};
-        mul_upper_82 = add81_cs({2'b00, csa_sum}, {2'b00, csa_carry}, 1'b0);
-        mul_prod_comb = {mul_upper_82[78:0], pp_ll_q[26:0]};
+        mul_row_a    = {pp22_q, pp11_q, pp00_q[35:18]};
+        mul_row_b    = {17'd0,  pp12_q, pp01_q};
+        mul_row_c    = {17'd0,  pp21_q, pp10_q};
+        mul_row_d    = {35'd0,  pp02_q, 18'd0};
+        mul_row_e    = {35'd0,  pp20_q, 18'd0};
+
+        csa1_s       = mul_row_a ^ mul_row_b ^ mul_row_c;
+        csa1_c       = {((mul_row_a[86:0] & mul_row_b[86:0]) | (mul_row_b[86:0] & mul_row_c[86:0]) | (mul_row_a[86:0] & mul_row_c[86:0])), 1'b0};
+        csa2_s       = csa1_s ^ csa1_c ^ mul_row_d;
+        csa2_c       = {((csa1_s[86:0] & csa1_c[86:0]) | (csa1_c[86:0] & mul_row_d[86:0]) | (csa1_s[86:0] & mul_row_d[86:0])), 1'b0};
+        csa3_s       = csa2_s ^ csa2_c ^ mul_row_e;
+        csa3_c       = {((csa2_s[86:0] & csa2_c[86:0]) | (csa2_c[86:0] & mul_row_e[86:0]) | (csa2_s[86:0] & mul_row_e[86:0])), 1'b0};
+
+        mul_upper_88  = add88_cs(csa3_s, csa3_c);
+        mul_prod_comb = {mul_upper_88, pp00_q[17:0]};
         p_vec_comb    = c_dominant_q ? 162'd1 : {55'd0, mul_prod_comb, 1'b0};
     end
 
@@ -369,7 +436,7 @@ module FMA_Core
 
     // ========================================================================
     // STAGE 3 (ADD_LO) & STAGE 4 (ADD_HI): Split 163-bit Magnitude Add / Sub
-    //   Each stage uses 3-segment carry-select (27-bit carry depth).
+    //   Each stage uses 5-segment carry-select (16/17-bit carry depth).
     // ========================================================================
     logic [81:0] add_pc_lo_comb, sub_cp_lo_comb;
     always_comb begin
@@ -652,10 +719,15 @@ module FMA_Core
             end
 
             MUL_PP: begin
-                pp_ll_q      <= pp_ll_comb;
-                pp_lh_q      <= pp_lh_comb;
-                pp_hl_q      <= pp_hl_comb;
-                pp_hh_q      <= pp_hh_comb;
+                pp00_q       <= pp00_comb;
+                pp01_q       <= pp01_comb;
+                pp10_q       <= pp10_comb;
+                pp02_q       <= pp02_comb;
+                pp11_q       <= pp11_comb;
+                pp20_q       <= pp20_comb;
+                pp12_q       <= pp12_comb;
+                pp21_q       <= pp21_comb;
+                pp22_q       <= pp22_comb;
                 c_dominant_q <= c_dominant_comb;
                 c_vec_q      <= c_vec_comb;
                 anchor_exp_q <= anchor_exp_comb;
@@ -722,7 +794,7 @@ module FMA_Core
     // Unused-signal sink for Verilator -Wall cleanliness
     logic _unused_fma;
     assign _unused_fma = &{1'b0, lzc_a_res[6], lzc_b_res[6], lzc_c_res[6],
-                           mul_upper_82[81:79], sub_cp_hi_comb[81],
+                           sub_cp_hi_comb[81],
                            round_exp_out[12:11], round_exp_s[10:8], sub_rshift_s[12:6]};
 
     // Output Routing
