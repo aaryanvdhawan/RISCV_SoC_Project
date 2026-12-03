@@ -19,6 +19,7 @@
   - `verif/common/` — Shared C++ DV helpers
   - `verif/<Stage>/<ModuleName>/` — Per-module `<ModuleName>_tb.cpp`, `<ModuleName>.trace`, and `<ModuleName>_dv_report.md`
 - `.agents/skills/` — Specialized agent skills and Python CLI automation scripts
+- `.agents/CONTEXT.md` — **Live Engineering Context & Routing Table** (active phase, verified Sky130 PPA baseline, memory/macro invariants, and EDA gotchas; designer sessions should read this first on workspace entry; Clean-Room DV sessions must ignore it)
 
 ---
 

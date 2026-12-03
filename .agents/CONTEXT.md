@@ -1,0 +1,79 @@
+# `.agents/CONTEXT.md` — RISC-V SoC Live Engineering Context & Routing Table
+
+> **Scope:** Designer, Architecture, and EDA Session Context (ICM Layer 1). **Clean-Room DV (`[CLEAN-ROOM-DV-SESSION]`) agents must ignore this file** and derive testbenches exclusively from `dv_manager.py spec <Module>` and `docs/rtl_docs_db/`.
+> **Last Updated:** 2026-12-02 (`main` @ `bfd097b`)
+
+---
+
+## 1. Active Roadmap & Plan Routing
+
+We are executing a staged single-core progression before scaling to Out-of-Order (Phase 4) and Dual-Core/SoC (Phase 5):
+
+| Step | Scope | Status | Plan File *(git-ignored in `plans/`)* |
+| :--- | :--- | :---: | :--- |
+| **Step 1 (Phase 0 Closeout)** | Reusable-block PPA (`RV32M`, `L1I`, `L1D` Tag-SRAM + Victim Buffer), Sky130 OpenRAM wrapper, `100 MHz @ nom_tt` SoC baseline | **Complete** | `plans/step1_phase0_ppa_optimizations_plan.md` |
+| **Step 2 (Phase 2 Privileged)** | `CSR_File` (`fcsr`, `mcycle`/`minstret`, M/S trap CSRs, `satp`), `M`/`S`/`U` modes, single-commit-point precise exceptions, minimal `CLINT_AXI`/`UART_AXI` | **Next** | `plans/step2_phase2_privileged_csr_traps_plan.md` |
+| **Step 3 (Phase 3 Memory)** | **3A:** Unified PIPT `L2_Cache` (OpenRAM, optional OBL prefetcher) → **3B:** `Sv32` split I/D-TLB, Hardware 2-level PTW, VIPT L1 tags | **Planned** | `plans/step3_phase3_l2_and_sv32_vm_plan.md` |
+
+* **Explicitly Deferred to Phase 4 (OoO):** Enhanced branch prediction (BTB/Gshare/RAS), non-blocking cache MSHRs, and deep tuning of `RegFile`/`FP_RegFile`/`HazardUnit` (all replaced by PRF/RAT/ROB/LSQ).
+* **Branch Hygiene:** `main` is the single source of truth; `riscv_singlecore_pd_test` is fully superseded (its `88x64` L1D Tag SRAM is merged into `main` without duplicated `rtl/PD/` files).
+
+---
+
+## 2. Core Microarchitecture & Memory Invariants
+
+* **CPU Core (`rtl/Top_Level/RISCV_Core.sv`):** 5-stage in-order `RV32IMFD` (`IF/ID/EX/MEM/WB`), full integer/FP forwarding, load-use & multi-cycle (`busy_EX`, `fpu_stall`, `l1_stall`) ripple stalls, 2-cycle taken-branch flush in EX. Currently has only a 2-register `frm_csr`/`fflags_csr` stub (no `SYSTEM`/CSRs/exceptions yet).
+* **Execute Units:**
+  * `FPU` (`ACU_Core`, `FMA_Core`, `DIV_SQRT_Core`, `FPU_Rounding_Unit`, `LZC_64`): Full IEEE-754 single/double precision, optimized to `100+ MHz @ nom_tt`.
+  * `RV32M`: Shared **2-cycle pipelined 33×33 signed multiplier** (17×17 partial-product decomposition) + 19-cycle `SRT_Radix4_Divider` (2c div-by-0 bypass).
+* **L1 Caches (Both Already Satisfy Zero-Synonym VIPT: $\text{Way Size} \le 4\text{ KB Page Size}$):**
+  * `L1I_Cache` (`rtl/Fetch/L1_Instr_cache.sv`): **1 KB**, 2-way × 32 sets × 16 B (**512 B/way**, `pc[8:0]` $\subset$ 12b page offset). Lookahead SRAM + lookahead tag/valid shadow pre-read on `cpu_next_pc` (`0`-stall hits), toggle replacement, 32-bit AXI4 RO.
+  * `L1D_Cache_64` (`rtl/Memory/L1D_Cache_64.sv`): **4 KB**, 4-way × 64 sets × 16 B (**1 KB/way**, `addr[9:0]` $\subset$ 12b page offset). Parallel `88x64` Tag SRAM + 4-way Data SRAM lookup (`IDLE -> TAG_CHECK`, `2c` load/store hits, unchanged CPU ports for future LSQ), 3-bit tree PLRU, write-back/write-allocate, **decoupled 1-entry 128-bit writeback victim buffer** (`vb_state_t`) with same-address coherency guard (`vb_addr_conflict`), 64-bit AXI4 RW.
+* **Bus & Address Map (`AXI_Interconnect.sv`):** 2-master (`L1D` 64b > `L1I` 32b priority, 64↔32 packer/unpacker) to 2-slave (`0x0000_xxxx` → `BootROM_AXI`, `0x8000_xxxx` → `ext_mainmem_bus` / `Dummy_AXI_RAM`).
+
+---
+
+## 3. Verified Sky130 Silicon Baseline (`100 MHz` Target @ `nom_tt_025C_1v80`)
+
+| Block | Flow Stage | Runtime | Stdcell Area | Macro Area | `r2r` Slack (Fmax) | Overall WNS (Fmax) |
+| :--- | :--- | :---: | ---: | ---: | :---: | :---: |
+| **`FPU`** | Full GDSII | `90.1m` *(9-corner)* | `582.8k µm²` | — | — | **`+0.55 ns` (`105.8 MHz`)** |
+| **`ALU`** | Pre-PnR STA | `<1m` | `8.4k µm²` | — | — | **`+1.33 ns` (`115.4 MHz`)** |
+| **`RV32M`** | Mid-PnR + CTS | `2.8m` | `106.5k µm²` | — | **`+7.90 ns` (`475.6 MHz`)** | `-0.08 ns` (`99.2 MHz`, w/ 4 ns ext I/O) |
+| **`L1I_Cache`** | Mid-PnR + CTS | `2.3m` | `79.5k µm²` | `128.2k µm²` (2) | **`+6.68 ns` (`300.8 MHz`)** | **`+0.81 ns` (`108.8 MHz`)** |
+| **`L1D_Cache_64`** | Mid-PnR + CTS | `1.2m` | `87.9k µm²` | `869.3k µm²` (5) | **`+0.23 ns` (`102.3 MHz`)** | `-1.68 ns` (`85.6 MHz`; `9.43 ns` arrival w/ 2 ns ext out) |
+| **`RISCV_SoC_Top`** | Mid-PnR + CTS | `15.0m` | `1.118 mm²` (`141.6k`) | `0.997 mm²` (7) | **`-4.57 ns` (`68.6 MHz`)** | `-4.57 ns` (`4.20 mm²` die: `2.1×2.0 mm`) |
+
+* **Only 2 sub-100 MHz paths remain on `RISCV_SoC_Top` (pre-ResizerTiming):**
+  1. `l1_dcache_inst.u_tag_sram` (falling-edge `5.0 ns`) → `dcache_stall` → `stall_IF` → `next_pc_IF` → `l1_icache_inst.way_tag_q` (`-4.57 ns`; cross-die wire + 32:1 tag mux in series).
+  2. `fpu_unit.fma_inst.b_norm_q -> mul_row_c` (`-1.77 ns`, `85 MHz` pre-resizer; already closes `100+ MHz` post-`ResizerTimingPostCTS`).
+
+---
+
+## 4. OpenRAM Macros & EDA Flow Gotchas
+
+* **Compiled Sky130 OpenRAM Macros** (`OpenRAM/configs/*.py` → `OpenRAM/<macro>/test_run/`):
+  * `sram_sp_32x128` → `sky130_sram_512b_1rw_32x128` (`312.9 × 204.8 µm`, 33b w/ 1 spare col)
+  * `sram_sp_64x128_wm` → `sky130_sram_1kbyte_1rw_64x128` (`541.9 × 324.8 µm`, 65b w/ 1 spare col)
+  * `sram_sp_88x64_wm4` → `sky130_sram_704b_1rw_88x64` (`675.4 × 244.7 µm`, 89b w/ 1 spare col, 4×22b mask)
+* **Behavioral vs. Physical Swap:** `rtl/Memory/sram_macros_behav.sv` is used for Verilator/slang/docs; `OpenRAM/wrappers/sram_macros_sky130.sv` is swapped in automatically by `scripts/run_librelane.py --sky130-sram` (kept outside `rtl/` to avoid duplicate module defs in `.vscode/rtl.f`).
+* **PDK / Tooling Gotchas:**
+  1. **OpenRAM Power Pins:** Current configs use `route_supplies = False` → empty `vccd1`/`vssd1` `PORT ... END` in LEF. `run_librelane.py` auto-detects this and sets `PDN_CONNECT_MACROS_TO_GRID: false` (auto-enabling `PDN_MACRO_CONNECTIONS` once rebuilt with power rings).
+  2. **LibreLane Runtime:** Use `--tt-only` (`STA_CORNERS: [nom_tt, min_ff]`, `RSZ_CORNERS: [nom_tt]`, `TNS_PCT: 50`, multi-threaded DRT/STA) for dev runs; avoid `--perf`'s `PL_TIMING_DRIVEN` on large blocks (`RISCV_SoC_Top` runs in `15 min` with `--synth-strategy "DELAY 4" --booth --tt-only`).
+  3. **Sandbox Verilator Builds:** `ccache` fails on read-only `~/.cache` inside the sandbox; prefix standalone SV testbenches with `CCACHE_DISABLE=1` (`dv_manager.py` auto-handles this).
+  4. **LibreLane Execution:** `librelane` and `PDK_ROOT` live in Nix/`~/pdk` outside the sandbox; generate/verify configs with `--dry-run` and hand exact commands to the user to run locally.
+
+---
+
+## 5. Verification & Documentation Status
+
+* **RTL Docs (`sv-doc-gen`):** **27 / 27** units `UP_TO_DATE` in `docs/rtl_docs_db/` and compiled into `docs/RTL_Documentation.pdf`.
+* **Black-Box C++ DV (`verif/`, 10-seed PASS):** **7 / 27** units (`ACU_Core`, `DIV_SQRT_Core`, `FMA_Core`, `FPU`, `RV32M`, `L1I_Cache`, `L1D_Cache_64`). Always invoke via `clean_dv_workflow.py` from designer sessions.
+* **Quick Sanity Commands:**
+  ```bash
+  ./flow.py verilator lint
+  CCACHE_DISABLE=1 ./flow.py verilator Testbenches/RISCV_Core_InOrder_tb.sv --no-vcd
+  python3 .agents/skills/verilator-dv/scripts/dv_manager.py regress --all --num-seeds 10
+  ```
+
+> **Maintenance Rule:** Update this file at phase/milestone completions (new PPA baselines, completed steps, new macros/CSR/memory map invariants) so every fresh session starts with accurate ground truth.
