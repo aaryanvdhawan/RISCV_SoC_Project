@@ -3,10 +3,10 @@
   "unit_kind": "module",
   "category": "Fetch",
   "source_file": "rtl/Fetch/L1_Instr_cache.sv",
-  "file_sha256": "adf673fa15a31c83c7c3f4bccba9a2aa4c98d3c5e94c99bfcd88885b3d3cbe83",
-  "module_sha256": "2bc3df7f1212062078a5c7d5fd049da1380349561730a4ca27f637d17e018831",
-  "last_updated": "2026-11-27 18:25 UTC",
-  "overview": "1KB 2-way set-associative L1 Instruction Cache (32 sets x 2 ways x 16-byte cache lines) backed by two synchronous single-port 128x32-bit SRAM macros (`sram_sp_32x128`) and flip-flop tag/valid arrays. Uses lookahead addressing (`cpu_next_pc`) to deliver 32-bit instructions in zero stall cycles on a cache hit, and fetches 16-byte cache lines via 4-beat 32-bit `INCR` AXI4 read bursts written directly into the target way's SRAM on a cache miss.",
+  "file_sha256": "554369b028b58c37e16f3b7f72d886ff6053833c3883c3fc5e872b364082f34a",
+  "module_sha256": "618cb75ab59fe560c2f5254f18ebc5b967fdd7b7058c6f0a40e267b9da0c687d",
+  "last_updated": "2026-12-03 00:47 UTC",
+  "overview": "1KB 2-way set-associative L1 Instruction Cache (32 sets x 2 ways x 16-byte cache lines) backed by two synchronous single-port 128x32-bit SRAM macros (`sram_sp_32x128`), flip-flop tag/valid arrays, and lookahead pre-read tag/valid shadow registers (`way_tag_q`, `way_valid_q`). Uses lookahead addressing (`cpu_next_pc`) in `COMPARE` and `ALLOCATE` to synchronously pre-read both SRAM data and set tag/valid shadows in parallel, delivering 32-bit instructions in zero stall cycles on a cache hit with minimal tag-compare critical path, and fetches 16-byte cache lines via 4-beat 32-bit `INCR` AXI4 read bursts written directly into the target way's SRAM on a cache miss.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -183,7 +183,7 @@
         {
           "name": "COMPARE",
           "encoding": "0",
-          "behavior": "Performs combinational tag lookup across both ways (`hit_ways[0:1]`) using `cpu_pc`, selects the synchronous SRAM output `sram_dout[way]` for `cpu_instr_out`, and issues a lookahead SRAM read at `{cpu_next_pc[8:4], cpu_next_pc[3:2]}` for the next cycle.",
+          "behavior": "Compares `cpu_pc[31:9]` against the registered lookahead tag/valid shadow registers (`hit_ways[w] = way_valid_q[w] && (way_tag_q[w] == tag)`), selects the synchronous SRAM output `sram_dout[way]` for `cpu_instr_out` (`32'b0` on miss), and issues both a lookahead SRAM read at `{cpu_next_pc[8:4], cpu_next_pc[3:2]}` and a lookahead tag/valid shadow capture from `tags[w][cpu_next_pc[8:4]]` and `valid[w][cpu_next_pc[8:4]]` for the next cycle.",
           "transitions": "If `cache_miss` (`hit_ways == 2'b00 && cpu_req_valid`), latches `miss_tag <= tag` and `miss_index <= index` and transitions to `AXI_AR_REQ`; otherwise remains in `COMPARE`."
         },
         {
@@ -201,21 +201,21 @@
         {
           "name": "ALLOCATE",
           "encoding": "3",
-          "behavior": "Updates `valid[target_way][miss_index] <= 1'b1` and `tags[target_way][miss_index] <= miss_tag`, toggles `target_way <= ~target_way`, and simultaneously issues a lookahead SRAM read at `{cpu_next_pc[8:4], cpu_next_pc[3:2]}` so `sram_dout` is valid on the next cycle.",
-          "transitions": "Unconditionally transitions back to `COMPARE` on the next clock edge to resolve the CPU hit."
+          "behavior": "Updates `valid[target_way][miss_index] <= 1'b1` and `tags[target_way][miss_index] <= miss_tag`, toggles `target_way <= ~target_way`, issues a lookahead SRAM read at `{cpu_next_pc[8:4], cpu_next_pc[3:2]}`, and captures lookahead `way_tag_q`/`way_valid_q` for `cpu_next_pc[8:4]` with write-through bypass forwarding (`miss_tag`, `1'b1`) when `w == target_way && cpu_next_pc[8:4] == miss_index`.",
+          "transitions": "Unconditionally transitions back to `COMPARE` on the next clock edge to resolve the CPU hit in zero additional stall cycles."
         }
       ]
     }
   ],
   "datapath_and_logic": [
     {
-      "section": "Lookahead SRAM Addressing & 2-Way Tag Comparison",
-      "description": "Splits `cpu_pc` into a 23-bit tag (`[31:9]`) and 5-bit set index (`[8:4]`) for combinational tag compare (`hit_ways[w] = valid[w][index] && (tags[w][index] == tag)`). Drives both `sram_sp_32x128` arrays with `{cpu_next_pc[8:4], cpu_next_pc[3:2]}` during `COMPARE` and `ALLOCATE` so the synchronous SRAM output `sram_dout` aligns with `cpu_pc` on the following clock edge with zero hit stall cycles."
+      "section": "Lookahead SRAM & Tag Pre-Read (0-Cycle Hit Path)",
+      "description": "Splits `cpu_pc` into a 23-bit tag (`[31:9]`) and 5-bit set index (`[8:4]`). During `COMPARE` and `ALLOCATE`, drives both `sram_sp_32x128` arrays with `{cpu_next_pc[8:4], cpu_next_pc[3:2]}` and simultaneously captures `way_tag_q[0:1]` and `way_valid_q[0:1]` from `cpu_next_pc[8:4]` (with `ALLOCATE` bypass forwarding on `miss_index`). On the following cycle in `COMPARE`, hit detection compares `cpu_pc[31:9]` directly against `way_tag_q[0:1]` (eliminating the 32:1 tag mux from the `COMPARE` critical path) and selects `sram_dout[way]` for `cpu_instr_out`. Note that `cpu_next_pc` must present the upcoming cycle's PC on the prior clock edge whenever `state` is `COMPARE` or `ALLOCATE` (including holding `cpu_next_pc == cpu_pc` across a miss refill)."
     },
     {
       "section": "Direct AXI-to-SRAM Refill & Toggle Replacement",
       "description": "Eliminates any 128-bit flip-flop line buffer by writing each incoming 32-bit AXI beat directly into `target_way`'s SRAM during `AXI_R_WAIT`. Toggles `target_way` on each `ALLOCATE` for lightweight round-robin/toggle way replacement."
     }
   ],
-  "documented_sha256": "2bc3df7f1212062078a5c7d5fd049da1380349561730a4ca27f637d17e018831"
+  "documented_sha256": "618cb75ab59fe560c2f5254f18ebc5b967fdd7b7058c6f0a40e267b9da0c687d"
 }

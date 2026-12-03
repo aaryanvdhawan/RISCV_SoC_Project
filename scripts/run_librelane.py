@@ -378,6 +378,178 @@ def parse_sta_metrics(state_json_path: Path, clock_period: float) -> Optional[Di
         return None
 
 
+def _lef_has_power_pin_shapes(lef_path: Path) -> bool:
+    """Returns True if the macro LEF defines physical RECT/POLYGON shapes inside PIN vccd1."""
+    try:
+        text = lef_path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return False
+    m = re.search(r"\bPIN\s+vccd1\b(.*?)\bEND\s+vccd1\b", text, flags=re.S)
+    if not m:
+        return False
+    return bool(re.search(r"\b(RECT|POLYGON)\b", m.group(1)))
+
+
+def _default_sram_floorplan(
+    design_name: str,
+) -> Tuple[Optional[List[float]], Dict[str, Dict[str, Dict[str, Any]]]]:
+    """Returns default (DIE_AREA, {macro_name: {inst_name: {location, orientation}}}) for known SRAM designs.
+
+    Macro LEF sizes:
+      - sky130_sram_512b_1rw_32x128   : 312.885 x 204.835 um
+      - sky130_sram_1kbyte_1rw_64x128 : 541.880 x 324.815 um
+      - sky130_sram_704b_1rw_88x64    : 675.420 x 244.675 um
+    """
+    if design_name in ("L1I_Cache", "L1I_Cache_PD"):
+        return (
+            [0.0, 0.0, 760.0, 560.0],
+            {
+                "sky130_sram_512b_1rw_32x128": {
+                    "gen_way[0].u_data_sram.u_sram_macro": {"location": [30.0, 320.0], "orientation": "N"},
+                    "gen_way[1].u_data_sram.u_sram_macro": {"location": [410.0, 320.0], "orientation": "N"},
+                }
+            },
+        )
+    if design_name in ("L1D_Cache_64", "L1D_Cache_64_PD"):
+        return (
+            [0.0, 0.0, 1260.0, 1180.0],
+            {
+                "sky130_sram_1kbyte_1rw_64x128": {
+                    "gen_way[0].u_data_sram.u_sram_macro": {"location": [40.0, 40.0], "orientation": "N"},
+                    "gen_way[1].u_data_sram.u_sram_macro": {"location": [670.0, 40.0], "orientation": "N"},
+                    "gen_way[2].u_data_sram.u_sram_macro": {"location": [40.0, 810.0], "orientation": "N"},
+                    "gen_way[3].u_data_sram.u_sram_macro": {"location": [670.0, 810.0], "orientation": "N"},
+                },
+                "sky130_sram_704b_1rw_88x64": {
+                    "u_tag_sram.u_sram_macro": {"location": [290.0, 450.0], "orientation": "N"},
+                },
+            },
+        )
+    if design_name in ("RISCV_SoC_Top", "RISCV_SoC_Top_PD", "RISCV_Core", "RISCV_Core_PD"):
+        prefix = "u_riscv_core." if design_name.startswith("RISCV_SoC_Top") else ""
+        return (
+            [0.0, 0.0, 2100.0, 2000.0],
+            {
+                "sky130_sram_512b_1rw_32x128": {
+                    f"{prefix}l1_icache_inst.gen_way[0].u_data_sram.u_sram_macro": {
+                        "location": [690.0, 1750.0],
+                        "orientation": "N",
+                    },
+                    f"{prefix}l1_icache_inst.gen_way[1].u_data_sram.u_sram_macro": {
+                        "location": [1090.0, 1750.0],
+                        "orientation": "N",
+                    },
+                },
+                "sky130_sram_1kbyte_1rw_64x128": {
+                    f"{prefix}l1_dcache_inst.gen_way[0].u_data_sram.u_sram_macro": {
+                        "location": [40.0, 1630.0],
+                        "orientation": "N",
+                    },
+                    f"{prefix}l1_dcache_inst.gen_way[1].u_data_sram.u_sram_macro": {
+                        "location": [1510.0, 1630.0],
+                        "orientation": "N",
+                    },
+                    f"{prefix}l1_dcache_inst.gen_way[2].u_data_sram.u_sram_macro": {
+                        "location": [40.0, 40.0],
+                        "orientation": "N",
+                    },
+                    f"{prefix}l1_dcache_inst.gen_way[3].u_data_sram.u_sram_macro": {
+                        "location": [1510.0, 40.0],
+                        "orientation": "N",
+                    },
+                },
+                "sky130_sram_704b_1rw_88x64": {
+                    f"{prefix}l1_dcache_inst.u_tag_sram.u_sram_macro": {
+                        "location": [710.0, 40.0],
+                        "orientation": "N",
+                    },
+                },
+            },
+        )
+    return None, {}
+
+
+def resolve_sky130_sram_macros(
+    design_name: str,
+    rtl_files: List[Path],
+    project_root: Path,
+    run_dir: Path,
+) -> Tuple[List[Path], Dict[str, Any], Optional[List[float]], bool]:
+    """Swaps sram_macros_behav.sv for OpenRAM/wrappers/sram_macros_sky130.sv and builds MACROS/floorplan config."""
+    behav_path = (project_root / "rtl" / "Memory" / "sram_macros_behav.sv").resolve()
+    sky130_wrapper = (project_root / "OpenRAM" / "wrappers" / "sram_macros_sky130.sv").resolve()
+
+    if not sky130_wrapper.is_file():
+        raise FileNotFoundError(f"Sky130 SRAM wrapper not found: {sky130_wrapper}")
+
+    # Detect which behavioral SRAM wrapper modules are instantiated across the design
+    used_32x128 = False
+    used_64x128 = False
+    used_88x64 = False
+    updated_files: List[Path] = []
+    for p in rtl_files:
+        rp = p.resolve()
+        if rp == behav_path:
+            updated_files.append(sky130_wrapper)
+            continue
+        updated_files.append(rp)
+        try:
+            text = strip_sv_comments(rp.read_text(encoding="utf-8", errors="ignore"))
+            if re.search(r"\bsram_sp_32x128\b", text):
+                used_32x128 = True
+            if re.search(r"\bsram_sp_64x128_wm\b", text):
+                used_64x128 = True
+            if re.search(r"\bsram_sp_88x64_wm4\b", text):
+                used_88x64 = True
+        except OSError:
+            pass
+
+    macro_specs = []
+    if used_32x128:
+        macro_specs.append("sky130_sram_512b_1rw_32x128")
+    if used_64x128:
+        macro_specs.append("sky130_sram_1kbyte_1rw_64x128")
+    if used_88x64:
+        macro_specs.append("sky130_sram_704b_1rw_88x64")
+
+    die_area, default_instances = _default_sram_floorplan(design_name)
+    all_have_pg_shapes = True
+    macros_cfg: Dict[str, Any] = {}
+    for mname in macro_specs:
+        # Prefer production run/ over test_run/
+        base = project_root / "OpenRAM" / mname
+        mdir = base / "run" if (base / "run" / f"{mname}.lef").is_file() else base / "test_run"
+        lef_file = mdir / f"{mname}.lef"
+        if not lef_file.is_file():
+            raise FileNotFoundError(
+                f"OpenRAM macro '{mname}' not found under {base}/{{run,test_run}}. "
+                f"Run './flow.py openram' first."
+            )
+
+        if not _lef_has_power_pin_shapes(lef_file):
+            all_have_pg_shapes = False
+
+        def _rel(fp: Path) -> str:
+            return Path(os.path.relpath(fp.resolve(), start=run_dir.resolve())).as_posix()
+
+        lib_files = sorted(mdir.glob(f"{mname}*.lib"))
+        if not lib_files:
+            raise FileNotFoundError(f"No .lib timing file found for macro '{mname}' in {mdir}")
+
+        entry: Dict[str, Any] = {
+            "gds": [_rel(mdir / f"{mname}.gds")],
+            "lef": [_rel(lef_file)],
+            "nl": [_rel(mdir / f"{mname}.v")],
+            "pnl": [_rel(mdir / f"{mname}.v")],
+            "lib": {"*": [_rel(lib_files[0])]},
+        }
+        if mname in default_instances:
+            entry["instances"] = default_instances[mname]
+        macros_cfg[mname] = entry
+
+    return updated_files, macros_cfg, die_area, all_have_pg_shapes
+
+
 def generate_config_yaml(
     design_name: str,
     rtl_files: List[Path],
@@ -395,6 +567,11 @@ def generate_config_yaml(
     post_grt_resizer: bool = False,
     max_fanout: Optional[int] = 16,
     exclude_delay_fanout: bool = True,
+    tt_only: bool = False,
+    is_test: bool = True,
+    macros: Optional[Dict[str, Any]] = None,
+    die_area: Optional[List[float]] = None,
+    pdn_connect_macros: Optional[bool] = None,
     run_dir: Optional[Path] = None,
     project_root: Optional[Path] = None,
 ) -> dict:
@@ -438,6 +615,26 @@ def generate_config_yaml(
             "sky130_fd_sc_hd__clkdlybuf*",
             "sky130_fd_sc_hd__dlymetal6s4s_1",
         ]
+    if tt_only:
+        n_cpus = os.cpu_count() or 8
+        config["STA_CORNERS"] = ["nom_tt_025C_1v80", "min_ff_n40C_1v95"]
+        config["RSZ_CORNERS"] = ["nom_tt_025C_1v80"]
+        config["PL_RESIZER_SETUP_REPAIR_TNS_PCT"] = 50
+        config["GRT_RESIZER_SETUP_REPAIR_TNS_PCT"] = 50
+        config["DRT_THREADS"] = n_cpus
+        config["STA_THREADS"] = max(1, n_cpus // 2)
+        if is_test:
+            config["DRT_OPT_ITERS"] = 20
+    if macros:
+        config["MACROS"] = macros
+        if die_area:
+            config["FP_SIZING"] = "absolute"
+            config["DIE_AREA"] = [float(v) for v in die_area]
+        if pdn_connect_macros is True:
+            config["PDN_CONNECT_MACROS_TO_GRID"] = True
+            config["PDN_MACRO_CONNECTIONS"] = [".*u_sram_macro VPWR VGND vccd1 vssd1"]
+        elif pdn_connect_macros is False:
+            config["PDN_CONNECT_MACROS_TO_GRID"] = False
 
     config[f"pdk::{pdk}*"] = {
         f"scl::{scl}": {
@@ -468,6 +665,8 @@ def run_librelane(
     post_grt_resizer: bool = False,
     max_fanout: Optional[int] = 16,
     exclude_delay_fanout: bool = True,
+    tt_only: bool = False,
+    sky130_sram: Optional[bool] = None,
     pdk: str = "sky130A",
     scl: str = "sky130_fd_sc_hd",
     run_dir: Optional[str] = None,
@@ -584,6 +783,32 @@ def run_librelane(
     module_run_dir.mkdir(parents=True, exist_ok=True)
     ensure_gitignore(project_root)
 
+    # 5b. Swap behavioral SRAMs for Sky130 OpenRAM macros when enabled or auto-detected
+    behav_sram_path = (project_root / "rtl" / "Memory" / "sram_macros_behav.sv").resolve()
+    has_behav_sram = any(p.resolve() == behav_sram_path for p in resolved_files)
+    use_sky130_sram = (sky130_sram is True) or (sky130_sram is None and has_behav_sram)
+    macros_cfg: Dict[str, Any] = {}
+    macro_die_area: Optional[List[float]] = None
+    pdn_connect_macros: Optional[bool] = None
+    if use_sky130_sram and has_behav_sram:
+        try:
+            resolved_files, macros_cfg, macro_die_area, macros_have_pg = resolve_sky130_sram_macros(
+                design_name=design_name,
+                rtl_files=resolved_files,
+                project_root=project_root,
+                run_dir=module_run_dir,
+            )
+            if macros_cfg:
+                pdn_connect_macros = macros_have_pg
+                if not macros_have_pg:
+                    print_warning(
+                        "OpenRAM macro LEF has empty vccd1/vssd1 PORT shapes (route_supplies=False); "
+                        "setting PDN_CONNECT_MACROS_TO_GRID=false for timing/PnR."
+                    )
+        except FileNotFoundError as exc:
+            print_error(str(exc))
+            return 1
+
     # 6. Write config.yaml
     config_dict = generate_config_yaml(
         design_name=design_name,
@@ -602,6 +827,11 @@ def run_librelane(
         post_grt_resizer=post_grt_resizer,
         max_fanout=max_fanout,
         exclude_delay_fanout=exclude_delay_fanout,
+        tt_only=tt_only,
+        is_test=bool(is_test),
+        macros=macros_cfg if macros_cfg else None,
+        die_area=macro_die_area,
+        pdn_connect_macros=pdn_connect_macros,
         run_dir=module_run_dir,
         project_root=project_root,
     )
@@ -966,6 +1196,27 @@ Examples:
         help="Do not add Sky130 clkdlybuf*/dlymetal6s4s_1 to EXTRA_EXCLUDED_CELLS.",
     )
     parser.add_argument(
+        "--tt-only",
+        "--fast-tt",
+        dest="tt_only",
+        action="store_true",
+        help="Fast nom_tt preset: restrict STA_CORNERS to [nom_tt, min_ff], RSZ_CORNERS to [nom_tt], cap resizer TNS at 50%%, and enable multi-threaded DRT/STA.",
+    )
+    sram_group = parser.add_mutually_exclusive_group()
+    sram_group.add_argument(
+        "--sky130-sram",
+        dest="sky130_sram",
+        action="store_true",
+        default=None,
+        help="Bind sram_sp_* wrappers to compiled Sky130 OpenRAM macros (auto-enabled when sram_macros_behav.sv is used).",
+    )
+    sram_group.add_argument(
+        "--behav-sram",
+        dest="sky130_sram",
+        action="store_false",
+        help="Force behavioral flip-flop SRAM synthesis instead of Sky130 OpenRAM macros.",
+    )
+    parser.add_argument(
         "--run-dir",
         help="Override run directory path.",
     )
@@ -1045,6 +1296,8 @@ Examples:
         post_grt_resizer=post_grt_resizer,
         max_fanout=args.max_fanout,
         exclude_delay_fanout=not args.allow_delay_fanout,
+        tt_only=args.tt_only,
+        sky130_sram=args.sky130_sram,
         run_dir=args.run_dir,
         run_tag=args.run_tag,
         dry_run=args.dry_run,

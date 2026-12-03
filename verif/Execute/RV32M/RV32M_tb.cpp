@@ -8,8 +8,8 @@
 // Architecture:
 //   1. RV32M_Generator  : Generates directed, corner-case, and random RV32M ops
 //   2. RV32M_Driver     : Assigns Sequence ID (seq_id) & drives DUT inputs
-//   3. RV32M_InMonitor  : Samples driven inputs cycle-by-cycle -> RV32M.trace & Checker
-//   4. RV32M_OutMonitor : Samples DUT outputs cycle-by-cycle  -> RV32M.trace & Checker
+//   3. RV32M_InMonitor  : Passive pin observer (const VRV32M_dv*) -> trace & Checker
+//   4. RV32M_OutMonitor : Passive pin observer (const VRV32M_dv*) -> trace & Checker
 //   5. RV32M_Checker    : Golden reference model verifying DUT outputs per seq_id
 // ============================================================================
 
@@ -108,40 +108,70 @@ public:
 
     void generate_all(uint32_t seed = 0x20261114) {
         // --- A. Directed Basic Sanity Tests (All 8 RV32M Instructions) ---
-        push_op(OP_MUL,    12, 15,                 "Directed: MUL basic (12 * 15 = 180)");
-        push_op(OP_MUL,    0xFFFFFFF6U, 15,        "Directed: MUL negative (-10 * 15 = -150)");
-        push_op(OP_MULH,   0x40000000U, 4,         "Directed: MULH signed high word");
+        push_op(OP_MUL,    12, 15,                   "Directed: MUL basic (12 * 15 = 180)");
+        push_op(OP_MUL,    0xFFFFFFF6U, 15,          "Directed: MUL negative (-10 * 15 = -150)");
+        push_op(OP_MULH,   0x40000000U, 4,           "Directed: MULH signed high word");
         push_op(OP_MULH,   0xFFFFFFFEU, 0xFFFFFFFCU, "Directed: MULH (-2 * -4 = +8 -> hi=0)");
-        push_op(OP_MULHSU, 0xFFFFFFFFU, 2,         "Directed: MULHSU (-1 * 2 = -2 -> hi=0xFFFFFFFF)");
-        push_op(OP_MULHU,  0x80000000U, 2,         "Directed: MULHU (0x80000000 * 2 -> hi=1)");
+        push_op(OP_MULHSU, 0xFFFFFFFFU, 2,           "Directed: MULHSU (-1 * 2 = -2 -> hi=0xFFFFFFFF)");
+        push_op(OP_MULHU,  0x80000000U, 2,           "Directed: MULHU (0x80000000 * 2 -> hi=1)");
 
         push_idle("Inter-op idle cycle");
 
-        push_op(OP_DIV,    100, 7,                 "Directed: DIV (+100 / +7 = +14)");
-        push_op(OP_DIV,    0xFFFFFF9CU, 7,         "Directed: DIV (-100 / +7 = -14)");
-        push_op(OP_DIV,    100, 0xFFFFFFF9U,       "Directed: DIV (+100 / -7 = -14)");
+        push_op(OP_DIV,    100, 7,                   "Directed: DIV (+100 / +7 = +14)");
+        push_op(OP_DIV,    0xFFFFFF9CU, 7,           "Directed: DIV (-100 / +7 = -14)");
+        push_op(OP_DIV,    100, 0xFFFFFFF9U,         "Directed: DIV (+100 / -7 = -14)");
         push_op(OP_DIV,    0xFFFFFF9CU, 0xFFFFFFF9U, "Directed: DIV (-100 / -7 = +14)");
-        push_op(OP_DIVU,   0x80000000U, 2,         "Directed: DIVU (0x80000000 / 2 = 0x40000000)");
-        push_op(OP_REM,    100, 7,                 "Directed: REM (+100 % +7 = +2)");
-        push_op(OP_REM,    0xFFFFFF9CU, 7,         "Directed: REM (-100 % +7 = -2)");
-        push_op(OP_REM,    100, 0xFFFFFFF9U,       "Directed: REM (+100 % -7 = +2)");
+        push_op(OP_DIVU,   0x80000000U, 2,           "Directed: DIVU (0x80000000 / 2 = 0x40000000)");
+        push_op(OP_REM,    100, 7,                   "Directed: REM (+100 % +7 = +2)");
+        push_op(OP_REM,    0xFFFFFF9CU, 7,           "Directed: REM (-100 % +7 = -2)");
+        push_op(OP_REM,    100, 0xFFFFFFF9U,         "Directed: REM (+100 % -7 = +2)");
         push_op(OP_REM,    0xFFFFFF9CU, 0xFFFFFFF9U, "Directed: REM (-100 % -7 = -2)");
-        push_op(OP_REMU,   0x80000003U, 4,         "Directed: REMU (0x80000003 % 4 = 3)");
+        push_op(OP_REMU,   0x80000003U, 4,           "Directed: REMU (0x80000003 % 4 = 3)");
 
-        // --- B. Documented Corner & Boundary Cases ---
-        // 1. Divide-by-zero (documented 1-cycle hardware bypass in SRT_Radix4_Divider)
-        push_op(OP_DIV,    0x12345678U, 0,         "Corner: DIV by zero (+dividend)");
-        push_op(OP_DIV,    0x87654321U, 0,         "Corner: DIV by zero (-dividend)");
-        push_op(OP_DIVU,   0xCAFEBABEU, 0,         "Corner: DIVU by zero");
-        push_op(OP_REM,    0x12345678U, 0,         "Corner: REM by zero (+dividend)");
-        push_op(OP_REM,    0x87654321U, 0,         "Corner: REM by zero (-dividend)");
-        push_op(OP_REMU,   0xCAFEBABEU, 0,         "Corner: REMU by zero");
+        // --- B. Back-to-Back Pipeline & Unit-Switching Transitions ---
+        // Rapidly alternate MUL low/high word selects and MUL<->DIV unit handoffs
+        push_op(OP_MUL,    0x12345678U, 0x9ABCDEF0U, "B2B: MUL -> MULH");
+        push_op(OP_MULH,   0x12345678U, 0x9ABCDEF0U, "B2B: MULH -> MULHSU");
+        push_op(OP_MULHSU, 0x80001234U, 0xFFFFFFFFU, "B2B: MULHSU -> MULHU");
+        push_op(OP_MULHU,  0xFFFFFFFFU, 0xFFFFFFFFU, "B2B: MULHU -> DIV");
+        push_op(OP_DIV,    0x76543210U, 0x00001234U, "B2B: DIV -> MUL");
+        push_op(OP_MUL,    0xDEADBEEFU, 0xCAFEBABEU, "B2B: MUL -> DIV-by-0");
+        push_op(OP_DIVU,   0x55AA55AAU, 0U,          "B2B: DIV-by-0 -> MULH");
+        push_op(OP_MULH,   0x80000000U, 0x80000000U, "B2B: MULH -> REM");
+        push_op(OP_REM,    0x80000001U, 0x00000013U, "B2B: REM -> MULHSU");
+        push_op(OP_MULHSU, 0x80000000U, 0x80000000U, "B2B: MULHSU -> IDLE");
+        push_idle("B2B post-switch idle cycle");
+
+        // --- C. Documented Corner & Boundary Cases ---
+        // 1. Divide-by-zero (documented 1-cycle hardware bypass in SRT_Radix4_Divider -> 2c total)
+        push_op(OP_DIV,    0x12345678U, 0,           "Corner: DIV by zero (+dividend)");
+        push_op(OP_DIV,    0x87654321U, 0,           "Corner: DIV by zero (-dividend)");
+        push_op(OP_DIVU,   0xCAFEBABEU, 0,           "Corner: DIVU by zero");
+        push_op(OP_REM,    0x12345678U, 0,           "Corner: REM by zero (+dividend)");
+        push_op(OP_REM,    0x87654321U, 0,           "Corner: REM by zero (-dividend)");
+        push_op(OP_REMU,   0xCAFEBABEU, 0,           "Corner: REMU by zero");
 
         // 2. Signed Division Overflow (INT32_MIN / -1 and INT32_MIN % -1)
         push_op(OP_DIV,    0x80000000U, 0xFFFFFFFFU, "Corner: DIV signed overflow (INT32_MIN / -1)");
         push_op(OP_REM,    0x80000000U, 0xFFFFFFFFU, "Corner: REM signed overflow (INT32_MIN % -1)");
 
-        // 3. Extremes (0, 1, -1, INT32_MIN, INT32_MAX, UINT32_MAX)
+        // 3. 16-bit Half-Word Decomposition Boundaries for 2-Cycle 17x17->33x33 Multiplier
+        // Exercises sign/zero extension of lo[15:0] and hi[31:16] and carry across bits 16 & 32
+        const uint32_t mul_half_corners[] = {
+            0x0000FFFFU, 0x00008000U, 0x00010000U, 0xFFFF0000U,
+            0x80008000U, 0x7FFF8000U, 0x80007FFFU, 0xFFFF8000U, 0x0001FFFFU
+        };
+        for (uint8_t op = OP_MUL; op <= OP_MULHU; ++op) {
+            for (uint32_t a : mul_half_corners) {
+                for (uint32_t b : {0x0000FFFFU, 0x00008000U, 0x80008000U, 0xFFFF0000U, 0xFFFFFFFFU}) {
+                    std::ostringstream oss;
+                    oss << "Mul17x17: " << op_mnemonic(op, 1) << " rs1=0x" << std::hex << a << " rs2=0x" << b;
+                    push_op(op, a, b, oss.str());
+                }
+            }
+        }
+
+        // 4. General 32-bit Extremes (0, 1, -1, INT32_MAX, INT32_MIN) across all 8 ops
         const uint32_t corners[] = {0U, 1U, 0xFFFFFFFFU, 0x7FFFFFFFU, 0x80000000U};
         for (uint8_t op = 0; op < 8; ++op) {
             for (uint32_t a : corners) {
@@ -153,19 +183,30 @@ public:
             }
         }
 
-        // --- C. Constrained-Random Sequence ---
+        // --- D. Constrained-Random Sequence ---
         std::mt19937 rng(seed);
         std::uniform_int_distribution<uint32_t> val_dist(0, 0xFFFFFFFFU);
         std::uniform_int_distribution<int> op_dist(0, 7);
+        std::uniform_int_distribution<int> mode_dist(0, 9);
 
-        for (int i = 0; i < 64; ++i) {
+        for (int i = 0; i < 128; ++i) {
             uint8_t op = static_cast<uint8_t>(op_dist(rng));
             uint32_t a = val_dist(rng);
             uint32_t b = val_dist(rng);
+
+            // Bias 10% of random vectors toward small/boundary values to stress edge cases
+            if (mode_dist(rng) == 0) {
+                a &= 0x0001FFFFU;
+                b &= 0xFFFF8000U;
+            } else if (mode_dist(rng) == 1 && (op & 0x4)) {
+                // Occasional random divide-by-zero
+                b = 0U;
+            }
+
             std::ostringstream oss;
             oss << "Random[" << i << "] " << op_mnemonic(op, 1);
             push_op(op, a, b, oss.str());
-            if (i % 11 == 0) {
+            if (i % 13 == 0) {
                 push_idle("Random inter-instruction idle bubble");
             }
         }
@@ -191,11 +232,15 @@ public:
 
     struct GoldenExpected {
         uint32_t result;
-        uint64_t expected_latency; // In cycles (1 for MUL*, 1 for div-by-zero after clock, 18 for normal DIV/REM)
+        // Total cycles held in EX until valid==1:
+        //   - MUL/MULH/MULHSU/MULHU : 2c (Cycle 0 launch busy=1/valid=0, Cycle 1 busy=0/valid=1)
+        //   - DIV/DIVU/REM/REMU /0  : 2c (IDLE launch + 1-edge hardware bypass)
+        //   - DIV/DIVU/REM/REMU     : 19c (IDLE + 16 DIVIDING + FINISH -> valid)
+        uint64_t expected_latency;
     };
 
     static GoldenExpected compute_golden(const RV32M_InTx& tx) {
-        GoldenExpected g{0, 1};
+        GoldenExpected g{0, 2};
         uint32_t a_u = tx.rs1;
         uint32_t b_u = tx.rs2;
         int32_t  a_s = static_cast<int32_t>(tx.rs1);
@@ -205,25 +250,25 @@ public:
             case OP_MUL: {
                 int64_t prod = static_cast<int64_t>(a_s) * static_cast<int64_t>(b_s);
                 g.result = static_cast<uint32_t>(prod & 0xFFFFFFFFULL);
-                g.expected_latency = 1;
+                g.expected_latency = 2;
                 break;
             }
             case OP_MULH: {
                 int64_t prod = static_cast<int64_t>(a_s) * static_cast<int64_t>(b_s);
                 g.result = static_cast<uint32_t>((static_cast<uint64_t>(prod) >> 32) & 0xFFFFFFFFULL);
-                g.expected_latency = 1;
+                g.expected_latency = 2;
                 break;
             }
             case OP_MULHSU: {
                 int64_t prod = static_cast<int64_t>(a_s) * static_cast<int64_t>(static_cast<uint64_t>(b_u));
                 g.result = static_cast<uint32_t>((static_cast<uint64_t>(prod) >> 32) & 0xFFFFFFFFULL);
-                g.expected_latency = 1;
+                g.expected_latency = 2;
                 break;
             }
             case OP_MULHU: {
                 uint64_t prod = static_cast<uint64_t>(a_u) * static_cast<uint64_t>(b_u);
                 g.result = static_cast<uint32_t>((prod >> 32) & 0xFFFFFFFFULL);
-                g.expected_latency = 1;
+                g.expected_latency = 2;
                 break;
             }
             case OP_DIV: {
@@ -280,6 +325,40 @@ public:
         active_transactions[in_tx.seq_id] = in_tx;
     }
 
+    void on_reset() {
+        active_transactions.clear();
+    }
+
+    std::string check_handshake(const RV32M_InTx& in_tx, const RV32M_OutTx& out_tx,
+                                bool rst, uint64_t cycle_num) {
+        if (rst) return "";
+
+        // Idle cycle: when start==0 and no transaction is in flight, busy & valid must be 0
+        if (!in_tx.start && in_tx.seq_id == 0) {
+            if (out_tx.busy != 0 || out_tx.valid != 0) {
+                fail_count++;
+                std::ostringstream oss;
+                oss << "FAIL [IDLE protocol: exp busy=0 valid=0, got busy="
+                    << int(out_tx.busy) << " valid=" << int(out_tx.valid) << "]";
+                std::cerr << "[PROTOCOL-FAIL] Cycle " << cycle_num << ": " << oss.str() << "\n";
+                return oss.str();
+            }
+            return "";
+        }
+
+        // Active in-flight cycle before completion: busy must be 1 while valid is 0
+        if (in_tx.start && !out_tx.valid && out_tx.busy != 1) {
+            fail_count++;
+            std::ostringstream oss;
+            oss << "FAIL [STALL protocol: exp busy=1 while valid=0 on SEQ#" << in_tx.seq_id
+                << ", got busy=" << int(out_tx.busy) << "]";
+            std::cerr << "[PROTOCOL-FAIL] Cycle " << cycle_num << ": " << oss.str() << "\n";
+            return oss.str();
+        }
+
+        return "";
+    }
+
     std::string write_output(const RV32M_OutTx& out_tx) {
         auto it = active_transactions.find(out_tx.seq_id);
         if (it == active_transactions.end()) {
@@ -331,6 +410,40 @@ public:
 
     void drive_reset() {
         dut->reset  = 1;
+        dut->start  = 0;
+        dut->funct3 = 0;
+        dut->rs1    = 0;
+        dut->rs2    = 0;
+        tx_in_flight = false;
+        new_launch_this_cycle = false;
+        current_tx = RV32M_InTx{};
+    }
+
+    void drive_direct_op(uint8_t funct3, uint32_t rs1, uint32_t rs2, uint64_t cycle_num,
+                         const std::string& tag) {
+        dut->reset = 0;
+        if (!tx_in_flight) {
+            current_tx = RV32M_InTx{};
+            current_tx.seq_id      = next_seq_id++;
+            current_tx.start_cycle = cycle_num;
+            current_tx.start       = 1;
+            current_tx.funct3      = funct3 & 0x7;
+            current_tx.rs1         = rs1;
+            current_tx.rs2         = rs2;
+            current_tx.tag         = tag;
+            tx_in_flight = true;
+            new_launch_this_cycle = true;
+        } else {
+            new_launch_this_cycle = false;
+        }
+        dut->start  = current_tx.start;
+        dut->funct3 = current_tx.funct3;
+        dut->rs1    = current_tx.rs1;
+        dut->rs2    = current_tx.rs2;
+    }
+
+    void drive_idle() {
+        dut->reset  = 0;
         dut->start  = 0;
         dut->funct3 = 0;
         dut->rs1    = 0;
@@ -405,7 +518,10 @@ public:
         sampled.rs2    = dut->rs2;
 
         if (dut->reset) {
-            in_flight = false;
+            if (in_flight) {
+                in_flight = false;
+                checker.on_reset();
+            }
             sampled.seq_id = 0;
             sampled.start_cycle = cycle_num;
             return sampled;
@@ -467,6 +583,8 @@ public:
         out_verdict.clear();
         if (!dut->reset && dut->start && out.valid) {
             out_verdict = checker.write_output(out);
+        } else {
+            out_verdict = checker.check_handshake(in_sampled, out, dut->reset != 0, cycle_num);
         }
         return out;
     }
@@ -491,7 +609,7 @@ public:
     static std::string fmt_cycle(uint64_t s, uint64_t e) {
         std::string txt = (s == e) ? std::to_string(s) : (std::to_string(s) + ".." + std::to_string(e));
         std::ostringstream oss;
-        oss << std::setw(9) << std::setfill(' ') << txt;
+        oss << std::setw(10) << std::setfill(' ') << txt;
         return oss.str();
     }
 
@@ -522,13 +640,13 @@ public:
         ofs.open(path, std::ios::out | std::ios::trunc);
         if (!ofs.is_open()) return false;
 
-        ofs << "=====================================================================================================\n";
+        ofs << "======================================================================================================\n";
         ofs << " RV32M CYCLE-COLLAPSED I/O & SEQUENCE TRACE LOG (Black-Box DV) | Test Seed: 0x"
             << std::hex << std::uppercase << std::setw(8) << std::setfill('0') << seed
             << std::dec << std::nouppercase << " (" << seed << ")\n";
-        ofs << "=====================================================================================================\n";
-        ofs << "   Cycle   |  SeqID   |   Op   |  rs1 (Hex) |  rs2 (Hex) || result (Hex) | Event & Verdict\n";
-        ofs << "-----------+----------+--------+------------+------------++--------------+---------------------------\n";
+        ofs << "======================================================================================================\n";
+        ofs << "   Cycle    |  SeqID   |   Op   |  rs1 (Hex) |  rs2 (Hex) || result (Hex) | Event & Verdict\n";
+        ofs << "------------+----------+--------+------------+------------++--------------+---------------------------\n";
         return true;
     }
 
@@ -577,7 +695,9 @@ public:
             event_str = "STALLED (busy=" + std::to_string(int(out_tx.busy)) + ")";
         } else {
             std::string short_v = strip_pass_details(verdict);
-            if (out_tx.valid) {
+            if (is_fail && !out_tx.valid) {
+                event_str = short_v;
+            } else if (out_tx.valid) {
                 if (new_launch) {
                     event_str = short_v + " (1c)";
                 } else {
@@ -610,14 +730,14 @@ public:
     void log_footer(const RV32M_Checker& chk, uint64_t total_cycles, uint32_t seed) {
         if (!ofs.is_open()) return;
         flush_pending();
-        ofs << "=====================================================================================================\n";
+        ofs << "======================================================================================================\n";
         ofs << " TRACE SUMMARY: Seed=0x" << std::hex << std::uppercase << std::setw(8) << std::setfill('0') << seed
             << std::dec << std::nouppercase
             << " | Total Cycles=" << total_cycles
             << " | Instructions Verified=" << chk.total_checked
             << " | Passed=" << chk.pass_count
             << " | Failed=" << chk.fail_count << "\n";
-        ofs << "=====================================================================================================\n";
+        ofs << "======================================================================================================\n";
         ofs.flush();
     }
 };
@@ -635,7 +755,7 @@ int main(int argc, char** argv) {
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
-        if (arg == "--trace") {
+        if (arg == "--trace" || arg == "--vcd") {
             vcd_trace = true;
         } else if (arg == "--trace-file" && i + 1 < argc) {
             trace_file_path = argv[++i];
@@ -690,35 +810,63 @@ int main(int argc, char** argv) {
         if (tfp) tfp->dump(sim_time++);
     };
 
-    // 1. Reset sequence (3 cycles)
-    for (int r = 0; r < 3; ++r) {
-        driver.drive_reset();
+    auto sample_and_clock = [&](bool is_reset) {
         step_Combinational();
         std::string verdict;
         RV32M_InTx  in_s  = in_mon.sample(cycle, checker);
         RV32M_OutTx out_s = out_mon.sample(in_s, cycle, checker, verdict);
-        trace_log.log_cycle(cycle, true, false, in_s, out_s, verdict);
-        in_mon.on_cycle_end();
-        posedge_clk();
-        cycle++;
-    }
-
-    // 2. Main stimulus & monitoring loop
-    const uint64_t max_cycles = 10000;
-    while ((generator.has_next() || driver.tx_in_flight) && cycle < max_cycles) {
-        driver.drive_cycle(generator, cycle);
-        step_Combinational();
-
-        std::string verdict;
-        RV32M_InTx  in_s  = in_mon.sample(cycle, checker);
-        RV32M_OutTx out_s = out_mon.sample(in_s, cycle, checker, verdict);
-
-        trace_log.log_cycle(cycle, false, in_mon.new_launch_this_cycle, in_s, out_s, verdict);
-
+        trace_log.log_cycle(cycle, is_reset, in_mon.new_launch_this_cycle, in_s, out_s, verdict);
         in_mon.on_cycle_end();
         driver.on_cycle_end();
         posedge_clk();
         cycle++;
+    };
+
+    // 1. Reset sequence (3 cycles)
+    for (int r = 0; r < 3; ++r) {
+        driver.drive_reset();
+        sample_and_clock(true);
+    }
+
+    // 2. Main stimulus & monitoring loop
+    const uint64_t max_cycles = 50000;
+    while ((generator.has_next() || driver.tx_in_flight) && cycle < max_cycles) {
+        driver.drive_cycle(generator, cycle);
+        sample_and_clock(false);
+    }
+
+    // 3. Mid-Operation Synchronous Reset Recovery Tests
+    //    (a) Abort 2-cycle MULH after Cycle 0 (clears mul_active & mul_hi_sel_q), then verify idle & MUL recovery
+    if (cycle < max_cycles) {
+        driver.drive_direct_op(OP_MULH, 0x80000000U, 0x7FFFFFFFU, cycle, "Mid-op Reset: aborted MULH");
+        sample_and_clock(false);
+        driver.drive_reset();
+        sample_and_clock(true);
+        driver.drive_idle();
+        sample_and_clock(false);
+        // Recovery MUL (verifies mul_active==0 & mul_hi_sel_q==0 post-reset)
+        generator.push_op(OP_MUL,  0x00012345U, 0x0000ABCDU, "Post-Reset Recovery: MUL");
+        generator.push_op(OP_MULH, 0x80000000U, 0x7FFFFFFFU, "Post-Reset Recovery: MULH");
+        while ((generator.has_next() || driver.tx_in_flight) && cycle < max_cycles) {
+            driver.drive_cycle(generator, cycle);
+            sample_and_clock(false);
+        }
+
+        // (b) Abort multi-cycle DIV mid-DIVIDING (resets SRT_Radix4_Divider), then verify idle & DIV/MUL recovery
+        for (int c = 0; c < 4 && cycle < max_cycles; ++c) {
+            driver.drive_direct_op(OP_DIV, 0x12345678U, 0x00000017U, cycle, "Mid-op Reset: aborted DIV");
+            sample_and_clock(false);
+        }
+        driver.drive_reset();
+        sample_and_clock(true);
+        driver.drive_idle();
+        sample_and_clock(false);
+        generator.push_op(OP_DIV,  0x12345678U, 0x00000017U, "Post-Reset Recovery: DIV");
+        generator.push_op(OP_MULHU, 0xFFFF0000U, 0xFFFF0000U, "Post-Reset Recovery: MULHU");
+        while ((generator.has_next() || driver.tx_in_flight) && cycle < max_cycles) {
+            driver.drive_cycle(generator, cycle);
+            sample_and_clock(false);
+        }
     }
 
     if (cycle >= max_cycles) {

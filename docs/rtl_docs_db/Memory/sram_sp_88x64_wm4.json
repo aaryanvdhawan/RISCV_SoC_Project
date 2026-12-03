@@ -1,0 +1,80 @@
+{
+  "module_name": "sram_sp_88x64_wm4",
+  "unit_kind": "module",
+  "category": "Memory",
+  "source_file": "rtl/Memory/sram_macros_behav.sv",
+  "file_sha256": "14720ef8a080709307b08ea0f3bc2044e00e8a6baeb3ee42f419b38145bff98b",
+  "module_sha256": "5094fb68b7473f928e7cbf5ce3e1893bd8025c8940fdabf6d0abceaa555dc39e",
+  "last_updated": "2026-12-03 02:19 UTC",
+  "overview": "Behavioral synchronous single-port 64x88-bit (704-byte) per-way write-masked SRAM macro model backing `L1D_Cache_64`'s 4-way x 64-set x 22-bit tag array. Exposes the exact pinout mapped to Sky130 OpenRAM macro `sky130_sram_704b_1rw_88x64` (`wmask[3:0]` masks each 22-bit way tag independently on allocation).",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "L1D_Cache_64",
+        "instance_name": "u_tag_sram"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [],
+  "custom_types": [],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock triggering synchronous read and masked write operations on the rising edge."
+    },
+    {
+      "name": "cs_n",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-low chip select"
+    },
+    {
+      "name": "we_n",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-low write enable (0 = write, 1 = read)"
+    },
+    {
+      "name": "wmask",
+      "direction": "input",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "Active-high per-way (22-bit) write mask"
+    },
+    {
+      "name": "addr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[5:0]",
+      "description": "6-bit set address (64 sets)"
+    },
+    {
+      "name": "din",
+      "direction": "input",
+      "type": "logic",
+      "width": "[87:0]",
+      "description": "88-bit write data (4 ways x 22-bit tag)"
+    },
+    {
+      "name": "dout",
+      "direction": "output",
+      "type": "logic",
+      "width": "[87:0]",
+      "description": "88-bit synchronous read data"
+    }
+  ],
+  "state_machines": [],
+  "datapath_and_logic": [
+    {
+      "section": "Single-Port Per-Way Masked Read/Write Array",
+      "description": "On rising `clk` when `cs_n == 0`: if `we_n == 0`, updates each 22-bit slice `mem[addr][w*22 +: 22]` where `wmask[w] == 1` (`w = 0..3`); if `we_n == 1`, drives `dout <= mem[addr]` (all four 22-bit way tags for the addressed set)."
+    }
+  ],
+  "documented_sha256": "5094fb68b7473f928e7cbf5ce3e1893bd8025c8940fdabf6d0abceaa555dc39e"
+}

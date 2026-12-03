@@ -1,512 +1,1195 @@
-=====================================================================================================
- RV32M CYCLE-COLLAPSED I/O & SEQUENCE TRACE LOG (Black-Box DV) | Test Seed: 0xCAFE1234 (3405648436)
-=====================================================================================================
-   Cycle   |  SeqID   |   Op   |  rs1 (Hex) |  rs2 (Hex) || result (Hex) | Event & Verdict
------------+----------+--------+------------+------------++--------------+---------------------------
-      0..2 |  RESET   | IDLE   |     -      |     -      ||      -       | DUT Reset asserted (3c)
-         3 | SEQ#0001 | MUL    | 0x0000000C | 0x0000000F ||  0x000000B4  | PASS (1c)
-         4 | SEQ#0002 | MUL    | 0xFFFFFFF6 | 0x0000000F ||  0xFFFFFF6A  | PASS (1c)
-         5 | SEQ#0003 | MULH   | 0x40000000 | 0x00000004 ||  0x00000001  | PASS (1c)
-         6 | SEQ#0004 | MULH   | 0xFFFFFFFE | 0xFFFFFFFC ||  0x00000000  | PASS (1c)
-         7 | SEQ#0005 | MULHSU | 0xFFFFFFFF | 0x00000002 ||  0xFFFFFFFF  | PASS (1c)
-         8 | SEQ#0006 | MULHU  | 0x80000000 | 0x00000002 ||  0x00000001  | PASS (1c)
-         9 |   IDLE   | IDLE   |     -      |     -      ||      -       | Idle bubble
-        10 | SEQ#0007 | DIV    | 0x00000064 | 0x00000007 ||      -       | LAUNCH -> STALL (busy=1)
-    11..27 | SEQ#0007 | DIV    | 0x00000064 | 0x00000007 ||      -       | STALLED (busy=1) (17c)
-        28 | SEQ#0007 | DIV    | 0x00000064 | 0x00000007 ||  0x0000000E  | COMPLETE (19c) -> PASS
-        29 | SEQ#0008 | DIV    | 0xFFFFFF9C | 0x00000007 ||      -       | LAUNCH -> STALL (busy=1)
-    30..46 | SEQ#0008 | DIV    | 0xFFFFFF9C | 0x00000007 ||      -       | STALLED (busy=1) (17c)
-        47 | SEQ#0008 | DIV    | 0xFFFFFF9C | 0x00000007 ||  0xFFFFFFF2  | COMPLETE (19c) -> PASS
-        48 | SEQ#0009 | DIV    | 0x00000064 | 0xFFFFFFF9 ||      -       | LAUNCH -> STALL (busy=1)
-    49..65 | SEQ#0009 | DIV    | 0x00000064 | 0xFFFFFFF9 ||      -       | STALLED (busy=1) (17c)
-        66 | SEQ#0009 | DIV    | 0x00000064 | 0xFFFFFFF9 ||  0xFFFFFFF2  | COMPLETE (19c) -> PASS
-        67 | SEQ#0010 | DIV    | 0xFFFFFF9C | 0xFFFFFFF9 ||      -       | LAUNCH -> STALL (busy=1)
-    68..84 | SEQ#0010 | DIV    | 0xFFFFFF9C | 0xFFFFFFF9 ||      -       | STALLED (busy=1) (17c)
-        85 | SEQ#0010 | DIV    | 0xFFFFFF9C | 0xFFFFFFF9 ||  0x0000000E  | COMPLETE (19c) -> PASS
-        86 | SEQ#0011 | DIVU   | 0x80000000 | 0x00000002 ||      -       | LAUNCH -> STALL (busy=1)
-   87..103 | SEQ#0011 | DIVU   | 0x80000000 | 0x00000002 ||      -       | STALLED (busy=1) (17c)
-       104 | SEQ#0011 | DIVU   | 0x80000000 | 0x00000002 ||  0x40000000  | COMPLETE (19c) -> PASS
-       105 | SEQ#0012 | REM    | 0x00000064 | 0x00000007 ||      -       | LAUNCH -> STALL (busy=1)
-  106..122 | SEQ#0012 | REM    | 0x00000064 | 0x00000007 ||      -       | STALLED (busy=1) (17c)
-       123 | SEQ#0012 | REM    | 0x00000064 | 0x00000007 ||  0x00000002  | COMPLETE (19c) -> PASS
-       124 | SEQ#0013 | REM    | 0xFFFFFF9C | 0x00000007 ||      -       | LAUNCH -> STALL (busy=1)
-  125..141 | SEQ#0013 | REM    | 0xFFFFFF9C | 0x00000007 ||      -       | STALLED (busy=1) (17c)
-       142 | SEQ#0013 | REM    | 0xFFFFFF9C | 0x00000007 ||  0xFFFFFFFE  | COMPLETE (19c) -> PASS
-       143 | SEQ#0014 | REM    | 0x00000064 | 0xFFFFFFF9 ||      -       | LAUNCH -> STALL (busy=1)
-  144..160 | SEQ#0014 | REM    | 0x00000064 | 0xFFFFFFF9 ||      -       | STALLED (busy=1) (17c)
-       161 | SEQ#0014 | REM    | 0x00000064 | 0xFFFFFFF9 ||  0x00000002  | COMPLETE (19c) -> PASS
-       162 | SEQ#0015 | REM    | 0xFFFFFF9C | 0xFFFFFFF9 ||      -       | LAUNCH -> STALL (busy=1)
-  163..179 | SEQ#0015 | REM    | 0xFFFFFF9C | 0xFFFFFFF9 ||      -       | STALLED (busy=1) (17c)
-       180 | SEQ#0015 | REM    | 0xFFFFFF9C | 0xFFFFFFF9 ||  0xFFFFFFFE  | COMPLETE (19c) -> PASS
-       181 | SEQ#0016 | REMU   | 0x80000003 | 0x00000004 ||      -       | LAUNCH -> STALL (busy=1)
-  182..198 | SEQ#0016 | REMU   | 0x80000003 | 0x00000004 ||      -       | STALLED (busy=1) (17c)
-       199 | SEQ#0016 | REMU   | 0x80000003 | 0x00000004 ||  0x00000003  | COMPLETE (19c) -> PASS
-       200 | SEQ#0017 | DIV    | 0x12345678 | 0x00000000 ||      -       | LAUNCH -> STALL (busy=1)
-       201 | SEQ#0017 | DIV    | 0x12345678 | 0x00000000 ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
-       202 | SEQ#0018 | DIV    | 0x87654321 | 0x00000000 ||      -       | LAUNCH -> STALL (busy=1)
-       203 | SEQ#0018 | DIV    | 0x87654321 | 0x00000000 ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
-       204 | SEQ#0019 | DIVU   | 0xCAFEBABE | 0x00000000 ||      -       | LAUNCH -> STALL (busy=1)
-       205 | SEQ#0019 | DIVU   | 0xCAFEBABE | 0x00000000 ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
-       206 | SEQ#0020 | REM    | 0x12345678 | 0x00000000 ||      -       | LAUNCH -> STALL (busy=1)
-       207 | SEQ#0020 | REM    | 0x12345678 | 0x00000000 ||  0x12345678  | COMPLETE (2c) -> PASS
-       208 | SEQ#0021 | REM    | 0x87654321 | 0x00000000 ||      -       | LAUNCH -> STALL (busy=1)
-       209 | SEQ#0021 | REM    | 0x87654321 | 0x00000000 ||  0x87654321  | COMPLETE (2c) -> PASS
-       210 | SEQ#0022 | REMU   | 0xCAFEBABE | 0x00000000 ||      -       | LAUNCH -> STALL (busy=1)
-       211 | SEQ#0022 | REMU   | 0xCAFEBABE | 0x00000000 ||  0xCAFEBABE  | COMPLETE (2c) -> PASS
-       212 | SEQ#0023 | DIV    | 0x80000000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
-  213..229 | SEQ#0023 | DIV    | 0x80000000 | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
-       230 | SEQ#0023 | DIV    | 0x80000000 | 0xFFFFFFFF ||  0x80000000  | COMPLETE (19c) -> PASS
-       231 | SEQ#0024 | REM    | 0x80000000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
-  232..248 | SEQ#0024 | REM    | 0x80000000 | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
-       249 | SEQ#0024 | REM    | 0x80000000 | 0xFFFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
-       250 | SEQ#0025 | MUL    | 0x00000000 | 0x00000001 ||  0x00000000  | PASS (1c)
-       251 | SEQ#0026 | MUL    | 0x00000000 | 0xFFFFFFFF ||  0x00000000  | PASS (1c)
-       252 | SEQ#0027 | MUL    | 0x00000000 | 0x7FFFFFFF ||  0x00000000  | PASS (1c)
-       253 | SEQ#0028 | MUL    | 0x00000000 | 0x80000000 ||  0x00000000  | PASS (1c)
-       254 | SEQ#0029 | MUL    | 0x00000001 | 0x00000001 ||  0x00000001  | PASS (1c)
-       255 | SEQ#0030 | MUL    | 0x00000001 | 0xFFFFFFFF ||  0xFFFFFFFF  | PASS (1c)
-       256 | SEQ#0031 | MUL    | 0x00000001 | 0x7FFFFFFF ||  0x7FFFFFFF  | PASS (1c)
-       257 | SEQ#0032 | MUL    | 0x00000001 | 0x80000000 ||  0x80000000  | PASS (1c)
-       258 | SEQ#0033 | MUL    | 0xFFFFFFFF | 0x00000001 ||  0xFFFFFFFF  | PASS (1c)
-       259 | SEQ#0034 | MUL    | 0xFFFFFFFF | 0xFFFFFFFF ||  0x00000001  | PASS (1c)
-       260 | SEQ#0035 | MUL    | 0xFFFFFFFF | 0x7FFFFFFF ||  0x80000001  | PASS (1c)
-       261 | SEQ#0036 | MUL    | 0xFFFFFFFF | 0x80000000 ||  0x80000000  | PASS (1c)
-       262 | SEQ#0037 | MUL    | 0x7FFFFFFF | 0x00000001 ||  0x7FFFFFFF  | PASS (1c)
-       263 | SEQ#0038 | MUL    | 0x7FFFFFFF | 0xFFFFFFFF ||  0x80000001  | PASS (1c)
-       264 | SEQ#0039 | MUL    | 0x7FFFFFFF | 0x7FFFFFFF ||  0x00000001  | PASS (1c)
-       265 | SEQ#0040 | MUL    | 0x7FFFFFFF | 0x80000000 ||  0x80000000  | PASS (1c)
-       266 | SEQ#0041 | MUL    | 0x80000000 | 0x00000001 ||  0x80000000  | PASS (1c)
-       267 | SEQ#0042 | MUL    | 0x80000000 | 0xFFFFFFFF ||  0x80000000  | PASS (1c)
-       268 | SEQ#0043 | MUL    | 0x80000000 | 0x7FFFFFFF ||  0x80000000  | PASS (1c)
-       269 | SEQ#0044 | MUL    | 0x80000000 | 0x80000000 ||  0x00000000  | PASS (1c)
-       270 | SEQ#0045 | MULH   | 0x00000000 | 0x00000001 ||  0x00000000  | PASS (1c)
-       271 | SEQ#0046 | MULH   | 0x00000000 | 0xFFFFFFFF ||  0x00000000  | PASS (1c)
-       272 | SEQ#0047 | MULH   | 0x00000000 | 0x7FFFFFFF ||  0x00000000  | PASS (1c)
-       273 | SEQ#0048 | MULH   | 0x00000000 | 0x80000000 ||  0x00000000  | PASS (1c)
-       274 | SEQ#0049 | MULH   | 0x00000001 | 0x00000001 ||  0x00000000  | PASS (1c)
-       275 | SEQ#0050 | MULH   | 0x00000001 | 0xFFFFFFFF ||  0xFFFFFFFF  | PASS (1c)
-       276 | SEQ#0051 | MULH   | 0x00000001 | 0x7FFFFFFF ||  0x00000000  | PASS (1c)
-       277 | SEQ#0052 | MULH   | 0x00000001 | 0x80000000 ||  0xFFFFFFFF  | PASS (1c)
-       278 | SEQ#0053 | MULH   | 0xFFFFFFFF | 0x00000001 ||  0xFFFFFFFF  | PASS (1c)
-       279 | SEQ#0054 | MULH   | 0xFFFFFFFF | 0xFFFFFFFF ||  0x00000000  | PASS (1c)
-       280 | SEQ#0055 | MULH   | 0xFFFFFFFF | 0x7FFFFFFF ||  0xFFFFFFFF  | PASS (1c)
-       281 | SEQ#0056 | MULH   | 0xFFFFFFFF | 0x80000000 ||  0x00000000  | PASS (1c)
-       282 | SEQ#0057 | MULH   | 0x7FFFFFFF | 0x00000001 ||  0x00000000  | PASS (1c)
-       283 | SEQ#0058 | MULH   | 0x7FFFFFFF | 0xFFFFFFFF ||  0xFFFFFFFF  | PASS (1c)
-       284 | SEQ#0059 | MULH   | 0x7FFFFFFF | 0x7FFFFFFF ||  0x3FFFFFFF  | PASS (1c)
-       285 | SEQ#0060 | MULH   | 0x7FFFFFFF | 0x80000000 ||  0xC0000000  | PASS (1c)
-       286 | SEQ#0061 | MULH   | 0x80000000 | 0x00000001 ||  0xFFFFFFFF  | PASS (1c)
-       287 | SEQ#0062 | MULH   | 0x80000000 | 0xFFFFFFFF ||  0x00000000  | PASS (1c)
-       288 | SEQ#0063 | MULH   | 0x80000000 | 0x7FFFFFFF ||  0xC0000000  | PASS (1c)
-       289 | SEQ#0064 | MULH   | 0x80000000 | 0x80000000 ||  0x40000000  | PASS (1c)
-       290 | SEQ#0065 | MULHSU | 0x00000000 | 0x00000001 ||  0x00000000  | PASS (1c)
-       291 | SEQ#0066 | MULHSU | 0x00000000 | 0xFFFFFFFF ||  0x00000000  | PASS (1c)
-       292 | SEQ#0067 | MULHSU | 0x00000000 | 0x7FFFFFFF ||  0x00000000  | PASS (1c)
-       293 | SEQ#0068 | MULHSU | 0x00000000 | 0x80000000 ||  0x00000000  | PASS (1c)
-       294 | SEQ#0069 | MULHSU | 0x00000001 | 0x00000001 ||  0x00000000  | PASS (1c)
-       295 | SEQ#0070 | MULHSU | 0x00000001 | 0xFFFFFFFF ||  0x00000000  | PASS (1c)
-       296 | SEQ#0071 | MULHSU | 0x00000001 | 0x7FFFFFFF ||  0x00000000  | PASS (1c)
-       297 | SEQ#0072 | MULHSU | 0x00000001 | 0x80000000 ||  0x00000000  | PASS (1c)
-       298 | SEQ#0073 | MULHSU | 0xFFFFFFFF | 0x00000001 ||  0xFFFFFFFF  | PASS (1c)
-       299 | SEQ#0074 | MULHSU | 0xFFFFFFFF | 0xFFFFFFFF ||  0xFFFFFFFF  | PASS (1c)
-       300 | SEQ#0075 | MULHSU | 0xFFFFFFFF | 0x7FFFFFFF ||  0xFFFFFFFF  | PASS (1c)
-       301 | SEQ#0076 | MULHSU | 0xFFFFFFFF | 0x80000000 ||  0xFFFFFFFF  | PASS (1c)
-       302 | SEQ#0077 | MULHSU | 0x7FFFFFFF | 0x00000001 ||  0x00000000  | PASS (1c)
-       303 | SEQ#0078 | MULHSU | 0x7FFFFFFF | 0xFFFFFFFF ||  0x7FFFFFFE  | PASS (1c)
-       304 | SEQ#0079 | MULHSU | 0x7FFFFFFF | 0x7FFFFFFF ||  0x3FFFFFFF  | PASS (1c)
-       305 | SEQ#0080 | MULHSU | 0x7FFFFFFF | 0x80000000 ||  0x3FFFFFFF  | PASS (1c)
-       306 | SEQ#0081 | MULHSU | 0x80000000 | 0x00000001 ||  0xFFFFFFFF  | PASS (1c)
-       307 | SEQ#0082 | MULHSU | 0x80000000 | 0xFFFFFFFF ||  0x80000000  | PASS (1c)
-       308 | SEQ#0083 | MULHSU | 0x80000000 | 0x7FFFFFFF ||  0xC0000000  | PASS (1c)
-       309 | SEQ#0084 | MULHSU | 0x80000000 | 0x80000000 ||  0xC0000000  | PASS (1c)
-       310 | SEQ#0085 | MULHU  | 0x00000000 | 0x00000001 ||  0x00000000  | PASS (1c)
-       311 | SEQ#0086 | MULHU  | 0x00000000 | 0xFFFFFFFF ||  0x00000000  | PASS (1c)
-       312 | SEQ#0087 | MULHU  | 0x00000000 | 0x7FFFFFFF ||  0x00000000  | PASS (1c)
-       313 | SEQ#0088 | MULHU  | 0x00000000 | 0x80000000 ||  0x00000000  | PASS (1c)
-       314 | SEQ#0089 | MULHU  | 0x00000001 | 0x00000001 ||  0x00000000  | PASS (1c)
-       315 | SEQ#0090 | MULHU  | 0x00000001 | 0xFFFFFFFF ||  0x00000000  | PASS (1c)
-       316 | SEQ#0091 | MULHU  | 0x00000001 | 0x7FFFFFFF ||  0x00000000  | PASS (1c)
-       317 | SEQ#0092 | MULHU  | 0x00000001 | 0x80000000 ||  0x00000000  | PASS (1c)
-       318 | SEQ#0093 | MULHU  | 0xFFFFFFFF | 0x00000001 ||  0x00000000  | PASS (1c)
-       319 | SEQ#0094 | MULHU  | 0xFFFFFFFF | 0xFFFFFFFF ||  0xFFFFFFFE  | PASS (1c)
-       320 | SEQ#0095 | MULHU  | 0xFFFFFFFF | 0x7FFFFFFF ||  0x7FFFFFFE  | PASS (1c)
-       321 | SEQ#0096 | MULHU  | 0xFFFFFFFF | 0x80000000 ||  0x7FFFFFFF  | PASS (1c)
-       322 | SEQ#0097 | MULHU  | 0x7FFFFFFF | 0x00000001 ||  0x00000000  | PASS (1c)
-       323 | SEQ#0098 | MULHU  | 0x7FFFFFFF | 0xFFFFFFFF ||  0x7FFFFFFE  | PASS (1c)
-       324 | SEQ#0099 | MULHU  | 0x7FFFFFFF | 0x7FFFFFFF ||  0x3FFFFFFF  | PASS (1c)
-       325 | SEQ#0100 | MULHU  | 0x7FFFFFFF | 0x80000000 ||  0x3FFFFFFF  | PASS (1c)
-       326 | SEQ#0101 | MULHU  | 0x80000000 | 0x00000001 ||  0x00000000  | PASS (1c)
-       327 | SEQ#0102 | MULHU  | 0x80000000 | 0xFFFFFFFF ||  0x7FFFFFFF  | PASS (1c)
-       328 | SEQ#0103 | MULHU  | 0x80000000 | 0x7FFFFFFF ||  0x3FFFFFFF  | PASS (1c)
-       329 | SEQ#0104 | MULHU  | 0x80000000 | 0x80000000 ||  0x40000000  | PASS (1c)
-       330 | SEQ#0105 | DIV    | 0x00000000 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
-  331..347 | SEQ#0105 | DIV    | 0x00000000 | 0x00000001 ||      -       | STALLED (busy=1) (17c)
-       348 | SEQ#0105 | DIV    | 0x00000000 | 0x00000001 ||  0x00000000  | COMPLETE (19c) -> PASS
-       349 | SEQ#0106 | DIV    | 0x00000000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
-  350..366 | SEQ#0106 | DIV    | 0x00000000 | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
-       367 | SEQ#0106 | DIV    | 0x00000000 | 0xFFFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
-       368 | SEQ#0107 | DIV    | 0x00000000 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
-  369..385 | SEQ#0107 | DIV    | 0x00000000 | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
-       386 | SEQ#0107 | DIV    | 0x00000000 | 0x7FFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
-       387 | SEQ#0108 | DIV    | 0x00000000 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
-  388..404 | SEQ#0108 | DIV    | 0x00000000 | 0x80000000 ||      -       | STALLED (busy=1) (17c)
-       405 | SEQ#0108 | DIV    | 0x00000000 | 0x80000000 ||  0x00000000  | COMPLETE (19c) -> PASS
-       406 | SEQ#0109 | DIV    | 0x00000001 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
-  407..423 | SEQ#0109 | DIV    | 0x00000001 | 0x00000001 ||      -       | STALLED (busy=1) (17c)
-       424 | SEQ#0109 | DIV    | 0x00000001 | 0x00000001 ||  0x00000001  | COMPLETE (19c) -> PASS
-       425 | SEQ#0110 | DIV    | 0x00000001 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
-  426..442 | SEQ#0110 | DIV    | 0x00000001 | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
-       443 | SEQ#0110 | DIV    | 0x00000001 | 0xFFFFFFFF ||  0xFFFFFFFF  | COMPLETE (19c) -> PASS
-       444 | SEQ#0111 | DIV    | 0x00000001 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
-  445..461 | SEQ#0111 | DIV    | 0x00000001 | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
-       462 | SEQ#0111 | DIV    | 0x00000001 | 0x7FFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
-       463 | SEQ#0112 | DIV    | 0x00000001 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
-  464..480 | SEQ#0112 | DIV    | 0x00000001 | 0x80000000 ||      -       | STALLED (busy=1) (17c)
-       481 | SEQ#0112 | DIV    | 0x00000001 | 0x80000000 ||  0x00000000  | COMPLETE (19c) -> PASS
-       482 | SEQ#0113 | DIV    | 0xFFFFFFFF | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
-  483..499 | SEQ#0113 | DIV    | 0xFFFFFFFF | 0x00000001 ||      -       | STALLED (busy=1) (17c)
-       500 | SEQ#0113 | DIV    | 0xFFFFFFFF | 0x00000001 ||  0xFFFFFFFF  | COMPLETE (19c) -> PASS
-       501 | SEQ#0114 | DIV    | 0xFFFFFFFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
-  502..518 | SEQ#0114 | DIV    | 0xFFFFFFFF | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
-       519 | SEQ#0114 | DIV    | 0xFFFFFFFF | 0xFFFFFFFF ||  0x00000001  | COMPLETE (19c) -> PASS
-       520 | SEQ#0115 | DIV    | 0xFFFFFFFF | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
-  521..537 | SEQ#0115 | DIV    | 0xFFFFFFFF | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
-       538 | SEQ#0115 | DIV    | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
-       539 | SEQ#0116 | DIV    | 0xFFFFFFFF | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
-  540..556 | SEQ#0116 | DIV    | 0xFFFFFFFF | 0x80000000 ||      -       | STALLED (busy=1) (17c)
-       557 | SEQ#0116 | DIV    | 0xFFFFFFFF | 0x80000000 ||  0x00000000  | COMPLETE (19c) -> PASS
-       558 | SEQ#0117 | DIV    | 0x7FFFFFFF | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
-  559..575 | SEQ#0117 | DIV    | 0x7FFFFFFF | 0x00000001 ||      -       | STALLED (busy=1) (17c)
-       576 | SEQ#0117 | DIV    | 0x7FFFFFFF | 0x00000001 ||  0x7FFFFFFF  | COMPLETE (19c) -> PASS
-       577 | SEQ#0118 | DIV    | 0x7FFFFFFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
-  578..594 | SEQ#0118 | DIV    | 0x7FFFFFFF | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
-       595 | SEQ#0118 | DIV    | 0x7FFFFFFF | 0xFFFFFFFF ||  0x80000001  | COMPLETE (19c) -> PASS
-       596 | SEQ#0119 | DIV    | 0x7FFFFFFF | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
-  597..613 | SEQ#0119 | DIV    | 0x7FFFFFFF | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
-       614 | SEQ#0119 | DIV    | 0x7FFFFFFF | 0x7FFFFFFF ||  0x00000001  | COMPLETE (19c) -> PASS
-       615 | SEQ#0120 | DIV    | 0x7FFFFFFF | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
-  616..632 | SEQ#0120 | DIV    | 0x7FFFFFFF | 0x80000000 ||      -       | STALLED (busy=1) (17c)
-       633 | SEQ#0120 | DIV    | 0x7FFFFFFF | 0x80000000 ||  0x00000000  | COMPLETE (19c) -> PASS
-       634 | SEQ#0121 | DIV    | 0x80000000 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
-  635..651 | SEQ#0121 | DIV    | 0x80000000 | 0x00000001 ||      -       | STALLED (busy=1) (17c)
-       652 | SEQ#0121 | DIV    | 0x80000000 | 0x00000001 ||  0x80000000  | COMPLETE (19c) -> PASS
-       653 | SEQ#0122 | DIV    | 0x80000000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
-  654..670 | SEQ#0122 | DIV    | 0x80000000 | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
-       671 | SEQ#0122 | DIV    | 0x80000000 | 0xFFFFFFFF ||  0x80000000  | COMPLETE (19c) -> PASS
-       672 | SEQ#0123 | DIV    | 0x80000000 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
-  673..689 | SEQ#0123 | DIV    | 0x80000000 | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
-       690 | SEQ#0123 | DIV    | 0x80000000 | 0x7FFFFFFF ||  0xFFFFFFFF  | COMPLETE (19c) -> PASS
-       691 | SEQ#0124 | DIV    | 0x80000000 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
-  692..708 | SEQ#0124 | DIV    | 0x80000000 | 0x80000000 ||      -       | STALLED (busy=1) (17c)
-       709 | SEQ#0124 | DIV    | 0x80000000 | 0x80000000 ||  0x00000001  | COMPLETE (19c) -> PASS
-       710 | SEQ#0125 | DIVU   | 0x00000000 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
-  711..727 | SEQ#0125 | DIVU   | 0x00000000 | 0x00000001 ||      -       | STALLED (busy=1) (17c)
-       728 | SEQ#0125 | DIVU   | 0x00000000 | 0x00000001 ||  0x00000000  | COMPLETE (19c) -> PASS
-       729 | SEQ#0126 | DIVU   | 0x00000000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
-  730..746 | SEQ#0126 | DIVU   | 0x00000000 | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
-       747 | SEQ#0126 | DIVU   | 0x00000000 | 0xFFFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
-       748 | SEQ#0127 | DIVU   | 0x00000000 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
-  749..765 | SEQ#0127 | DIVU   | 0x00000000 | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
-       766 | SEQ#0127 | DIVU   | 0x00000000 | 0x7FFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
-       767 | SEQ#0128 | DIVU   | 0x00000000 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
-  768..784 | SEQ#0128 | DIVU   | 0x00000000 | 0x80000000 ||      -       | STALLED (busy=1) (17c)
-       785 | SEQ#0128 | DIVU   | 0x00000000 | 0x80000000 ||  0x00000000  | COMPLETE (19c) -> PASS
-       786 | SEQ#0129 | DIVU   | 0x00000001 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
-  787..803 | SEQ#0129 | DIVU   | 0x00000001 | 0x00000001 ||      -       | STALLED (busy=1) (17c)
-       804 | SEQ#0129 | DIVU   | 0x00000001 | 0x00000001 ||  0x00000001  | COMPLETE (19c) -> PASS
-       805 | SEQ#0130 | DIVU   | 0x00000001 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
-  806..822 | SEQ#0130 | DIVU   | 0x00000001 | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
-       823 | SEQ#0130 | DIVU   | 0x00000001 | 0xFFFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
-       824 | SEQ#0131 | DIVU   | 0x00000001 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
-  825..841 | SEQ#0131 | DIVU   | 0x00000001 | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
-       842 | SEQ#0131 | DIVU   | 0x00000001 | 0x7FFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
-       843 | SEQ#0132 | DIVU   | 0x00000001 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
-  844..860 | SEQ#0132 | DIVU   | 0x00000001 | 0x80000000 ||      -       | STALLED (busy=1) (17c)
-       861 | SEQ#0132 | DIVU   | 0x00000001 | 0x80000000 ||  0x00000000  | COMPLETE (19c) -> PASS
-       862 | SEQ#0133 | DIVU   | 0xFFFFFFFF | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
-  863..879 | SEQ#0133 | DIVU   | 0xFFFFFFFF | 0x00000001 ||      -       | STALLED (busy=1) (17c)
-       880 | SEQ#0133 | DIVU   | 0xFFFFFFFF | 0x00000001 ||  0xFFFFFFFF  | COMPLETE (19c) -> PASS
-       881 | SEQ#0134 | DIVU   | 0xFFFFFFFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
-  882..898 | SEQ#0134 | DIVU   | 0xFFFFFFFF | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
-       899 | SEQ#0134 | DIVU   | 0xFFFFFFFF | 0xFFFFFFFF ||  0x00000001  | COMPLETE (19c) -> PASS
-       900 | SEQ#0135 | DIVU   | 0xFFFFFFFF | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
-  901..917 | SEQ#0135 | DIVU   | 0xFFFFFFFF | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
-       918 | SEQ#0135 | DIVU   | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000002  | COMPLETE (19c) -> PASS
-       919 | SEQ#0136 | DIVU   | 0xFFFFFFFF | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
-  920..936 | SEQ#0136 | DIVU   | 0xFFFFFFFF | 0x80000000 ||      -       | STALLED (busy=1) (17c)
-       937 | SEQ#0136 | DIVU   | 0xFFFFFFFF | 0x80000000 ||  0x00000001  | COMPLETE (19c) -> PASS
-       938 | SEQ#0137 | DIVU   | 0x7FFFFFFF | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
-  939..955 | SEQ#0137 | DIVU   | 0x7FFFFFFF | 0x00000001 ||      -       | STALLED (busy=1) (17c)
-       956 | SEQ#0137 | DIVU   | 0x7FFFFFFF | 0x00000001 ||  0x7FFFFFFF  | COMPLETE (19c) -> PASS
-       957 | SEQ#0138 | DIVU   | 0x7FFFFFFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
-  958..974 | SEQ#0138 | DIVU   | 0x7FFFFFFF | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
-       975 | SEQ#0138 | DIVU   | 0x7FFFFFFF | 0xFFFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
-       976 | SEQ#0139 | DIVU   | 0x7FFFFFFF | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
-  977..993 | SEQ#0139 | DIVU   | 0x7FFFFFFF | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
-       994 | SEQ#0139 | DIVU   | 0x7FFFFFFF | 0x7FFFFFFF ||  0x00000001  | COMPLETE (19c) -> PASS
-       995 | SEQ#0140 | DIVU   | 0x7FFFFFFF | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
- 996..1012 | SEQ#0140 | DIVU   | 0x7FFFFFFF | 0x80000000 ||      -       | STALLED (busy=1) (17c)
-      1013 | SEQ#0140 | DIVU   | 0x7FFFFFFF | 0x80000000 ||  0x00000000  | COMPLETE (19c) -> PASS
-      1014 | SEQ#0141 | DIVU   | 0x80000000 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
- 1015..1031 | SEQ#0141 | DIVU   | 0x80000000 | 0x00000001 ||      -       | STALLED (busy=1) (17c)
-      1032 | SEQ#0141 | DIVU   | 0x80000000 | 0x00000001 ||  0x80000000  | COMPLETE (19c) -> PASS
-      1033 | SEQ#0142 | DIVU   | 0x80000000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
- 1034..1050 | SEQ#0142 | DIVU   | 0x80000000 | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
-      1051 | SEQ#0142 | DIVU   | 0x80000000 | 0xFFFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
-      1052 | SEQ#0143 | DIVU   | 0x80000000 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
- 1053..1069 | SEQ#0143 | DIVU   | 0x80000000 | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
-      1070 | SEQ#0143 | DIVU   | 0x80000000 | 0x7FFFFFFF ||  0x00000001  | COMPLETE (19c) -> PASS
-      1071 | SEQ#0144 | DIVU   | 0x80000000 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
- 1072..1088 | SEQ#0144 | DIVU   | 0x80000000 | 0x80000000 ||      -       | STALLED (busy=1) (17c)
-      1089 | SEQ#0144 | DIVU   | 0x80000000 | 0x80000000 ||  0x00000001  | COMPLETE (19c) -> PASS
-      1090 | SEQ#0145 | REM    | 0x00000000 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
- 1091..1107 | SEQ#0145 | REM    | 0x00000000 | 0x00000001 ||      -       | STALLED (busy=1) (17c)
-      1108 | SEQ#0145 | REM    | 0x00000000 | 0x00000001 ||  0x00000000  | COMPLETE (19c) -> PASS
-      1109 | SEQ#0146 | REM    | 0x00000000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
- 1110..1126 | SEQ#0146 | REM    | 0x00000000 | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
-      1127 | SEQ#0146 | REM    | 0x00000000 | 0xFFFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
-      1128 | SEQ#0147 | REM    | 0x00000000 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
- 1129..1145 | SEQ#0147 | REM    | 0x00000000 | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
-      1146 | SEQ#0147 | REM    | 0x00000000 | 0x7FFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
-      1147 | SEQ#0148 | REM    | 0x00000000 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
- 1148..1164 | SEQ#0148 | REM    | 0x00000000 | 0x80000000 ||      -       | STALLED (busy=1) (17c)
-      1165 | SEQ#0148 | REM    | 0x00000000 | 0x80000000 ||  0x00000000  | COMPLETE (19c) -> PASS
-      1166 | SEQ#0149 | REM    | 0x00000001 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
- 1167..1183 | SEQ#0149 | REM    | 0x00000001 | 0x00000001 ||      -       | STALLED (busy=1) (17c)
-      1184 | SEQ#0149 | REM    | 0x00000001 | 0x00000001 ||  0x00000000  | COMPLETE (19c) -> PASS
-      1185 | SEQ#0150 | REM    | 0x00000001 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
- 1186..1202 | SEQ#0150 | REM    | 0x00000001 | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
-      1203 | SEQ#0150 | REM    | 0x00000001 | 0xFFFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
-      1204 | SEQ#0151 | REM    | 0x00000001 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
- 1205..1221 | SEQ#0151 | REM    | 0x00000001 | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
-      1222 | SEQ#0151 | REM    | 0x00000001 | 0x7FFFFFFF ||  0x00000001  | COMPLETE (19c) -> PASS
-      1223 | SEQ#0152 | REM    | 0x00000001 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
- 1224..1240 | SEQ#0152 | REM    | 0x00000001 | 0x80000000 ||      -       | STALLED (busy=1) (17c)
-      1241 | SEQ#0152 | REM    | 0x00000001 | 0x80000000 ||  0x00000001  | COMPLETE (19c) -> PASS
-      1242 | SEQ#0153 | REM    | 0xFFFFFFFF | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
- 1243..1259 | SEQ#0153 | REM    | 0xFFFFFFFF | 0x00000001 ||      -       | STALLED (busy=1) (17c)
-      1260 | SEQ#0153 | REM    | 0xFFFFFFFF | 0x00000001 ||  0x00000000  | COMPLETE (19c) -> PASS
-      1261 | SEQ#0154 | REM    | 0xFFFFFFFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
- 1262..1278 | SEQ#0154 | REM    | 0xFFFFFFFF | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
-      1279 | SEQ#0154 | REM    | 0xFFFFFFFF | 0xFFFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
-      1280 | SEQ#0155 | REM    | 0xFFFFFFFF | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
- 1281..1297 | SEQ#0155 | REM    | 0xFFFFFFFF | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
-      1298 | SEQ#0155 | REM    | 0xFFFFFFFF | 0x7FFFFFFF ||  0xFFFFFFFF  | COMPLETE (19c) -> PASS
-      1299 | SEQ#0156 | REM    | 0xFFFFFFFF | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
- 1300..1316 | SEQ#0156 | REM    | 0xFFFFFFFF | 0x80000000 ||      -       | STALLED (busy=1) (17c)
-      1317 | SEQ#0156 | REM    | 0xFFFFFFFF | 0x80000000 ||  0xFFFFFFFF  | COMPLETE (19c) -> PASS
-      1318 | SEQ#0157 | REM    | 0x7FFFFFFF | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
- 1319..1335 | SEQ#0157 | REM    | 0x7FFFFFFF | 0x00000001 ||      -       | STALLED (busy=1) (17c)
-      1336 | SEQ#0157 | REM    | 0x7FFFFFFF | 0x00000001 ||  0x00000000  | COMPLETE (19c) -> PASS
-      1337 | SEQ#0158 | REM    | 0x7FFFFFFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
- 1338..1354 | SEQ#0158 | REM    | 0x7FFFFFFF | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
-      1355 | SEQ#0158 | REM    | 0x7FFFFFFF | 0xFFFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
-      1356 | SEQ#0159 | REM    | 0x7FFFFFFF | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
- 1357..1373 | SEQ#0159 | REM    | 0x7FFFFFFF | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
-      1374 | SEQ#0159 | REM    | 0x7FFFFFFF | 0x7FFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
-      1375 | SEQ#0160 | REM    | 0x7FFFFFFF | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
- 1376..1392 | SEQ#0160 | REM    | 0x7FFFFFFF | 0x80000000 ||      -       | STALLED (busy=1) (17c)
-      1393 | SEQ#0160 | REM    | 0x7FFFFFFF | 0x80000000 ||  0x7FFFFFFF  | COMPLETE (19c) -> PASS
-      1394 | SEQ#0161 | REM    | 0x80000000 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
- 1395..1411 | SEQ#0161 | REM    | 0x80000000 | 0x00000001 ||      -       | STALLED (busy=1) (17c)
-      1412 | SEQ#0161 | REM    | 0x80000000 | 0x00000001 ||  0x00000000  | COMPLETE (19c) -> PASS
-      1413 | SEQ#0162 | REM    | 0x80000000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
- 1414..1430 | SEQ#0162 | REM    | 0x80000000 | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
-      1431 | SEQ#0162 | REM    | 0x80000000 | 0xFFFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
-      1432 | SEQ#0163 | REM    | 0x80000000 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
- 1433..1449 | SEQ#0163 | REM    | 0x80000000 | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
-      1450 | SEQ#0163 | REM    | 0x80000000 | 0x7FFFFFFF ||  0xFFFFFFFF  | COMPLETE (19c) -> PASS
-      1451 | SEQ#0164 | REM    | 0x80000000 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
- 1452..1468 | SEQ#0164 | REM    | 0x80000000 | 0x80000000 ||      -       | STALLED (busy=1) (17c)
-      1469 | SEQ#0164 | REM    | 0x80000000 | 0x80000000 ||  0x00000000  | COMPLETE (19c) -> PASS
-      1470 | SEQ#0165 | REMU   | 0x00000000 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
- 1471..1487 | SEQ#0165 | REMU   | 0x00000000 | 0x00000001 ||      -       | STALLED (busy=1) (17c)
-      1488 | SEQ#0165 | REMU   | 0x00000000 | 0x00000001 ||  0x00000000  | COMPLETE (19c) -> PASS
-      1489 | SEQ#0166 | REMU   | 0x00000000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
- 1490..1506 | SEQ#0166 | REMU   | 0x00000000 | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
-      1507 | SEQ#0166 | REMU   | 0x00000000 | 0xFFFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
-      1508 | SEQ#0167 | REMU   | 0x00000000 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
- 1509..1525 | SEQ#0167 | REMU   | 0x00000000 | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
-      1526 | SEQ#0167 | REMU   | 0x00000000 | 0x7FFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
-      1527 | SEQ#0168 | REMU   | 0x00000000 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
- 1528..1544 | SEQ#0168 | REMU   | 0x00000000 | 0x80000000 ||      -       | STALLED (busy=1) (17c)
-      1545 | SEQ#0168 | REMU   | 0x00000000 | 0x80000000 ||  0x00000000  | COMPLETE (19c) -> PASS
-      1546 | SEQ#0169 | REMU   | 0x00000001 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
- 1547..1563 | SEQ#0169 | REMU   | 0x00000001 | 0x00000001 ||      -       | STALLED (busy=1) (17c)
-      1564 | SEQ#0169 | REMU   | 0x00000001 | 0x00000001 ||  0x00000000  | COMPLETE (19c) -> PASS
-      1565 | SEQ#0170 | REMU   | 0x00000001 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
- 1566..1582 | SEQ#0170 | REMU   | 0x00000001 | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
-      1583 | SEQ#0170 | REMU   | 0x00000001 | 0xFFFFFFFF ||  0x00000001  | COMPLETE (19c) -> PASS
-      1584 | SEQ#0171 | REMU   | 0x00000001 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
- 1585..1601 | SEQ#0171 | REMU   | 0x00000001 | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
-      1602 | SEQ#0171 | REMU   | 0x00000001 | 0x7FFFFFFF ||  0x00000001  | COMPLETE (19c) -> PASS
-      1603 | SEQ#0172 | REMU   | 0x00000001 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
- 1604..1620 | SEQ#0172 | REMU   | 0x00000001 | 0x80000000 ||      -       | STALLED (busy=1) (17c)
-      1621 | SEQ#0172 | REMU   | 0x00000001 | 0x80000000 ||  0x00000001  | COMPLETE (19c) -> PASS
-      1622 | SEQ#0173 | REMU   | 0xFFFFFFFF | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
- 1623..1639 | SEQ#0173 | REMU   | 0xFFFFFFFF | 0x00000001 ||      -       | STALLED (busy=1) (17c)
-      1640 | SEQ#0173 | REMU   | 0xFFFFFFFF | 0x00000001 ||  0x00000000  | COMPLETE (19c) -> PASS
-      1641 | SEQ#0174 | REMU   | 0xFFFFFFFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
- 1642..1658 | SEQ#0174 | REMU   | 0xFFFFFFFF | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
-      1659 | SEQ#0174 | REMU   | 0xFFFFFFFF | 0xFFFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
-      1660 | SEQ#0175 | REMU   | 0xFFFFFFFF | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
- 1661..1677 | SEQ#0175 | REMU   | 0xFFFFFFFF | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
-      1678 | SEQ#0175 | REMU   | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000001  | COMPLETE (19c) -> PASS
-      1679 | SEQ#0176 | REMU   | 0xFFFFFFFF | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
- 1680..1696 | SEQ#0176 | REMU   | 0xFFFFFFFF | 0x80000000 ||      -       | STALLED (busy=1) (17c)
-      1697 | SEQ#0176 | REMU   | 0xFFFFFFFF | 0x80000000 ||  0x7FFFFFFF  | COMPLETE (19c) -> PASS
-      1698 | SEQ#0177 | REMU   | 0x7FFFFFFF | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
- 1699..1715 | SEQ#0177 | REMU   | 0x7FFFFFFF | 0x00000001 ||      -       | STALLED (busy=1) (17c)
-      1716 | SEQ#0177 | REMU   | 0x7FFFFFFF | 0x00000001 ||  0x00000000  | COMPLETE (19c) -> PASS
-      1717 | SEQ#0178 | REMU   | 0x7FFFFFFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
- 1718..1734 | SEQ#0178 | REMU   | 0x7FFFFFFF | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
-      1735 | SEQ#0178 | REMU   | 0x7FFFFFFF | 0xFFFFFFFF ||  0x7FFFFFFF  | COMPLETE (19c) -> PASS
-      1736 | SEQ#0179 | REMU   | 0x7FFFFFFF | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
- 1737..1753 | SEQ#0179 | REMU   | 0x7FFFFFFF | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
-      1754 | SEQ#0179 | REMU   | 0x7FFFFFFF | 0x7FFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
-      1755 | SEQ#0180 | REMU   | 0x7FFFFFFF | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
- 1756..1772 | SEQ#0180 | REMU   | 0x7FFFFFFF | 0x80000000 ||      -       | STALLED (busy=1) (17c)
-      1773 | SEQ#0180 | REMU   | 0x7FFFFFFF | 0x80000000 ||  0x7FFFFFFF  | COMPLETE (19c) -> PASS
-      1774 | SEQ#0181 | REMU   | 0x80000000 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
- 1775..1791 | SEQ#0181 | REMU   | 0x80000000 | 0x00000001 ||      -       | STALLED (busy=1) (17c)
-      1792 | SEQ#0181 | REMU   | 0x80000000 | 0x00000001 ||  0x00000000  | COMPLETE (19c) -> PASS
-      1793 | SEQ#0182 | REMU   | 0x80000000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
- 1794..1810 | SEQ#0182 | REMU   | 0x80000000 | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
-      1811 | SEQ#0182 | REMU   | 0x80000000 | 0xFFFFFFFF ||  0x80000000  | COMPLETE (19c) -> PASS
-      1812 | SEQ#0183 | REMU   | 0x80000000 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
- 1813..1829 | SEQ#0183 | REMU   | 0x80000000 | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
-      1830 | SEQ#0183 | REMU   | 0x80000000 | 0x7FFFFFFF ||  0x00000001  | COMPLETE (19c) -> PASS
-      1831 | SEQ#0184 | REMU   | 0x80000000 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
- 1832..1848 | SEQ#0184 | REMU   | 0x80000000 | 0x80000000 ||      -       | STALLED (busy=1) (17c)
-      1849 | SEQ#0184 | REMU   | 0x80000000 | 0x80000000 ||  0x00000000  | COMPLETE (19c) -> PASS
-      1850 | SEQ#0185 | DIV    | 0xA0A947BF | 0xA44FA084 ||      -       | LAUNCH -> STALL (busy=1)
- 1851..1867 | SEQ#0185 | DIV    | 0xA0A947BF | 0xA44FA084 ||      -       | STALLED (busy=1) (17c)
-      1868 | SEQ#0185 | DIV    | 0xA0A947BF | 0xA44FA084 ||  0x00000001  | COMPLETE (19c) -> PASS
-      1869 |   IDLE   | IDLE   |     -      |     -      ||      -       | Idle bubble
-      1870 | SEQ#0186 | MULHU  | 0x371E961C | 0x8721BF0E ||  0x1D18653C  | PASS (1c)
-      1871 | SEQ#0187 | DIVU   | 0x517BC1A2 | 0x65982DE3 ||      -       | LAUNCH -> STALL (busy=1)
- 1872..1888 | SEQ#0187 | DIVU   | 0x517BC1A2 | 0x65982DE3 ||      -       | STALLED (busy=1) (17c)
-      1889 | SEQ#0187 | DIVU   | 0x517BC1A2 | 0x65982DE3 ||  0x00000000  | COMPLETE (19c) -> PASS
-      1890 | SEQ#0188 | MULHU  | 0xACD8F72E | 0x4F6E4140 ||  0x35A1658F  | PASS (1c)
-      1891 | SEQ#0189 | REM    | 0x6C662774 | 0xF9EFC875 ||      -       | LAUNCH -> STALL (busy=1)
- 1892..1908 | SEQ#0189 | REM    | 0x6C662774 | 0xF9EFC875 ||      -       | STALLED (busy=1) (17c)
-      1909 | SEQ#0189 | REM    | 0x6C662774 | 0xF9EFC875 ||  0x05527739  | COMPLETE (19c) -> PASS
-      1910 | SEQ#0190 | DIVU   | 0x7D371AF0 | 0x3AD4AB7B ||      -       | LAUNCH -> STALL (busy=1)
- 1911..1927 | SEQ#0190 | DIVU   | 0x7D371AF0 | 0x3AD4AB7B ||      -       | STALLED (busy=1) (17c)
-      1928 | SEQ#0190 | DIVU   | 0x7D371AF0 | 0x3AD4AB7B ||  0x00000002  | COMPLETE (19c) -> PASS
-      1929 | SEQ#0191 | MUL    | 0x728389E2 | 0x30E6A017 ||  0xC10AA34E  | PASS (1c)
-      1930 | SEQ#0192 | DIV    | 0x39466DA5 | 0xC2B20A43 ||      -       | LAUNCH -> STALL (busy=1)
- 1931..1947 | SEQ#0192 | DIV    | 0x39466DA5 | 0xC2B20A43 ||      -       | STALLED (busy=1) (17c)
-      1948 | SEQ#0192 | DIV    | 0x39466DA5 | 0xC2B20A43 ||  0x00000000  | COMPLETE (19c) -> PASS
-      1949 | SEQ#0193 | DIV    | 0xAC6B72F7 | 0xC3C8F684 ||      -       | LAUNCH -> STALL (busy=1)
- 1950..1966 | SEQ#0193 | DIV    | 0xAC6B72F7 | 0xC3C8F684 ||      -       | STALLED (busy=1) (17c)
-      1967 | SEQ#0193 | DIV    | 0xAC6B72F7 | 0xC3C8F684 ||  0x00000001  | COMPLETE (19c) -> PASS
-      1968 | SEQ#0194 | DIVU   | 0x73092735 | 0x7DE6DEEA ||      -       | LAUNCH -> STALL (busy=1)
- 1969..1985 | SEQ#0194 | DIVU   | 0x73092735 | 0x7DE6DEEA ||      -       | STALLED (busy=1) (17c)
-      1986 | SEQ#0194 | DIVU   | 0x73092735 | 0x7DE6DEEA ||  0x00000000  | COMPLETE (19c) -> PASS
-      1987 | SEQ#0195 | DIVU   | 0xECE2A404 | 0xDC23300A ||      -       | LAUNCH -> STALL (busy=1)
- 1988..2004 | SEQ#0195 | DIVU   | 0xECE2A404 | 0xDC23300A ||      -       | STALLED (busy=1) (17c)
-      2005 | SEQ#0195 | DIVU   | 0xECE2A404 | 0xDC23300A ||  0x00000001  | COMPLETE (19c) -> PASS
-      2006 | SEQ#0196 | MULHU  | 0xD379F21D | 0x5FA8D516 ||  0x4F05B8E6  | PASS (1c)
-      2007 |   IDLE   | IDLE   |     -      |     -      ||      -       | Idle bubble
-      2008 | SEQ#0197 | MULH   | 0x0D1F8131 | 0xAE62E0CB ||  0xFBD0FA33  | PASS (1c)
-      2009 | SEQ#0198 | DIVU   | 0xEE16835A | 0x3C93179C ||      -       | LAUNCH -> STALL (busy=1)
- 2010..2026 | SEQ#0198 | DIVU   | 0xEE16835A | 0x3C93179C ||      -       | STALLED (busy=1) (17c)
-      2027 | SEQ#0198 | DIVU   | 0xEE16835A | 0x3C93179C ||  0x00000003  | COMPLETE (19c) -> PASS
-      2028 | SEQ#0199 | REM    | 0x5FB56792 | 0xF24C9225 ||      -       | LAUNCH -> STALL (busy=1)
- 2029..2045 | SEQ#0199 | REM    | 0x5FB56792 | 0xF24C9225 ||      -       | STALLED (busy=1) (17c)
-      2046 | SEQ#0199 | REM    | 0x5FB56792 | 0xF24C9225 ||  0x0D80D470  | COMPLETE (19c) -> PASS
-      2047 | SEQ#0200 | MULHSU | 0x7E5AE713 | 0x2FB47922 ||  0x178BC420  | PASS (1c)
-      2048 | SEQ#0201 | MUL    | 0x2AAFF055 | 0x10E47E3F ||  0x7549FAEB  | PASS (1c)
-      2049 | SEQ#0202 | DIVU   | 0x1E54A411 | 0x4DBC19E4 ||      -       | LAUNCH -> STALL (busy=1)
- 2050..2066 | SEQ#0202 | DIVU   | 0x1E54A411 | 0x4DBC19E4 ||      -       | STALLED (busy=1) (17c)
-      2067 | SEQ#0202 | DIVU   | 0x1E54A411 | 0x4DBC19E4 ||  0x00000000  | COMPLETE (19c) -> PASS
-      2068 | SEQ#0203 | REM    | 0xA062F28E | 0xD73AFBD6 ||      -       | LAUNCH -> STALL (busy=1)
- 2069..2085 | SEQ#0203 | REM    | 0xA062F28E | 0xD73AFBD6 ||      -       | STALLED (busy=1) (17c)
-      2086 | SEQ#0203 | REM    | 0xA062F28E | 0xD73AFBD6 ||  0xF1ECFAE2  | COMPLETE (19c) -> PASS
-      2087 | SEQ#0204 | MULH   | 0x6CA02C4C | 0x592ADCFF ||  0x25D5DF73  | PASS (1c)
-      2088 | SEQ#0205 | REM    | 0xC50953F4 | 0xA536B14D ||      -       | LAUNCH -> STALL (busy=1)
- 2089..2105 | SEQ#0205 | REM    | 0xC50953F4 | 0xA536B14D ||      -       | STALLED (busy=1) (17c)
-      2106 | SEQ#0205 | REM    | 0xC50953F4 | 0xA536B14D ||  0xC50953F4  | COMPLETE (19c) -> PASS
-      2107 | SEQ#0206 | MULHSU | 0xB28D0A19 | 0x6200B115 ||  0xE259C84A  | PASS (1c)
-      2108 | SEQ#0207 | MUL    | 0xDC304491 | 0x9FA4177D ||  0xD59E81CD  | PASS (1c)
-      2109 |   IDLE   | IDLE   |     -      |     -      ||      -       | Idle bubble
-      2110 | SEQ#0208 | MULHSU | 0x14B8B3C6 | 0x1268000B ||  0x017D67AD  | PASS (1c)
-      2111 | SEQ#0209 | DIVU   | 0xA683DE0C | 0x48F62744 ||      -       | LAUNCH -> STALL (busy=1)
- 2112..2128 | SEQ#0209 | DIVU   | 0xA683DE0C | 0x48F62744 ||      -       | STALLED (busy=1) (17c)
-      2129 | SEQ#0209 | DIVU   | 0xA683DE0C | 0x48F62744 ||  0x00000002  | COMPLETE (19c) -> PASS
-      2130 | SEQ#0210 | MULHSU | 0xBE9FCC25 | 0x2DE576A1 ||  0xF4477D88  | PASS (1c)
-      2131 | SEQ#0211 | REMU   | 0xA32A9031 | 0xBF676B22 ||      -       | LAUNCH -> STALL (busy=1)
- 2132..2148 | SEQ#0211 | REMU   | 0xA32A9031 | 0xBF676B22 ||      -       | STALLED (busy=1) (17c)
-      2149 | SEQ#0211 | REMU   | 0xA32A9031 | 0xBF676B22 ||  0xA32A9031  | COMPLETE (19c) -> PASS
-      2150 | SEQ#0212 | MULHSU | 0x81469AAE | 0xBD637EBD ||  0xA23FDFC3  | PASS (1c)
-      2151 | SEQ#0213 | REM    | 0x6A5FF098 | 0xB364A7E4 ||      -       | LAUNCH -> STALL (busy=1)
- 2152..2168 | SEQ#0213 | REM    | 0x6A5FF098 | 0xB364A7E4 ||      -       | STALLED (busy=1) (17c)
-      2169 | SEQ#0213 | REM    | 0x6A5FF098 | 0xB364A7E4 ||  0x1DC4987C  | COMPLETE (19c) -> PASS
-      2170 | SEQ#0214 | MULH   | 0xA4AE1B4D | 0x80432376 ||  0x2D90FF44  | PASS (1c)
-      2171 | SEQ#0215 | MULHU  | 0xE24F1B4B | 0x9EF0E610 ||  0x8C81C863  | PASS (1c)
-      2172 | SEQ#0216 | MULHSU | 0x627C34F5 | 0x35306E68 ||  0x147658BA  | PASS (1c)
-      2173 | SEQ#0217 | REMU   | 0xAED9CE80 | 0xE5019A78 ||      -       | LAUNCH -> STALL (busy=1)
- 2174..2190 | SEQ#0217 | REMU   | 0xAED9CE80 | 0xE5019A78 ||      -       | STALLED (busy=1) (17c)
-      2191 | SEQ#0217 | REMU   | 0xAED9CE80 | 0xE5019A78 ||  0xAED9CE80  | COMPLETE (19c) -> PASS
-      2192 | SEQ#0218 | DIVU   | 0x35DE9AC6 | 0x242D7E35 ||      -       | LAUNCH -> STALL (busy=1)
- 2193..2209 | SEQ#0218 | DIVU   | 0x35DE9AC6 | 0x242D7E35 ||      -       | STALLED (busy=1) (17c)
-      2210 | SEQ#0218 | DIVU   | 0x35DE9AC6 | 0x242D7E35 ||  0x00000001  | COMPLETE (19c) -> PASS
-      2211 |   IDLE   | IDLE   |     -      |     -      ||      -       | Idle bubble
-      2212 | SEQ#0219 | REMU   | 0x55CCCF9D | 0xCBE9EE7A ||      -       | LAUNCH -> STALL (busy=1)
- 2213..2229 | SEQ#0219 | REMU   | 0x55CCCF9D | 0xCBE9EE7A ||      -       | STALLED (busy=1) (17c)
-      2230 | SEQ#0219 | REMU   | 0x55CCCF9D | 0xCBE9EE7A ||  0x55CCCF9D  | COMPLETE (19c) -> PASS
-      2231 | SEQ#0220 | DIV    | 0x116F93D0 | 0x6E3AA20A ||      -       | LAUNCH -> STALL (busy=1)
- 2232..2248 | SEQ#0220 | DIV    | 0x116F93D0 | 0x6E3AA20A ||      -       | STALLED (busy=1) (17c)
-      2249 | SEQ#0220 | DIV    | 0x116F93D0 | 0x6E3AA20A ||  0x00000000  | COMPLETE (19c) -> PASS
-      2250 | SEQ#0221 | REMU   | 0x3F382A3E | 0x9C5D24D2 ||      -       | LAUNCH -> STALL (busy=1)
- 2251..2267 | SEQ#0221 | REMU   | 0x3F382A3E | 0x9C5D24D2 ||      -       | STALLED (busy=1) (17c)
-      2268 | SEQ#0221 | REMU   | 0x3F382A3E | 0x9C5D24D2 ||  0x3F382A3E  | COMPLETE (19c) -> PASS
-      2269 | SEQ#0222 | MULH   | 0x0B76B007 | 0x38385816 ||  0x02847C69  | PASS (1c)
-      2270 | SEQ#0223 | MUL    | 0x63EBC160 | 0x8BA2C004 ||  0xDF770580  | PASS (1c)
-      2271 | SEQ#0224 | MUL    | 0xD564CD65 | 0xBB2B3309 ||  0xDC6D578D  | PASS (1c)
-      2272 | SEQ#0225 | REMU   | 0x1F0E0945 | 0x51F5ED88 ||      -       | LAUNCH -> STALL (busy=1)
- 2273..2289 | SEQ#0225 | REMU   | 0x1F0E0945 | 0x51F5ED88 ||      -       | STALLED (busy=1) (17c)
-      2290 | SEQ#0225 | REMU   | 0x1F0E0945 | 0x51F5ED88 ||  0x1F0E0945  | COMPLETE (19c) -> PASS
-      2291 | SEQ#0226 | REM    | 0x5967ED54 | 0x50B4F15A ||      -       | LAUNCH -> STALL (busy=1)
- 2292..2308 | SEQ#0226 | REM    | 0x5967ED54 | 0x50B4F15A ||      -       | STALLED (busy=1) (17c)
-      2309 | SEQ#0226 | REM    | 0x5967ED54 | 0x50B4F15A ||  0x08B2FBFA  | COMPLETE (19c) -> PASS
-      2310 | SEQ#0227 | MULHSU | 0x73CD056C | 0x98FC0611 ||  0x4533BBC7  | PASS (1c)
-      2311 | SEQ#0228 | MULH   | 0x97AF0078 | 0x2161C241 ||  0xF265B936  | PASS (1c)
-      2312 | SEQ#0229 | MULH   | 0xF9070F03 | 0xAF2B54AE ||  0x02339621  | PASS (1c)
-      2313 |   IDLE   | IDLE   |     -      |     -      ||      -       | Idle bubble
-      2314 | SEQ#0230 | DIVU   | 0x9D93EB80 | 0x4B9D84ED ||      -       | LAUNCH -> STALL (busy=1)
- 2315..2331 | SEQ#0230 | DIVU   | 0x9D93EB80 | 0x4B9D84ED ||      -       | STALLED (busy=1) (17c)
-      2332 | SEQ#0230 | DIVU   | 0x9D93EB80 | 0x4B9D84ED ||  0x00000002  | COMPLETE (19c) -> PASS
-      2333 | SEQ#0231 | REMU   | 0x27711448 | 0x6F79EB2B ||      -       | LAUNCH -> STALL (busy=1)
- 2334..2350 | SEQ#0231 | REMU   | 0x27711448 | 0x6F79EB2B ||      -       | STALLED (busy=1) (17c)
-      2351 | SEQ#0231 | REMU   | 0x27711448 | 0x6F79EB2B ||  0x27711448  | COMPLETE (19c) -> PASS
-      2352 | SEQ#0232 | REMU   | 0xC4612760 | 0xF15C2AD3 ||      -       | LAUNCH -> STALL (busy=1)
- 2353..2369 | SEQ#0232 | REMU   | 0xC4612760 | 0xF15C2AD3 ||      -       | STALLED (busy=1) (17c)
-      2370 | SEQ#0232 | REMU   | 0xC4612760 | 0xF15C2AD3 ||  0xC4612760  | COMPLETE (19c) -> PASS
-      2371 | SEQ#0233 | REMU   | 0xB767B7D4 | 0xC8808FE9 ||      -       | LAUNCH -> STALL (busy=1)
- 2372..2388 | SEQ#0233 | REMU   | 0xB767B7D4 | 0xC8808FE9 ||      -       | STALLED (busy=1) (17c)
-      2389 | SEQ#0233 | REMU   | 0xB767B7D4 | 0xC8808FE9 ||  0xB767B7D4  | COMPLETE (19c) -> PASS
-      2390 | SEQ#0234 | MULHU  | 0x2471F2D2 | 0x6679C983 ||  0x0E96BD4B  | PASS (1c)
-      2391 | SEQ#0235 | MULH   | 0xF915342B | 0xCA40C074 ||  0x0173C718  | PASS (1c)
-      2392 | SEQ#0236 | MUL    | 0x52EB051D | 0x1F6D5698 ||  0xDF9BC738  | PASS (1c)
-      2393 | SEQ#0237 | MULHSU | 0x31185DAC | 0x5A17C606 ||  0x11472018  | PASS (1c)
-      2394 | SEQ#0238 | DIVU   | 0x60E0223B | 0x7E79A703 ||      -       | LAUNCH -> STALL (busy=1)
- 2395..2411 | SEQ#0238 | DIVU   | 0x60E0223B | 0x7E79A703 ||      -       | STALLED (busy=1) (17c)
-      2412 | SEQ#0238 | DIVU   | 0x60E0223B | 0x7E79A703 ||  0x00000000  | COMPLETE (19c) -> PASS
-      2413 | SEQ#0239 | MULHU  | 0xE1E83297 | 0xB759612E ||  0xA1CBDBA5  | PASS (1c)
-      2414 | SEQ#0240 | MULHSU | 0xB41CF388 | 0x9E505402 ||  0xD1120E72  | PASS (1c)
-      2415 |   IDLE   | IDLE   |     -      |     -      ||      -       | Idle bubble
-      2416 | SEQ#0241 | MULHU  | 0xA69E1DA2 | 0x7A5F2EE1 ||  0x4FA54D4F  | PASS (1c)
-      2417 | SEQ#0242 | MUL    | 0x0CC591A4 | 0x8A896AC3 ||  0xE18FD7EC  | PASS (1c)
-      2418 | SEQ#0243 | MULHU  | 0xF326A72B | 0x5C819D4B ||  0x57DCFFF3  | PASS (1c)
-      2419 | SEQ#0244 | MULH   | 0xD13AA351 | 0x0A55FD97 ||  0xFE1C9484  | PASS (1c)
-      2420 | SEQ#0245 | MULHSU | 0x0E754247 | 0x839F6008 ||  0x076F012A  | PASS (1c)
-      2421 | SEQ#0246 | MULHSU | 0xF6E8A997 | 0x6A2375A2 ||  0xFC3B13DA  | PASS (1c)
-      2422 | SEQ#0247 | DIV    | 0xCD52FF7D | 0x2BEA7615 ||      -       | LAUNCH -> STALL (busy=1)
- 2423..2439 | SEQ#0247 | DIV    | 0xCD52FF7D | 0x2BEA7615 ||      -       | STALLED (busy=1) (17c)
-      2440 | SEQ#0247 | DIV    | 0xCD52FF7D | 0x2BEA7615 ||  0xFFFFFFFF  | COMPLETE (19c) -> PASS
-      2441 | SEQ#0248 | MULHSU | 0x46AA6622 | 0xA6FC2A02 ||  0x2E18198F  | PASS (1c)
-=====================================================================================================
- TRACE SUMMARY: Seed=0xCAFE1234 | Total Cycles=2442 | Instructions Verified=248 | Passed=248 | Failed=0
-=====================================================================================================
+======================================================================================================
+ RV32M CYCLE-COLLAPSED I/O & SEQUENCE TRACE LOG (Black-Box DV) | Test Seed: 0x792D88BB (2033027259)
+======================================================================================================
+   Cycle    |  SeqID   |   Op   |  rs1 (Hex) |  rs2 (Hex) || result (Hex) | Event & Verdict
+------------+----------+--------+------------+------------++--------------+---------------------------
+       0..2 |  RESET   | IDLE   |     -      |     -      ||      -       | DUT Reset asserted (3c)
+          3 | SEQ#0001 | MUL    | 0x0000000C | 0x0000000F ||      -       | LAUNCH -> STALL (busy=1)
+          4 | SEQ#0001 | MUL    | 0x0000000C | 0x0000000F ||  0x000000B4  | COMPLETE (2c) -> PASS
+          5 | SEQ#0002 | MUL    | 0xFFFFFFF6 | 0x0000000F ||      -       | LAUNCH -> STALL (busy=1)
+          6 | SEQ#0002 | MUL    | 0xFFFFFFF6 | 0x0000000F ||  0xFFFFFF6A  | COMPLETE (2c) -> PASS
+          7 | SEQ#0003 | MULH   | 0x40000000 | 0x00000004 ||      -       | LAUNCH -> STALL (busy=1)
+          8 | SEQ#0003 | MULH   | 0x40000000 | 0x00000004 ||  0x00000001  | COMPLETE (2c) -> PASS
+          9 | SEQ#0004 | MULH   | 0xFFFFFFFE | 0xFFFFFFFC ||      -       | LAUNCH -> STALL (busy=1)
+         10 | SEQ#0004 | MULH   | 0xFFFFFFFE | 0xFFFFFFFC ||  0x00000000  | COMPLETE (2c) -> PASS
+         11 | SEQ#0005 | MULHSU | 0xFFFFFFFF | 0x00000002 ||      -       | LAUNCH -> STALL (busy=1)
+         12 | SEQ#0005 | MULHSU | 0xFFFFFFFF | 0x00000002 ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+         13 | SEQ#0006 | MULHU  | 0x80000000 | 0x00000002 ||      -       | LAUNCH -> STALL (busy=1)
+         14 | SEQ#0006 | MULHU  | 0x80000000 | 0x00000002 ||  0x00000001  | COMPLETE (2c) -> PASS
+         15 |   IDLE   | IDLE   |     -      |     -      ||      -       | Idle bubble
+         16 | SEQ#0007 | DIV    | 0x00000064 | 0x00000007 ||      -       | LAUNCH -> STALL (busy=1)
+     17..33 | SEQ#0007 | DIV    | 0x00000064 | 0x00000007 ||      -       | STALLED (busy=1) (17c)
+         34 | SEQ#0007 | DIV    | 0x00000064 | 0x00000007 ||  0x0000000E  | COMPLETE (19c) -> PASS
+         35 | SEQ#0008 | DIV    | 0xFFFFFF9C | 0x00000007 ||      -       | LAUNCH -> STALL (busy=1)
+     36..52 | SEQ#0008 | DIV    | 0xFFFFFF9C | 0x00000007 ||      -       | STALLED (busy=1) (17c)
+         53 | SEQ#0008 | DIV    | 0xFFFFFF9C | 0x00000007 ||  0xFFFFFFF2  | COMPLETE (19c) -> PASS
+         54 | SEQ#0009 | DIV    | 0x00000064 | 0xFFFFFFF9 ||      -       | LAUNCH -> STALL (busy=1)
+     55..71 | SEQ#0009 | DIV    | 0x00000064 | 0xFFFFFFF9 ||      -       | STALLED (busy=1) (17c)
+         72 | SEQ#0009 | DIV    | 0x00000064 | 0xFFFFFFF9 ||  0xFFFFFFF2  | COMPLETE (19c) -> PASS
+         73 | SEQ#0010 | DIV    | 0xFFFFFF9C | 0xFFFFFFF9 ||      -       | LAUNCH -> STALL (busy=1)
+     74..90 | SEQ#0010 | DIV    | 0xFFFFFF9C | 0xFFFFFFF9 ||      -       | STALLED (busy=1) (17c)
+         91 | SEQ#0010 | DIV    | 0xFFFFFF9C | 0xFFFFFFF9 ||  0x0000000E  | COMPLETE (19c) -> PASS
+         92 | SEQ#0011 | DIVU   | 0x80000000 | 0x00000002 ||      -       | LAUNCH -> STALL (busy=1)
+    93..109 | SEQ#0011 | DIVU   | 0x80000000 | 0x00000002 ||      -       | STALLED (busy=1) (17c)
+        110 | SEQ#0011 | DIVU   | 0x80000000 | 0x00000002 ||  0x40000000  | COMPLETE (19c) -> PASS
+        111 | SEQ#0012 | REM    | 0x00000064 | 0x00000007 ||      -       | LAUNCH -> STALL (busy=1)
+   112..128 | SEQ#0012 | REM    | 0x00000064 | 0x00000007 ||      -       | STALLED (busy=1) (17c)
+        129 | SEQ#0012 | REM    | 0x00000064 | 0x00000007 ||  0x00000002  | COMPLETE (19c) -> PASS
+        130 | SEQ#0013 | REM    | 0xFFFFFF9C | 0x00000007 ||      -       | LAUNCH -> STALL (busy=1)
+   131..147 | SEQ#0013 | REM    | 0xFFFFFF9C | 0x00000007 ||      -       | STALLED (busy=1) (17c)
+        148 | SEQ#0013 | REM    | 0xFFFFFF9C | 0x00000007 ||  0xFFFFFFFE  | COMPLETE (19c) -> PASS
+        149 | SEQ#0014 | REM    | 0x00000064 | 0xFFFFFFF9 ||      -       | LAUNCH -> STALL (busy=1)
+   150..166 | SEQ#0014 | REM    | 0x00000064 | 0xFFFFFFF9 ||      -       | STALLED (busy=1) (17c)
+        167 | SEQ#0014 | REM    | 0x00000064 | 0xFFFFFFF9 ||  0x00000002  | COMPLETE (19c) -> PASS
+        168 | SEQ#0015 | REM    | 0xFFFFFF9C | 0xFFFFFFF9 ||      -       | LAUNCH -> STALL (busy=1)
+   169..185 | SEQ#0015 | REM    | 0xFFFFFF9C | 0xFFFFFFF9 ||      -       | STALLED (busy=1) (17c)
+        186 | SEQ#0015 | REM    | 0xFFFFFF9C | 0xFFFFFFF9 ||  0xFFFFFFFE  | COMPLETE (19c) -> PASS
+        187 | SEQ#0016 | REMU   | 0x80000003 | 0x00000004 ||      -       | LAUNCH -> STALL (busy=1)
+   188..204 | SEQ#0016 | REMU   | 0x80000003 | 0x00000004 ||      -       | STALLED (busy=1) (17c)
+        205 | SEQ#0016 | REMU   | 0x80000003 | 0x00000004 ||  0x00000003  | COMPLETE (19c) -> PASS
+        206 | SEQ#0017 | MUL    | 0x12345678 | 0x9ABCDEF0 ||      -       | LAUNCH -> STALL (busy=1)
+        207 | SEQ#0017 | MUL    | 0x12345678 | 0x9ABCDEF0 ||  0x242D2080  | COMPLETE (2c) -> PASS
+        208 | SEQ#0018 | MULH   | 0x12345678 | 0x9ABCDEF0 ||      -       | LAUNCH -> STALL (busy=1)
+        209 | SEQ#0018 | MULH   | 0x12345678 | 0x9ABCDEF0 ||  0xF8CC93D6  | COMPLETE (2c) -> PASS
+        210 | SEQ#0019 | MULHSU | 0x80001234 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        211 | SEQ#0019 | MULHSU | 0x80001234 | 0xFFFFFFFF ||  0x80001234  | COMPLETE (2c) -> PASS
+        212 | SEQ#0020 | MULHU  | 0xFFFFFFFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        213 | SEQ#0020 | MULHU  | 0xFFFFFFFF | 0xFFFFFFFF ||  0xFFFFFFFE  | COMPLETE (2c) -> PASS
+        214 | SEQ#0021 | DIV    | 0x76543210 | 0x00001234 ||      -       | LAUNCH -> STALL (busy=1)
+   215..231 | SEQ#0021 | DIV    | 0x76543210 | 0x00001234 ||      -       | STALLED (busy=1) (17c)
+        232 | SEQ#0021 | DIV    | 0x76543210 | 0x00001234 ||  0x0006801E  | COMPLETE (19c) -> PASS
+        233 | SEQ#0022 | MUL    | 0xDEADBEEF | 0xCAFEBABE ||      -       | LAUNCH -> STALL (busy=1)
+        234 | SEQ#0022 | MUL    | 0xDEADBEEF | 0xCAFEBABE ||  0x88CF5B62  | COMPLETE (2c) -> PASS
+        235 | SEQ#0023 | DIVU   | 0x55AA55AA | 0x00000000 ||      -       | LAUNCH -> STALL (busy=1)
+        236 | SEQ#0023 | DIVU   | 0x55AA55AA | 0x00000000 ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+        237 | SEQ#0024 | MULH   | 0x80000000 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+        238 | SEQ#0024 | MULH   | 0x80000000 | 0x80000000 ||  0x40000000  | COMPLETE (2c) -> PASS
+        239 | SEQ#0025 | REM    | 0x80000001 | 0x00000013 ||      -       | LAUNCH -> STALL (busy=1)
+   240..256 | SEQ#0025 | REM    | 0x80000001 | 0x00000013 ||      -       | STALLED (busy=1) (17c)
+        257 | SEQ#0025 | REM    | 0x80000001 | 0x00000013 ||  0xFFFFFFFE  | COMPLETE (19c) -> PASS
+        258 | SEQ#0026 | MULHSU | 0x80000000 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+        259 | SEQ#0026 | MULHSU | 0x80000000 | 0x80000000 ||  0xC0000000  | COMPLETE (2c) -> PASS
+        260 |   IDLE   | IDLE   |     -      |     -      ||      -       | Idle bubble
+        261 | SEQ#0027 | DIV    | 0x12345678 | 0x00000000 ||      -       | LAUNCH -> STALL (busy=1)
+        262 | SEQ#0027 | DIV    | 0x12345678 | 0x00000000 ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+        263 | SEQ#0028 | DIV    | 0x87654321 | 0x00000000 ||      -       | LAUNCH -> STALL (busy=1)
+        264 | SEQ#0028 | DIV    | 0x87654321 | 0x00000000 ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+        265 | SEQ#0029 | DIVU   | 0xCAFEBABE | 0x00000000 ||      -       | LAUNCH -> STALL (busy=1)
+        266 | SEQ#0029 | DIVU   | 0xCAFEBABE | 0x00000000 ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+        267 | SEQ#0030 | REM    | 0x12345678 | 0x00000000 ||      -       | LAUNCH -> STALL (busy=1)
+        268 | SEQ#0030 | REM    | 0x12345678 | 0x00000000 ||  0x12345678  | COMPLETE (2c) -> PASS
+        269 | SEQ#0031 | REM    | 0x87654321 | 0x00000000 ||      -       | LAUNCH -> STALL (busy=1)
+        270 | SEQ#0031 | REM    | 0x87654321 | 0x00000000 ||  0x87654321  | COMPLETE (2c) -> PASS
+        271 | SEQ#0032 | REMU   | 0xCAFEBABE | 0x00000000 ||      -       | LAUNCH -> STALL (busy=1)
+        272 | SEQ#0032 | REMU   | 0xCAFEBABE | 0x00000000 ||  0xCAFEBABE  | COMPLETE (2c) -> PASS
+        273 | SEQ#0033 | DIV    | 0x80000000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+   274..290 | SEQ#0033 | DIV    | 0x80000000 | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
+        291 | SEQ#0033 | DIV    | 0x80000000 | 0xFFFFFFFF ||  0x80000000  | COMPLETE (19c) -> PASS
+        292 | SEQ#0034 | REM    | 0x80000000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+   293..309 | SEQ#0034 | REM    | 0x80000000 | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
+        310 | SEQ#0034 | REM    | 0x80000000 | 0xFFFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
+        311 | SEQ#0035 | MUL    | 0x0000FFFF | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        312 | SEQ#0035 | MUL    | 0x0000FFFF | 0x0000FFFF ||  0xFFFE0001  | COMPLETE (2c) -> PASS
+        313 | SEQ#0036 | MUL    | 0x0000FFFF | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        314 | SEQ#0036 | MUL    | 0x0000FFFF | 0x00008000 ||  0x7FFF8000  | COMPLETE (2c) -> PASS
+        315 | SEQ#0037 | MUL    | 0x0000FFFF | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        316 | SEQ#0037 | MUL    | 0x0000FFFF | 0x80008000 ||  0xFFFF8000  | COMPLETE (2c) -> PASS
+        317 | SEQ#0038 | MUL    | 0x0000FFFF | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        318 | SEQ#0038 | MUL    | 0x0000FFFF | 0xFFFF0000 ||  0x00010000  | COMPLETE (2c) -> PASS
+        319 | SEQ#0039 | MUL    | 0x0000FFFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        320 | SEQ#0039 | MUL    | 0x0000FFFF | 0xFFFFFFFF ||  0xFFFF0001  | COMPLETE (2c) -> PASS
+        321 | SEQ#0040 | MUL    | 0x00008000 | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        322 | SEQ#0040 | MUL    | 0x00008000 | 0x0000FFFF ||  0x7FFF8000  | COMPLETE (2c) -> PASS
+        323 | SEQ#0041 | MUL    | 0x00008000 | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        324 | SEQ#0041 | MUL    | 0x00008000 | 0x00008000 ||  0x40000000  | COMPLETE (2c) -> PASS
+        325 | SEQ#0042 | MUL    | 0x00008000 | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        326 | SEQ#0042 | MUL    | 0x00008000 | 0x80008000 ||  0x40000000  | COMPLETE (2c) -> PASS
+        327 | SEQ#0043 | MUL    | 0x00008000 | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        328 | SEQ#0043 | MUL    | 0x00008000 | 0xFFFF0000 ||  0x80000000  | COMPLETE (2c) -> PASS
+        329 | SEQ#0044 | MUL    | 0x00008000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        330 | SEQ#0044 | MUL    | 0x00008000 | 0xFFFFFFFF ||  0xFFFF8000  | COMPLETE (2c) -> PASS
+        331 | SEQ#0045 | MUL    | 0x00010000 | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        332 | SEQ#0045 | MUL    | 0x00010000 | 0x0000FFFF ||  0xFFFF0000  | COMPLETE (2c) -> PASS
+        333 | SEQ#0046 | MUL    | 0x00010000 | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        334 | SEQ#0046 | MUL    | 0x00010000 | 0x00008000 ||  0x80000000  | COMPLETE (2c) -> PASS
+        335 | SEQ#0047 | MUL    | 0x00010000 | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        336 | SEQ#0047 | MUL    | 0x00010000 | 0x80008000 ||  0x80000000  | COMPLETE (2c) -> PASS
+        337 | SEQ#0048 | MUL    | 0x00010000 | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        338 | SEQ#0048 | MUL    | 0x00010000 | 0xFFFF0000 ||  0x00000000  | COMPLETE (2c) -> PASS
+        339 | SEQ#0049 | MUL    | 0x00010000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        340 | SEQ#0049 | MUL    | 0x00010000 | 0xFFFFFFFF ||  0xFFFF0000  | COMPLETE (2c) -> PASS
+        341 | SEQ#0050 | MUL    | 0xFFFF0000 | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        342 | SEQ#0050 | MUL    | 0xFFFF0000 | 0x0000FFFF ||  0x00010000  | COMPLETE (2c) -> PASS
+        343 | SEQ#0051 | MUL    | 0xFFFF0000 | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        344 | SEQ#0051 | MUL    | 0xFFFF0000 | 0x00008000 ||  0x80000000  | COMPLETE (2c) -> PASS
+        345 | SEQ#0052 | MUL    | 0xFFFF0000 | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        346 | SEQ#0052 | MUL    | 0xFFFF0000 | 0x80008000 ||  0x80000000  | COMPLETE (2c) -> PASS
+        347 | SEQ#0053 | MUL    | 0xFFFF0000 | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        348 | SEQ#0053 | MUL    | 0xFFFF0000 | 0xFFFF0000 ||  0x00000000  | COMPLETE (2c) -> PASS
+        349 | SEQ#0054 | MUL    | 0xFFFF0000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        350 | SEQ#0054 | MUL    | 0xFFFF0000 | 0xFFFFFFFF ||  0x00010000  | COMPLETE (2c) -> PASS
+        351 | SEQ#0055 | MUL    | 0x80008000 | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        352 | SEQ#0055 | MUL    | 0x80008000 | 0x0000FFFF ||  0xFFFF8000  | COMPLETE (2c) -> PASS
+        353 | SEQ#0056 | MUL    | 0x80008000 | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        354 | SEQ#0056 | MUL    | 0x80008000 | 0x00008000 ||  0x40000000  | COMPLETE (2c) -> PASS
+        355 | SEQ#0057 | MUL    | 0x80008000 | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        356 | SEQ#0057 | MUL    | 0x80008000 | 0x80008000 ||  0x40000000  | COMPLETE (2c) -> PASS
+        357 | SEQ#0058 | MUL    | 0x80008000 | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        358 | SEQ#0058 | MUL    | 0x80008000 | 0xFFFF0000 ||  0x80000000  | COMPLETE (2c) -> PASS
+        359 | SEQ#0059 | MUL    | 0x80008000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        360 | SEQ#0059 | MUL    | 0x80008000 | 0xFFFFFFFF ||  0x7FFF8000  | COMPLETE (2c) -> PASS
+        361 | SEQ#0060 | MUL    | 0x7FFF8000 | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        362 | SEQ#0060 | MUL    | 0x7FFF8000 | 0x0000FFFF ||  0x00008000  | COMPLETE (2c) -> PASS
+        363 | SEQ#0061 | MUL    | 0x7FFF8000 | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        364 | SEQ#0061 | MUL    | 0x7FFF8000 | 0x00008000 ||  0xC0000000  | COMPLETE (2c) -> PASS
+        365 | SEQ#0062 | MUL    | 0x7FFF8000 | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        366 | SEQ#0062 | MUL    | 0x7FFF8000 | 0x80008000 ||  0xC0000000  | COMPLETE (2c) -> PASS
+        367 | SEQ#0063 | MUL    | 0x7FFF8000 | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        368 | SEQ#0063 | MUL    | 0x7FFF8000 | 0xFFFF0000 ||  0x80000000  | COMPLETE (2c) -> PASS
+        369 | SEQ#0064 | MUL    | 0x7FFF8000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        370 | SEQ#0064 | MUL    | 0x7FFF8000 | 0xFFFFFFFF ||  0x80008000  | COMPLETE (2c) -> PASS
+        371 | SEQ#0065 | MUL    | 0x80007FFF | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        372 | SEQ#0065 | MUL    | 0x80007FFF | 0x0000FFFF ||  0xFFFE8001  | COMPLETE (2c) -> PASS
+        373 | SEQ#0066 | MUL    | 0x80007FFF | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        374 | SEQ#0066 | MUL    | 0x80007FFF | 0x00008000 ||  0x3FFF8000  | COMPLETE (2c) -> PASS
+        375 | SEQ#0067 | MUL    | 0x80007FFF | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        376 | SEQ#0067 | MUL    | 0x80007FFF | 0x80008000 ||  0xBFFF8000  | COMPLETE (2c) -> PASS
+        377 | SEQ#0068 | MUL    | 0x80007FFF | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        378 | SEQ#0068 | MUL    | 0x80007FFF | 0xFFFF0000 ||  0x80010000  | COMPLETE (2c) -> PASS
+        379 | SEQ#0069 | MUL    | 0x80007FFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        380 | SEQ#0069 | MUL    | 0x80007FFF | 0xFFFFFFFF ||  0x7FFF8001  | COMPLETE (2c) -> PASS
+        381 | SEQ#0070 | MUL    | 0xFFFF8000 | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        382 | SEQ#0070 | MUL    | 0xFFFF8000 | 0x0000FFFF ||  0x80008000  | COMPLETE (2c) -> PASS
+        383 | SEQ#0071 | MUL    | 0xFFFF8000 | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        384 | SEQ#0071 | MUL    | 0xFFFF8000 | 0x00008000 ||  0xC0000000  | COMPLETE (2c) -> PASS
+        385 | SEQ#0072 | MUL    | 0xFFFF8000 | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        386 | SEQ#0072 | MUL    | 0xFFFF8000 | 0x80008000 ||  0xC0000000  | COMPLETE (2c) -> PASS
+        387 | SEQ#0073 | MUL    | 0xFFFF8000 | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        388 | SEQ#0073 | MUL    | 0xFFFF8000 | 0xFFFF0000 ||  0x80000000  | COMPLETE (2c) -> PASS
+        389 | SEQ#0074 | MUL    | 0xFFFF8000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        390 | SEQ#0074 | MUL    | 0xFFFF8000 | 0xFFFFFFFF ||  0x00008000  | COMPLETE (2c) -> PASS
+        391 | SEQ#0075 | MUL    | 0x0001FFFF | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        392 | SEQ#0075 | MUL    | 0x0001FFFF | 0x0000FFFF ||  0xFFFD0001  | COMPLETE (2c) -> PASS
+        393 | SEQ#0076 | MUL    | 0x0001FFFF | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        394 | SEQ#0076 | MUL    | 0x0001FFFF | 0x00008000 ||  0xFFFF8000  | COMPLETE (2c) -> PASS
+        395 | SEQ#0077 | MUL    | 0x0001FFFF | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        396 | SEQ#0077 | MUL    | 0x0001FFFF | 0x80008000 ||  0x7FFF8000  | COMPLETE (2c) -> PASS
+        397 | SEQ#0078 | MUL    | 0x0001FFFF | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        398 | SEQ#0078 | MUL    | 0x0001FFFF | 0xFFFF0000 ||  0x00010000  | COMPLETE (2c) -> PASS
+        399 | SEQ#0079 | MUL    | 0x0001FFFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        400 | SEQ#0079 | MUL    | 0x0001FFFF | 0xFFFFFFFF ||  0xFFFE0001  | COMPLETE (2c) -> PASS
+        401 | SEQ#0080 | MULH   | 0x0000FFFF | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        402 | SEQ#0080 | MULH   | 0x0000FFFF | 0x0000FFFF ||  0x00000000  | COMPLETE (2c) -> PASS
+        403 | SEQ#0081 | MULH   | 0x0000FFFF | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        404 | SEQ#0081 | MULH   | 0x0000FFFF | 0x00008000 ||  0x00000000  | COMPLETE (2c) -> PASS
+        405 | SEQ#0082 | MULH   | 0x0000FFFF | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        406 | SEQ#0082 | MULH   | 0x0000FFFF | 0x80008000 ||  0xFFFF8000  | COMPLETE (2c) -> PASS
+        407 | SEQ#0083 | MULH   | 0x0000FFFF | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        408 | SEQ#0083 | MULH   | 0x0000FFFF | 0xFFFF0000 ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+        409 | SEQ#0084 | MULH   | 0x0000FFFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        410 | SEQ#0084 | MULH   | 0x0000FFFF | 0xFFFFFFFF ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+        411 | SEQ#0085 | MULH   | 0x00008000 | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        412 | SEQ#0085 | MULH   | 0x00008000 | 0x0000FFFF ||  0x00000000  | COMPLETE (2c) -> PASS
+        413 | SEQ#0086 | MULH   | 0x00008000 | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        414 | SEQ#0086 | MULH   | 0x00008000 | 0x00008000 ||  0x00000000  | COMPLETE (2c) -> PASS
+        415 | SEQ#0087 | MULH   | 0x00008000 | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        416 | SEQ#0087 | MULH   | 0x00008000 | 0x80008000 ||  0xFFFFC000  | COMPLETE (2c) -> PASS
+        417 | SEQ#0088 | MULH   | 0x00008000 | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        418 | SEQ#0088 | MULH   | 0x00008000 | 0xFFFF0000 ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+        419 | SEQ#0089 | MULH   | 0x00008000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        420 | SEQ#0089 | MULH   | 0x00008000 | 0xFFFFFFFF ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+        421 | SEQ#0090 | MULH   | 0x00010000 | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        422 | SEQ#0090 | MULH   | 0x00010000 | 0x0000FFFF ||  0x00000000  | COMPLETE (2c) -> PASS
+        423 | SEQ#0091 | MULH   | 0x00010000 | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        424 | SEQ#0091 | MULH   | 0x00010000 | 0x00008000 ||  0x00000000  | COMPLETE (2c) -> PASS
+        425 | SEQ#0092 | MULH   | 0x00010000 | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        426 | SEQ#0092 | MULH   | 0x00010000 | 0x80008000 ||  0xFFFF8000  | COMPLETE (2c) -> PASS
+        427 | SEQ#0093 | MULH   | 0x00010000 | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        428 | SEQ#0093 | MULH   | 0x00010000 | 0xFFFF0000 ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+        429 | SEQ#0094 | MULH   | 0x00010000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        430 | SEQ#0094 | MULH   | 0x00010000 | 0xFFFFFFFF ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+        431 | SEQ#0095 | MULH   | 0xFFFF0000 | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        432 | SEQ#0095 | MULH   | 0xFFFF0000 | 0x0000FFFF ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+        433 | SEQ#0096 | MULH   | 0xFFFF0000 | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        434 | SEQ#0096 | MULH   | 0xFFFF0000 | 0x00008000 ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+        435 | SEQ#0097 | MULH   | 0xFFFF0000 | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        436 | SEQ#0097 | MULH   | 0xFFFF0000 | 0x80008000 ||  0x00007FFF  | COMPLETE (2c) -> PASS
+        437 | SEQ#0098 | MULH   | 0xFFFF0000 | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        438 | SEQ#0098 | MULH   | 0xFFFF0000 | 0xFFFF0000 ||  0x00000001  | COMPLETE (2c) -> PASS
+        439 | SEQ#0099 | MULH   | 0xFFFF0000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        440 | SEQ#0099 | MULH   | 0xFFFF0000 | 0xFFFFFFFF ||  0x00000000  | COMPLETE (2c) -> PASS
+        441 | SEQ#0100 | MULH   | 0x80008000 | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        442 | SEQ#0100 | MULH   | 0x80008000 | 0x0000FFFF ||  0xFFFF8000  | COMPLETE (2c) -> PASS
+        443 | SEQ#0101 | MULH   | 0x80008000 | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        444 | SEQ#0101 | MULH   | 0x80008000 | 0x00008000 ||  0xFFFFC000  | COMPLETE (2c) -> PASS
+        445 | SEQ#0102 | MULH   | 0x80008000 | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        446 | SEQ#0102 | MULH   | 0x80008000 | 0x80008000 ||  0x3FFF8000  | COMPLETE (2c) -> PASS
+        447 | SEQ#0103 | MULH   | 0x80008000 | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        448 | SEQ#0103 | MULH   | 0x80008000 | 0xFFFF0000 ||  0x00007FFF  | COMPLETE (2c) -> PASS
+        449 | SEQ#0104 | MULH   | 0x80008000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        450 | SEQ#0104 | MULH   | 0x80008000 | 0xFFFFFFFF ||  0x00000000  | COMPLETE (2c) -> PASS
+        451 | SEQ#0105 | MULH   | 0x7FFF8000 | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        452 | SEQ#0105 | MULH   | 0x7FFF8000 | 0x0000FFFF ||  0x00007FFF  | COMPLETE (2c) -> PASS
+        453 | SEQ#0106 | MULH   | 0x7FFF8000 | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        454 | SEQ#0106 | MULH   | 0x7FFF8000 | 0x00008000 ||  0x00003FFF  | COMPLETE (2c) -> PASS
+        455 | SEQ#0107 | MULH   | 0x7FFF8000 | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        456 | SEQ#0107 | MULH   | 0x7FFF8000 | 0x80008000 ||  0xC0007FFF  | COMPLETE (2c) -> PASS
+        457 | SEQ#0108 | MULH   | 0x7FFF8000 | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        458 | SEQ#0108 | MULH   | 0x7FFF8000 | 0xFFFF0000 ||  0xFFFF8000  | COMPLETE (2c) -> PASS
+        459 | SEQ#0109 | MULH   | 0x7FFF8000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        460 | SEQ#0109 | MULH   | 0x7FFF8000 | 0xFFFFFFFF ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+        461 | SEQ#0110 | MULH   | 0x80007FFF | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        462 | SEQ#0110 | MULH   | 0x80007FFF | 0x0000FFFF ||  0xFFFF8000  | COMPLETE (2c) -> PASS
+        463 | SEQ#0111 | MULH   | 0x80007FFF | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        464 | SEQ#0111 | MULH   | 0x80007FFF | 0x00008000 ||  0xFFFFC000  | COMPLETE (2c) -> PASS
+        465 | SEQ#0112 | MULH   | 0x80007FFF | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        466 | SEQ#0112 | MULH   | 0x80007FFF | 0x80008000 ||  0x3FFF8000  | COMPLETE (2c) -> PASS
+        467 | SEQ#0113 | MULH   | 0x80007FFF | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        468 | SEQ#0113 | MULH   | 0x80007FFF | 0xFFFF0000 ||  0x00007FFF  | COMPLETE (2c) -> PASS
+        469 | SEQ#0114 | MULH   | 0x80007FFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        470 | SEQ#0114 | MULH   | 0x80007FFF | 0xFFFFFFFF ||  0x00000000  | COMPLETE (2c) -> PASS
+        471 | SEQ#0115 | MULH   | 0xFFFF8000 | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        472 | SEQ#0115 | MULH   | 0xFFFF8000 | 0x0000FFFF ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+        473 | SEQ#0116 | MULH   | 0xFFFF8000 | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        474 | SEQ#0116 | MULH   | 0xFFFF8000 | 0x00008000 ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+        475 | SEQ#0117 | MULH   | 0xFFFF8000 | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        476 | SEQ#0117 | MULH   | 0xFFFF8000 | 0x80008000 ||  0x00003FFF  | COMPLETE (2c) -> PASS
+        477 | SEQ#0118 | MULH   | 0xFFFF8000 | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        478 | SEQ#0118 | MULH   | 0xFFFF8000 | 0xFFFF0000 ||  0x00000000  | COMPLETE (2c) -> PASS
+        479 | SEQ#0119 | MULH   | 0xFFFF8000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        480 | SEQ#0119 | MULH   | 0xFFFF8000 | 0xFFFFFFFF ||  0x00000000  | COMPLETE (2c) -> PASS
+        481 | SEQ#0120 | MULH   | 0x0001FFFF | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        482 | SEQ#0120 | MULH   | 0x0001FFFF | 0x0000FFFF ||  0x00000001  | COMPLETE (2c) -> PASS
+        483 | SEQ#0121 | MULH   | 0x0001FFFF | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        484 | SEQ#0121 | MULH   | 0x0001FFFF | 0x00008000 ||  0x00000000  | COMPLETE (2c) -> PASS
+        485 | SEQ#0122 | MULH   | 0x0001FFFF | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        486 | SEQ#0122 | MULH   | 0x0001FFFF | 0x80008000 ||  0xFFFF0001  | COMPLETE (2c) -> PASS
+        487 | SEQ#0123 | MULH   | 0x0001FFFF | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        488 | SEQ#0123 | MULH   | 0x0001FFFF | 0xFFFF0000 ||  0xFFFFFFFE  | COMPLETE (2c) -> PASS
+        489 | SEQ#0124 | MULH   | 0x0001FFFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        490 | SEQ#0124 | MULH   | 0x0001FFFF | 0xFFFFFFFF ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+        491 | SEQ#0125 | MULHSU | 0x0000FFFF | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        492 | SEQ#0125 | MULHSU | 0x0000FFFF | 0x0000FFFF ||  0x00000000  | COMPLETE (2c) -> PASS
+        493 | SEQ#0126 | MULHSU | 0x0000FFFF | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        494 | SEQ#0126 | MULHSU | 0x0000FFFF | 0x00008000 ||  0x00000000  | COMPLETE (2c) -> PASS
+        495 | SEQ#0127 | MULHSU | 0x0000FFFF | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        496 | SEQ#0127 | MULHSU | 0x0000FFFF | 0x80008000 ||  0x00007FFF  | COMPLETE (2c) -> PASS
+        497 | SEQ#0128 | MULHSU | 0x0000FFFF | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        498 | SEQ#0128 | MULHSU | 0x0000FFFF | 0xFFFF0000 ||  0x0000FFFE  | COMPLETE (2c) -> PASS
+        499 | SEQ#0129 | MULHSU | 0x0000FFFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        500 | SEQ#0129 | MULHSU | 0x0000FFFF | 0xFFFFFFFF ||  0x0000FFFE  | COMPLETE (2c) -> PASS
+        501 | SEQ#0130 | MULHSU | 0x00008000 | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        502 | SEQ#0130 | MULHSU | 0x00008000 | 0x0000FFFF ||  0x00000000  | COMPLETE (2c) -> PASS
+        503 | SEQ#0131 | MULHSU | 0x00008000 | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        504 | SEQ#0131 | MULHSU | 0x00008000 | 0x00008000 ||  0x00000000  | COMPLETE (2c) -> PASS
+        505 | SEQ#0132 | MULHSU | 0x00008000 | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        506 | SEQ#0132 | MULHSU | 0x00008000 | 0x80008000 ||  0x00004000  | COMPLETE (2c) -> PASS
+        507 | SEQ#0133 | MULHSU | 0x00008000 | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        508 | SEQ#0133 | MULHSU | 0x00008000 | 0xFFFF0000 ||  0x00007FFF  | COMPLETE (2c) -> PASS
+        509 | SEQ#0134 | MULHSU | 0x00008000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        510 | SEQ#0134 | MULHSU | 0x00008000 | 0xFFFFFFFF ||  0x00007FFF  | COMPLETE (2c) -> PASS
+        511 | SEQ#0135 | MULHSU | 0x00010000 | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        512 | SEQ#0135 | MULHSU | 0x00010000 | 0x0000FFFF ||  0x00000000  | COMPLETE (2c) -> PASS
+        513 | SEQ#0136 | MULHSU | 0x00010000 | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        514 | SEQ#0136 | MULHSU | 0x00010000 | 0x00008000 ||  0x00000000  | COMPLETE (2c) -> PASS
+        515 | SEQ#0137 | MULHSU | 0x00010000 | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        516 | SEQ#0137 | MULHSU | 0x00010000 | 0x80008000 ||  0x00008000  | COMPLETE (2c) -> PASS
+        517 | SEQ#0138 | MULHSU | 0x00010000 | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        518 | SEQ#0138 | MULHSU | 0x00010000 | 0xFFFF0000 ||  0x0000FFFF  | COMPLETE (2c) -> PASS
+        519 | SEQ#0139 | MULHSU | 0x00010000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        520 | SEQ#0139 | MULHSU | 0x00010000 | 0xFFFFFFFF ||  0x0000FFFF  | COMPLETE (2c) -> PASS
+        521 | SEQ#0140 | MULHSU | 0xFFFF0000 | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        522 | SEQ#0140 | MULHSU | 0xFFFF0000 | 0x0000FFFF ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+        523 | SEQ#0141 | MULHSU | 0xFFFF0000 | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        524 | SEQ#0141 | MULHSU | 0xFFFF0000 | 0x00008000 ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+        525 | SEQ#0142 | MULHSU | 0xFFFF0000 | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        526 | SEQ#0142 | MULHSU | 0xFFFF0000 | 0x80008000 ||  0xFFFF7FFF  | COMPLETE (2c) -> PASS
+        527 | SEQ#0143 | MULHSU | 0xFFFF0000 | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        528 | SEQ#0143 | MULHSU | 0xFFFF0000 | 0xFFFF0000 ||  0xFFFF0001  | COMPLETE (2c) -> PASS
+        529 | SEQ#0144 | MULHSU | 0xFFFF0000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        530 | SEQ#0144 | MULHSU | 0xFFFF0000 | 0xFFFFFFFF ||  0xFFFF0000  | COMPLETE (2c) -> PASS
+        531 | SEQ#0145 | MULHSU | 0x80008000 | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        532 | SEQ#0145 | MULHSU | 0x80008000 | 0x0000FFFF ||  0xFFFF8000  | COMPLETE (2c) -> PASS
+        533 | SEQ#0146 | MULHSU | 0x80008000 | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        534 | SEQ#0146 | MULHSU | 0x80008000 | 0x00008000 ||  0xFFFFC000  | COMPLETE (2c) -> PASS
+        535 | SEQ#0147 | MULHSU | 0x80008000 | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        536 | SEQ#0147 | MULHSU | 0x80008000 | 0x80008000 ||  0xC0000000  | COMPLETE (2c) -> PASS
+        537 | SEQ#0148 | MULHSU | 0x80008000 | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        538 | SEQ#0148 | MULHSU | 0x80008000 | 0xFFFF0000 ||  0x8000FFFF  | COMPLETE (2c) -> PASS
+        539 | SEQ#0149 | MULHSU | 0x80008000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        540 | SEQ#0149 | MULHSU | 0x80008000 | 0xFFFFFFFF ||  0x80008000  | COMPLETE (2c) -> PASS
+        541 | SEQ#0150 | MULHSU | 0x7FFF8000 | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        542 | SEQ#0150 | MULHSU | 0x7FFF8000 | 0x0000FFFF ||  0x00007FFF  | COMPLETE (2c) -> PASS
+        543 | SEQ#0151 | MULHSU | 0x7FFF8000 | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        544 | SEQ#0151 | MULHSU | 0x7FFF8000 | 0x00008000 ||  0x00003FFF  | COMPLETE (2c) -> PASS
+        545 | SEQ#0152 | MULHSU | 0x7FFF8000 | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        546 | SEQ#0152 | MULHSU | 0x7FFF8000 | 0x80008000 ||  0x3FFFFFFF  | COMPLETE (2c) -> PASS
+        547 | SEQ#0153 | MULHSU | 0x7FFF8000 | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        548 | SEQ#0153 | MULHSU | 0x7FFF8000 | 0xFFFF0000 ||  0x7FFF0000  | COMPLETE (2c) -> PASS
+        549 | SEQ#0154 | MULHSU | 0x7FFF8000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        550 | SEQ#0154 | MULHSU | 0x7FFF8000 | 0xFFFFFFFF ||  0x7FFF7FFF  | COMPLETE (2c) -> PASS
+        551 | SEQ#0155 | MULHSU | 0x80007FFF | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        552 | SEQ#0155 | MULHSU | 0x80007FFF | 0x0000FFFF ||  0xFFFF8000  | COMPLETE (2c) -> PASS
+        553 | SEQ#0156 | MULHSU | 0x80007FFF | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        554 | SEQ#0156 | MULHSU | 0x80007FFF | 0x00008000 ||  0xFFFFC000  | COMPLETE (2c) -> PASS
+        555 | SEQ#0157 | MULHSU | 0x80007FFF | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        556 | SEQ#0157 | MULHSU | 0x80007FFF | 0x80008000 ||  0xBFFFFFFF  | COMPLETE (2c) -> PASS
+        557 | SEQ#0158 | MULHSU | 0x80007FFF | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        558 | SEQ#0158 | MULHSU | 0x80007FFF | 0xFFFF0000 ||  0x8000FFFE  | COMPLETE (2c) -> PASS
+        559 | SEQ#0159 | MULHSU | 0x80007FFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        560 | SEQ#0159 | MULHSU | 0x80007FFF | 0xFFFFFFFF ||  0x80007FFF  | COMPLETE (2c) -> PASS
+        561 | SEQ#0160 | MULHSU | 0xFFFF8000 | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        562 | SEQ#0160 | MULHSU | 0xFFFF8000 | 0x0000FFFF ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+        563 | SEQ#0161 | MULHSU | 0xFFFF8000 | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        564 | SEQ#0161 | MULHSU | 0xFFFF8000 | 0x00008000 ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+        565 | SEQ#0162 | MULHSU | 0xFFFF8000 | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        566 | SEQ#0162 | MULHSU | 0xFFFF8000 | 0x80008000 ||  0xFFFFBFFF  | COMPLETE (2c) -> PASS
+        567 | SEQ#0163 | MULHSU | 0xFFFF8000 | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        568 | SEQ#0163 | MULHSU | 0xFFFF8000 | 0xFFFF0000 ||  0xFFFF8000  | COMPLETE (2c) -> PASS
+        569 | SEQ#0164 | MULHSU | 0xFFFF8000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        570 | SEQ#0164 | MULHSU | 0xFFFF8000 | 0xFFFFFFFF ||  0xFFFF8000  | COMPLETE (2c) -> PASS
+        571 | SEQ#0165 | MULHSU | 0x0001FFFF | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        572 | SEQ#0165 | MULHSU | 0x0001FFFF | 0x0000FFFF ||  0x00000001  | COMPLETE (2c) -> PASS
+        573 | SEQ#0166 | MULHSU | 0x0001FFFF | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        574 | SEQ#0166 | MULHSU | 0x0001FFFF | 0x00008000 ||  0x00000000  | COMPLETE (2c) -> PASS
+        575 | SEQ#0167 | MULHSU | 0x0001FFFF | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        576 | SEQ#0167 | MULHSU | 0x0001FFFF | 0x80008000 ||  0x00010000  | COMPLETE (2c) -> PASS
+        577 | SEQ#0168 | MULHSU | 0x0001FFFF | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        578 | SEQ#0168 | MULHSU | 0x0001FFFF | 0xFFFF0000 ||  0x0001FFFD  | COMPLETE (2c) -> PASS
+        579 | SEQ#0169 | MULHSU | 0x0001FFFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        580 | SEQ#0169 | MULHSU | 0x0001FFFF | 0xFFFFFFFF ||  0x0001FFFE  | COMPLETE (2c) -> PASS
+        581 | SEQ#0170 | MULHU  | 0x0000FFFF | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        582 | SEQ#0170 | MULHU  | 0x0000FFFF | 0x0000FFFF ||  0x00000000  | COMPLETE (2c) -> PASS
+        583 | SEQ#0171 | MULHU  | 0x0000FFFF | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        584 | SEQ#0171 | MULHU  | 0x0000FFFF | 0x00008000 ||  0x00000000  | COMPLETE (2c) -> PASS
+        585 | SEQ#0172 | MULHU  | 0x0000FFFF | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        586 | SEQ#0172 | MULHU  | 0x0000FFFF | 0x80008000 ||  0x00007FFF  | COMPLETE (2c) -> PASS
+        587 | SEQ#0173 | MULHU  | 0x0000FFFF | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        588 | SEQ#0173 | MULHU  | 0x0000FFFF | 0xFFFF0000 ||  0x0000FFFE  | COMPLETE (2c) -> PASS
+        589 | SEQ#0174 | MULHU  | 0x0000FFFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        590 | SEQ#0174 | MULHU  | 0x0000FFFF | 0xFFFFFFFF ||  0x0000FFFE  | COMPLETE (2c) -> PASS
+        591 | SEQ#0175 | MULHU  | 0x00008000 | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        592 | SEQ#0175 | MULHU  | 0x00008000 | 0x0000FFFF ||  0x00000000  | COMPLETE (2c) -> PASS
+        593 | SEQ#0176 | MULHU  | 0x00008000 | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        594 | SEQ#0176 | MULHU  | 0x00008000 | 0x00008000 ||  0x00000000  | COMPLETE (2c) -> PASS
+        595 | SEQ#0177 | MULHU  | 0x00008000 | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        596 | SEQ#0177 | MULHU  | 0x00008000 | 0x80008000 ||  0x00004000  | COMPLETE (2c) -> PASS
+        597 | SEQ#0178 | MULHU  | 0x00008000 | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        598 | SEQ#0178 | MULHU  | 0x00008000 | 0xFFFF0000 ||  0x00007FFF  | COMPLETE (2c) -> PASS
+        599 | SEQ#0179 | MULHU  | 0x00008000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        600 | SEQ#0179 | MULHU  | 0x00008000 | 0xFFFFFFFF ||  0x00007FFF  | COMPLETE (2c) -> PASS
+        601 | SEQ#0180 | MULHU  | 0x00010000 | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        602 | SEQ#0180 | MULHU  | 0x00010000 | 0x0000FFFF ||  0x00000000  | COMPLETE (2c) -> PASS
+        603 | SEQ#0181 | MULHU  | 0x00010000 | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        604 | SEQ#0181 | MULHU  | 0x00010000 | 0x00008000 ||  0x00000000  | COMPLETE (2c) -> PASS
+        605 | SEQ#0182 | MULHU  | 0x00010000 | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        606 | SEQ#0182 | MULHU  | 0x00010000 | 0x80008000 ||  0x00008000  | COMPLETE (2c) -> PASS
+        607 | SEQ#0183 | MULHU  | 0x00010000 | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        608 | SEQ#0183 | MULHU  | 0x00010000 | 0xFFFF0000 ||  0x0000FFFF  | COMPLETE (2c) -> PASS
+        609 | SEQ#0184 | MULHU  | 0x00010000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        610 | SEQ#0184 | MULHU  | 0x00010000 | 0xFFFFFFFF ||  0x0000FFFF  | COMPLETE (2c) -> PASS
+        611 | SEQ#0185 | MULHU  | 0xFFFF0000 | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        612 | SEQ#0185 | MULHU  | 0xFFFF0000 | 0x0000FFFF ||  0x0000FFFE  | COMPLETE (2c) -> PASS
+        613 | SEQ#0186 | MULHU  | 0xFFFF0000 | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        614 | SEQ#0186 | MULHU  | 0xFFFF0000 | 0x00008000 ||  0x00007FFF  | COMPLETE (2c) -> PASS
+        615 | SEQ#0187 | MULHU  | 0xFFFF0000 | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        616 | SEQ#0187 | MULHU  | 0xFFFF0000 | 0x80008000 ||  0x7FFFFFFF  | COMPLETE (2c) -> PASS
+        617 | SEQ#0188 | MULHU  | 0xFFFF0000 | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        618 | SEQ#0188 | MULHU  | 0xFFFF0000 | 0xFFFF0000 ||  0xFFFE0001  | COMPLETE (2c) -> PASS
+        619 | SEQ#0189 | MULHU  | 0xFFFF0000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        620 | SEQ#0189 | MULHU  | 0xFFFF0000 | 0xFFFFFFFF ||  0xFFFEFFFF  | COMPLETE (2c) -> PASS
+        621 | SEQ#0190 | MULHU  | 0x80008000 | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        622 | SEQ#0190 | MULHU  | 0x80008000 | 0x0000FFFF ||  0x00007FFF  | COMPLETE (2c) -> PASS
+        623 | SEQ#0191 | MULHU  | 0x80008000 | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        624 | SEQ#0191 | MULHU  | 0x80008000 | 0x00008000 ||  0x00004000  | COMPLETE (2c) -> PASS
+        625 | SEQ#0192 | MULHU  | 0x80008000 | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        626 | SEQ#0192 | MULHU  | 0x80008000 | 0x80008000 ||  0x40008000  | COMPLETE (2c) -> PASS
+        627 | SEQ#0193 | MULHU  | 0x80008000 | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        628 | SEQ#0193 | MULHU  | 0x80008000 | 0xFFFF0000 ||  0x7FFFFFFF  | COMPLETE (2c) -> PASS
+        629 | SEQ#0194 | MULHU  | 0x80008000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        630 | SEQ#0194 | MULHU  | 0x80008000 | 0xFFFFFFFF ||  0x80007FFF  | COMPLETE (2c) -> PASS
+        631 | SEQ#0195 | MULHU  | 0x7FFF8000 | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        632 | SEQ#0195 | MULHU  | 0x7FFF8000 | 0x0000FFFF ||  0x00007FFF  | COMPLETE (2c) -> PASS
+        633 | SEQ#0196 | MULHU  | 0x7FFF8000 | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        634 | SEQ#0196 | MULHU  | 0x7FFF8000 | 0x00008000 ||  0x00003FFF  | COMPLETE (2c) -> PASS
+        635 | SEQ#0197 | MULHU  | 0x7FFF8000 | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        636 | SEQ#0197 | MULHU  | 0x7FFF8000 | 0x80008000 ||  0x3FFFFFFF  | COMPLETE (2c) -> PASS
+        637 | SEQ#0198 | MULHU  | 0x7FFF8000 | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        638 | SEQ#0198 | MULHU  | 0x7FFF8000 | 0xFFFF0000 ||  0x7FFF0000  | COMPLETE (2c) -> PASS
+        639 | SEQ#0199 | MULHU  | 0x7FFF8000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        640 | SEQ#0199 | MULHU  | 0x7FFF8000 | 0xFFFFFFFF ||  0x7FFF7FFF  | COMPLETE (2c) -> PASS
+        641 | SEQ#0200 | MULHU  | 0x80007FFF | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        642 | SEQ#0200 | MULHU  | 0x80007FFF | 0x0000FFFF ||  0x00007FFF  | COMPLETE (2c) -> PASS
+        643 | SEQ#0201 | MULHU  | 0x80007FFF | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        644 | SEQ#0201 | MULHU  | 0x80007FFF | 0x00008000 ||  0x00004000  | COMPLETE (2c) -> PASS
+        645 | SEQ#0202 | MULHU  | 0x80007FFF | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        646 | SEQ#0202 | MULHU  | 0x80007FFF | 0x80008000 ||  0x40007FFF  | COMPLETE (2c) -> PASS
+        647 | SEQ#0203 | MULHU  | 0x80007FFF | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        648 | SEQ#0203 | MULHU  | 0x80007FFF | 0xFFFF0000 ||  0x7FFFFFFE  | COMPLETE (2c) -> PASS
+        649 | SEQ#0204 | MULHU  | 0x80007FFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        650 | SEQ#0204 | MULHU  | 0x80007FFF | 0xFFFFFFFF ||  0x80007FFE  | COMPLETE (2c) -> PASS
+        651 | SEQ#0205 | MULHU  | 0xFFFF8000 | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        652 | SEQ#0205 | MULHU  | 0xFFFF8000 | 0x0000FFFF ||  0x0000FFFE  | COMPLETE (2c) -> PASS
+        653 | SEQ#0206 | MULHU  | 0xFFFF8000 | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        654 | SEQ#0206 | MULHU  | 0xFFFF8000 | 0x00008000 ||  0x00007FFF  | COMPLETE (2c) -> PASS
+        655 | SEQ#0207 | MULHU  | 0xFFFF8000 | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        656 | SEQ#0207 | MULHU  | 0xFFFF8000 | 0x80008000 ||  0x80003FFF  | COMPLETE (2c) -> PASS
+        657 | SEQ#0208 | MULHU  | 0xFFFF8000 | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        658 | SEQ#0208 | MULHU  | 0xFFFF8000 | 0xFFFF0000 ||  0xFFFE8000  | COMPLETE (2c) -> PASS
+        659 | SEQ#0209 | MULHU  | 0xFFFF8000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        660 | SEQ#0209 | MULHU  | 0xFFFF8000 | 0xFFFFFFFF ||  0xFFFF7FFF  | COMPLETE (2c) -> PASS
+        661 | SEQ#0210 | MULHU  | 0x0001FFFF | 0x0000FFFF ||      -       | LAUNCH -> STALL (busy=1)
+        662 | SEQ#0210 | MULHU  | 0x0001FFFF | 0x0000FFFF ||  0x00000001  | COMPLETE (2c) -> PASS
+        663 | SEQ#0211 | MULHU  | 0x0001FFFF | 0x00008000 ||      -       | LAUNCH -> STALL (busy=1)
+        664 | SEQ#0211 | MULHU  | 0x0001FFFF | 0x00008000 ||  0x00000000  | COMPLETE (2c) -> PASS
+        665 | SEQ#0212 | MULHU  | 0x0001FFFF | 0x80008000 ||      -       | LAUNCH -> STALL (busy=1)
+        666 | SEQ#0212 | MULHU  | 0x0001FFFF | 0x80008000 ||  0x00010000  | COMPLETE (2c) -> PASS
+        667 | SEQ#0213 | MULHU  | 0x0001FFFF | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+        668 | SEQ#0213 | MULHU  | 0x0001FFFF | 0xFFFF0000 ||  0x0001FFFD  | COMPLETE (2c) -> PASS
+        669 | SEQ#0214 | MULHU  | 0x0001FFFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        670 | SEQ#0214 | MULHU  | 0x0001FFFF | 0xFFFFFFFF ||  0x0001FFFE  | COMPLETE (2c) -> PASS
+        671 | SEQ#0215 | MUL    | 0x00000000 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+        672 | SEQ#0215 | MUL    | 0x00000000 | 0x00000001 ||  0x00000000  | COMPLETE (2c) -> PASS
+        673 | SEQ#0216 | MUL    | 0x00000000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        674 | SEQ#0216 | MUL    | 0x00000000 | 0xFFFFFFFF ||  0x00000000  | COMPLETE (2c) -> PASS
+        675 | SEQ#0217 | MUL    | 0x00000000 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        676 | SEQ#0217 | MUL    | 0x00000000 | 0x7FFFFFFF ||  0x00000000  | COMPLETE (2c) -> PASS
+        677 | SEQ#0218 | MUL    | 0x00000000 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+        678 | SEQ#0218 | MUL    | 0x00000000 | 0x80000000 ||  0x00000000  | COMPLETE (2c) -> PASS
+        679 | SEQ#0219 | MUL    | 0x00000001 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+        680 | SEQ#0219 | MUL    | 0x00000001 | 0x00000001 ||  0x00000001  | COMPLETE (2c) -> PASS
+        681 | SEQ#0220 | MUL    | 0x00000001 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        682 | SEQ#0220 | MUL    | 0x00000001 | 0xFFFFFFFF ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+        683 | SEQ#0221 | MUL    | 0x00000001 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        684 | SEQ#0221 | MUL    | 0x00000001 | 0x7FFFFFFF ||  0x7FFFFFFF  | COMPLETE (2c) -> PASS
+        685 | SEQ#0222 | MUL    | 0x00000001 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+        686 | SEQ#0222 | MUL    | 0x00000001 | 0x80000000 ||  0x80000000  | COMPLETE (2c) -> PASS
+        687 | SEQ#0223 | MUL    | 0xFFFFFFFF | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+        688 | SEQ#0223 | MUL    | 0xFFFFFFFF | 0x00000001 ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+        689 | SEQ#0224 | MUL    | 0xFFFFFFFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        690 | SEQ#0224 | MUL    | 0xFFFFFFFF | 0xFFFFFFFF ||  0x00000001  | COMPLETE (2c) -> PASS
+        691 | SEQ#0225 | MUL    | 0xFFFFFFFF | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        692 | SEQ#0225 | MUL    | 0xFFFFFFFF | 0x7FFFFFFF ||  0x80000001  | COMPLETE (2c) -> PASS
+        693 | SEQ#0226 | MUL    | 0xFFFFFFFF | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+        694 | SEQ#0226 | MUL    | 0xFFFFFFFF | 0x80000000 ||  0x80000000  | COMPLETE (2c) -> PASS
+        695 | SEQ#0227 | MUL    | 0x7FFFFFFF | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+        696 | SEQ#0227 | MUL    | 0x7FFFFFFF | 0x00000001 ||  0x7FFFFFFF  | COMPLETE (2c) -> PASS
+        697 | SEQ#0228 | MUL    | 0x7FFFFFFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        698 | SEQ#0228 | MUL    | 0x7FFFFFFF | 0xFFFFFFFF ||  0x80000001  | COMPLETE (2c) -> PASS
+        699 | SEQ#0229 | MUL    | 0x7FFFFFFF | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        700 | SEQ#0229 | MUL    | 0x7FFFFFFF | 0x7FFFFFFF ||  0x00000001  | COMPLETE (2c) -> PASS
+        701 | SEQ#0230 | MUL    | 0x7FFFFFFF | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+        702 | SEQ#0230 | MUL    | 0x7FFFFFFF | 0x80000000 ||  0x80000000  | COMPLETE (2c) -> PASS
+        703 | SEQ#0231 | MUL    | 0x80000000 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+        704 | SEQ#0231 | MUL    | 0x80000000 | 0x00000001 ||  0x80000000  | COMPLETE (2c) -> PASS
+        705 | SEQ#0232 | MUL    | 0x80000000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        706 | SEQ#0232 | MUL    | 0x80000000 | 0xFFFFFFFF ||  0x80000000  | COMPLETE (2c) -> PASS
+        707 | SEQ#0233 | MUL    | 0x80000000 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        708 | SEQ#0233 | MUL    | 0x80000000 | 0x7FFFFFFF ||  0x80000000  | COMPLETE (2c) -> PASS
+        709 | SEQ#0234 | MUL    | 0x80000000 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+        710 | SEQ#0234 | MUL    | 0x80000000 | 0x80000000 ||  0x00000000  | COMPLETE (2c) -> PASS
+        711 | SEQ#0235 | MULH   | 0x00000000 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+        712 | SEQ#0235 | MULH   | 0x00000000 | 0x00000001 ||  0x00000000  | COMPLETE (2c) -> PASS
+        713 | SEQ#0236 | MULH   | 0x00000000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        714 | SEQ#0236 | MULH   | 0x00000000 | 0xFFFFFFFF ||  0x00000000  | COMPLETE (2c) -> PASS
+        715 | SEQ#0237 | MULH   | 0x00000000 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        716 | SEQ#0237 | MULH   | 0x00000000 | 0x7FFFFFFF ||  0x00000000  | COMPLETE (2c) -> PASS
+        717 | SEQ#0238 | MULH   | 0x00000000 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+        718 | SEQ#0238 | MULH   | 0x00000000 | 0x80000000 ||  0x00000000  | COMPLETE (2c) -> PASS
+        719 | SEQ#0239 | MULH   | 0x00000001 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+        720 | SEQ#0239 | MULH   | 0x00000001 | 0x00000001 ||  0x00000000  | COMPLETE (2c) -> PASS
+        721 | SEQ#0240 | MULH   | 0x00000001 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        722 | SEQ#0240 | MULH   | 0x00000001 | 0xFFFFFFFF ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+        723 | SEQ#0241 | MULH   | 0x00000001 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        724 | SEQ#0241 | MULH   | 0x00000001 | 0x7FFFFFFF ||  0x00000000  | COMPLETE (2c) -> PASS
+        725 | SEQ#0242 | MULH   | 0x00000001 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+        726 | SEQ#0242 | MULH   | 0x00000001 | 0x80000000 ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+        727 | SEQ#0243 | MULH   | 0xFFFFFFFF | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+        728 | SEQ#0243 | MULH   | 0xFFFFFFFF | 0x00000001 ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+        729 | SEQ#0244 | MULH   | 0xFFFFFFFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        730 | SEQ#0244 | MULH   | 0xFFFFFFFF | 0xFFFFFFFF ||  0x00000000  | COMPLETE (2c) -> PASS
+        731 | SEQ#0245 | MULH   | 0xFFFFFFFF | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        732 | SEQ#0245 | MULH   | 0xFFFFFFFF | 0x7FFFFFFF ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+        733 | SEQ#0246 | MULH   | 0xFFFFFFFF | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+        734 | SEQ#0246 | MULH   | 0xFFFFFFFF | 0x80000000 ||  0x00000000  | COMPLETE (2c) -> PASS
+        735 | SEQ#0247 | MULH   | 0x7FFFFFFF | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+        736 | SEQ#0247 | MULH   | 0x7FFFFFFF | 0x00000001 ||  0x00000000  | COMPLETE (2c) -> PASS
+        737 | SEQ#0248 | MULH   | 0x7FFFFFFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        738 | SEQ#0248 | MULH   | 0x7FFFFFFF | 0xFFFFFFFF ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+        739 | SEQ#0249 | MULH   | 0x7FFFFFFF | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        740 | SEQ#0249 | MULH   | 0x7FFFFFFF | 0x7FFFFFFF ||  0x3FFFFFFF  | COMPLETE (2c) -> PASS
+        741 | SEQ#0250 | MULH   | 0x7FFFFFFF | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+        742 | SEQ#0250 | MULH   | 0x7FFFFFFF | 0x80000000 ||  0xC0000000  | COMPLETE (2c) -> PASS
+        743 | SEQ#0251 | MULH   | 0x80000000 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+        744 | SEQ#0251 | MULH   | 0x80000000 | 0x00000001 ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+        745 | SEQ#0252 | MULH   | 0x80000000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        746 | SEQ#0252 | MULH   | 0x80000000 | 0xFFFFFFFF ||  0x00000000  | COMPLETE (2c) -> PASS
+        747 | SEQ#0253 | MULH   | 0x80000000 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        748 | SEQ#0253 | MULH   | 0x80000000 | 0x7FFFFFFF ||  0xC0000000  | COMPLETE (2c) -> PASS
+        749 | SEQ#0254 | MULH   | 0x80000000 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+        750 | SEQ#0254 | MULH   | 0x80000000 | 0x80000000 ||  0x40000000  | COMPLETE (2c) -> PASS
+        751 | SEQ#0255 | MULHSU | 0x00000000 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+        752 | SEQ#0255 | MULHSU | 0x00000000 | 0x00000001 ||  0x00000000  | COMPLETE (2c) -> PASS
+        753 | SEQ#0256 | MULHSU | 0x00000000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        754 | SEQ#0256 | MULHSU | 0x00000000 | 0xFFFFFFFF ||  0x00000000  | COMPLETE (2c) -> PASS
+        755 | SEQ#0257 | MULHSU | 0x00000000 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        756 | SEQ#0257 | MULHSU | 0x00000000 | 0x7FFFFFFF ||  0x00000000  | COMPLETE (2c) -> PASS
+        757 | SEQ#0258 | MULHSU | 0x00000000 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+        758 | SEQ#0258 | MULHSU | 0x00000000 | 0x80000000 ||  0x00000000  | COMPLETE (2c) -> PASS
+        759 | SEQ#0259 | MULHSU | 0x00000001 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+        760 | SEQ#0259 | MULHSU | 0x00000001 | 0x00000001 ||  0x00000000  | COMPLETE (2c) -> PASS
+        761 | SEQ#0260 | MULHSU | 0x00000001 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        762 | SEQ#0260 | MULHSU | 0x00000001 | 0xFFFFFFFF ||  0x00000000  | COMPLETE (2c) -> PASS
+        763 | SEQ#0261 | MULHSU | 0x00000001 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        764 | SEQ#0261 | MULHSU | 0x00000001 | 0x7FFFFFFF ||  0x00000000  | COMPLETE (2c) -> PASS
+        765 | SEQ#0262 | MULHSU | 0x00000001 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+        766 | SEQ#0262 | MULHSU | 0x00000001 | 0x80000000 ||  0x00000000  | COMPLETE (2c) -> PASS
+        767 | SEQ#0263 | MULHSU | 0xFFFFFFFF | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+        768 | SEQ#0263 | MULHSU | 0xFFFFFFFF | 0x00000001 ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+        769 | SEQ#0264 | MULHSU | 0xFFFFFFFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        770 | SEQ#0264 | MULHSU | 0xFFFFFFFF | 0xFFFFFFFF ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+        771 | SEQ#0265 | MULHSU | 0xFFFFFFFF | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        772 | SEQ#0265 | MULHSU | 0xFFFFFFFF | 0x7FFFFFFF ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+        773 | SEQ#0266 | MULHSU | 0xFFFFFFFF | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+        774 | SEQ#0266 | MULHSU | 0xFFFFFFFF | 0x80000000 ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+        775 | SEQ#0267 | MULHSU | 0x7FFFFFFF | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+        776 | SEQ#0267 | MULHSU | 0x7FFFFFFF | 0x00000001 ||  0x00000000  | COMPLETE (2c) -> PASS
+        777 | SEQ#0268 | MULHSU | 0x7FFFFFFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        778 | SEQ#0268 | MULHSU | 0x7FFFFFFF | 0xFFFFFFFF ||  0x7FFFFFFE  | COMPLETE (2c) -> PASS
+        779 | SEQ#0269 | MULHSU | 0x7FFFFFFF | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        780 | SEQ#0269 | MULHSU | 0x7FFFFFFF | 0x7FFFFFFF ||  0x3FFFFFFF  | COMPLETE (2c) -> PASS
+        781 | SEQ#0270 | MULHSU | 0x7FFFFFFF | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+        782 | SEQ#0270 | MULHSU | 0x7FFFFFFF | 0x80000000 ||  0x3FFFFFFF  | COMPLETE (2c) -> PASS
+        783 | SEQ#0271 | MULHSU | 0x80000000 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+        784 | SEQ#0271 | MULHSU | 0x80000000 | 0x00000001 ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+        785 | SEQ#0272 | MULHSU | 0x80000000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        786 | SEQ#0272 | MULHSU | 0x80000000 | 0xFFFFFFFF ||  0x80000000  | COMPLETE (2c) -> PASS
+        787 | SEQ#0273 | MULHSU | 0x80000000 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        788 | SEQ#0273 | MULHSU | 0x80000000 | 0x7FFFFFFF ||  0xC0000000  | COMPLETE (2c) -> PASS
+        789 | SEQ#0274 | MULHSU | 0x80000000 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+        790 | SEQ#0274 | MULHSU | 0x80000000 | 0x80000000 ||  0xC0000000  | COMPLETE (2c) -> PASS
+        791 | SEQ#0275 | MULHU  | 0x00000000 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+        792 | SEQ#0275 | MULHU  | 0x00000000 | 0x00000001 ||  0x00000000  | COMPLETE (2c) -> PASS
+        793 | SEQ#0276 | MULHU  | 0x00000000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        794 | SEQ#0276 | MULHU  | 0x00000000 | 0xFFFFFFFF ||  0x00000000  | COMPLETE (2c) -> PASS
+        795 | SEQ#0277 | MULHU  | 0x00000000 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        796 | SEQ#0277 | MULHU  | 0x00000000 | 0x7FFFFFFF ||  0x00000000  | COMPLETE (2c) -> PASS
+        797 | SEQ#0278 | MULHU  | 0x00000000 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+        798 | SEQ#0278 | MULHU  | 0x00000000 | 0x80000000 ||  0x00000000  | COMPLETE (2c) -> PASS
+        799 | SEQ#0279 | MULHU  | 0x00000001 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+        800 | SEQ#0279 | MULHU  | 0x00000001 | 0x00000001 ||  0x00000000  | COMPLETE (2c) -> PASS
+        801 | SEQ#0280 | MULHU  | 0x00000001 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        802 | SEQ#0280 | MULHU  | 0x00000001 | 0xFFFFFFFF ||  0x00000000  | COMPLETE (2c) -> PASS
+        803 | SEQ#0281 | MULHU  | 0x00000001 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        804 | SEQ#0281 | MULHU  | 0x00000001 | 0x7FFFFFFF ||  0x00000000  | COMPLETE (2c) -> PASS
+        805 | SEQ#0282 | MULHU  | 0x00000001 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+        806 | SEQ#0282 | MULHU  | 0x00000001 | 0x80000000 ||  0x00000000  | COMPLETE (2c) -> PASS
+        807 | SEQ#0283 | MULHU  | 0xFFFFFFFF | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+        808 | SEQ#0283 | MULHU  | 0xFFFFFFFF | 0x00000001 ||  0x00000000  | COMPLETE (2c) -> PASS
+        809 | SEQ#0284 | MULHU  | 0xFFFFFFFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        810 | SEQ#0284 | MULHU  | 0xFFFFFFFF | 0xFFFFFFFF ||  0xFFFFFFFE  | COMPLETE (2c) -> PASS
+        811 | SEQ#0285 | MULHU  | 0xFFFFFFFF | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        812 | SEQ#0285 | MULHU  | 0xFFFFFFFF | 0x7FFFFFFF ||  0x7FFFFFFE  | COMPLETE (2c) -> PASS
+        813 | SEQ#0286 | MULHU  | 0xFFFFFFFF | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+        814 | SEQ#0286 | MULHU  | 0xFFFFFFFF | 0x80000000 ||  0x7FFFFFFF  | COMPLETE (2c) -> PASS
+        815 | SEQ#0287 | MULHU  | 0x7FFFFFFF | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+        816 | SEQ#0287 | MULHU  | 0x7FFFFFFF | 0x00000001 ||  0x00000000  | COMPLETE (2c) -> PASS
+        817 | SEQ#0288 | MULHU  | 0x7FFFFFFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        818 | SEQ#0288 | MULHU  | 0x7FFFFFFF | 0xFFFFFFFF ||  0x7FFFFFFE  | COMPLETE (2c) -> PASS
+        819 | SEQ#0289 | MULHU  | 0x7FFFFFFF | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        820 | SEQ#0289 | MULHU  | 0x7FFFFFFF | 0x7FFFFFFF ||  0x3FFFFFFF  | COMPLETE (2c) -> PASS
+        821 | SEQ#0290 | MULHU  | 0x7FFFFFFF | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+        822 | SEQ#0290 | MULHU  | 0x7FFFFFFF | 0x80000000 ||  0x3FFFFFFF  | COMPLETE (2c) -> PASS
+        823 | SEQ#0291 | MULHU  | 0x80000000 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+        824 | SEQ#0291 | MULHU  | 0x80000000 | 0x00000001 ||  0x00000000  | COMPLETE (2c) -> PASS
+        825 | SEQ#0292 | MULHU  | 0x80000000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        826 | SEQ#0292 | MULHU  | 0x80000000 | 0xFFFFFFFF ||  0x7FFFFFFF  | COMPLETE (2c) -> PASS
+        827 | SEQ#0293 | MULHU  | 0x80000000 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+        828 | SEQ#0293 | MULHU  | 0x80000000 | 0x7FFFFFFF ||  0x3FFFFFFF  | COMPLETE (2c) -> PASS
+        829 | SEQ#0294 | MULHU  | 0x80000000 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+        830 | SEQ#0294 | MULHU  | 0x80000000 | 0x80000000 ||  0x40000000  | COMPLETE (2c) -> PASS
+        831 | SEQ#0295 | DIV    | 0x00000000 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+   832..848 | SEQ#0295 | DIV    | 0x00000000 | 0x00000001 ||      -       | STALLED (busy=1) (17c)
+        849 | SEQ#0295 | DIV    | 0x00000000 | 0x00000001 ||  0x00000000  | COMPLETE (19c) -> PASS
+        850 | SEQ#0296 | DIV    | 0x00000000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+   851..867 | SEQ#0296 | DIV    | 0x00000000 | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
+        868 | SEQ#0296 | DIV    | 0x00000000 | 0xFFFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
+        869 | SEQ#0297 | DIV    | 0x00000000 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+   870..886 | SEQ#0297 | DIV    | 0x00000000 | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
+        887 | SEQ#0297 | DIV    | 0x00000000 | 0x7FFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
+        888 | SEQ#0298 | DIV    | 0x00000000 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+   889..905 | SEQ#0298 | DIV    | 0x00000000 | 0x80000000 ||      -       | STALLED (busy=1) (17c)
+        906 | SEQ#0298 | DIV    | 0x00000000 | 0x80000000 ||  0x00000000  | COMPLETE (19c) -> PASS
+        907 | SEQ#0299 | DIV    | 0x00000001 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+   908..924 | SEQ#0299 | DIV    | 0x00000001 | 0x00000001 ||      -       | STALLED (busy=1) (17c)
+        925 | SEQ#0299 | DIV    | 0x00000001 | 0x00000001 ||  0x00000001  | COMPLETE (19c) -> PASS
+        926 | SEQ#0300 | DIV    | 0x00000001 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+   927..943 | SEQ#0300 | DIV    | 0x00000001 | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
+        944 | SEQ#0300 | DIV    | 0x00000001 | 0xFFFFFFFF ||  0xFFFFFFFF  | COMPLETE (19c) -> PASS
+        945 | SEQ#0301 | DIV    | 0x00000001 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+   946..962 | SEQ#0301 | DIV    | 0x00000001 | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
+        963 | SEQ#0301 | DIV    | 0x00000001 | 0x7FFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
+        964 | SEQ#0302 | DIV    | 0x00000001 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+   965..981 | SEQ#0302 | DIV    | 0x00000001 | 0x80000000 ||      -       | STALLED (busy=1) (17c)
+        982 | SEQ#0302 | DIV    | 0x00000001 | 0x80000000 ||  0x00000000  | COMPLETE (19c) -> PASS
+        983 | SEQ#0303 | DIV    | 0xFFFFFFFF | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+  984..1000 | SEQ#0303 | DIV    | 0xFFFFFFFF | 0x00000001 ||      -       | STALLED (busy=1) (17c)
+       1001 | SEQ#0303 | DIV    | 0xFFFFFFFF | 0x00000001 ||  0xFFFFFFFF  | COMPLETE (19c) -> PASS
+       1002 | SEQ#0304 | DIV    | 0xFFFFFFFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 1003..1019 | SEQ#0304 | DIV    | 0xFFFFFFFF | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
+       1020 | SEQ#0304 | DIV    | 0xFFFFFFFF | 0xFFFFFFFF ||  0x00000001  | COMPLETE (19c) -> PASS
+       1021 | SEQ#0305 | DIV    | 0xFFFFFFFF | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 1022..1038 | SEQ#0305 | DIV    | 0xFFFFFFFF | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
+       1039 | SEQ#0305 | DIV    | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
+       1040 | SEQ#0306 | DIV    | 0xFFFFFFFF | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+ 1041..1057 | SEQ#0306 | DIV    | 0xFFFFFFFF | 0x80000000 ||      -       | STALLED (busy=1) (17c)
+       1058 | SEQ#0306 | DIV    | 0xFFFFFFFF | 0x80000000 ||  0x00000000  | COMPLETE (19c) -> PASS
+       1059 | SEQ#0307 | DIV    | 0x7FFFFFFF | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+ 1060..1076 | SEQ#0307 | DIV    | 0x7FFFFFFF | 0x00000001 ||      -       | STALLED (busy=1) (17c)
+       1077 | SEQ#0307 | DIV    | 0x7FFFFFFF | 0x00000001 ||  0x7FFFFFFF  | COMPLETE (19c) -> PASS
+       1078 | SEQ#0308 | DIV    | 0x7FFFFFFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 1079..1095 | SEQ#0308 | DIV    | 0x7FFFFFFF | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
+       1096 | SEQ#0308 | DIV    | 0x7FFFFFFF | 0xFFFFFFFF ||  0x80000001  | COMPLETE (19c) -> PASS
+       1097 | SEQ#0309 | DIV    | 0x7FFFFFFF | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 1098..1114 | SEQ#0309 | DIV    | 0x7FFFFFFF | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
+       1115 | SEQ#0309 | DIV    | 0x7FFFFFFF | 0x7FFFFFFF ||  0x00000001  | COMPLETE (19c) -> PASS
+       1116 | SEQ#0310 | DIV    | 0x7FFFFFFF | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+ 1117..1133 | SEQ#0310 | DIV    | 0x7FFFFFFF | 0x80000000 ||      -       | STALLED (busy=1) (17c)
+       1134 | SEQ#0310 | DIV    | 0x7FFFFFFF | 0x80000000 ||  0x00000000  | COMPLETE (19c) -> PASS
+       1135 | SEQ#0311 | DIV    | 0x80000000 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+ 1136..1152 | SEQ#0311 | DIV    | 0x80000000 | 0x00000001 ||      -       | STALLED (busy=1) (17c)
+       1153 | SEQ#0311 | DIV    | 0x80000000 | 0x00000001 ||  0x80000000  | COMPLETE (19c) -> PASS
+       1154 | SEQ#0312 | DIV    | 0x80000000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 1155..1171 | SEQ#0312 | DIV    | 0x80000000 | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
+       1172 | SEQ#0312 | DIV    | 0x80000000 | 0xFFFFFFFF ||  0x80000000  | COMPLETE (19c) -> PASS
+       1173 | SEQ#0313 | DIV    | 0x80000000 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 1174..1190 | SEQ#0313 | DIV    | 0x80000000 | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
+       1191 | SEQ#0313 | DIV    | 0x80000000 | 0x7FFFFFFF ||  0xFFFFFFFF  | COMPLETE (19c) -> PASS
+       1192 | SEQ#0314 | DIV    | 0x80000000 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+ 1193..1209 | SEQ#0314 | DIV    | 0x80000000 | 0x80000000 ||      -       | STALLED (busy=1) (17c)
+       1210 | SEQ#0314 | DIV    | 0x80000000 | 0x80000000 ||  0x00000001  | COMPLETE (19c) -> PASS
+       1211 | SEQ#0315 | DIVU   | 0x00000000 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+ 1212..1228 | SEQ#0315 | DIVU   | 0x00000000 | 0x00000001 ||      -       | STALLED (busy=1) (17c)
+       1229 | SEQ#0315 | DIVU   | 0x00000000 | 0x00000001 ||  0x00000000  | COMPLETE (19c) -> PASS
+       1230 | SEQ#0316 | DIVU   | 0x00000000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 1231..1247 | SEQ#0316 | DIVU   | 0x00000000 | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
+       1248 | SEQ#0316 | DIVU   | 0x00000000 | 0xFFFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
+       1249 | SEQ#0317 | DIVU   | 0x00000000 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 1250..1266 | SEQ#0317 | DIVU   | 0x00000000 | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
+       1267 | SEQ#0317 | DIVU   | 0x00000000 | 0x7FFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
+       1268 | SEQ#0318 | DIVU   | 0x00000000 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+ 1269..1285 | SEQ#0318 | DIVU   | 0x00000000 | 0x80000000 ||      -       | STALLED (busy=1) (17c)
+       1286 | SEQ#0318 | DIVU   | 0x00000000 | 0x80000000 ||  0x00000000  | COMPLETE (19c) -> PASS
+       1287 | SEQ#0319 | DIVU   | 0x00000001 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+ 1288..1304 | SEQ#0319 | DIVU   | 0x00000001 | 0x00000001 ||      -       | STALLED (busy=1) (17c)
+       1305 | SEQ#0319 | DIVU   | 0x00000001 | 0x00000001 ||  0x00000001  | COMPLETE (19c) -> PASS
+       1306 | SEQ#0320 | DIVU   | 0x00000001 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 1307..1323 | SEQ#0320 | DIVU   | 0x00000001 | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
+       1324 | SEQ#0320 | DIVU   | 0x00000001 | 0xFFFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
+       1325 | SEQ#0321 | DIVU   | 0x00000001 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 1326..1342 | SEQ#0321 | DIVU   | 0x00000001 | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
+       1343 | SEQ#0321 | DIVU   | 0x00000001 | 0x7FFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
+       1344 | SEQ#0322 | DIVU   | 0x00000001 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+ 1345..1361 | SEQ#0322 | DIVU   | 0x00000001 | 0x80000000 ||      -       | STALLED (busy=1) (17c)
+       1362 | SEQ#0322 | DIVU   | 0x00000001 | 0x80000000 ||  0x00000000  | COMPLETE (19c) -> PASS
+       1363 | SEQ#0323 | DIVU   | 0xFFFFFFFF | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+ 1364..1380 | SEQ#0323 | DIVU   | 0xFFFFFFFF | 0x00000001 ||      -       | STALLED (busy=1) (17c)
+       1381 | SEQ#0323 | DIVU   | 0xFFFFFFFF | 0x00000001 ||  0xFFFFFFFF  | COMPLETE (19c) -> PASS
+       1382 | SEQ#0324 | DIVU   | 0xFFFFFFFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 1383..1399 | SEQ#0324 | DIVU   | 0xFFFFFFFF | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
+       1400 | SEQ#0324 | DIVU   | 0xFFFFFFFF | 0xFFFFFFFF ||  0x00000001  | COMPLETE (19c) -> PASS
+       1401 | SEQ#0325 | DIVU   | 0xFFFFFFFF | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 1402..1418 | SEQ#0325 | DIVU   | 0xFFFFFFFF | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
+       1419 | SEQ#0325 | DIVU   | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000002  | COMPLETE (19c) -> PASS
+       1420 | SEQ#0326 | DIVU   | 0xFFFFFFFF | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+ 1421..1437 | SEQ#0326 | DIVU   | 0xFFFFFFFF | 0x80000000 ||      -       | STALLED (busy=1) (17c)
+       1438 | SEQ#0326 | DIVU   | 0xFFFFFFFF | 0x80000000 ||  0x00000001  | COMPLETE (19c) -> PASS
+       1439 | SEQ#0327 | DIVU   | 0x7FFFFFFF | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+ 1440..1456 | SEQ#0327 | DIVU   | 0x7FFFFFFF | 0x00000001 ||      -       | STALLED (busy=1) (17c)
+       1457 | SEQ#0327 | DIVU   | 0x7FFFFFFF | 0x00000001 ||  0x7FFFFFFF  | COMPLETE (19c) -> PASS
+       1458 | SEQ#0328 | DIVU   | 0x7FFFFFFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 1459..1475 | SEQ#0328 | DIVU   | 0x7FFFFFFF | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
+       1476 | SEQ#0328 | DIVU   | 0x7FFFFFFF | 0xFFFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
+       1477 | SEQ#0329 | DIVU   | 0x7FFFFFFF | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 1478..1494 | SEQ#0329 | DIVU   | 0x7FFFFFFF | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
+       1495 | SEQ#0329 | DIVU   | 0x7FFFFFFF | 0x7FFFFFFF ||  0x00000001  | COMPLETE (19c) -> PASS
+       1496 | SEQ#0330 | DIVU   | 0x7FFFFFFF | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+ 1497..1513 | SEQ#0330 | DIVU   | 0x7FFFFFFF | 0x80000000 ||      -       | STALLED (busy=1) (17c)
+       1514 | SEQ#0330 | DIVU   | 0x7FFFFFFF | 0x80000000 ||  0x00000000  | COMPLETE (19c) -> PASS
+       1515 | SEQ#0331 | DIVU   | 0x80000000 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+ 1516..1532 | SEQ#0331 | DIVU   | 0x80000000 | 0x00000001 ||      -       | STALLED (busy=1) (17c)
+       1533 | SEQ#0331 | DIVU   | 0x80000000 | 0x00000001 ||  0x80000000  | COMPLETE (19c) -> PASS
+       1534 | SEQ#0332 | DIVU   | 0x80000000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 1535..1551 | SEQ#0332 | DIVU   | 0x80000000 | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
+       1552 | SEQ#0332 | DIVU   | 0x80000000 | 0xFFFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
+       1553 | SEQ#0333 | DIVU   | 0x80000000 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 1554..1570 | SEQ#0333 | DIVU   | 0x80000000 | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
+       1571 | SEQ#0333 | DIVU   | 0x80000000 | 0x7FFFFFFF ||  0x00000001  | COMPLETE (19c) -> PASS
+       1572 | SEQ#0334 | DIVU   | 0x80000000 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+ 1573..1589 | SEQ#0334 | DIVU   | 0x80000000 | 0x80000000 ||      -       | STALLED (busy=1) (17c)
+       1590 | SEQ#0334 | DIVU   | 0x80000000 | 0x80000000 ||  0x00000001  | COMPLETE (19c) -> PASS
+       1591 | SEQ#0335 | REM    | 0x00000000 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+ 1592..1608 | SEQ#0335 | REM    | 0x00000000 | 0x00000001 ||      -       | STALLED (busy=1) (17c)
+       1609 | SEQ#0335 | REM    | 0x00000000 | 0x00000001 ||  0x00000000  | COMPLETE (19c) -> PASS
+       1610 | SEQ#0336 | REM    | 0x00000000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 1611..1627 | SEQ#0336 | REM    | 0x00000000 | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
+       1628 | SEQ#0336 | REM    | 0x00000000 | 0xFFFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
+       1629 | SEQ#0337 | REM    | 0x00000000 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 1630..1646 | SEQ#0337 | REM    | 0x00000000 | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
+       1647 | SEQ#0337 | REM    | 0x00000000 | 0x7FFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
+       1648 | SEQ#0338 | REM    | 0x00000000 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+ 1649..1665 | SEQ#0338 | REM    | 0x00000000 | 0x80000000 ||      -       | STALLED (busy=1) (17c)
+       1666 | SEQ#0338 | REM    | 0x00000000 | 0x80000000 ||  0x00000000  | COMPLETE (19c) -> PASS
+       1667 | SEQ#0339 | REM    | 0x00000001 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+ 1668..1684 | SEQ#0339 | REM    | 0x00000001 | 0x00000001 ||      -       | STALLED (busy=1) (17c)
+       1685 | SEQ#0339 | REM    | 0x00000001 | 0x00000001 ||  0x00000000  | COMPLETE (19c) -> PASS
+       1686 | SEQ#0340 | REM    | 0x00000001 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 1687..1703 | SEQ#0340 | REM    | 0x00000001 | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
+       1704 | SEQ#0340 | REM    | 0x00000001 | 0xFFFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
+       1705 | SEQ#0341 | REM    | 0x00000001 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 1706..1722 | SEQ#0341 | REM    | 0x00000001 | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
+       1723 | SEQ#0341 | REM    | 0x00000001 | 0x7FFFFFFF ||  0x00000001  | COMPLETE (19c) -> PASS
+       1724 | SEQ#0342 | REM    | 0x00000001 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+ 1725..1741 | SEQ#0342 | REM    | 0x00000001 | 0x80000000 ||      -       | STALLED (busy=1) (17c)
+       1742 | SEQ#0342 | REM    | 0x00000001 | 0x80000000 ||  0x00000001  | COMPLETE (19c) -> PASS
+       1743 | SEQ#0343 | REM    | 0xFFFFFFFF | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+ 1744..1760 | SEQ#0343 | REM    | 0xFFFFFFFF | 0x00000001 ||      -       | STALLED (busy=1) (17c)
+       1761 | SEQ#0343 | REM    | 0xFFFFFFFF | 0x00000001 ||  0x00000000  | COMPLETE (19c) -> PASS
+       1762 | SEQ#0344 | REM    | 0xFFFFFFFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 1763..1779 | SEQ#0344 | REM    | 0xFFFFFFFF | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
+       1780 | SEQ#0344 | REM    | 0xFFFFFFFF | 0xFFFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
+       1781 | SEQ#0345 | REM    | 0xFFFFFFFF | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 1782..1798 | SEQ#0345 | REM    | 0xFFFFFFFF | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
+       1799 | SEQ#0345 | REM    | 0xFFFFFFFF | 0x7FFFFFFF ||  0xFFFFFFFF  | COMPLETE (19c) -> PASS
+       1800 | SEQ#0346 | REM    | 0xFFFFFFFF | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+ 1801..1817 | SEQ#0346 | REM    | 0xFFFFFFFF | 0x80000000 ||      -       | STALLED (busy=1) (17c)
+       1818 | SEQ#0346 | REM    | 0xFFFFFFFF | 0x80000000 ||  0xFFFFFFFF  | COMPLETE (19c) -> PASS
+       1819 | SEQ#0347 | REM    | 0x7FFFFFFF | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+ 1820..1836 | SEQ#0347 | REM    | 0x7FFFFFFF | 0x00000001 ||      -       | STALLED (busy=1) (17c)
+       1837 | SEQ#0347 | REM    | 0x7FFFFFFF | 0x00000001 ||  0x00000000  | COMPLETE (19c) -> PASS
+       1838 | SEQ#0348 | REM    | 0x7FFFFFFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 1839..1855 | SEQ#0348 | REM    | 0x7FFFFFFF | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
+       1856 | SEQ#0348 | REM    | 0x7FFFFFFF | 0xFFFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
+       1857 | SEQ#0349 | REM    | 0x7FFFFFFF | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 1858..1874 | SEQ#0349 | REM    | 0x7FFFFFFF | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
+       1875 | SEQ#0349 | REM    | 0x7FFFFFFF | 0x7FFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
+       1876 | SEQ#0350 | REM    | 0x7FFFFFFF | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+ 1877..1893 | SEQ#0350 | REM    | 0x7FFFFFFF | 0x80000000 ||      -       | STALLED (busy=1) (17c)
+       1894 | SEQ#0350 | REM    | 0x7FFFFFFF | 0x80000000 ||  0x7FFFFFFF  | COMPLETE (19c) -> PASS
+       1895 | SEQ#0351 | REM    | 0x80000000 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+ 1896..1912 | SEQ#0351 | REM    | 0x80000000 | 0x00000001 ||      -       | STALLED (busy=1) (17c)
+       1913 | SEQ#0351 | REM    | 0x80000000 | 0x00000001 ||  0x00000000  | COMPLETE (19c) -> PASS
+       1914 | SEQ#0352 | REM    | 0x80000000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 1915..1931 | SEQ#0352 | REM    | 0x80000000 | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
+       1932 | SEQ#0352 | REM    | 0x80000000 | 0xFFFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
+       1933 | SEQ#0353 | REM    | 0x80000000 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 1934..1950 | SEQ#0353 | REM    | 0x80000000 | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
+       1951 | SEQ#0353 | REM    | 0x80000000 | 0x7FFFFFFF ||  0xFFFFFFFF  | COMPLETE (19c) -> PASS
+       1952 | SEQ#0354 | REM    | 0x80000000 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+ 1953..1969 | SEQ#0354 | REM    | 0x80000000 | 0x80000000 ||      -       | STALLED (busy=1) (17c)
+       1970 | SEQ#0354 | REM    | 0x80000000 | 0x80000000 ||  0x00000000  | COMPLETE (19c) -> PASS
+       1971 | SEQ#0355 | REMU   | 0x00000000 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+ 1972..1988 | SEQ#0355 | REMU   | 0x00000000 | 0x00000001 ||      -       | STALLED (busy=1) (17c)
+       1989 | SEQ#0355 | REMU   | 0x00000000 | 0x00000001 ||  0x00000000  | COMPLETE (19c) -> PASS
+       1990 | SEQ#0356 | REMU   | 0x00000000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 1991..2007 | SEQ#0356 | REMU   | 0x00000000 | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
+       2008 | SEQ#0356 | REMU   | 0x00000000 | 0xFFFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
+       2009 | SEQ#0357 | REMU   | 0x00000000 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 2010..2026 | SEQ#0357 | REMU   | 0x00000000 | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
+       2027 | SEQ#0357 | REMU   | 0x00000000 | 0x7FFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
+       2028 | SEQ#0358 | REMU   | 0x00000000 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+ 2029..2045 | SEQ#0358 | REMU   | 0x00000000 | 0x80000000 ||      -       | STALLED (busy=1) (17c)
+       2046 | SEQ#0358 | REMU   | 0x00000000 | 0x80000000 ||  0x00000000  | COMPLETE (19c) -> PASS
+       2047 | SEQ#0359 | REMU   | 0x00000001 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+ 2048..2064 | SEQ#0359 | REMU   | 0x00000001 | 0x00000001 ||      -       | STALLED (busy=1) (17c)
+       2065 | SEQ#0359 | REMU   | 0x00000001 | 0x00000001 ||  0x00000000  | COMPLETE (19c) -> PASS
+       2066 | SEQ#0360 | REMU   | 0x00000001 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 2067..2083 | SEQ#0360 | REMU   | 0x00000001 | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
+       2084 | SEQ#0360 | REMU   | 0x00000001 | 0xFFFFFFFF ||  0x00000001  | COMPLETE (19c) -> PASS
+       2085 | SEQ#0361 | REMU   | 0x00000001 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 2086..2102 | SEQ#0361 | REMU   | 0x00000001 | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
+       2103 | SEQ#0361 | REMU   | 0x00000001 | 0x7FFFFFFF ||  0x00000001  | COMPLETE (19c) -> PASS
+       2104 | SEQ#0362 | REMU   | 0x00000001 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+ 2105..2121 | SEQ#0362 | REMU   | 0x00000001 | 0x80000000 ||      -       | STALLED (busy=1) (17c)
+       2122 | SEQ#0362 | REMU   | 0x00000001 | 0x80000000 ||  0x00000001  | COMPLETE (19c) -> PASS
+       2123 | SEQ#0363 | REMU   | 0xFFFFFFFF | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+ 2124..2140 | SEQ#0363 | REMU   | 0xFFFFFFFF | 0x00000001 ||      -       | STALLED (busy=1) (17c)
+       2141 | SEQ#0363 | REMU   | 0xFFFFFFFF | 0x00000001 ||  0x00000000  | COMPLETE (19c) -> PASS
+       2142 | SEQ#0364 | REMU   | 0xFFFFFFFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 2143..2159 | SEQ#0364 | REMU   | 0xFFFFFFFF | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
+       2160 | SEQ#0364 | REMU   | 0xFFFFFFFF | 0xFFFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
+       2161 | SEQ#0365 | REMU   | 0xFFFFFFFF | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 2162..2178 | SEQ#0365 | REMU   | 0xFFFFFFFF | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
+       2179 | SEQ#0365 | REMU   | 0xFFFFFFFF | 0x7FFFFFFF ||  0x00000001  | COMPLETE (19c) -> PASS
+       2180 | SEQ#0366 | REMU   | 0xFFFFFFFF | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+ 2181..2197 | SEQ#0366 | REMU   | 0xFFFFFFFF | 0x80000000 ||      -       | STALLED (busy=1) (17c)
+       2198 | SEQ#0366 | REMU   | 0xFFFFFFFF | 0x80000000 ||  0x7FFFFFFF  | COMPLETE (19c) -> PASS
+       2199 | SEQ#0367 | REMU   | 0x7FFFFFFF | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+ 2200..2216 | SEQ#0367 | REMU   | 0x7FFFFFFF | 0x00000001 ||      -       | STALLED (busy=1) (17c)
+       2217 | SEQ#0367 | REMU   | 0x7FFFFFFF | 0x00000001 ||  0x00000000  | COMPLETE (19c) -> PASS
+       2218 | SEQ#0368 | REMU   | 0x7FFFFFFF | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 2219..2235 | SEQ#0368 | REMU   | 0x7FFFFFFF | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
+       2236 | SEQ#0368 | REMU   | 0x7FFFFFFF | 0xFFFFFFFF ||  0x7FFFFFFF  | COMPLETE (19c) -> PASS
+       2237 | SEQ#0369 | REMU   | 0x7FFFFFFF | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 2238..2254 | SEQ#0369 | REMU   | 0x7FFFFFFF | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
+       2255 | SEQ#0369 | REMU   | 0x7FFFFFFF | 0x7FFFFFFF ||  0x00000000  | COMPLETE (19c) -> PASS
+       2256 | SEQ#0370 | REMU   | 0x7FFFFFFF | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+ 2257..2273 | SEQ#0370 | REMU   | 0x7FFFFFFF | 0x80000000 ||      -       | STALLED (busy=1) (17c)
+       2274 | SEQ#0370 | REMU   | 0x7FFFFFFF | 0x80000000 ||  0x7FFFFFFF  | COMPLETE (19c) -> PASS
+       2275 | SEQ#0371 | REMU   | 0x80000000 | 0x00000001 ||      -       | LAUNCH -> STALL (busy=1)
+ 2276..2292 | SEQ#0371 | REMU   | 0x80000000 | 0x00000001 ||      -       | STALLED (busy=1) (17c)
+       2293 | SEQ#0371 | REMU   | 0x80000000 | 0x00000001 ||  0x00000000  | COMPLETE (19c) -> PASS
+       2294 | SEQ#0372 | REMU   | 0x80000000 | 0xFFFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 2295..2311 | SEQ#0372 | REMU   | 0x80000000 | 0xFFFFFFFF ||      -       | STALLED (busy=1) (17c)
+       2312 | SEQ#0372 | REMU   | 0x80000000 | 0xFFFFFFFF ||  0x80000000  | COMPLETE (19c) -> PASS
+       2313 | SEQ#0373 | REMU   | 0x80000000 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+ 2314..2330 | SEQ#0373 | REMU   | 0x80000000 | 0x7FFFFFFF ||      -       | STALLED (busy=1) (17c)
+       2331 | SEQ#0373 | REMU   | 0x80000000 | 0x7FFFFFFF ||  0x00000001  | COMPLETE (19c) -> PASS
+       2332 | SEQ#0374 | REMU   | 0x80000000 | 0x80000000 ||      -       | LAUNCH -> STALL (busy=1)
+ 2333..2349 | SEQ#0374 | REMU   | 0x80000000 | 0x80000000 ||      -       | STALLED (busy=1) (17c)
+       2350 | SEQ#0374 | REMU   | 0x80000000 | 0x80000000 ||  0x00000000  | COMPLETE (19c) -> PASS
+       2351 | SEQ#0375 | MULHU  | 0x3CCF391B | 0x1B4A7F8B ||      -       | LAUNCH -> STALL (busy=1)
+       2352 | SEQ#0375 | MULHU  | 0x3CCF391B | 0x1B4A7F8B ||  0x067B8D38  | COMPLETE (2c) -> PASS
+       2353 |   IDLE   | IDLE   |     -      |     -      ||      -       | Idle bubble
+       2354 | SEQ#0376 | MULHU  | 0x94C00180 | 0x1712C481 ||      -       | LAUNCH -> STALL (busy=1)
+       2355 | SEQ#0376 | MULHU  | 0x94C00180 | 0x1712C481 ||  0x0D6827D0  | COMPLETE (2c) -> PASS
+       2356 | SEQ#0377 | MULH   | 0x86586887 | 0xE0C07C97 ||      -       | LAUNCH -> STALL (busy=1)
+       2357 | SEQ#0377 | MULH   | 0x86586887 | 0xE0C07C97 ||  0x0ED97A08  | COMPLETE (2c) -> PASS
+       2358 | SEQ#0378 | DIVU   | 0x0001FBDB | 0xE3D38000 ||      -       | LAUNCH -> STALL (busy=1)
+ 2359..2375 | SEQ#0378 | DIVU   | 0x0001FBDB | 0xE3D38000 ||      -       | STALLED (busy=1) (17c)
+       2376 | SEQ#0378 | DIVU   | 0x0001FBDB | 0xE3D38000 ||  0x00000000  | COMPLETE (19c) -> PASS
+       2377 | SEQ#0379 | REM    | 0x339D88AB | 0x8D0018BB ||      -       | LAUNCH -> STALL (busy=1)
+ 2378..2394 | SEQ#0379 | REM    | 0x339D88AB | 0x8D0018BB ||      -       | STALLED (busy=1) (17c)
+       2395 | SEQ#0379 | REM    | 0x339D88AB | 0x8D0018BB ||  0x339D88AB  | COMPLETE (19c) -> PASS
+       2396 | SEQ#0380 | MUL    | 0x43BF378D | 0x58B36B69 ||      -       | LAUNCH -> STALL (busy=1)
+       2397 | SEQ#0380 | MUL    | 0x43BF378D | 0x58B36B69 ||  0x053CB7D5  | COMPLETE (2c) -> PASS
+       2398 | SEQ#0381 | DIVU   | 0x2695C0CF | 0xBBAEA848 ||      -       | LAUNCH -> STALL (busy=1)
+ 2399..2415 | SEQ#0381 | DIVU   | 0x2695C0CF | 0xBBAEA848 ||      -       | STALLED (busy=1) (17c)
+       2416 | SEQ#0381 | DIVU   | 0x2695C0CF | 0xBBAEA848 ||  0x00000000  | COMPLETE (19c) -> PASS
+       2417 | SEQ#0382 | DIVU   | 0xF9D620EC | 0xF329A01B ||      -       | LAUNCH -> STALL (busy=1)
+ 2418..2434 | SEQ#0382 | DIVU   | 0xF9D620EC | 0xF329A01B ||      -       | STALLED (busy=1) (17c)
+       2435 | SEQ#0382 | DIVU   | 0xF9D620EC | 0xF329A01B ||  0x00000001  | COMPLETE (19c) -> PASS
+       2436 | SEQ#0383 | MULH   | 0xB1054D5B | 0x85BFFE20 ||      -       | LAUNCH -> STALL (busy=1)
+       2437 | SEQ#0383 | MULH   | 0xB1054D5B | 0x85BFFE20 ||  0x25B73863  | COMPLETE (2c) -> PASS
+       2438 | SEQ#0384 | MULHU  | 0xA4A51D58 | 0xCCEB3ACB ||      -       | LAUNCH -> STALL (busy=1)
+       2439 | SEQ#0384 | MULHU  | 0xA4A51D58 | 0xCCEB3ACB ||  0x83CADCC4  | COMPLETE (2c) -> PASS
+       2440 | SEQ#0385 | REMU   | 0x64E05F85 | 0xFCE296C9 ||      -       | LAUNCH -> STALL (busy=1)
+ 2441..2457 | SEQ#0385 | REMU   | 0x64E05F85 | 0xFCE296C9 ||      -       | STALLED (busy=1) (17c)
+       2458 | SEQ#0385 | REMU   | 0x64E05F85 | 0xFCE296C9 ||  0x64E05F85  | COMPLETE (19c) -> PASS
+       2459 | SEQ#0386 | DIVU   | 0xE65892A4 | 0x132DB76F ||      -       | LAUNCH -> STALL (busy=1)
+ 2460..2476 | SEQ#0386 | DIVU   | 0xE65892A4 | 0x132DB76F ||      -       | STALLED (busy=1) (17c)
+       2477 | SEQ#0386 | DIVU   | 0xE65892A4 | 0x132DB76F ||  0x0000000C  | COMPLETE (19c) -> PASS
+       2478 | SEQ#0387 | DIVU   | 0xDB0C1AE7 | 0x0CEA6A62 ||      -       | LAUNCH -> STALL (busy=1)
+ 2479..2495 | SEQ#0387 | DIVU   | 0xDB0C1AE7 | 0x0CEA6A62 ||      -       | STALLED (busy=1) (17c)
+       2496 | SEQ#0387 | DIVU   | 0xDB0C1AE7 | 0x0CEA6A62 ||  0x00000010  | COMPLETE (19c) -> PASS
+       2497 | SEQ#0388 | REM    | 0x1868B31E | 0x6FFE78EF ||      -       | LAUNCH -> STALL (busy=1)
+ 2498..2514 | SEQ#0388 | REM    | 0x1868B31E | 0x6FFE78EF ||      -       | STALLED (busy=1) (17c)
+       2515 | SEQ#0388 | REM    | 0x1868B31E | 0x6FFE78EF ||  0x1868B31E  | COMPLETE (19c) -> PASS
+       2516 |   IDLE   | IDLE   |     -      |     -      ||      -       | Idle bubble
+       2517 | SEQ#0389 | DIVU   | 0x000014B1 | 0xD89F8000 ||      -       | LAUNCH -> STALL (busy=1)
+ 2518..2534 | SEQ#0389 | DIVU   | 0x000014B1 | 0xD89F8000 ||      -       | STALLED (busy=1) (17c)
+       2535 | SEQ#0389 | DIVU   | 0x000014B1 | 0xD89F8000 ||  0x00000000  | COMPLETE (19c) -> PASS
+       2536 | SEQ#0390 | REMU   | 0x6E0372F5 | 0xB890DF00 ||      -       | LAUNCH -> STALL (busy=1)
+ 2537..2553 | SEQ#0390 | REMU   | 0x6E0372F5 | 0xB890DF00 ||      -       | STALLED (busy=1) (17c)
+       2554 | SEQ#0390 | REMU   | 0x6E0372F5 | 0xB890DF00 ||  0x6E0372F5  | COMPLETE (19c) -> PASS
+       2555 | SEQ#0391 | MUL    | 0x00010DBB | 0x30728000 ||      -       | LAUNCH -> STALL (busy=1)
+       2556 | SEQ#0391 | MUL    | 0x00010DBB | 0x30728000 ||  0xB4238000  | COMPLETE (2c) -> PASS
+       2557 | SEQ#0392 | MULH   | 0x0001DC49 | 0x5A648000 ||      -       | LAUNCH -> STALL (busy=1)
+       2558 | SEQ#0392 | MULH   | 0x0001DC49 | 0x5A648000 ||  0x0000A82C  | COMPLETE (2c) -> PASS
+       2559 | SEQ#0393 | REMU   | 0x91FA9F2F | 0xB82D2A9B ||      -       | LAUNCH -> STALL (busy=1)
+ 2560..2576 | SEQ#0393 | REMU   | 0x91FA9F2F | 0xB82D2A9B ||      -       | STALLED (busy=1) (17c)
+       2577 | SEQ#0393 | REMU   | 0x91FA9F2F | 0xB82D2A9B ||  0x91FA9F2F  | COMPLETE (19c) -> PASS
+       2578 | SEQ#0394 | MULH   | 0x3C26002A | 0x1E8C6AD0 ||      -       | LAUNCH -> STALL (busy=1)
+       2579 | SEQ#0394 | MULH   | 0x3C26002A | 0x1E8C6AD0 ||  0x072D71E5  | COMPLETE (2c) -> PASS
+       2580 | SEQ#0395 | MULHSU | 0x0001BEB9 | 0x6F5C8000 ||      -       | LAUNCH -> STALL (busy=1)
+       2581 | SEQ#0395 | MULHSU | 0x0001BEB9 | 0x6F5C8000 ||  0x0000C253  | COMPLETE (2c) -> PASS
+       2582 | SEQ#0396 | DIVU   | 0x7F15B0BD | 0xF1874608 ||      -       | LAUNCH -> STALL (busy=1)
+ 2583..2599 | SEQ#0396 | DIVU   | 0x7F15B0BD | 0xF1874608 ||      -       | STALLED (busy=1) (17c)
+       2600 | SEQ#0396 | DIVU   | 0x7F15B0BD | 0xF1874608 ||  0x00000000  | COMPLETE (19c) -> PASS
+       2601 | SEQ#0397 | REMU   | 0x39E70844 | 0x23420FEC ||      -       | LAUNCH -> STALL (busy=1)
+ 2602..2618 | SEQ#0397 | REMU   | 0x39E70844 | 0x23420FEC ||      -       | STALLED (busy=1) (17c)
+       2619 | SEQ#0397 | REMU   | 0x39E70844 | 0x23420FEC ||  0x16A4F858  | COMPLETE (19c) -> PASS
+       2620 | SEQ#0398 | REMU   | 0x898C6185 | 0x306CB5D0 ||      -       | LAUNCH -> STALL (busy=1)
+ 2621..2637 | SEQ#0398 | REMU   | 0x898C6185 | 0x306CB5D0 ||      -       | STALLED (busy=1) (17c)
+       2638 | SEQ#0398 | REMU   | 0x898C6185 | 0x306CB5D0 ||  0x28B2F5E5  | COMPLETE (19c) -> PASS
+       2639 | SEQ#0399 | REM    | 0x000164CB | 0x87358000 ||      -       | LAUNCH -> STALL (busy=1)
+ 2640..2656 | SEQ#0399 | REM    | 0x000164CB | 0x87358000 ||      -       | STALLED (busy=1) (17c)
+       2657 | SEQ#0399 | REM    | 0x000164CB | 0x87358000 ||  0x000164CB  | COMPLETE (19c) -> PASS
+       2658 | SEQ#0400 | REMU   | 0xC5D79401 | 0x9094BB80 ||      -       | LAUNCH -> STALL (busy=1)
+ 2659..2675 | SEQ#0400 | REMU   | 0xC5D79401 | 0x9094BB80 ||      -       | STALLED (busy=1) (17c)
+       2676 | SEQ#0400 | REMU   | 0xC5D79401 | 0x9094BB80 ||  0x3542D881  | COMPLETE (19c) -> PASS
+       2677 | SEQ#0401 | MUL    | 0x5BB0EB8A | 0xCA71D62E ||      -       | LAUNCH -> STALL (busy=1)
+       2678 | SEQ#0401 | MUL    | 0x5BB0EB8A | 0xCA71D62E ||  0x3A99AECC  | COMPLETE (2c) -> PASS
+       2679 |   IDLE   | IDLE   |     -      |     -      ||      -       | Idle bubble
+       2680 | SEQ#0402 | MULHSU | 0xAFCE55EA | 0x480F3DB8 ||      -       | LAUNCH -> STALL (busy=1)
+       2681 | SEQ#0402 | MULHSU | 0xAFCE55EA | 0x480F3DB8 ||  0xE96D41EB  | COMPLETE (2c) -> PASS
+       2682 | SEQ#0403 | MULH   | 0xDDA0240C | 0x49E7CE84 ||      -       | LAUNCH -> STALL (busy=1)
+       2683 | SEQ#0403 | MULH   | 0xDDA0240C | 0x49E7CE84 ||  0xF6138A0D  | COMPLETE (2c) -> PASS
+       2684 | SEQ#0404 | DIVU   | 0x99E61758 | 0x3F358901 ||      -       | LAUNCH -> STALL (busy=1)
+ 2685..2701 | SEQ#0404 | DIVU   | 0x99E61758 | 0x3F358901 ||      -       | STALLED (busy=1) (17c)
+       2702 | SEQ#0404 | DIVU   | 0x99E61758 | 0x3F358901 ||  0x00000002  | COMPLETE (19c) -> PASS
+       2703 | SEQ#0405 | MULHU  | 0x5036766D | 0xE1CAB2F3 ||      -       | LAUNCH -> STALL (busy=1)
+       2704 | SEQ#0405 | MULHU  | 0x5036766D | 0xE1CAB2F3 ||  0x46BF6121  | COMPLETE (2c) -> PASS
+       2705 | SEQ#0406 | MULH   | 0x7D71E0F3 | 0x412D8731 ||      -       | LAUNCH -> STALL (busy=1)
+       2706 | SEQ#0406 | MULH   | 0x7D71E0F3 | 0x412D8731 ||  0x1FF03961  | COMPLETE (2c) -> PASS
+       2707 | SEQ#0407 | MULH   | 0x94A030F3 | 0xA70B5E8D ||      -       | LAUNCH -> STALL (busy=1)
+       2708 | SEQ#0407 | MULH   | 0x94A030F3 | 0xA70B5E8D ||  0x254F8A35  | COMPLETE (2c) -> PASS
+       2709 | SEQ#0408 | MUL    | 0x150D1DF3 | 0x87783B50 ||      -       | LAUNCH -> STALL (busy=1)
+       2710 | SEQ#0408 | MUL    | 0x150D1DF3 | 0x87783B50 ||  0xC8E85CF0  | COMPLETE (2c) -> PASS
+       2711 | SEQ#0409 | MULHSU | 0xD828DECC | 0x23B732F7 ||      -       | LAUNCH -> STALL (busy=1)
+       2712 | SEQ#0409 | MULHSU | 0xD828DECC | 0x23B732F7 ||  0xFA7113BE  | COMPLETE (2c) -> PASS
+       2713 | SEQ#0410 | DIV    | 0xFCBF05A0 | 0x7EAA7FC5 ||      -       | LAUNCH -> STALL (busy=1)
+ 2714..2730 | SEQ#0410 | DIV    | 0xFCBF05A0 | 0x7EAA7FC5 ||      -       | STALLED (busy=1) (17c)
+       2731 | SEQ#0410 | DIV    | 0xFCBF05A0 | 0x7EAA7FC5 ||  0x00000000  | COMPLETE (19c) -> PASS
+       2732 | SEQ#0411 | DIVU   | 0x3E010546 | 0xCBF0B6FA ||      -       | LAUNCH -> STALL (busy=1)
+ 2733..2749 | SEQ#0411 | DIVU   | 0x3E010546 | 0xCBF0B6FA ||      -       | STALLED (busy=1) (17c)
+       2750 | SEQ#0411 | DIVU   | 0x3E010546 | 0xCBF0B6FA ||  0x00000000  | COMPLETE (19c) -> PASS
+       2751 | SEQ#0412 | REMU   | 0x5CE2A704 | 0x00000000 ||      -       | LAUNCH -> STALL (busy=1)
+       2752 | SEQ#0412 | REMU   | 0x5CE2A704 | 0x00000000 ||  0x5CE2A704  | COMPLETE (2c) -> PASS
+       2753 | SEQ#0413 | REM    | 0x1A9C42A7 | 0x6A355992 ||      -       | LAUNCH -> STALL (busy=1)
+ 2754..2770 | SEQ#0413 | REM    | 0x1A9C42A7 | 0x6A355992 ||      -       | STALLED (busy=1) (17c)
+       2771 | SEQ#0413 | REM    | 0x1A9C42A7 | 0x6A355992 ||  0x1A9C42A7  | COMPLETE (19c) -> PASS
+       2772 | SEQ#0414 | REM    | 0x0DA1C553 | 0xEA8A2A89 ||      -       | LAUNCH -> STALL (busy=1)
+ 2773..2789 | SEQ#0414 | REM    | 0x0DA1C553 | 0xEA8A2A89 ||      -       | STALLED (busy=1) (17c)
+       2790 | SEQ#0414 | REM    | 0x0DA1C553 | 0xEA8A2A89 ||  0x0DA1C553  | COMPLETE (19c) -> PASS
+       2791 |   IDLE   | IDLE   |     -      |     -      ||      -       | Idle bubble
+       2792 | SEQ#0415 | REM    | 0x0000BF27 | 0x13C00000 ||      -       | LAUNCH -> STALL (busy=1)
+ 2793..2809 | SEQ#0415 | REM    | 0x0000BF27 | 0x13C00000 ||      -       | STALLED (busy=1) (17c)
+       2810 | SEQ#0415 | REM    | 0x0000BF27 | 0x13C00000 ||  0x0000BF27  | COMPLETE (19c) -> PASS
+       2811 | SEQ#0416 | REMU   | 0x70773083 | 0x5BAF4803 ||      -       | LAUNCH -> STALL (busy=1)
+ 2812..2828 | SEQ#0416 | REMU   | 0x70773083 | 0x5BAF4803 ||      -       | STALLED (busy=1) (17c)
+       2829 | SEQ#0416 | REMU   | 0x70773083 | 0x5BAF4803 ||  0x14C7E880  | COMPLETE (19c) -> PASS
+       2830 | SEQ#0417 | REMU   | 0x2646EF27 | 0x38CD21D9 ||      -       | LAUNCH -> STALL (busy=1)
+ 2831..2847 | SEQ#0417 | REMU   | 0x2646EF27 | 0x38CD21D9 ||      -       | STALLED (busy=1) (17c)
+       2848 | SEQ#0417 | REMU   | 0x2646EF27 | 0x38CD21D9 ||  0x2646EF27  | COMPLETE (19c) -> PASS
+       2849 | SEQ#0418 | MULH   | 0x00002DB6 | 0x4BC40000 ||      -       | LAUNCH -> STALL (busy=1)
+       2850 | SEQ#0418 | MULH   | 0x00002DB6 | 0x4BC40000 ||  0x00000D87  | COMPLETE (2c) -> PASS
+       2851 | SEQ#0419 | MULH   | 0xB8CA190F | 0x4B28CB4D ||      -       | LAUNCH -> STALL (busy=1)
+       2852 | SEQ#0419 | MULH   | 0xB8CA190F | 0x4B28CB4D ||  0xEB17DC5E  | COMPLETE (2c) -> PASS
+       2853 | SEQ#0420 | MUL    | 0xDCED2FE2 | 0x2242B440 ||      -       | LAUNCH -> STALL (busy=1)
+       2854 | SEQ#0420 | MUL    | 0xDCED2FE2 | 0x2242B440 ||  0x5D3AE080  | COMPLETE (2c) -> PASS
+       2855 | SEQ#0421 | MULHSU | 0xA5A52711 | 0x70C8AB6C ||      -       | LAUNCH -> STALL (busy=1)
+       2856 | SEQ#0421 | MULHSU | 0xA5A52711 | 0x70C8AB6C ||  0xD8316D9D  | COMPLETE (2c) -> PASS
+       2857 | SEQ#0422 | MULH   | 0xFAB5EC75 | 0xE0921ABD ||      -       | LAUNCH -> STALL (busy=1)
+       2858 | SEQ#0422 | MULH   | 0xFAB5EC75 | 0xE0921ABD ||  0x00A63DA4  | COMPLETE (2c) -> PASS
+       2859 | SEQ#0423 | MULHU  | 0xAA60226D | 0xC28A9030 ||      -       | LAUNCH -> STALL (busy=1)
+       2860 | SEQ#0423 | MULHU  | 0xAA60226D | 0xC28A9030 ||  0x817911DF  | COMPLETE (2c) -> PASS
+       2861 | SEQ#0424 | MULHU  | 0x51B30B03 | 0xA9ED2437 ||      -       | LAUNCH -> STALL (busy=1)
+       2862 | SEQ#0424 | MULHU  | 0x51B30B03 | 0xA9ED2437 ||  0x363AE094  | COMPLETE (2c) -> PASS
+       2863 | SEQ#0425 | REMU   | 0x23A04CBA | 0x4C5AD78B ||      -       | LAUNCH -> STALL (busy=1)
+ 2864..2880 | SEQ#0425 | REMU   | 0x23A04CBA | 0x4C5AD78B ||      -       | STALLED (busy=1) (17c)
+       2881 | SEQ#0425 | REMU   | 0x23A04CBA | 0x4C5AD78B ||  0x23A04CBA  | COMPLETE (19c) -> PASS
+       2882 | SEQ#0426 | DIV    | 0xDB9EAB74 | 0x86917BF5 ||      -       | LAUNCH -> STALL (busy=1)
+ 2883..2899 | SEQ#0426 | DIV    | 0xDB9EAB74 | 0x86917BF5 ||      -       | STALLED (busy=1) (17c)
+       2900 | SEQ#0426 | DIV    | 0xDB9EAB74 | 0x86917BF5 ||  0x00000000  | COMPLETE (19c) -> PASS
+       2901 | SEQ#0427 | REMU   | 0x2E28A87B | 0x00000000 ||      -       | LAUNCH -> STALL (busy=1)
+       2902 | SEQ#0427 | REMU   | 0x2E28A87B | 0x00000000 ||  0x2E28A87B  | COMPLETE (2c) -> PASS
+       2903 |   IDLE   | IDLE   |     -      |     -      ||      -       | Idle bubble
+       2904 | SEQ#0428 | MULHU  | 0x0000E718 | 0x96B80000 ||      -       | LAUNCH -> STALL (busy=1)
+       2905 | SEQ#0428 | MULHU  | 0x0000E718 | 0x96B80000 ||  0x0000880E  | COMPLETE (2c) -> PASS
+       2906 | SEQ#0429 | MULHSU | 0x716940E1 | 0x60AD34D6 ||      -       | LAUNCH -> STALL (busy=1)
+       2907 | SEQ#0429 | MULHSU | 0x716940E1 | 0x60AD34D6 ||  0x2AD433DD  | COMPLETE (2c) -> PASS
+       2908 | SEQ#0430 | MULHSU | 0x1C42D062 | 0x41723990 ||      -       | LAUNCH -> STALL (busy=1)
+       2909 | SEQ#0430 | MULHSU | 0x1C42D062 | 0x41723990 ||  0x07399304  | COMPLETE (2c) -> PASS
+       2910 | SEQ#0431 | REM    | 0xC7062A31 | 0x556A88B3 ||      -       | LAUNCH -> STALL (busy=1)
+ 2911..2927 | SEQ#0431 | REM    | 0xC7062A31 | 0x556A88B3 ||      -       | STALLED (busy=1) (17c)
+       2928 | SEQ#0431 | REM    | 0xC7062A31 | 0x556A88B3 ||  0xC7062A31  | COMPLETE (19c) -> PASS
+       2929 | SEQ#0432 | MULHSU | 0xF81E8757 | 0xFA4ED789 ||      -       | LAUNCH -> STALL (busy=1)
+       2930 | SEQ#0432 | MULHSU | 0xF81E8757 | 0xFA4ED789 ||  0xF84B62D5  | COMPLETE (2c) -> PASS
+       2931 | SEQ#0433 | REM    | 0xE31F368B | 0x00000000 ||      -       | LAUNCH -> STALL (busy=1)
+       2932 | SEQ#0433 | REM    | 0xE31F368B | 0x00000000 ||  0xE31F368B  | COMPLETE (2c) -> PASS
+       2933 | SEQ#0434 | MULHU  | 0xA04D585B | 0xCC088DFC ||      -       | LAUNCH -> STALL (busy=1)
+       2934 | SEQ#0434 | MULHU  | 0xA04D585B | 0xCC088DFC ||  0x7FC2FDBB  | COMPLETE (2c) -> PASS
+       2935 | SEQ#0435 | MUL    | 0x96CD01D9 | 0x3830A1A0 ||      -       | LAUNCH -> STALL (busy=1)
+       2936 | SEQ#0435 | MUL    | 0x96CD01D9 | 0x3830A1A0 ||  0xFEFAA0A0  | COMPLETE (2c) -> PASS
+       2937 | SEQ#0436 | MULHSU | 0xC33D7B27 | 0xBF209D27 ||      -       | LAUNCH -> STALL (busy=1)
+       2938 | SEQ#0436 | MULHSU | 0xC33D7B27 | 0xBF209D27 ||  0xD2A32144  | COMPLETE (2c) -> PASS
+       2939 | SEQ#0437 | MULH   | 0x36E7D225 | 0x8534486B ||      -       | LAUNCH -> STALL (busy=1)
+       2940 | SEQ#0437 | MULH   | 0x36E7D225 | 0x8534486B ||  0xE5A9D4A7  | COMPLETE (2c) -> PASS
+       2941 | SEQ#0438 | MULHU  | 0x37394A22 | 0x6FDC21B4 ||      -       | LAUNCH -> STALL (busy=1)
+       2942 | SEQ#0438 | MULHU  | 0x37394A22 | 0x6FDC21B4 ||  0x182153A5  | COMPLETE (2c) -> PASS
+       2943 | SEQ#0439 | MULH   | 0x515A74D4 | 0x4D137417 ||      -       | LAUNCH -> STALL (busy=1)
+       2944 | SEQ#0439 | MULH   | 0x515A74D4 | 0x4D137417 ||  0x187E63BE  | COMPLETE (2c) -> PASS
+       2945 | SEQ#0440 | REM    | 0x00006BC5 | 0xD9770000 ||      -       | LAUNCH -> STALL (busy=1)
+ 2946..2962 | SEQ#0440 | REM    | 0x00006BC5 | 0xD9770000 ||      -       | STALLED (busy=1) (17c)
+       2963 | SEQ#0440 | REM    | 0x00006BC5 | 0xD9770000 ||  0x00006BC5  | COMPLETE (19c) -> PASS
+       2964 |   IDLE   | IDLE   |     -      |     -      ||      -       | Idle bubble
+       2965 | SEQ#0441 | DIV    | 0x74876C59 | 0xCF4CD553 ||      -       | LAUNCH -> STALL (busy=1)
+ 2966..2982 | SEQ#0441 | DIV    | 0x74876C59 | 0xCF4CD553 ||      -       | STALLED (busy=1) (17c)
+       2983 | SEQ#0441 | DIV    | 0x74876C59 | 0xCF4CD553 ||  0xFFFFFFFE  | COMPLETE (19c) -> PASS
+       2984 | SEQ#0442 | MULHSU | 0x546A1DEE | 0x5BA580A7 ||      -       | LAUNCH -> STALL (busy=1)
+       2985 | SEQ#0442 | MULHSU | 0x546A1DEE | 0x5BA580A7 ||  0x1E384B75  | COMPLETE (2c) -> PASS
+       2986 | SEQ#0443 | REMU   | 0xAA9705CF | 0x00000000 ||      -       | LAUNCH -> STALL (busy=1)
+       2987 | SEQ#0443 | REMU   | 0xAA9705CF | 0x00000000 ||  0xAA9705CF  | COMPLETE (2c) -> PASS
+       2988 | SEQ#0444 | REMU   | 0x030CCAA9 | 0xD9BF1862 ||      -       | LAUNCH -> STALL (busy=1)
+ 2989..3005 | SEQ#0444 | REMU   | 0x030CCAA9 | 0xD9BF1862 ||      -       | STALLED (busy=1) (17c)
+       3006 | SEQ#0444 | REMU   | 0x030CCAA9 | 0xD9BF1862 ||  0x030CCAA9  | COMPLETE (19c) -> PASS
+       3007 | SEQ#0445 | MULHSU | 0x0F3CAFB4 | 0xF286BC9B ||      -       | LAUNCH -> STALL (busy=1)
+       3008 | SEQ#0445 | MULHSU | 0x0F3CAFB4 | 0xF286BC9B ||  0x0E6F6315  | COMPLETE (2c) -> PASS
+       3009 | SEQ#0446 | REM    | 0x00013B26 | 0xDF128000 ||      -       | LAUNCH -> STALL (busy=1)
+ 3010..3026 | SEQ#0446 | REM    | 0x00013B26 | 0xDF128000 ||      -       | STALLED (busy=1) (17c)
+       3027 | SEQ#0446 | REM    | 0x00013B26 | 0xDF128000 ||  0x00013B26  | COMPLETE (19c) -> PASS
+       3028 | SEQ#0447 | MULHU  | 0xF60725C6 | 0x66E3F286 ||      -       | LAUNCH -> STALL (busy=1)
+       3029 | SEQ#0447 | MULHU  | 0xF60725C6 | 0x66E3F286 ||  0x62E1EA76  | COMPLETE (2c) -> PASS
+       3030 | SEQ#0448 | REM    | 0xA17AE918 | 0xEE5867B7 ||      -       | LAUNCH -> STALL (busy=1)
+ 3031..3047 | SEQ#0448 | REM    | 0xA17AE918 | 0xEE5867B7 ||      -       | STALLED (busy=1) (17c)
+       3048 | SEQ#0448 | REM    | 0xA17AE918 | 0xEE5867B7 ||  0xF9C0E285  | COMPLETE (19c) -> PASS
+       3049 | SEQ#0449 | REM    | 0x72E57767 | 0x931CFF75 ||      -       | LAUNCH -> STALL (busy=1)
+ 3050..3066 | SEQ#0449 | REM    | 0x72E57767 | 0x931CFF75 ||      -       | STALLED (busy=1) (17c)
+       3067 | SEQ#0449 | REM    | 0x72E57767 | 0x931CFF75 ||  0x060276DC  | COMPLETE (19c) -> PASS
+       3068 | SEQ#0450 | DIV    | 0xECC39802 | 0x00000000 ||      -       | LAUNCH -> STALL (busy=1)
+       3069 | SEQ#0450 | DIV    | 0xECC39802 | 0x00000000 ||  0xFFFFFFFF  | COMPLETE (2c) -> PASS
+       3070 | SEQ#0451 | REMU   | 0x3FCB4F8A | 0x6D54E37B ||      -       | LAUNCH -> STALL (busy=1)
+ 3071..3087 | SEQ#0451 | REMU   | 0x3FCB4F8A | 0x6D54E37B ||      -       | STALLED (busy=1) (17c)
+       3088 | SEQ#0451 | REMU   | 0x3FCB4F8A | 0x6D54E37B ||  0x3FCB4F8A  | COMPLETE (19c) -> PASS
+       3089 | SEQ#0452 | REM    | 0x717C3318 | 0x1E479BBA ||      -       | LAUNCH -> STALL (busy=1)
+ 3090..3106 | SEQ#0452 | REM    | 0x717C3318 | 0x1E479BBA ||      -       | STALLED (busy=1) (17c)
+       3107 | SEQ#0452 | REM    | 0x717C3318 | 0x1E479BBA ||  0x16A55FEA  | COMPLETE (19c) -> PASS
+       3108 | SEQ#0453 | DIV    | 0x9868879D | 0xB5D58FD1 ||      -       | LAUNCH -> STALL (busy=1)
+ 3109..3125 | SEQ#0453 | DIV    | 0x9868879D | 0xB5D58FD1 ||      -       | STALLED (busy=1) (17c)
+       3126 | SEQ#0453 | DIV    | 0x9868879D | 0xB5D58FD1 ||  0x00000001  | COMPLETE (19c) -> PASS
+       3127 |   IDLE   | IDLE   |     -      |     -      ||      -       | Idle bubble
+       3128 | SEQ#0454 | REM    | 0x145CF4B1 | 0xD6623AE4 ||      -       | LAUNCH -> STALL (busy=1)
+ 3129..3145 | SEQ#0454 | REM    | 0x145CF4B1 | 0xD6623AE4 ||      -       | STALLED (busy=1) (17c)
+       3146 | SEQ#0454 | REM    | 0x145CF4B1 | 0xD6623AE4 ||  0x145CF4B1  | COMPLETE (19c) -> PASS
+       3147 | SEQ#0455 | MULH   | 0x060AF836 | 0xD59C4E31 ||      -       | LAUNCH -> STALL (busy=1)
+       3148 | SEQ#0455 | MULH   | 0x060AF836 | 0xD59C4E31 ||  0xFEFFD8D6  | COMPLETE (2c) -> PASS
+       3149 | SEQ#0456 | MUL    | 0xFC77EB01 | 0xEA29D258 ||      -       | LAUNCH -> STALL (busy=1)
+       3150 | SEQ#0456 | MUL    | 0xFC77EB01 | 0xEA29D258 ||  0xB5289A58  | COMPLETE (2c) -> PASS
+       3151 | SEQ#0457 | REM    | 0x000148E3 | 0x1DB78000 ||      -       | LAUNCH -> STALL (busy=1)
+ 3152..3168 | SEQ#0457 | REM    | 0x000148E3 | 0x1DB78000 ||      -       | STALLED (busy=1) (17c)
+       3169 | SEQ#0457 | REM    | 0x000148E3 | 0x1DB78000 ||  0x000148E3  | COMPLETE (19c) -> PASS
+       3170 | SEQ#0458 | MULHSU | 0x528AC18C | 0xF7E410A2 ||      -       | LAUNCH -> STALL (busy=1)
+       3171 | SEQ#0458 | MULHSU | 0x528AC18C | 0xF7E410A2 ||  0x4FED69AF  | COMPLETE (2c) -> PASS
+       3172 | SEQ#0459 | MULH   | 0x301B9F2F | 0x34AE36E1 ||      -       | LAUNCH -> STALL (busy=1)
+       3173 | SEQ#0459 | MULH   | 0x301B9F2F | 0x34AE36E1 ||  0x09E6596B  | COMPLETE (2c) -> PASS
+       3174 | SEQ#0460 | DIVU   | 0x76A42B36 | 0x6D4827BB ||      -       | LAUNCH -> STALL (busy=1)
+ 3175..3191 | SEQ#0460 | DIVU   | 0x76A42B36 | 0x6D4827BB ||      -       | STALLED (busy=1) (17c)
+       3192 | SEQ#0460 | DIVU   | 0x76A42B36 | 0x6D4827BB ||  0x00000001  | COMPLETE (19c) -> PASS
+       3193 | SEQ#0461 | MULHSU | 0x03913A62 | 0xC3091684 ||      -       | LAUNCH -> STALL (busy=1)
+       3194 | SEQ#0461 | MULHSU | 0x03913A62 | 0xC3091684 ||  0x02B7BFE4  | COMPLETE (2c) -> PASS
+       3195 | SEQ#0462 | DIV    | 0xA141AC61 | 0x83604BE4 ||      -       | LAUNCH -> STALL (busy=1)
+ 3196..3212 | SEQ#0462 | DIV    | 0xA141AC61 | 0x83604BE4 ||      -       | STALLED (busy=1) (17c)
+       3213 | SEQ#0462 | DIV    | 0xA141AC61 | 0x83604BE4 ||  0x00000000  | COMPLETE (19c) -> PASS
+       3214 | SEQ#0463 | DIV    | 0x7D3B1EC1 | 0xE9D635EB ||      -       | LAUNCH -> STALL (busy=1)
+ 3215..3231 | SEQ#0463 | DIV    | 0x7D3B1EC1 | 0xE9D635EB ||      -       | STALLED (busy=1) (17c)
+       3232 | SEQ#0463 | DIV    | 0x7D3B1EC1 | 0xE9D635EB ||  0xFFFFFFFB  | COMPLETE (19c) -> PASS
+       3233 | SEQ#0464 | DIVU   | 0x288FC6EA | 0x497BB5AB ||      -       | LAUNCH -> STALL (busy=1)
+ 3234..3250 | SEQ#0464 | DIVU   | 0x288FC6EA | 0x497BB5AB ||      -       | STALLED (busy=1) (17c)
+       3251 | SEQ#0464 | DIVU   | 0x288FC6EA | 0x497BB5AB ||  0x00000000  | COMPLETE (19c) -> PASS
+       3252 | SEQ#0465 | DIV    | 0x0A5F1D34 | 0xDED7AD78 ||      -       | LAUNCH -> STALL (busy=1)
+ 3253..3269 | SEQ#0465 | DIV    | 0x0A5F1D34 | 0xDED7AD78 ||      -       | STALLED (busy=1) (17c)
+       3270 | SEQ#0465 | DIV    | 0x0A5F1D34 | 0xDED7AD78 ||  0x00000000  | COMPLETE (19c) -> PASS
+       3271 | SEQ#0466 | DIV    | 0x3C917919 | 0x1D9765E5 ||      -       | LAUNCH -> STALL (busy=1)
+ 3272..3288 | SEQ#0466 | DIV    | 0x3C917919 | 0x1D9765E5 ||      -       | STALLED (busy=1) (17c)
+       3289 | SEQ#0466 | DIV    | 0x3C917919 | 0x1D9765E5 ||  0x00000002  | COMPLETE (19c) -> PASS
+       3290 |   IDLE   | IDLE   |     -      |     -      ||      -       | Idle bubble
+       3291 | SEQ#0467 | REM    | 0xFDBF45C6 | 0xD85AAFCB ||      -       | LAUNCH -> STALL (busy=1)
+ 3292..3308 | SEQ#0467 | REM    | 0xFDBF45C6 | 0xD85AAFCB ||      -       | STALLED (busy=1) (17c)
+       3309 | SEQ#0467 | REM    | 0xFDBF45C6 | 0xD85AAFCB ||  0xFDBF45C6  | COMPLETE (19c) -> PASS
+       3310 | SEQ#0468 | MULHSU | 0x072C10AA | 0xB4E06A49 ||      -       | LAUNCH -> STALL (busy=1)
+       3311 | SEQ#0468 | MULHSU | 0x072C10AA | 0xB4E06A49 ||  0x05114540  | COMPLETE (2c) -> PASS
+       3312 | SEQ#0469 | MULHU  | 0x1078E165 | 0xB93F329E ||      -       | LAUNCH -> STALL (busy=1)
+       3313 | SEQ#0469 | MULHU  | 0x1078E165 | 0xB93F329E ||  0x0BEB6BE3  | COMPLETE (2c) -> PASS
+       3314 | SEQ#0470 | MULHSU | 0xD5872653 | 0xAE16B20D ||      -       | LAUNCH -> STALL (busy=1)
+       3315 | SEQ#0470 | MULHSU | 0xD5872653 | 0xAE16B20D ||  0xE31E181F  | COMPLETE (2c) -> PASS
+       3316 | SEQ#0471 | MULHU  | 0x14706A6E | 0xFC736C3E ||      -       | LAUNCH -> STALL (busy=1)
+       3317 | SEQ#0471 | MULHU  | 0x14706A6E | 0xFC736C3E ||  0x1427DFE8  | COMPLETE (2c) -> PASS
+       3318 | SEQ#0472 | DIVU   | 0x6CB8DFBE | 0x58D0A038 ||      -       | LAUNCH -> STALL (busy=1)
+ 3319..3335 | SEQ#0472 | DIVU   | 0x6CB8DFBE | 0x58D0A038 ||      -       | STALLED (busy=1) (17c)
+       3336 | SEQ#0472 | DIVU   | 0x6CB8DFBE | 0x58D0A038 ||  0x00000001  | COMPLETE (19c) -> PASS
+       3337 | SEQ#0473 | DIVU   | 0xD4E4A1DA | 0xC5DA316D ||      -       | LAUNCH -> STALL (busy=1)
+ 3338..3354 | SEQ#0473 | DIVU   | 0xD4E4A1DA | 0xC5DA316D ||      -       | STALLED (busy=1) (17c)
+       3355 | SEQ#0473 | DIVU   | 0xD4E4A1DA | 0xC5DA316D ||  0x00000001  | COMPLETE (19c) -> PASS
+       3356 | SEQ#0474 | REMU   | 0xF992EA17 | 0x64D2D8AC ||      -       | LAUNCH -> STALL (busy=1)
+ 3357..3373 | SEQ#0474 | REMU   | 0xF992EA17 | 0x64D2D8AC ||      -       | STALLED (busy=1) (17c)
+       3374 | SEQ#0474 | REMU   | 0xF992EA17 | 0x64D2D8AC ||  0x2FED38BF  | COMPLETE (19c) -> PASS
+       3375 | SEQ#0475 | MULHU  | 0x5007E8E1 | 0x457D0A32 ||      -       | LAUNCH -> STALL (busy=1)
+       3376 | SEQ#0475 | MULHU  | 0x5007E8E1 | 0x457D0A32 ||  0x15B938D1  | COMPLETE (2c) -> PASS
+       3377 | SEQ#0476 | REMU   | 0x46CE7666 | 0x06E17965 ||      -       | LAUNCH -> STALL (busy=1)
+ 3378..3394 | SEQ#0476 | REMU   | 0x46CE7666 | 0x06E17965 ||      -       | STALLED (busy=1) (17c)
+       3395 | SEQ#0476 | REMU   | 0x46CE7666 | 0x06E17965 ||  0x01FFB874  | COMPLETE (19c) -> PASS
+       3396 | SEQ#0477 | MUL    | 0x39A4D7DA | 0x56A92AD1 ||      -       | LAUNCH -> STALL (busy=1)
+       3397 | SEQ#0477 | MUL    | 0x39A4D7DA | 0x56A92AD1 ||  0xD5E7FCFA  | COMPLETE (2c) -> PASS
+       3398 | SEQ#0478 | MULH   | 0xA7C0509A | 0x65F06E82 ||      -       | LAUNCH -> STALL (busy=1)
+       3399 | SEQ#0478 | MULH   | 0xA7C0509A | 0x65F06E82 ||  0xDCDBFE00  | COMPLETE (2c) -> PASS
+       3400 | SEQ#0479 | REM    | 0x337CF4E4 | 0x75EE2E33 ||      -       | LAUNCH -> STALL (busy=1)
+ 3401..3417 | SEQ#0479 | REM    | 0x337CF4E4 | 0x75EE2E33 ||      -       | STALLED (busy=1) (17c)
+       3418 | SEQ#0479 | REM    | 0x337CF4E4 | 0x75EE2E33 ||  0x337CF4E4  | COMPLETE (19c) -> PASS
+       3419 |   IDLE   | IDLE   |     -      |     -      ||      -       | Idle bubble
+       3420 | SEQ#0480 | MUL    | 0xF15FD162 | 0x2DBE4ED4 ||      -       | LAUNCH -> STALL (busy=1)
+       3421 | SEQ#0480 | MUL    | 0xF15FD162 | 0x2DBE4ED4 ||  0xB5E14128  | COMPLETE (2c) -> PASS
+       3422 | SEQ#0481 | MULH   | 0x815095D6 | 0x12DFD345 ||      -       | LAUNCH -> STALL (busy=1)
+       3423 | SEQ#0481 | MULH   | 0x815095D6 | 0x12DFD345 ||  0xF6A8E72E  | COMPLETE (2c) -> PASS
+       3424 | SEQ#0482 | MUL    | 0xC6B8568B | 0x4DE1BB47 ||      -       | LAUNCH -> STALL (busy=1)
+       3425 | SEQ#0482 | MUL    | 0xC6B8568B | 0x4DE1BB47 ||  0xA382898D  | COMPLETE (2c) -> PASS
+       3426 | SEQ#0483 | DIVU   | 0xED30317B | 0xEABCEE44 ||      -       | LAUNCH -> STALL (busy=1)
+ 3427..3443 | SEQ#0483 | DIVU   | 0xED30317B | 0xEABCEE44 ||      -       | STALLED (busy=1) (17c)
+       3444 | SEQ#0483 | DIVU   | 0xED30317B | 0xEABCEE44 ||  0x00000001  | COMPLETE (19c) -> PASS
+       3445 | SEQ#0484 | MUL    | 0xCA367164 | 0x85D9552B ||      -       | LAUNCH -> STALL (busy=1)
+       3446 | SEQ#0484 | MUL    | 0xCA367164 | 0x85D9552B ||  0x1C8F3FCC  | COMPLETE (2c) -> PASS
+       3447 | SEQ#0485 | REMU   | 0xEEE65901 | 0x1DF240AC ||      -       | LAUNCH -> STALL (busy=1)
+ 3448..3464 | SEQ#0485 | REMU   | 0xEEE65901 | 0x1DF240AC ||      -       | STALLED (busy=1) (17c)
+       3465 | SEQ#0485 | REMU   | 0xEEE65901 | 0x1DF240AC ||  0x1D46944D  | COMPLETE (19c) -> PASS
+       3466 | SEQ#0486 | DIVU   | 0x25B283FB | 0xEF2AA35F ||      -       | LAUNCH -> STALL (busy=1)
+ 3467..3483 | SEQ#0486 | DIVU   | 0x25B283FB | 0xEF2AA35F ||      -       | STALLED (busy=1) (17c)
+       3484 | SEQ#0486 | DIVU   | 0x25B283FB | 0xEF2AA35F ||  0x00000000  | COMPLETE (19c) -> PASS
+       3485 | SEQ#0487 | DIV    | 0xC87C4FB7 | 0xD09E506D ||      -       | LAUNCH -> STALL (busy=1)
+ 3486..3502 | SEQ#0487 | DIV    | 0xC87C4FB7 | 0xD09E506D ||      -       | STALLED (busy=1) (17c)
+       3503 | SEQ#0487 | DIV    | 0xC87C4FB7 | 0xD09E506D ||  0x00000001  | COMPLETE (19c) -> PASS
+       3504 | SEQ#0488 | REM    | 0x1EA303F8 | 0x094D630E ||      -       | LAUNCH -> STALL (busy=1)
+ 3505..3521 | SEQ#0488 | REM    | 0x1EA303F8 | 0x094D630E ||      -       | STALLED (busy=1) (17c)
+       3522 | SEQ#0488 | REM    | 0x1EA303F8 | 0x094D630E ||  0x02BADACE  | COMPLETE (19c) -> PASS
+       3523 | SEQ#0489 | MULHU  | 0x0001F217 | 0xEB0E8000 ||      -       | LAUNCH -> STALL (busy=1)
+       3524 | SEQ#0489 | MULHU  | 0x0001F217 | 0xEB0E8000 ||  0x0001C957  | COMPLETE (2c) -> PASS
+       3525 | SEQ#0490 | REM    | 0x9DECDE40 | 0x2872F33F ||      -       | LAUNCH -> STALL (busy=1)
+ 3526..3542 | SEQ#0490 | REM    | 0x9DECDE40 | 0x2872F33F ||      -       | STALLED (busy=1) (17c)
+       3543 | SEQ#0490 | REM    | 0x9DECDE40 | 0x2872F33F ||  0xEED2C4BE  | COMPLETE (19c) -> PASS
+       3544 | SEQ#0491 | REM    | 0x98C7080E | 0x00000000 ||      -       | LAUNCH -> STALL (busy=1)
+       3545 | SEQ#0491 | REM    | 0x98C7080E | 0x00000000 ||  0x98C7080E  | COMPLETE (2c) -> PASS
+       3546 | SEQ#0492 | MULHSU | 0x1259EC40 | 0xA6FC302B ||      -       | LAUNCH -> STALL (busy=1)
+       3547 | SEQ#0492 | MULHSU | 0x1259EC40 | 0xA6FC302B ||  0x0BF8632A  | COMPLETE (2c) -> PASS
+       3548 |   IDLE   | IDLE   |     -      |     -      ||      -       | Idle bubble
+       3549 | SEQ#0493 | MULH   | 0x4581CD2F | 0xC97D8203 ||      -       | LAUNCH -> STALL (busy=1)
+       3550 | SEQ#0493 | MULH   | 0x4581CD2F | 0xC97D8203 ||  0xF1333098  | COMPLETE (2c) -> PASS
+       3551 | SEQ#0494 | MULHU  | 0x8F710512 | 0xB0D342A0 ||      -       | LAUNCH -> STALL (busy=1)
+       3552 | SEQ#0494 | MULHU  | 0x8F710512 | 0xB0D342A0 ||  0x631412F8  | COMPLETE (2c) -> PASS
+       3553 | SEQ#0495 | REMU   | 0xEFD91BBE | 0x8407721C ||      -       | LAUNCH -> STALL (busy=1)
+ 3554..3570 | SEQ#0495 | REMU   | 0xEFD91BBE | 0x8407721C ||      -       | STALLED (busy=1) (17c)
+       3571 | SEQ#0495 | REMU   | 0xEFD91BBE | 0x8407721C ||  0x6BD1A9A2  | COMPLETE (19c) -> PASS
+       3572 | SEQ#0496 | MULHU  | 0x01EB81BA | 0xF708CD48 ||      -       | LAUNCH -> STALL (busy=1)
+       3573 | SEQ#0496 | MULHU  | 0x01EB81BA | 0xF708CD48 ||  0x01DA4B10  | COMPLETE (2c) -> PASS
+       3574 | SEQ#0497 | REMU   | 0x007C8AE4 | 0x2EC0CEB4 ||      -       | LAUNCH -> STALL (busy=1)
+ 3575..3591 | SEQ#0497 | REMU   | 0x007C8AE4 | 0x2EC0CEB4 ||      -       | STALLED (busy=1) (17c)
+       3592 | SEQ#0497 | REMU   | 0x007C8AE4 | 0x2EC0CEB4 ||  0x007C8AE4  | COMPLETE (19c) -> PASS
+       3593 | SEQ#0498 | REMU   | 0x00005257 | 0xD5A90000 ||      -       | LAUNCH -> STALL (busy=1)
+ 3594..3610 | SEQ#0498 | REMU   | 0x00005257 | 0xD5A90000 ||      -       | STALLED (busy=1) (17c)
+       3611 | SEQ#0498 | REMU   | 0x00005257 | 0xD5A90000 ||  0x00005257  | COMPLETE (19c) -> PASS
+       3612 | SEQ#0499 | MULHSU | 0x860B5FA5 | 0x36BE8909 ||      -       | LAUNCH -> STALL (busy=1)
+       3613 | SEQ#0499 | MULHSU | 0x860B5FA5 | 0x36BE8909 ||  0xE5EBA155  | COMPLETE (2c) -> PASS
+       3614 | SEQ#0500 | REM    | 0x044E0E4B | 0xAAC23124 ||      -       | LAUNCH -> STALL (busy=1)
+ 3615..3631 | SEQ#0500 | REM    | 0x044E0E4B | 0xAAC23124 ||      -       | STALLED (busy=1) (17c)
+       3632 | SEQ#0500 | REM    | 0x044E0E4B | 0xAAC23124 ||  0x044E0E4B  | COMPLETE (19c) -> PASS
+       3633 | SEQ#0501 | MUL    | 0xACEF8F14 | 0x8BF0705E ||      -       | LAUNCH -> STALL (busy=1)
+       3634 | SEQ#0501 | MUL    | 0xACEF8F14 | 0x8BF0705E ||  0x4D4F4958  | COMPLETE (2c) -> PASS
+       3635 | SEQ#0502 | MUL    | 0x6F0A3F2B | 0xC53AE833 ||      -       | LAUNCH -> STALL (busy=1)
+       3636 | SEQ#0502 | MUL    | 0x6F0A3F2B | 0xC53AE833 ||  0xCF078D91  | COMPLETE (2c) -> PASS
+       3637 | SEQ#0503 | MULH   | 0x80000000 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+       3638 |  RESET   | IDLE   |     -      |     -      ||      -       | DUT Reset asserted
+       3639 |   IDLE   | IDLE   |     -      |     -      ||      -       | Idle bubble
+       3640 | SEQ#0504 | MUL    | 0x00012345 | 0x0000ABCD ||      -       | LAUNCH -> STALL (busy=1)
+       3641 | SEQ#0504 | MUL    | 0x00012345 | 0x0000ABCD ||  0xC3785541  | COMPLETE (2c) -> PASS
+       3642 | SEQ#0505 | MULH   | 0x80000000 | 0x7FFFFFFF ||      -       | LAUNCH -> STALL (busy=1)
+       3643 | SEQ#0505 | MULH   | 0x80000000 | 0x7FFFFFFF ||  0xC0000000  | COMPLETE (2c) -> PASS
+       3644 | SEQ#0506 | DIV    | 0x12345678 | 0x00000017 ||      -       | LAUNCH -> STALL (busy=1)
+ 3645..3647 | SEQ#0506 | DIV    | 0x12345678 | 0x00000017 ||      -       | STALLED (busy=1) (3c)
+       3648 |  RESET   | IDLE   |     -      |     -      ||      -       | DUT Reset asserted
+       3649 |   IDLE   | IDLE   |     -      |     -      ||      -       | Idle bubble
+       3650 | SEQ#0507 | DIV    | 0x12345678 | 0x00000017 ||      -       | LAUNCH -> STALL (busy=1)
+ 3651..3667 | SEQ#0507 | DIV    | 0x12345678 | 0x00000017 ||      -       | STALLED (busy=1) (17c)
+       3668 | SEQ#0507 | DIV    | 0x12345678 | 0x00000017 ||  0x00CA9F95  | COMPLETE (19c) -> PASS
+       3669 | SEQ#0508 | MULHU  | 0xFFFF0000 | 0xFFFF0000 ||      -       | LAUNCH -> STALL (busy=1)
+       3670 | SEQ#0508 | MULHU  | 0xFFFF0000 | 0xFFFF0000 ||  0xFFFE0001  | COMPLETE (2c) -> PASS
+======================================================================================================
+ TRACE SUMMARY: Seed=0x792D88BB | Total Cycles=3671 | Instructions Verified=506 | Passed=506 | Failed=0
+======================================================================================================

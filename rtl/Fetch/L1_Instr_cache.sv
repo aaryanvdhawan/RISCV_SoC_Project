@@ -5,7 +5,7 @@ module L1I_Cache (
 
     // --- CPU Interface ---
     input  logic [31:0]  cpu_pc,
-    input  logic [31:0]  cpu_next_pc,     // Lookahead PC for synchronous SRAM read (0-cycle hit)
+    input  logic [31:0]  cpu_next_pc,     // Lookahead PC for synchronous SRAM & tag read (0-cycle hit)
     input  logic         cpu_req_valid,
     output logic [31:0]  cpu_instr_out,
     output logic         cpu_stall,
@@ -31,13 +31,19 @@ module L1I_Cache (
 
     // --- Address Slicing ---
     // 32-bit PC sliced into: Tag (23 bits), Index (5 bits -> 32 Sets), Offset (4 bits -> 16 Bytes/Line)
-    wire [4:0]  index     = cpu_pc[8:4];
-    wire [22:0] tag       = cpu_pc[31:9];
-    wire [6:0]  next_addr = {cpu_next_pc[8:4], cpu_next_pc[3:2]};
+    wire [4:0]  index      = cpu_pc[8:4];
+    wire [22:0] tag        = cpu_pc[31:9];
+    wire [4:0]  next_index = cpu_next_pc[8:4];
+    wire [6:0]  next_addr  = {cpu_next_pc[8:4], cpu_next_pc[3:2]};
 
     // --- Tag & Valid Storage (Flip-Flops) ---
+    // Bulk tag array is intentionally unreset (gated by valid bits) to minimize reset tree fanout.
     logic        valid [0:WAYS-1][0:SETS-1];
     logic [22:0] tags  [0:WAYS-1][0:SETS-1];
+
+    // Lookahead pre-read tag/valid shadow registers (removes 32:1 tag mux from COMPARE critical path)
+    logic        way_valid_q [0:WAYS-1];
+    logic [22:0] way_tag_q   [0:WAYS-1];
 
     // --- Internal State ---
     typedef enum logic [1:0] {
@@ -57,10 +63,10 @@ module L1I_Cache (
     logic _unused_l1i;
     assign _unused_l1i = &{1'b0, m_axi_rresp, cpu_pc[3:0], cpu_next_pc[31:9], cpu_next_pc[1:0]};
 
-    // --- Hit/Miss Logic ---
+    // --- Hit/Miss Logic (compares cpu_pc tag against registered lookahead set tags) ---
     logic [WAYS-1:0] hit_ways;
-    assign hit_ways[0] = valid[0][index] && (tags[0][index] == tag);
-    assign hit_ways[1] = valid[1][index] && (tags[1][index] == tag);
+    assign hit_ways[0] = way_valid_q[0] && (way_tag_q[0] == tag);
+    assign hit_ways[1] = way_valid_q[1] && (way_tag_q[1] == tag);
 
     wire cache_hit  = (hit_ways != 2'b00) && cpu_req_valid;
     wire cache_miss = (hit_ways == 2'b00) && cpu_req_valid;
@@ -130,27 +136,35 @@ module L1I_Cache (
     // Stall CPU if there is a miss or refill in progress
     assign cpu_stall = cpu_req_valid && (!cache_hit || state != COMPARE);
 
-    // --- Control & Tag/Valid FSM (Clean Synchronous Reset) ---
+    // --- Control & Valid FSM (Minimal Synchronous Reset Fanout) ---
     always_ff @(posedge clk) begin
         if (reset) begin
             state      <= COMPARE;
             beat_count <= 2'b00;
             target_way <= 1'b0;
-            miss_tag   <= 23'b0;
-            miss_index <= 5'b0;
 
             for (int w = 0; w < WAYS; w++) begin
+                way_valid_q[w] <= 1'b0;
                 for (int i = 0; i < SETS; i++) begin
                     valid[w][i] <= 1'b0;
                 end
             end
         end else begin
+            // Lookahead valid shadow tracks cpu_next_pc in COMPARE and ALLOCATE
+            if (state == COMPARE || state == ALLOCATE) begin
+                for (int w = 0; w < WAYS; w++) begin
+                    if (state == ALLOCATE && (w[0] == target_way) && (next_index == miss_index)) begin
+                        way_valid_q[w] <= 1'b1;
+                    end else begin
+                        way_valid_q[w] <= valid[w][next_index];
+                    end
+                end
+            end
+
             case (state)
                 COMPARE: begin
                     if (cache_miss) begin
-                        miss_tag   <= tag;
-                        miss_index <= index;
-                        state      <= AXI_AR_REQ;
+                        state <= AXI_AR_REQ;
                     end
                 end
 
@@ -172,13 +186,32 @@ module L1I_Cache (
 
                 ALLOCATE: begin
                     valid[target_way][miss_index] <= 1'b1;
-                    tags[target_way][miss_index]  <= miss_tag;
                     target_way                    <= ~target_way;
                     state                         <= COMPARE;
                 end
 
                 default: state <= COMPARE;
             endcase
+        end
+    end
+
+    // --- Unreset Datapath/Tag Storage (Gated by Valid Bits & FSM State) ---
+    always_ff @(posedge clk) begin
+        if (state == COMPARE || state == ALLOCATE) begin
+            for (int w = 0; w < WAYS; w++) begin
+                if (state == ALLOCATE && (w[0] == target_way) && (next_index == miss_index)) begin
+                    way_tag_q[w] <= miss_tag;
+                end else begin
+                    way_tag_q[w] <= tags[w][next_index];
+                end
+            end
+        end
+
+        if (state == COMPARE && cache_miss) begin
+            miss_tag   <= tag;
+            miss_index <= index;
+        end else if (state == ALLOCATE) begin
+            tags[target_way][miss_index] <= miss_tag;
         end
     end
 

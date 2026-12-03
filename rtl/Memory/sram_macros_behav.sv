@@ -10,6 +10,7 @@
 // synchronous read/write behavior matching the Sky130 OpenRAM macros:
 //   - sram_sp_32x128    : 128 x 32-bit (512 B)  -> sky130_sram_512b_1rw_32x128
 //   - sram_sp_64x128_wm : 128 x 64-bit (1 KB)   -> sky130_sram_1kbyte_1rw_64x128
+//   - sram_sp_88x64_wm4 : 64 x 88-bit (704 B)   -> sky130_sram_704b_1rw_88x64
 // ============================================================================
 
 module sram_sp_32x128 (
@@ -54,6 +55,35 @@ module sram_sp_64x128_wm (
                 for (int b = 0; b < 8; b++) begin
                     if (wmask[b]) begin
                         mem[addr][b*8 +: 8] <= din[b*8 +: 8];
+                    end
+                end
+            end else begin
+                dout <= mem[addr];
+            end
+        end
+    end
+
+endmodule
+
+
+module sram_sp_88x64_wm4 (
+    input  logic        clk,
+    input  logic        cs_n,   // Active-low chip select
+    input  logic        we_n,   // Active-low write enable (0 = write, 1 = read)
+    input  logic [3:0]  wmask,  // Active-high per-way (22-bit) write mask
+    input  logic [5:0]  addr,   // 6-bit set address (64 sets)
+    input  logic [87:0] din,    // 88-bit write data (4 ways x 22-bit tag)
+    output logic [87:0] dout    // 88-bit synchronous read data
+);
+
+    logic [87:0] mem [0:63];
+
+    always_ff @(posedge clk) begin
+        if (!cs_n) begin
+            if (!we_n) begin
+                for (int w = 0; w < 4; w++) begin
+                    if (wmask[w]) begin
+                        mem[addr][w*22 +: 22] <= din[w*22 +: 22];
                     end
                 end
             end else begin
