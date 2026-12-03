@@ -73,7 +73,7 @@ verif/
 └── <Stage>/                                    # Fetch | Decode | Execute | Memory | Top_Level | Other
     └── <ModuleName>/
         ├── <ModuleName>_tb.cpp                 # [Tracked] Layered C++ Verilator testbench (Gen/Drv/Mon/Chk)
-        ├── <ModuleName>.trace                  # [Tracked] Cycle-by-cycle I/O & Sequence ID trace file
+        ├── <ModuleName>.trace                  # [Optional, --io-trace] Cycle-by-cycle I/O & Sequence ID trace file
         ├── <ModuleName>_dv_report.md           # [Tracked] Black-box DV test plan, coverage & pass/fail report
         └── build/                              # [Git-Ignored] Verilator build & runtime outputs
             ├── V<ModuleName>_dv                # Compiled Verilator C++ simulation executable
@@ -144,7 +144,8 @@ Key regression flags:
 - `--seed <val>`: Reproduces a single seed when `N=1`, or acts as a deterministic master seed to reproduce the exact same `N`-seed sweep when `N>1`.
 - `-j, --jobs J`: Max parallel simulation workers (defaults to host CPU count).
 - `--vcd-on-fail`: Runs seeds at full speed without VCDs, and automatically re-runs any failing seed with `--trace` to capture its `.vcd` waveform.
-- `--keep-all-traces`: Retains every passing seed's scratch `.trace` under `build/regress/seed_<hex>/` (failing seeds' traces are always preserved).
+- `--io-trace`: Enables cycle-by-cycle I/O `.trace` file generation (off by default; `.trace` files are gitignored).
+- `--keep-all-traces`: Retains every passing seed's scratch `.trace` under `build/regress/seed_<hex>/` when `--io-trace` is enabled (failing seeds' traces are always preserved).
 - `--fail-fast` / `--no-build`: Stop launching pending seeds on first failure / reuse existing compiled binary.
 
 ### Step 5: Write `<ModuleName>_dv_report.md` & Report Results

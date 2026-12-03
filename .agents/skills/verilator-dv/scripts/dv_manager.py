@@ -627,8 +627,10 @@ int main(int argc, char** argv) {{
         std::string arg = argv[i];
         if (arg == "--trace" || arg == "--vcd") {{
             vcd_trace = true;
-        }} else if (arg == "--trace-file" && i + 1 < argc) {{
+        elif arg == "--trace-file" && i + 1 < argc) {{
             trace_file_path = argv[++i];
+        }} else if (arg == "--no-trace-file") {{
+            trace_file_path.clear();
         }} else if (arg == "--seed" && i + 1 < argc) {{
             seed = static_cast<uint32_t>(std::stoul(argv[++i], nullptr, 0));
             seed_provided = true;
@@ -664,7 +666,9 @@ int main(int argc, char** argv) {{
     std::cout << "--------------------------------------------------------\\n";
     std::cout << " Test Seed               : 0x" << std::hex << std::uppercase << std::setw(8) << std::setfill('0') << seed
               << std::dec << std::nouppercase << " (" << seed << ")\\n";
-    std::cout << " Trace File              : verif/{doc.get('category')}/{mod_name}/{mod_name}.trace\\n";
+    if (!trace_file_path.empty() && trace_file_path != "/dev/null") {{
+        std::cout << " Trace File              : " << trace_file_path << "\\n";
+    }}
     std::cout << "========================================================\\n";
     return 0;
 }}
@@ -897,7 +901,7 @@ def run_single_seed(
         "stdout": clean_stdout,
         "stderr": clean_stderr,
         "log_path": log_path,
-        "trace_path": trace_file_path if trace_file_path.exists() else None,
+        "trace_path": trace_file_path if (trace_file_path != Path("/dev/null") and trace_file_path.exists()) else None,
         "vcd_path": vcd_path,
         "metrics": metrics,
     }
@@ -916,6 +920,7 @@ def run_module_regression(
     timeout: int,
     tb_override: str | None = None,
     keep_all_traces: bool = False,
+    io_trace: bool = False,
     fail_fast: bool = False,
     no_build: bool = False,
     verbose_single: bool = True,
@@ -948,7 +953,7 @@ def run_module_regression(
         }
 
     seeds, master_seed = generate_seeds(num_seeds, user_seed)
-    canonical_trace_path = mod_dir / f"{mod_name}.trace"
+    canonical_trace_path = mod_dir / f"{mod_name}.trace" if io_trace else Path("/dev/null")
     canonical_log_path = build_dir / "sim.log"
 
     # Single-seed path: exact direct execution in build_dir (preserves legacy UX)
@@ -977,7 +982,7 @@ def run_module_regression(
             if res["stderr"]:
                 print(res["stderr"], file=sys.stderr, end="" if res["stderr"].endswith("\n") else "\n")
 
-        if canonical_trace_path.exists():
+        if io_trace and canonical_trace_path.exists():
             print(f"[DV-TRACE-LOG] Cycle-by-cycle I/O trace saved to: {canonical_trace_path.relative_to(PROJECT_ROOT)}")
         print(f"[DV-LOG] Simulation log saved to: {canonical_log_path.relative_to(PROJECT_ROOT)}")
 
@@ -1028,7 +1033,7 @@ def run_module_regression(
     def _worker(idx: int, s_val: int) -> tuple[int, dict]:
         s_hex = f"0x{s_val:08X}"
         seed_dir = regress_dir / f"seed_{s_hex}"
-        t_path = seed_dir / f"{mod_name}.trace"
+        t_path = (seed_dir / f"{mod_name}.trace") if io_trace else Path("/dev/null")
         l_path = seed_dir / "sim.log"
         r = run_single_seed(
             exe_path=exe_path,
@@ -1073,7 +1078,7 @@ def run_module_regression(
                 exe_path=exe_path,
                 run_dir=seed_dir,
                 seed_val=r["seed"],
-                trace_file_path=seed_dir / f"{mod_name}.trace",
+                trace_file_path=(seed_dir / f"{mod_name}.trace") if io_trace else Path("/dev/null"),
                 log_path=seed_dir / "sim_vcd.log",
                 enable_vcd=True,
                 timeout=timeout,
@@ -1081,10 +1086,11 @@ def run_module_regression(
             r["vcd_path"] = vcd_res["vcd_path"]
 
     # Choose representative trace: first failing seed if any failed, else first seed
-    failing_results = [r for r in ordered_results if not r["passed"]]
-    rep_res = failing_results[0] if failing_results else (ordered_results[0] if ordered_results else None)
-    if rep_res and rep_res["trace_path"] and rep_res["trace_path"].exists():
-        shutil.copy2(rep_res["trace_path"], canonical_trace_path)
+    if io_trace:
+        failing_results = [r for r in ordered_results if not r["passed"]]
+        rep_res = failing_results[0] if failing_results else (ordered_results[0] if ordered_results else None)
+        if rep_res and rep_res["trace_path"] and rep_res["trace_path"].exists():
+            shutil.copy2(rep_res["trace_path"], canonical_trace_path)
 
     # Prune passing seeds' large .trace files unless --keep-all-traces was requested
     if not keep_all_traces:
@@ -1212,6 +1218,7 @@ def cmd_run(args):
         timeout=args.timeout,
         tb_override=args.tb,
         keep_all_traces=args.keep_all_traces,
+        io_trace=args.io_trace,
         fail_fast=args.fail_fast,
         no_build=args.no_build,
         verbose_single=True,
@@ -1283,6 +1290,7 @@ def cmd_regress(args):
             timeout=args.timeout,
             tb_override=None,
             keep_all_traces=args.keep_all_traces,
+            io_trace=args.io_trace,
             fail_fast=args.fail_fast,
             no_build=args.no_build,
             verbose_single=False,
@@ -1365,6 +1373,7 @@ def main():
     p_run.add_argument("--trace", "--vcd", dest="trace", action="store_true", help="Enable VCD waveform generation (--trace / --vcd)")
     p_run.add_argument("--vcd-on-fail", action="store_true", help="In multi-seed runs, automatically re-run any failing seed with --trace to dump a .vcd")
     p_run.add_argument("--vcd-out", default=None, help="Optional destination path to copy the generated .vcd waveform (single-seed mode)")
+    p_run.add_argument("--io-trace", action="store_true", help="Enable cycle-by-cycle I/O .trace file generation")
     p_run.add_argument("--keep-all-traces", action="store_true", help="Keep per-seed .trace files for passing seeds under build/regress/ (failing seeds are always kept)")
     p_run.add_argument("--fail-fast", action="store_true", help="Cancel pending seeds on first failure")
     p_run.add_argument("--no-build", action="store_true", help="Skip Verilator build if binary already exists")
@@ -1379,6 +1388,7 @@ def main():
     p_reg.add_argument("-j", "--jobs", type=int, default=None, help="Max parallel simulation workers per module (default: CPU count)")
     p_reg.add_argument("--trace", "--vcd", dest="trace", action="store_true", help="Enable VCD waveform generation for every seed")
     p_reg.add_argument("--vcd-on-fail", action="store_true", help="Automatically re-run any failing seed with --trace to capture a .vcd waveform")
+    p_reg.add_argument("--io-trace", action="store_true", help="Enable cycle-by-cycle I/O .trace file generation")
     p_reg.add_argument("--keep-all-traces", action="store_true", help="Keep per-seed .trace files for passing seeds under build/regress/")
     p_reg.add_argument("--fail-fast", action="store_true", help="Stop launching pending seeds/modules after the first failure")
     p_reg.add_argument("--no-build", action="store_true", help="Skip Verilator build for modules whose binary already exists")
