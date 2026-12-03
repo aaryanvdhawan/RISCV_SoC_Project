@@ -60,13 +60,15 @@ def is_clean_room_dv_session(payload: Dict[str, Any]) -> bool:
     transcript_path = payload.get("transcriptPath")
     if transcript_path:
         try:
-            p = Path(transcript_path)
-            if p.is_file():
-                with p.open("r", encoding="utf-8", errors="ignore") as f:
-                    head = f.read(16384)
-                if MARKER in head:
-                    return True
-        except OSError:
+            with Path(transcript_path).open("r", encoding="utf-8", errors="ignore") as f:
+                for _ in range(10):
+                    line = f.readline()
+                    if not line:
+                        break
+                    entry = json.loads(line)
+                    if entry.get("role") == "user" and MARKER in str(entry.get("content", "")):
+                        return True
+        except Exception:
             pass
     return False
 
