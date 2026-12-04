@@ -69,7 +69,7 @@ All verification assets live in `verif/`, organized first by **Pipeline Stage / 
 
 ```text
 verif/
-├── common/                                     # Shared C++ DV headers (e.g., AXI4 responder, IEEE-754 helpers)
+├── common/                                     # Shared C++17 DV headers (dv_harness, trace_logger, dv_monitor, dv_rand, fp_types, fp_golden, axi4_dv)
 └── <Stage>/                                    # Fetch | Decode | Execute | Memory | Top_Level | Other
     └── <ModuleName>/
         ├── <ModuleName>_tb.cpp                 # [Tracked] Layered C++ Verilator testbench (Gen/Drv/Mon/Chk)

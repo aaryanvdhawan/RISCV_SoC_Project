@@ -15,17 +15,29 @@ Each instruction/stimulus item is represented by a transaction struct carrying:
 - Sampled output fields and `uint64_t start_cycle` / `uint64_t complete_cycle` recorded by the monitors.
 
 ### B. Generator (`<Module>_Generator`) & Reproducible Seed
-- Builds a queue of stimulus transactions (`std::queue<Tx>`) parameterized by a 32-bit `seed`.
-- **Seed & Multi-Seed Regression Rules**:
-  - Parse `--seed <val>` in `main()` via `std::stoul(argv[++i], nullptr, 0)`, `--trace-file <path>`, and `--trace` / `--vcd`.
-  - Write VCD waveforms to a **working-directory-relative filename** (e.g., `<Module>_waveform.vcd`) rather than a hardcoded parent path, so `dv_manager.py` can run many seeds concurrently in isolated `build/regress/seed_<hex>/` working directories without collisions.
-  - Print `Sequences Verified : <N>`, `Passed : <N>`, and `Failed : <N>` in the stdout summary and return `0` on full pass / non-zero on failure so `dv_manager.py regress` can aggregate per-seed counts cleanly.
-  - If no `--seed` is supplied on the CLI, generate a fresh 32-bit non-zero seed using `std::random_device` (and `dv_manager.py` also generates and passes `--seed 0x...` automatically when `--seed` is omitted).
-  - Log the active `seed` (`0xXXXXXXXX`) in the `.trace` file header and stdout summary so any run can be reproduced identically with `dv_manager.py run <Module> --seed 0xXXXXXXXX`.
+- Builds a queue of stimulus transactions (`std::queue<Tx>`) parameterized by a 32-bit `seed` and optional `--len <N>`.
+- **Seed, Random Length & Multi-Seed Regression Rules**:
+  - Use `dv::parse_dv_cli(argc, argv, default_trace_path)` from `verif/common/dv_harness.hpp` to parse `--seed <val>`, `--len <N>` (`0` = seed-derived random length via `dv::DvRng::pick_test_length(min_len, max_len, opt.len)`), `--trace`/`--vcd`, `--trace-file <path>`, and `--no-trace-file`.
+  - Write VCD waveforms to a **working-directory-relative filename** (e.g., `<Module>_waveform.vcd`) via `dv::SimContext<V<Module>_dv>` so `dv_manager.py` can run many seeds concurrently in isolated `build/regress/seed_<hex>/` directories without collisions.
+  - Use `dv::print_dv_summary(...)` to print `Sequences Verified : <N>`, `Passed : <N>`, and `Failed : <N>` and return `0` iff `fail_count == 0 && total_checked > 0`.
 - Combines:
-  1. **Directed tests** covering every documented opcode/control encoding.
-  2. **Boundary & corner cases** (`0`, `-1`, `INT32_MIN`, `INT32_MAX`, divide-by-zero, overflow, NaN-boxing, etc.).
-  3. **Constrained-random sequences** using `std::mt19937 rng(seed)` for deterministic reproducibility across single-seed runs and parallel `--num-seeds` regressions.
+  1. **Directed tests** covering every documented opcode/control encoding (compact vector tables).
+  2. **Boundary & corner cases** using reusable corner pools in `verif/common/dv_rand.hpp` (`dv::INT32_CORNERS`, `dv::FP32_CORNERS`, `dv::FP64_CORNERS`).
+  3. **Weighted Constrained-Random & Negative/GIGO Bank** using `dv::DvRng(seed)` and `dv::WeightedPicker<T>`.
+
+### Negative / "Garbage-In, Garbage-Out" (GIGO) Verification Policy
+Generators should inject malformed, illegal, or out-of-spec inputs from a weighted transaction bank to verify robustness. Tag transactions with `dv::NegPolicy` (`NORMAL`, `DOC_ERROR`, `PURE_GIGO`) and check them in two explicit categories:
+1. **Documented Error / Fallback Response (`DOC_ERROR`)** (e.g., illegal CSR access -> `csr_illegal=1`, non-NaN-boxed SP float -> canonical `qNaN`, unmapped AXI address -> `DECERR`): **assert** the documented error/fallback signal and state-preservation invariants (no phantom register/cache mutation), masking any spec-defined don't-care data outputs so properly handled errors **pass**.
+2. **Undocumented / Pure GIGO Inputs (`PURE_GIGO`)** (reserved/invalid control encodings where the spec defines no error pin and output data is don't-care): **assert safety invariants only** (no FSM deadlock/hang, valid handshake completion/recovery, no state corruption on subsequent valid transactions) and treat undefined data output as a **don't-care pass** (logged as `GIGO-SAFE -> PASS` in `.trace`).
+
+### Shared `verif/common/` Header Library
+`dv_manager.py` compiles every testbench with `-std=c++17 -O2 -I verif/common`. Always reuse these header-only utilities rather than duplicating boilerplate:
+- `dv_harness.hpp` — `DvCliOptions`, `parse_dv_cli`, `SimContext<VDut>`, `print_dv_summary`, `fmt_hex32`/`64`/`seq_id`.
+- `trace_logger.hpp` — `CycleTraceLogger` (cycle-collapsed aligned `.trace` writer; zero I/O when disabled or `/dev/null`).
+- `dv_monitor.hpp` — Passive `const VDut*` monitors: `GenericHandshakeMonitor<VDut, InTx, OutTx, PinAdapter>` (multi-cycle/stalling blocks with pin-stability checks) and `SingleCycleMonitor<VDut, InTx, OutTx, PinAdapter>` (1-cycle non-stalling blocks like `CSR_File`).
+- `dv_rand.hpp` — `DvRng`, `WeightedPicker<T>`, `NegPolicy`, `INT32_CORNERS`, `FP32_CORNERS`, `FP64_CORNERS`.
+- `fp_types.hpp` & `fp_golden.hpp` — RV32FD `FPU_Ctrl`/`FPU_RM`, 70-bit `fp_data_t` (`VlWide<3>`) `pack_fp_data_t`/`unpack_fp_data_t`, `UInt256`, `golden_round_unit`, `golden_acu_op`, `golden_fma_op`, `golden_div_op`, `golden_fpu_top`.
+- `axi4_dv.hpp` — `Axi4WaitProfile`, `Axi4SparseMemory` (byte-addressed 32b/64b + `.hex` loader), `Axi4ReadSlave32`, `Axi4Slave64`, `Axi4StabilityMonitor`.
 
 ### C. Driver (`<Module>_Driver`)
 - Pops the next transaction from the Generator when the DUT is ready to accept a new command (e.g., not in reset and not stalling/busy).

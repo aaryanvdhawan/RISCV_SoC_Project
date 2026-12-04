@@ -513,57 +513,56 @@ def cmd_scaffold(args):
 // Location: verif/{doc.get('category')}/{mod_name}/{mod_name}_tb.cpp
 // Generated strictly from RTL Documentation (docs/rtl_docs_db/{doc.get('category')}/{mod_name}.json)
 //
-// Architecture:
-//   1. {mod_name}_Generator  : Generates directed & constrained-random input sequences
-//   2. {mod_name}_Driver     : Assigns Sequence ID (seq_id) & drives DUT inputs
-//   3. {mod_name}_InMonitor  : Samples driven inputs cycle-by-cycle -> .trace & Checker
-//   4. {mod_name}_OutMonitor : Samples DUT outputs cycle-by-cycle  -> .trace & Checker
-//   5. {mod_name}_Checker    : Golden reference model verifying DUT outputs per seq_id
+// Shared verif/common/ headers:
+//   - dv_harness.hpp   : CLI (--seed, --len, --trace, --trace-file), SimContext, summary
+//   - trace_logger.hpp : Cycle-collapsed aligned .trace logger
+//   - dv_monitor.hpp   : Passive GenericHandshakeMonitor / SingleCycleMonitor (const VDut*)
+//   - dv_rand.hpp      : DvRng, WeightedPicker, NegPolicy (GIGO), corner pools
+//   - (Optional) fp_types.hpp / fp_golden.hpp / axi4_dv.hpp
 // ============================================================================
 // Documented C++ Port Map:
 {chr(10).join(port_comments)}
 // ============================================================================
 
-#include <verilated.h>
-#include <verilated_vcd_c.h>
 #include "V{mod_name}_dv.h"
+#include "dv_harness.hpp"
+#include "dv_monitor.hpp"
+#include "dv_rand.hpp"
+#include "trace_logger.hpp"
 
 #include <cstdint>
-#include <cstdio>
-#include <cstdlib>
-#include <fstream>
-#include <iomanip>
 #include <iostream>
 #include <map>
 #include <queue>
-#include <random>
 #include <sstream>
 #include <string>
-#include <vector>
 
 struct {mod_name}_InTx {{
-    uint64_t seq_id = 0;
-    uint64_t start_cycle = 0;
-    std::string desc;
+    uint64_t      seq_id      = 0;
+    uint64_t      start_cycle = 0;
+    dv::NegPolicy neg_policy  = dv::NegPolicy::NORMAL;
+    std::string   desc;
 {chr(10).join(tx_in_fields)}
 }};
 
 struct {mod_name}_OutTx {{
-    uint64_t seq_id = 0;
+    uint64_t seq_id         = 0;
     uint64_t complete_cycle = 0;
     uint64_t latency_cycles = 0;
 {chr(10).join(tx_out_fields)}
 }};
 
-// 1. GENERATOR
+// 1. GENERATOR: Directed + Corner Tables + Weighted Constrained-Random Bank
 class {mod_name}_Generator {{
 public:
     std::queue<{mod_name}_InTx> tx_queue;
 
-    void generate(uint32_t seed = 0x5EED1234) {{
-        std::mt19937 rng(seed);
-        (void)rng;
-        // TODO: Push directed + constrained-random {mod_name}_InTx items into tx_queue
+    void generate(uint32_t seed, uint64_t len_override = 0) {{
+        dv::DvRng rng(seed);
+        uint64_t rand_len = rng.pick_test_length(100, 250, len_override);
+        (void)rand_len;
+        // TODO: Push directed vectors, corner tables, and weighted random/negative
+        //       {mod_name}_InTx items into tx_queue.
     }}
 
     bool has_next() const {{ return !tx_queue.empty(); }}
@@ -574,103 +573,77 @@ public:
     }}
 }};
 
-// 3. PASSIVE INPUT & OUTPUT MONITORS (Observe ONLY const V{mod_name}_dv* dut pins)
-class {mod_name}_InMonitor {{
-public:
-    const V{mod_name}_dv* dut;
-    uint64_t mon_seq_id = 0;
-    explicit {mod_name}_InMonitor(const V{mod_name}_dv* d) : dut(d) {{}}
-}};
-
-class {mod_name}_OutMonitor {{
-public:
-    const V{mod_name}_dv* dut;
-    explicit {mod_name}_OutMonitor(const V{mod_name}_dv* d) : dut(d) {{}}
-}};
-
-// 4. CHECKER / SCOREBOARD (Golden Reference Model)
+// 2. CHECKER / SCOREBOARD (Independent Golden Reference Model from Spec)
 class {mod_name}_Checker {{
 public:
     std::map<uint64_t, {mod_name}_InTx> pending_in;
-    int pass_count = 0;
-    int fail_count = 0;
+    int total_checked = 0;
+    int pass_count    = 0;
+    int fail_count    = 0;
 
-    void write_input(const {mod_name}_InTx& in_tx) {{
-        pending_in[in_tx.seq_id] = in_tx;
+    void write_input(const {mod_name}_InTx& in_tx) {{ pending_in[in_tx.seq_id] = in_tx; }}
+    void on_reset() {{ pending_in.clear(); }}
+
+    std::string check_handshake(const {mod_name}_InTx&, const {mod_name}_OutTx&, bool, uint64_t) {{
+        return "";
     }}
 
-    bool write_output(const {mod_name}_OutTx& out_tx) {{
+    std::string write_output(const {mod_name}_OutTx& out_tx) {{
         auto it = pending_in.find(out_tx.seq_id);
         if (it == pending_in.end()) {{
             fail_count++;
             std::cerr << "[CHECKER-ERROR] Unexpected output for unrecorded seq_id=" << out_tx.seq_id << "\\n";
-            return false;
+            return "FAIL [Unknown SeqID]";
         }}
-        const auto& in_tx = it->second;
-        (void)in_tx;
-        // TODO: Compute golden reference from in_tx and compare with out_tx
-        bool ok = true;
-        if (ok) pass_count++;
-        else fail_count++;
+        const auto in_tx = it->second;
         pending_in.erase(it);
-        return ok;
+        total_checked++;
+        (void)in_tx;
+        // TODO: Compute golden reference from in_tx (handling DOC_ERROR / PURE_GIGO per policy)
+        bool ok = true;
+        if (ok) {{ pass_count++; return "PASS"; }}
+        fail_count++;
+        return "FAIL";
     }}
 }};
 
+// 3. PASSIVE PIN ADAPTER (Strictly const V{mod_name}_dv* ONLY)
+// Use dv::GenericHandshakeMonitor (multi-cycle) or dv::SingleCycleMonitor (1-cycle).
+struct {mod_name}_PinAdapter {{
+    static bool is_reset(const V{mod_name}_dv* d)      {{ (void)d; return false; /* TODO: d->reset != 0 */ }}
+    static bool is_req_active(const V{mod_name}_dv* d) {{ (void)d; return false; /* TODO: d->start != 0 */ }}
+    static bool is_complete(const V{mod_name}_dv* d)   {{ (void)d; return false; /* TODO: d->valid != 0 */ }}
+    static {mod_name}_InTx  sample_in(const V{mod_name}_dv* d)  {{ (void)d; return {mod_name}_InTx{{}}; }}
+    static {mod_name}_OutTx sample_out(const V{mod_name}_dv* d) {{ (void)d; return {mod_name}_OutTx{{}}; }}
+    static bool inputs_equal(const {mod_name}_InTx&, const {mod_name}_InTx&) {{ return true; }}
+}};
+
+using {mod_name}_Monitor = dv::GenericHandshakeMonitor<
+    V{mod_name}_dv, {mod_name}_InTx, {mod_name}_OutTx, {mod_name}_PinAdapter>;
+
 int main(int argc, char** argv) {{
-    Verilated::commandArgs(argc, argv);
-    uint32_t seed = 0;
-    bool seed_provided = false;
-    bool vcd_trace = false;
-    std::string trace_file_path = "../{mod_name}.trace";
-    for (int i = 1; i < argc; ++i) {{
-        std::string arg = argv[i];
-        if (arg == "--trace" || arg == "--vcd") {{
-            vcd_trace = true;
-        elif arg == "--trace-file" && i + 1 < argc) {{
-            trace_file_path = argv[++i];
-        }} else if (arg == "--no-trace-file") {{
-            trace_file_path.clear();
-        }} else if (arg == "--seed" && i + 1 < argc) {{
-            seed = static_cast<uint32_t>(std::stoul(argv[++i], nullptr, 0));
-            seed_provided = true;
-        }}
-    }}
-    if (!seed_provided) {{
-        std::random_device rd;
-        seed = rd();
-        if (seed == 0) seed = 1;
-    }}
+    auto opt = dv::parse_dv_cli(argc, argv, "../{mod_name}.trace");
+    dv::SimContext<V{mod_name}_dv> sim(opt.vcd_trace, "{mod_name}_waveform.vcd");
 
-    V{mod_name}_dv* dut = new V{mod_name}_dv;
-    VerilatedVcdC* tfp = nullptr;
-    if (vcd_trace) {{
-        Verilated::traceEverOn(true);
-        tfp = new VerilatedVcdC;
-        dut->trace(tfp, 99);
-        tfp->open("{mod_name}_waveform.vcd");
-    }}
+    {mod_name}_Generator gen;
+    gen.generate(opt.seed, opt.len);
+    {mod_name}_Monitor   mon(sim.dut.get());
+    {mod_name}_Checker   chk;
+    dv::CycleTraceLogger log;
 
-    (void)trace_file_path;
-    // TODO: Drive DUT cycles, call dut->eval() and (if (tfp) tfp->dump(sim_time)), and log trace_file_path.
-    if (tfp) {{
-        dut->eval();
-        tfp->dump(0);
-        tfp->close();
-        delete tfp;
-    }}
-    delete dut;
+    const std::string hdr = "   Cycle    |  SeqID   | Event & Verdict";
+    const std::string sep = "------------+----------+-------------------------";
+    if (!log.open(opt.trace_file_path, "{mod_name}", opt.seed, hdr, sep, 60)) return 1;
 
-    std::cout << "========================================================\\n";
-    std::cout << " {mod_name} Layered Black-Box DV Summary\\n";
-    std::cout << "--------------------------------------------------------\\n";
-    std::cout << " Test Seed               : 0x" << std::hex << std::uppercase << std::setw(8) << std::setfill('0') << seed
-              << std::dec << std::nouppercase << " (" << seed << ")\\n";
-    if (!trace_file_path.empty() && trace_file_path != "/dev/null") {{
-        std::cout << " Trace File              : " << trace_file_path << "\\n";
-    }}
-    std::cout << "========================================================\\n";
-    return 0;
+    (void)mon;
+    // TODO: Drive reset + main stimulus loop using sim.eval(), mon.sample_input/output(),
+    //       log.log_row(...), mon.on_cycle_end(), and sim.tick().
+
+    log.log_footer(opt.seed, sim.cycle, chk.total_checked, chk.pass_count, chk.fail_count);
+    dv::print_dv_summary("{mod_name}", opt.seed, sim.cycle, chk.total_checked,
+                         chk.pass_count, chk.fail_count,
+                         "verif/{doc.get('category')}/{mod_name}/{mod_name}.trace");
+    return (chk.fail_count == 0 && chk.total_checked > 0) ? 0 : 1;
 }}
 """
     out_path.write_text(template, encoding="utf-8")
@@ -1086,8 +1059,8 @@ def run_module_regression(
             r["vcd_path"] = vcd_res["vcd_path"]
 
     # Choose representative trace: first failing seed if any failed, else first seed
+    failing_results = [r for r in ordered_results if not r["passed"]]
     if io_trace:
-        failing_results = [r for r in ordered_results if not r["passed"]]
         rep_res = failing_results[0] if failing_results else (ordered_results[0] if ordered_results else None)
         if rep_res and rep_res["trace_path"] and rep_res["trace_path"].exists():
             shutil.copy2(rep_res["trace_path"], canonical_trace_path)
@@ -1152,7 +1125,7 @@ def run_module_regression(
         "total_sequences": total_sequences,
         "total_failures": total_failures,
         "elapsed_s": round(elapsed_total, 3),
-        "representative_trace": str(canonical_trace_path.relative_to(PROJECT_ROOT)) if canonical_trace_path.exists() else None,
+        "representative_trace": str(canonical_trace_path.relative_to(PROJECT_ROOT)) if (io_trace and canonical_trace_path.exists()) else None,
         "seeds": [
             {
                 "seed": r["seed_hex"],
@@ -1172,7 +1145,7 @@ def run_module_regression(
     json_path.write_text(json.dumps(json_summary, indent=2) + "\n", encoding="utf-8")
 
     print(summary_text, end="")
-    if canonical_trace_path.exists() and rep_res:
+    if io_trace and canonical_trace_path.exists() and rep_res:
         tag = "first failing seed" if failing_results else "representative seed"
         print(f"[DV-TRACE-LOG] Saved {tag} ({rep_res['seed_hex']}) trace to: {canonical_trace_path.relative_to(PROJECT_ROOT)}")
     print(f"[DV-REGRESS] Regression JSON saved to: {json_path.relative_to(PROJECT_ROOT)}")

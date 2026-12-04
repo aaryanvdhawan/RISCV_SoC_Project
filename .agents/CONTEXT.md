@@ -11,6 +11,7 @@ We are executing a staged single-core progression before scaling to Out-of-Order
 
 | Step | Scope | Status | Plan File *(git-ignored in `plans/`)* |
 | :--- | :--- | :---: | :--- |
+| **Step 0_A *(Side-Step)*** | *Nice-to-Do (Active Pre-Step 2 on `main`):* **Part A:** `verif/common/` consolidation (`dv_harness`, `trace_logger`, generic `dv_monitor`, `dv_rand` weighted/GIGO policy, `fp_golden`, `axi4_dv`) + **Part B:** Scalable System-Sim RAM `.hex` loader & `tohost` BIST for control logic | **Optional (Next)** | `plans/step0_A_verif_cpp_consolidation_plan.md` |
 | **Step 1 (Phase 0 Closeout)** | Reusable-block PPA (`RV32M`, `L1I`, `L1D` Tag-SRAM + Victim Buffer), Sky130 OpenRAM wrapper, `100 MHz @ nom_tt` SoC baseline | **Complete** | `plans/step1_phase0_ppa_optimizations_plan.md` |
 | **Step 2 (Phase 2 Privileged)** | `CSR_File` (`fcsr`, `mcycle`/`minstret`, M/S trap CSRs, `satp`), `M`/`S`/`U` modes, single-commit-point precise exceptions, minimal `CLINT_AXI`/`UART_AXI` | **Next** | `plans/step2_phase2_privileged_csr_traps_plan.md` |
 | **Step 3 (Phase 3 Memory)** | **3A:** Unified PIPT `L2_Cache` (OpenRAM, optional OBL prefetcher) → **3B:** `Sv32` split I/D-TLB, Hardware 2-level PTW, VIPT L1 tags | **Planned** | `plans/step3_phase3_l2_and_sv32_vm_plan.md` |
