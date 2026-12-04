@@ -13,6 +13,8 @@ Subcommands:
                                to the 'librelane' subcommand automatically.
   verilator [opts]             Run Verilator simulation (VCD enabled by default),
                                black-box DV flows, or RTL lint (scripts/run_verilator.py).
+  sys-sim [opts]               Run scalable C++ system simulation suite on RISCV_SoC_Top
+                               (scripts/run_sys_sim.py).
   openram [opts]               Compile Sky130 SRAM macros via OpenRAM (scripts/run_openram.py).
   pathfinder [opts]            Generate .vscode/rtl.f, .slang/server.json, and
                                sv-pathfinder VS Code settings (alias: ide).
@@ -79,6 +81,7 @@ Usage:
   ./flow.py librelane <verilog_file(s)> [options]
   ./flow.py <verilog_file> [options]                (shorthand for librelane)
   ./flow.py verilator <module|tb.sv> [options]      (simulate with VCD waveform dump, DV, or lint)
+  ./flow.py sys-sim [tests...] [options]            (run .S/.hex system simulation via tohost)
   ./flow.py openram <config.py> [options]           (compile Sky130 OpenRAM SRAM macro)
   ./flow.py pathfinder [options]                    (generate .vscode/rtl.f & sv-pathfinder config)
 
@@ -124,6 +127,7 @@ def main():
     librelane_script = SCRIPTS_DIR / "run_librelane.py"
     pathfinder_script = SCRIPTS_DIR / "setup_sv_pathfinder.py"
     verilator_script = SCRIPTS_DIR / "run_verilator.py"
+    sys_sim_script = SCRIPTS_DIR / "run_sys_sim.py"
     openram_script = SCRIPTS_DIR / "run_openram.py"
 
     if cmd == "librelane":
@@ -134,6 +138,9 @@ def main():
         sys.exit(proc.returncode)
     elif cmd == "verilator":
         proc = subprocess.run([sys.executable, str(verilator_script)] + args)
+        sys.exit(proc.returncode)
+    elif cmd == "sys-sim":
+        proc = subprocess.run([sys.executable, str(sys_sim_script)] + args)
         sys.exit(proc.returncode)
     elif cmd == "openram":
         proc = subprocess.run([sys.executable, str(openram_script)] + args)

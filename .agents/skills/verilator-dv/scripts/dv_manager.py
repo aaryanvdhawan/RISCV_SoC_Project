@@ -22,6 +22,7 @@ Provides a strict guardrail between the DV Engineer agent and RTL source files:
 
 import argparse
 import concurrent.futures
+import datetime
 import glob
 import json
 import os
@@ -55,6 +56,8 @@ DOCS_DB_DIR = PROJECT_ROOT / "docs" / "rtl_docs_db"
 PDF_DOC_PATH = PROJECT_ROOT / "docs" / "RTL_Documentation.pdf"
 VERIF_ROOT = PROJECT_ROOT / "verif"
 VERIF_COMMON_DIR = VERIF_ROOT / "common"
+COVERAGE_DB_PATH = VERIF_ROOT / "coverage_db.json"
+VERIF_README_PATH = VERIF_ROOT / "README.md"
 
 
 def ensure_repo_env() -> None:
@@ -513,57 +516,57 @@ def cmd_scaffold(args):
 // Location: verif/{doc.get('category')}/{mod_name}/{mod_name}_tb.cpp
 // Generated strictly from RTL Documentation (docs/rtl_docs_db/{doc.get('category')}/{mod_name}.json)
 //
-// Architecture:
-//   1. {mod_name}_Generator  : Generates directed & constrained-random input sequences
-//   2. {mod_name}_Driver     : Assigns Sequence ID (seq_id) & drives DUT inputs
-//   3. {mod_name}_InMonitor  : Samples driven inputs cycle-by-cycle -> .trace & Checker
-//   4. {mod_name}_OutMonitor : Samples DUT outputs cycle-by-cycle  -> .trace & Checker
-//   5. {mod_name}_Checker    : Golden reference model verifying DUT outputs per seq_id
+// Shared verif/common/ headers:
+//   - dv_harness.hpp   : CLI (--seed, --len, --trace, --trace-file), SimContext, summary
+//   - trace_logger.hpp : Cycle-collapsed aligned .trace logger
+//   - dv_monitor.hpp   : Passive GenericHandshakeMonitor / SingleCycleMonitor (const VDut*)
+//   - dv_rand.hpp      : DvRng, WeightedPicker, NegPolicy (GIGO), corner pools
+//   - (Optional) fp_types.hpp / fp_golden.hpp / axi4_dv.hpp
 // ============================================================================
 // Documented C++ Port Map:
 {chr(10).join(port_comments)}
 // ============================================================================
 
-#include <verilated.h>
-#include <verilated_vcd_c.h>
 #include "V{mod_name}_dv.h"
+#include "dv_coverage.hpp"
+#include "dv_harness.hpp"
+#include "dv_monitor.hpp"
+#include "dv_rand.hpp"
+#include "trace_logger.hpp"
 
 #include <cstdint>
-#include <cstdio>
-#include <cstdlib>
-#include <fstream>
-#include <iomanip>
 #include <iostream>
 #include <map>
 #include <queue>
-#include <random>
 #include <sstream>
 #include <string>
-#include <vector>
 
 struct {mod_name}_InTx {{
-    uint64_t seq_id = 0;
-    uint64_t start_cycle = 0;
-    std::string desc;
+    uint64_t      seq_id      = 0;
+    uint64_t      start_cycle = 0;
+    dv::NegPolicy neg_policy  = dv::NegPolicy::NORMAL;
+    std::string   desc;
 {chr(10).join(tx_in_fields)}
 }};
 
 struct {mod_name}_OutTx {{
-    uint64_t seq_id = 0;
+    uint64_t seq_id         = 0;
     uint64_t complete_cycle = 0;
     uint64_t latency_cycles = 0;
 {chr(10).join(tx_out_fields)}
 }};
 
-// 1. GENERATOR
+// 1. GENERATOR: Directed + Corner Tables + Weighted Constrained-Random Bank
 class {mod_name}_Generator {{
 public:
     std::queue<{mod_name}_InTx> tx_queue;
 
-    void generate(uint32_t seed = 0x5EED1234) {{
-        std::mt19937 rng(seed);
-        (void)rng;
-        // TODO: Push directed + constrained-random {mod_name}_InTx items into tx_queue
+    void generate(uint32_t seed, uint64_t len_override = 0) {{
+        dv::DvRng rng(seed);
+        uint64_t rand_len = rng.pick_test_length(100, 250, len_override);
+        (void)rand_len;
+        // TODO: Push directed vectors, corner tables, and weighted random/negative
+        //       {mod_name}_InTx items into tx_queue.
     }}
 
     bool has_next() const {{ return !tx_queue.empty(); }}
@@ -574,99 +577,78 @@ public:
     }}
 }};
 
-// 3. PASSIVE INPUT & OUTPUT MONITORS (Observe ONLY const V{mod_name}_dv* dut pins)
-class {mod_name}_InMonitor {{
-public:
-    const V{mod_name}_dv* dut;
-    uint64_t mon_seq_id = 0;
-    explicit {mod_name}_InMonitor(const V{mod_name}_dv* d) : dut(d) {{}}
-}};
-
-class {mod_name}_OutMonitor {{
-public:
-    const V{mod_name}_dv* dut;
-    explicit {mod_name}_OutMonitor(const V{mod_name}_dv* d) : dut(d) {{}}
-}};
-
-// 4. CHECKER / SCOREBOARD (Golden Reference Model)
+// 2. CHECKER / SCOREBOARD (Independent Golden Reference Model from Spec)
 class {mod_name}_Checker {{
 public:
     std::map<uint64_t, {mod_name}_InTx> pending_in;
-    int pass_count = 0;
-    int fail_count = 0;
+    int total_checked = 0;
+    int pass_count    = 0;
+    int fail_count    = 0;
 
-    void write_input(const {mod_name}_InTx& in_tx) {{
-        pending_in[in_tx.seq_id] = in_tx;
+    void write_input(const {mod_name}_InTx& in_tx) {{ pending_in[in_tx.seq_id] = in_tx; }}
+    void on_reset() {{ pending_in.clear(); }}
+
+    std::string check_handshake(const {mod_name}_InTx&, const {mod_name}_OutTx&, bool, uint64_t) {{
+        return "";
     }}
 
-    bool write_output(const {mod_name}_OutTx& out_tx) {{
+    std::string write_output(const {mod_name}_OutTx& out_tx) {{
         auto it = pending_in.find(out_tx.seq_id);
         if (it == pending_in.end()) {{
             fail_count++;
             std::cerr << "[CHECKER-ERROR] Unexpected output for unrecorded seq_id=" << out_tx.seq_id << "\\n";
-            return false;
+            return "FAIL [Unknown SeqID]";
         }}
-        const auto& in_tx = it->second;
-        (void)in_tx;
-        // TODO: Compute golden reference from in_tx and compare with out_tx
-        bool ok = true;
-        if (ok) pass_count++;
-        else fail_count++;
+        const auto in_tx = it->second;
         pending_in.erase(it);
-        return ok;
+        total_checked++;
+        (void)in_tx;
+        // TODO: Compute golden reference from in_tx (handling DOC_ERROR / PURE_GIGO per policy)
+        bool ok = true;
+        if (ok) {{ pass_count++; return "PASS"; }}
+        fail_count++;
+        return "FAIL";
     }}
 }};
 
+// 3. PASSIVE PIN ADAPTER (Strictly const V{mod_name}_dv* ONLY)
+// Use dv::GenericHandshakeMonitor (multi-cycle) or dv::SingleCycleMonitor (1-cycle).
+struct {mod_name}_PinAdapter {{
+    static bool is_reset(const V{mod_name}_dv* d)      {{ (void)d; return false; /* TODO: d->reset != 0 */ }}
+    static bool is_req_active(const V{mod_name}_dv* d) {{ (void)d; return false; /* TODO: d->start != 0 */ }}
+    static bool is_complete(const V{mod_name}_dv* d)   {{ (void)d; return false; /* TODO: d->valid != 0 */ }}
+    static {mod_name}_InTx  sample_in(const V{mod_name}_dv* d)  {{ (void)d; return {mod_name}_InTx{{}}; }}
+    static {mod_name}_OutTx sample_out(const V{mod_name}_dv* d) {{ (void)d; return {mod_name}_OutTx{{}}; }}
+    static bool inputs_equal(const {mod_name}_InTx&, const {mod_name}_InTx&) {{ return true; }}
+}};
+
+using {mod_name}_Monitor = dv::GenericHandshakeMonitor<
+    V{mod_name}_dv, {mod_name}_InTx, {mod_name}_OutTx, {mod_name}_PinAdapter>;
+
 int main(int argc, char** argv) {{
-    Verilated::commandArgs(argc, argv);
-    uint32_t seed = 0;
-    bool seed_provided = false;
-    bool vcd_trace = false;
-    std::string trace_file_path = "../{mod_name}.trace";
-    for (int i = 1; i < argc; ++i) {{
-        std::string arg = argv[i];
-        if (arg == "--trace" || arg == "--vcd") {{
-            vcd_trace = true;
-        }} else if (arg == "--trace-file" && i + 1 < argc) {{
-            trace_file_path = argv[++i];
-        }} else if (arg == "--seed" && i + 1 < argc) {{
-            seed = static_cast<uint32_t>(std::stoul(argv[++i], nullptr, 0));
-            seed_provided = true;
-        }}
-    }}
-    if (!seed_provided) {{
-        std::random_device rd;
-        seed = rd();
-        if (seed == 0) seed = 1;
-    }}
+    auto opt = dv::parse_dv_cli(argc, argv, "../{mod_name}.trace");
+    dv::SimContext<V{mod_name}_dv> sim(opt.vcd_trace, "{mod_name}_waveform.vcd");
 
-    V{mod_name}_dv* dut = new V{mod_name}_dv;
-    VerilatedVcdC* tfp = nullptr;
-    if (vcd_trace) {{
-        Verilated::traceEverOn(true);
-        tfp = new VerilatedVcdC;
-        dut->trace(tfp, 99);
-        tfp->open("{mod_name}_waveform.vcd");
-    }}
+    {mod_name}_Generator gen;
+    gen.generate(opt.seed, opt.len);
+    {mod_name}_Monitor   mon(sim.dut.get());
+    {mod_name}_Checker   chk;
+    dv::CycleTraceLogger log;
 
-    (void)trace_file_path;
-    // TODO: Drive DUT cycles, call dut->eval() and (if (tfp) tfp->dump(sim_time)), and log trace_file_path.
-    if (tfp) {{
-        dut->eval();
-        tfp->dump(0);
-        tfp->close();
-        delete tfp;
-    }}
-    delete dut;
+    const std::string hdr = "   Cycle    |  SeqID   | Event & Verdict";
+    const std::string sep = "------------+----------+-------------------------";
+    if (!log.open(opt.trace_file_path, "{mod_name}", opt.seed, hdr, sep, 60)) return 1;
 
-    std::cout << "========================================================\\n";
-    std::cout << " {mod_name} Layered Black-Box DV Summary\\n";
-    std::cout << "--------------------------------------------------------\\n";
-    std::cout << " Test Seed               : 0x" << std::hex << std::uppercase << std::setw(8) << std::setfill('0') << seed
-              << std::dec << std::nouppercase << " (" << seed << ")\\n";
-    std::cout << " Trace File              : verif/{doc.get('category')}/{mod_name}/{mod_name}.trace\\n";
-    std::cout << "========================================================\\n";
-    return 0;
+    (void)mon;
+    // TODO: Drive reset + main stimulus loop using sim.eval(), mon.sample_input/output(),
+    //       log.log_row(...), mon.on_cycle_end(), and sim.tick().
+
+    log.log_footer(opt.seed, sim.cycle, chk.total_checked, chk.pass_count, chk.fail_count);
+    // TODO: Record functional coverage bins via dv::CoverageCollector and call write_json(opt.cov_out_path, ...).
+    dv::print_dv_summary("{mod_name}", opt.seed, sim.cycle, chk.total_checked,
+                         chk.pass_count, chk.fail_count,
+                         "verif/{doc.get('category')}/{mod_name}/{mod_name}.trace");
+    return (chk.fail_count == 0 && chk.total_checked > 0) ? 0 : 1;
 }}
 """
     out_path.write_text(template, encoding="utf-8")
@@ -841,6 +823,172 @@ def compile_module(
     return True, exe_path, build_dir, mod_dir, ""
 
 
+def load_coverage_db() -> dict:
+    """Load persistent project-wide coverage database from verif/coverage_db.json."""
+    if COVERAGE_DB_PATH.exists():
+        try:
+            return json.loads(COVERAGE_DB_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return {
+        "schema_version": 1,
+        "updated_at": None,
+        "totals": {
+            "lifetime_runs": 0,
+            "lifetime_seeds": 0,
+            "lifetime_sequences": 0,
+            "lifetime_cycles": 0,
+        },
+        "modules": {},
+    }
+
+
+def render_readme_coverage(db: dict) -> bool:
+    """Refresh the <!-- COVERAGE:START --> ... <!-- COVERAGE:END --> block in verif/README.md."""
+    if not VERIF_README_PATH.exists():
+        return False
+    text = VERIF_README_PATH.read_text(encoding="utf-8")
+    start_tag = "<!-- COVERAGE:START -->"
+    end_tag = "<!-- COVERAGE:END -->"
+    if start_tag not in text or end_tag not in text:
+        return False
+
+    totals = db.get("totals", {})
+    updated = db.get("updated_at") or "never"
+    mods = db.get("modules", {})
+
+    lines = [
+        start_tag,
+        f"*Last Updated:* `{updated}` *(auto-updated by `dv_manager.py` from `verif/coverage_db.json`)*",
+        "",
+        "### Project-Wide Lifetime Totals",
+        "",
+        "| Metric | Cumulative Lifetime Count |",
+        "| :--- | ---: |",
+        f"| **Total Regression Runs** | `{totals.get('lifetime_runs', 0):,}` |",
+        f"| **Total Seeds Executed** | `{totals.get('lifetime_seeds', 0):,}` |",
+        f"| **Total Sequences Verified** | `{totals.get('lifetime_sequences', 0):,}` |",
+        f"| **Total Simulation Cycles** | `{totals.get('lifetime_cycles', 0):,}` |",
+        "",
+        "### Per-Module Coverage & Event Counters",
+        "",
+        "| Stage | Module | Latest Seeds | Latest Bins (Goal Met / Total) | Latest Seqs | Lifetime Seeds | Lifetime Seqs | Lifetime Cycles | Holes |",
+        "| :--- | :--- | :---: | :---: | ---: | ---: | ---: | ---: | :---: |",
+    ]
+
+    holes_list = []
+    for mname in sorted(mods.keys(), key=lambda k: (mods[k].get("stage", ""), k)):
+        m = mods[mname]
+        st = m.get("stage", "Other")
+        lat = m.get("latest", {})
+        life = m.get("lifetime", {})
+        b_tot = lat.get("bins_total", 0)
+        b_met = lat.get("bins_goal_met", 0)
+        b_pct = (100.0 * b_met / b_tot) if b_tot > 0 else 0.0
+        mod_holes = [bn for bn, bv in sorted(lat.get("bins", {}).items()) if bv.get("hits", 0) < bv.get("goal", 1)]
+        for h in mod_holes:
+            hv = lat["bins"][h]
+            holes_list.append((mname, h, hv.get("hits", 0), hv.get("goal", 1)))
+        hole_str = "✅ `0`" if not mod_holes else f"⚠️ `{len(mod_holes)}`"
+        lines.append(
+            f"| `{st}` | **`{mname}`** | `{lat.get('seeds_passed', 0)}/{lat.get('seeds_run', 0)}` "
+            f"| `{b_met}/{b_tot}` ({b_pct:.0f}%) | `{lat.get('sequences', 0):,}` "
+            f"| `{life.get('seeds_run', 0):,}` | `{life.get('sequences', 0):,}` "
+            f"| `{life.get('cycles', 0):,}` | {hole_str} |"
+        )
+
+    if holes_list:
+        lines.append("")
+        lines.append("#### Active Coverage Holes (Latest Run Below Goal)")
+        lines.append("")
+        lines.append("| Module | Event Bin | Hits / Goal |")
+        lines.append("| :--- | :--- | :---: |")
+        for mname, bname, hits, goal in holes_list:
+            lines.append(f"| `{mname}` | `{bname}` | `{hits} / {goal}` |")
+    else:
+        lines.append("")
+        lines.append("> All defined event bins across all verified modules meet their target goals (`0` coverage holes).")
+
+    lines.append(end_tag)
+    new_block = "\n".join(lines)
+    pattern = re.compile(re.escape(start_tag) + r".*?" + re.escape(end_tag), re.DOTALL)
+    new_text = pattern.sub(new_block, text, count=1)
+    VERIF_README_PATH.write_text(new_text, encoding="utf-8")
+    return True
+
+
+def merge_and_record_coverage(mod_name: str, stage: str, seed_results: list[dict]) -> dict | None:
+    """Merge per-seed coverage JSONs, update verif/coverage_db.json and verif/README.md."""
+    cov_items = [r["cov_data"] for r in seed_results if r.get("cov_data")]
+    if not cov_items:
+        return None
+
+    merged_bins: dict[str, dict[str, int]] = {}
+    run_cycles = 0
+    run_seqs = 0
+    for c in cov_items:
+        run_cycles += int(c.get("cycles", 0))
+        run_seqs += int(c.get("sequences", 0))
+        for bname, bval in c.get("bins", {}).items():
+            hits = int(bval.get("hits", 0))
+            goal = int(bval.get("goal", 1))
+            if bname not in merged_bins:
+                merged_bins[bname] = {"hits": hits, "goal": goal}
+            else:
+                merged_bins[bname]["hits"] += hits
+                merged_bins[bname]["goal"] = max(merged_bins[bname]["goal"], goal)
+
+    seeds_run = len(seed_results)
+    seeds_passed = sum(1 for r in seed_results if r.get("passed"))
+    bins_total = len(merged_bins)
+    bins_hit = sum(1 for v in merged_bins.values() if v["hits"] > 0)
+    bins_goal_met = sum(1 for v in merged_bins.values() if v["hits"] >= v["goal"])
+    now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+    db = load_coverage_db()
+    db["updated_at"] = now_iso
+    t = db.setdefault("totals", {"lifetime_runs": 0, "lifetime_seeds": 0, "lifetime_sequences": 0, "lifetime_cycles": 0})
+    t["lifetime_runs"] = int(t.get("lifetime_runs", 0)) + 1
+    t["lifetime_seeds"] = int(t.get("lifetime_seeds", 0)) + seeds_run
+    t["lifetime_sequences"] = int(t.get("lifetime_sequences", 0)) + run_seqs
+    t["lifetime_cycles"] = int(t.get("lifetime_cycles", 0)) + run_cycles
+
+    mod_entry = db.setdefault("modules", {}).setdefault(mod_name, {
+        "stage": stage,
+        "latest": {},
+        "lifetime": {"runs": 0, "seeds_run": 0, "seeds_passed": 0, "sequences": 0, "cycles": 0, "bins": {}},
+    })
+    mod_entry["stage"] = stage
+    mod_entry["latest"] = {
+        "timestamp": now_iso,
+        "seeds_run": seeds_run,
+        "seeds_passed": seeds_passed,
+        "sequences": run_seqs,
+        "cycles": run_cycles,
+        "bins_total": bins_total,
+        "bins_hit": bins_hit,
+        "bins_goal_met": bins_goal_met,
+        "bins": merged_bins,
+    }
+    life = mod_entry["lifetime"]
+    life["runs"] = int(life.get("runs", 0)) + 1
+    life["seeds_run"] = int(life.get("seeds_run", 0)) + seeds_run
+    life["seeds_passed"] = int(life.get("seeds_passed", 0)) + seeds_passed
+    life["sequences"] = int(life.get("sequences", 0)) + run_seqs
+    life["cycles"] = int(life.get("cycles", 0)) + run_cycles
+    life_bins = life.setdefault("bins", {})
+    for bname, bval in merged_bins.items():
+        if bname not in life_bins:
+            life_bins[bname] = {"hits": bval["hits"], "goal": bval["goal"]}
+        else:
+            life_bins[bname]["hits"] = int(life_bins[bname].get("hits", 0)) + bval["hits"]
+            life_bins[bname]["goal"] = max(int(life_bins[bname].get("goal", 1)), bval["goal"])
+
+    COVERAGE_DB_PATH.write_text(json.dumps(db, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    render_readme_coverage(db)
+    return mod_entry["latest"]
+
+
 def run_single_seed(
     exe_path: Path,
     run_dir: Path,
@@ -849,6 +997,7 @@ def run_single_seed(
     log_path: Path,
     enable_vcd: bool,
     timeout: int,
+    cov_out_path: Path | None = None,
 ) -> dict:
     """Execute one simulation seed inside `run_dir` and return a structured result."""
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -856,6 +1005,9 @@ def run_single_seed(
     seed_hex = f"0x{seed_val:08X}"
 
     sim_cmd = [str(exe_path), "--seed", seed_hex, "--trace-file", str(trace_file_path)]
+    if cov_out_path is not None:
+        cov_out_path.parent.mkdir(parents=True, exist_ok=True)
+        sim_cmd.extend(["--cov-out", str(cov_out_path)])
     if enable_vcd:
         sim_cmd.append("--trace")
 
@@ -886,6 +1038,12 @@ def run_single_seed(
     vcds = sorted(run_dir.glob("*.vcd")) if enable_vcd else []
     vcd_path = vcds[0] if vcds else None
     metrics = parse_sim_metrics(clean_stdout)
+    cov_data = None
+    if cov_out_path is not None and cov_out_path.exists():
+        try:
+            cov_data = json.loads(cov_out_path.read_text(encoding="utf-8"))
+        except Exception:
+            cov_data = None
 
     return {
         "seed": seed_val,
@@ -897,9 +1055,10 @@ def run_single_seed(
         "stdout": clean_stdout,
         "stderr": clean_stderr,
         "log_path": log_path,
-        "trace_path": trace_file_path if trace_file_path.exists() else None,
+        "trace_path": trace_file_path if (trace_file_path != Path("/dev/null") and trace_file_path.exists()) else None,
         "vcd_path": vcd_path,
         "metrics": metrics,
+        "cov_data": cov_data,
     }
 
 
@@ -916,6 +1075,7 @@ def run_module_regression(
     timeout: int,
     tb_override: str | None = None,
     keep_all_traces: bool = False,
+    io_trace: bool = False,
     fail_fast: bool = False,
     no_build: bool = False,
     verbose_single: bool = True,
@@ -948,7 +1108,7 @@ def run_module_regression(
         }
 
     seeds, master_seed = generate_seeds(num_seeds, user_seed)
-    canonical_trace_path = mod_dir / f"{mod_name}.trace"
+    canonical_trace_path = mod_dir / f"{mod_name}.trace" if io_trace else Path("/dev/null")
     canonical_log_path = build_dir / "sim.log"
 
     # Single-seed path: exact direct execution in build_dir (preserves legacy UX)
@@ -969,7 +1129,11 @@ def run_module_regression(
             log_path=canonical_log_path,
             enable_vcd=enable_vcd,
             timeout=timeout,
+            cov_out_path=build_dir / "cov.json",
         )
+        cov_latest = merge_and_record_coverage(mod_name, stage, [res])
+        if cov_latest:
+            print(f"[DV-COV] Recorded coverage for '{mod_name}': {cov_latest['bins_goal_met']}/{cov_latest['bins_total']} bins goal-met -> verif/coverage_db.json")
 
         if verbose_single:
             if res["stdout"]:
@@ -977,7 +1141,7 @@ def run_module_regression(
             if res["stderr"]:
                 print(res["stderr"], file=sys.stderr, end="" if res["stderr"].endswith("\n") else "\n")
 
-        if canonical_trace_path.exists():
+        if io_trace and canonical_trace_path.exists():
             print(f"[DV-TRACE-LOG] Cycle-by-cycle I/O trace saved to: {canonical_trace_path.relative_to(PROJECT_ROOT)}")
         print(f"[DV-LOG] Simulation log saved to: {canonical_log_path.relative_to(PROJECT_ROOT)}")
 
@@ -1028,7 +1192,7 @@ def run_module_regression(
     def _worker(idx: int, s_val: int) -> tuple[int, dict]:
         s_hex = f"0x{s_val:08X}"
         seed_dir = regress_dir / f"seed_{s_hex}"
-        t_path = seed_dir / f"{mod_name}.trace"
+        t_path = (seed_dir / f"{mod_name}.trace") if io_trace else Path("/dev/null")
         l_path = seed_dir / "sim.log"
         r = run_single_seed(
             exe_path=exe_path,
@@ -1038,6 +1202,7 @@ def run_module_regression(
             log_path=l_path,
             enable_vcd=enable_vcd,
             timeout=timeout,
+            cov_out_path=seed_dir / "cov.json",
         )
         return idx, r
 
@@ -1073,7 +1238,7 @@ def run_module_regression(
                 exe_path=exe_path,
                 run_dir=seed_dir,
                 seed_val=r["seed"],
-                trace_file_path=seed_dir / f"{mod_name}.trace",
+                trace_file_path=(seed_dir / f"{mod_name}.trace") if io_trace else Path("/dev/null"),
                 log_path=seed_dir / "sim_vcd.log",
                 enable_vcd=True,
                 timeout=timeout,
@@ -1082,9 +1247,10 @@ def run_module_regression(
 
     # Choose representative trace: first failing seed if any failed, else first seed
     failing_results = [r for r in ordered_results if not r["passed"]]
-    rep_res = failing_results[0] if failing_results else (ordered_results[0] if ordered_results else None)
-    if rep_res and rep_res["trace_path"] and rep_res["trace_path"].exists():
-        shutil.copy2(rep_res["trace_path"], canonical_trace_path)
+    if io_trace:
+        rep_res = failing_results[0] if failing_results else (ordered_results[0] if ordered_results else None)
+        if rep_res and rep_res["trace_path"] and rep_res["trace_path"].exists():
+            shutil.copy2(rep_res["trace_path"], canonical_trace_path)
 
     # Prune passing seeds' large .trace files unless --keep-all-traces was requested
     if not keep_all_traces:
@@ -1146,7 +1312,7 @@ def run_module_regression(
         "total_sequences": total_sequences,
         "total_failures": total_failures,
         "elapsed_s": round(elapsed_total, 3),
-        "representative_trace": str(canonical_trace_path.relative_to(PROJECT_ROOT)) if canonical_trace_path.exists() else None,
+        "representative_trace": str(canonical_trace_path.relative_to(PROJECT_ROOT)) if (io_trace and canonical_trace_path.exists()) else None,
         "seeds": [
             {
                 "seed": r["seed_hex"],
@@ -1166,10 +1332,13 @@ def run_module_regression(
     json_path.write_text(json.dumps(json_summary, indent=2) + "\n", encoding="utf-8")
 
     print(summary_text, end="")
-    if canonical_trace_path.exists() and rep_res:
+    if io_trace and canonical_trace_path.exists() and rep_res:
         tag = "first failing seed" if failing_results else "representative seed"
         print(f"[DV-TRACE-LOG] Saved {tag} ({rep_res['seed_hex']}) trace to: {canonical_trace_path.relative_to(PROJECT_ROOT)}")
     print(f"[DV-REGRESS] Regression JSON saved to: {json_path.relative_to(PROJECT_ROOT)}")
+    cov_latest = merge_and_record_coverage(mod_name, stage, ordered_results)
+    if cov_latest:
+        print(f"[DV-COV] Recorded coverage for '{mod_name}': {cov_latest['bins_goal_met']}/{cov_latest['bins_total']} bins goal-met -> verif/coverage_db.json")
 
     return {
         "module": mod_name,
@@ -1212,6 +1381,7 @@ def cmd_run(args):
         timeout=args.timeout,
         tb_override=args.tb,
         keep_all_traces=args.keep_all_traces,
+        io_trace=args.io_trace,
         fail_fast=args.fail_fast,
         no_build=args.no_build,
         verbose_single=True,
@@ -1283,6 +1453,7 @@ def cmd_regress(args):
             timeout=args.timeout,
             tb_override=None,
             keep_all_traces=args.keep_all_traces,
+            io_trace=args.io_trace,
             fail_fast=args.fail_fast,
             no_build=args.no_build,
             verbose_single=False,
@@ -1339,6 +1510,70 @@ def cmd_regress(args):
     sys.exit(0)
 
 
+def cmd_coverage(args):
+    """Display persistent live functional coverage & event counters from verif/coverage_db.json."""
+    db = load_coverage_db()
+    if args.render_readme:
+        if render_readme_coverage(db):
+            print("[DV-COV] Updated live coverage section in verif/README.md")
+        else:
+            print("[DV-COV] Warning: verif/README.md missing COVERAGE markers.", file=sys.stderr)
+        return
+
+    mods = db.get("modules", {})
+    if not mods:
+        print("No coverage data recorded yet. Run `dv_manager.py regress --all` first.")
+        return
+
+    if args.module:
+        if args.module not in mods:
+            print(f"[ERROR] No coverage data for module '{args.module}'.", file=sys.stderr)
+            sys.exit(1)
+        m = mods[args.module]
+        lat = m.get("latest", {})
+        life = m.get("lifetime", {})
+        print("=" * 84)
+        print(f" {args.module} ({m.get('stage')}) LIVE EVENT COUNTERS | Updated: {lat.get('timestamp')}")
+        print(f" Latest: {lat.get('seeds_passed',0)}/{lat.get('seeds_run',0)} seeds, {lat.get('sequences',0):,} seqs, {lat.get('cycles',0):,} cyc")
+        print(f" Lifetime: {life.get('runs',0)} runs, {life.get('seeds_run',0)} seeds, {life.get('sequences',0):,} seqs, {life.get('cycles',0):,} cyc")
+        print("-" * 84)
+        print(f" {'Event Bin':<36} | {'Latest':>10} | {'Goal':>6} | {'Lifetime':>12} | {'Status'}")
+        print("-" * 84)
+        for bname, bv in sorted(lat.get("bins", {}).items()):
+            lh = bv.get("hits", 0)
+            gl = bv.get("goal", 1)
+            cum = life.get("bins", {}).get(bname, {}).get("hits", lh)
+            st = "OK" if lh >= gl else ("HOLE(0)" if lh == 0 else "UNDER")
+            if args.holes and st == "OK":
+                continue
+            print(f" {bname:<36} | {lh:>10,} | {gl:>6,} | {cum:>12,} | {st}")
+        print("=" * 84)
+        return
+
+    t = db.get("totals", {})
+    print("=" * 102)
+    print(f" PROJECT-WIDE LIVE DV COVERAGE | Updated: {db.get('updated_at')}")
+    print(f" Lifetime Totals: {t.get('lifetime_runs',0):,} runs | {t.get('lifetime_seeds',0):,} seeds | "
+          f"{t.get('lifetime_sequences',0):,} seqs | {t.get('lifetime_cycles',0):,} cycles")
+    print("=" * 102)
+    print(f" {'Stage':<10} | {'Module':<16} | {'Bins Met':<12} | {'Lat Seqs':>9} | {'Life Seeds':>10} | {'Life Seqs':>11} | {'Holes':>5}")
+    print("-" * 102)
+    for mname in sorted(mods.keys(), key=lambda k: (mods[k].get("stage", ""), k)):
+        m = mods[mname]
+        lat = m.get("latest", {})
+        life = m.get("lifetime", {})
+        bt, bm = lat.get("bins_total", 0), lat.get("bins_goal_met", 0)
+        holes = sum(1 for bv in lat.get("bins", {}).values() if bv.get("hits", 0) < bv.get("goal", 1))
+        if args.holes and holes == 0:
+            continue
+        pct = f"{bm}/{bt} ({100*bm//bt if bt else 0}%)"
+        print(
+            f" {m.get('stage',''):<10} | {mname:<16} | {pct:<12} | {lat.get('sequences',0):>9,} "
+            f"| {life.get('seeds_run',0):>10,} | {life.get('sequences',0):>11,} | {holes:>5}"
+        )
+    print("=" * 102)
+
+
 def main():
     ensure_repo_env()
     parser = argparse.ArgumentParser(
@@ -1365,6 +1600,7 @@ def main():
     p_run.add_argument("--trace", "--vcd", dest="trace", action="store_true", help="Enable VCD waveform generation (--trace / --vcd)")
     p_run.add_argument("--vcd-on-fail", action="store_true", help="In multi-seed runs, automatically re-run any failing seed with --trace to dump a .vcd")
     p_run.add_argument("--vcd-out", default=None, help="Optional destination path to copy the generated .vcd waveform (single-seed mode)")
+    p_run.add_argument("--io-trace", action="store_true", help="Enable cycle-by-cycle I/O .trace file generation")
     p_run.add_argument("--keep-all-traces", action="store_true", help="Keep per-seed .trace files for passing seeds under build/regress/ (failing seeds are always kept)")
     p_run.add_argument("--fail-fast", action="store_true", help="Cancel pending seeds on first failure")
     p_run.add_argument("--no-build", action="store_true", help="Skip Verilator build if binary already exists")
@@ -1379,10 +1615,16 @@ def main():
     p_reg.add_argument("-j", "--jobs", type=int, default=None, help="Max parallel simulation workers per module (default: CPU count)")
     p_reg.add_argument("--trace", "--vcd", dest="trace", action="store_true", help="Enable VCD waveform generation for every seed")
     p_reg.add_argument("--vcd-on-fail", action="store_true", help="Automatically re-run any failing seed with --trace to capture a .vcd waveform")
+    p_reg.add_argument("--io-trace", action="store_true", help="Enable cycle-by-cycle I/O .trace file generation")
     p_reg.add_argument("--keep-all-traces", action="store_true", help="Keep per-seed .trace files for passing seeds under build/regress/")
     p_reg.add_argument("--fail-fast", action="store_true", help="Stop launching pending seeds/modules after the first failure")
     p_reg.add_argument("--no-build", action="store_true", help="Skip Verilator build for modules whose binary already exists")
     p_reg.add_argument("--timeout", type=int, default=30, help="Per-seed simulation runtime timeout in seconds (default: 30)")
+
+    p_cov = sub.add_parser("coverage", help="Display persistent live functional coverage & event counters")
+    p_cov.add_argument("-m", "--module", default=None, help="Show per-bin event counters for a single module")
+    p_cov.add_argument("--holes", action="store_true", help="Show only bins/modules with coverage holes")
+    p_cov.add_argument("--render-readme", action="store_true", help="Refresh the live coverage table in verif/README.md")
 
     args = parser.parse_args()
     if args.subcommand == "list":
@@ -1395,6 +1637,8 @@ def main():
         cmd_run(args)
     elif args.subcommand == "regress":
         cmd_regress(args)
+    elif args.subcommand == "coverage":
+        cmd_coverage(args)
 
 
 if __name__ == "__main__":

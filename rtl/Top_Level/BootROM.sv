@@ -89,6 +89,14 @@ module BootROM_AXI #(
     // ROM Initialization (Test Program)
     // -----------------------------------------
     initial begin
+`ifdef BOOT_TO_RAM
+        // Boot-to-RAM stub: jump directly to 0x8000_0000 in Main Memory
+        rom[0] = 32'h800000b7; // lui  x1, 0x80000  (x1 = 0x8000_0000)
+        rom[1] = 32'h00008067; // jalr x0, 0(x1)    (PC <- 0x8000_0000)
+        for (int i = 2; i < DEPTH; i++) begin
+            rom[i] = 32'h00000013; // NOP
+        end
+`else
         // --- 0. Memory Base Setup ---
         rom[0]  = 32'h800000b7; // lui x1, 0x80000       (x1 = 0x8000_0000 Main Mem Base)
 
@@ -267,5 +275,6 @@ module BootROM_AXI #(
         for (int i = 118; i < DEPTH; i++) begin
             rom[i] = 32'h00000013; 
         end
+`endif
     end
 endmodule
