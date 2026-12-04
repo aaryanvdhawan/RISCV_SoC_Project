@@ -32,6 +32,7 @@ struct DvCliOptions {
     uint64_t    len             = 0;     // 0 => seed-derived random test length
     bool        vcd_trace       = false;
     std::string trace_file_path;
+    std::string cov_out_path;            // Optional per-seed coverage JSON output
 };
 
 inline DvCliOptions parse_dv_cli(int argc, char** argv, const std::string& default_trace_path) {
@@ -48,6 +49,8 @@ inline DvCliOptions parse_dv_cli(int argc, char** argv, const std::string& defau
             opt.trace_file_path = argv[++i];
         } else if (arg == "--no-trace-file") {
             opt.trace_file_path.clear();
+        } else if (arg == "--cov-out" && i + 1 < argc) {
+            opt.cov_out_path = argv[++i];
         } else if (arg == "--seed" && i + 1 < argc) {
             opt.seed = static_cast<uint32_t>(std::stoul(argv[++i], nullptr, 0));
             opt.seed_provided = true;

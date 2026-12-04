@@ -7,6 +7,7 @@
 
 #include "VL1D_Cache_64_dv.h"
 #include "axi4_dv.hpp"
+#include "dv_coverage.hpp"
 #include "dv_harness.hpp"
 #include "dv_monitor.hpp"
 #include "dv_rand.hpp"
@@ -156,10 +157,18 @@ public:
     Axi4SparseMemory             golden_mem{Axi4SparseMemory::hash_default_byte};
     Axi4StabilityMonitor         axi_stab;
     std::map<uint64_t, L1D_InTx> active_tx;
+    dv::CoverageCollector        cov;
 
     int total_checked = 0, load_checked = 0, store_checked = 0, load_hits = 0, store_hits = 0;
     int pass_count = 0, fail_count = 0, axi_ar = 0, axi_aw = 0, axi_b = 0;
     int axi_overlap = 0, hits_during_vb = 0, vb_full_stalls = 0, vb_conflicts = 0;
+
+    L1D_Cache_64_Checker() {
+        for (const char* b : {"cpu/load_hit", "cpu/load_miss", "cpu/store_hit", "cpu/store_miss",
+                              "vb/dirty_evict", "vb/hit_during_drain", "vb/full_stall", "vb/addr_conflict",
+                              "axi/ar_burst", "axi/aw_burst", "axi/overlap_cycle"})
+            cov.define(b, 2);
+    }
 
     int      axi_w_beat = 0;
     bool     vb_in_flight = false, vb_aw_done = false;
@@ -216,19 +225,19 @@ public:
         }
         if (!vb_in_flight && d->m_axi_arvalid && d->m_axi_arready &&
             conflict_seq != 0 && in_s.seq_id == conflict_seq && d->m_axi_araddr == conflict_addr) {
-            vb_conflicts++; conflict_seq = 0;
+            vb_conflicts++; cov.hit("vb/addr_conflict"); conflict_seq = 0;
         }
         // 5. W params & overlap tracking
         if (d->m_axi_wvalid && (d->m_axi_wstrb != 0xFFU || d->m_axi_wlast != (axi_w_beat == 1 ? 1 : 0))) {
             fail_count++; std::cerr << "[AXI-FAIL] Cycle " << cyc << ": Bad W strb/last\n";
         }
         if ((d->m_axi_awvalid || d->m_axi_wvalid || d->m_axi_bready) && (d->m_axi_arvalid || d->m_axi_rready)) {
-            axi_overlap++;
+            axi_overlap++; cov.hit("axi/overlap_cycle");
         }
 
         // Advance pin-level AXI state
-        if (d->m_axi_awvalid && d->m_axi_awready) { axi_w_beat = 0; vb_aw_done = true; axi_aw++; }
-        if (d->m_axi_arvalid && d->m_axi_arready) axi_ar++;
+        if (d->m_axi_awvalid && d->m_axi_awready) { axi_w_beat = 0; vb_aw_done = true; axi_aw++; cov.hit("axi/aw_burst"); }
+        if (d->m_axi_arvalid && d->m_axi_arready) { axi_ar++; cov.hit("axi/ar_burst"); }
         if (d->m_axi_wvalid && d->m_axi_wready)   axi_w_beat = (axi_w_beat == 1) ? 0 : 1;
         if (d->m_axi_bvalid && d->m_axi_bready)   { vb_in_flight = vb_aw_done = false; vb_addr = 0; axi_b++; }
         return vb_started;
@@ -244,8 +253,11 @@ public:
         bool is_hit   = !out.saw_axi_ar;
         bool is_dirty = out.saw_axi_ar && out.saw_vb_started;
         bool zero_rd  = !out.saw_ar_wait && !out.saw_r_wait;
-        if (is_hit && out.completed_during_vb) hits_during_vb++;
-        if (is_dirty && out.vb_busy_at_launch) vb_full_stalls++;
+        if (is_dirty) cov.hit("vb/dirty_evict");
+        if (is_hit && out.completed_during_vb) { hits_during_vb++; cov.hit("vb/hit_during_drain"); }
+        if (is_dirty && out.vb_busy_at_launch) { vb_full_stalls++; cov.hit("vb/full_stall"); }
+        cov.hit(in_tx.write_en ? (is_hit ? "cpu/store_hit" : "cpu/store_miss")
+                               : (is_hit ? "cpu/load_hit"  : "cpu/load_miss"));
 
         bool lat_ok = true;
         uint64_t exp_lat = 0;
@@ -423,6 +435,8 @@ int main(int argc, char** argv) {
     }
 
     log.log_footer(opt.seed, sim.cycle, chk.total_checked, chk.pass_count, chk.fail_count);
+    chk.cov.write_json(opt.cov_out_path, "L1D_Cache_64", opt.seed, sim.cycle,
+                       chk.total_checked, chk.pass_count, chk.fail_count);
     dv::print_dv_summary("L1D_Cache_64", opt.seed, sim.cycle, chk.total_checked, chk.pass_count, chk.fail_count,
                          "verif/Memory/L1D_Cache_64/L1D_Cache_64.trace", {
                              {"Loads / Stores",   std::to_string(chk.load_checked) + " / " + std::to_string(chk.store_checked)},

@@ -7,6 +7,7 @@
 
 #include "VL1I_Cache_dv.h"
 #include "axi4_dv.hpp"
+#include "dv_coverage.hpp"
 #include "dv_harness.hpp"
 #include "dv_rand.hpp"
 #include "trace_logger.hpp"
@@ -147,9 +148,22 @@ public:
     uint32_t tags[2][32]{};
     int      target_way = 0;
     std::map<uint64_t, L1I_InTx> pending;
+    dv::CoverageCollector        cov;
     int total_checked = 0, hits = 0, misses = 0, axi_ar = 0, pass_count = 0, fail_count = 0, proto_errs = 0;
+    bool initialized = false;
+
+    L1I_Cache_Checker() {
+        cov.define("cache/hit_0c", 20);
+        cov.define("cache/miss_refill", 10);
+        cov.define("axi/ar_burst", 10);
+        cov.define("axi/ar_wait", 3);
+        cov.define("axi/r_wait", 3);
+        cov.define("corner/mid_sim_reset", 1);
+    }
 
     void reset_model() {
+        if (initialized && total_checked > 0) cov.hit("corner/mid_sim_reset");
+        initialized = true;
         for (int w = 0; w < 2; ++w)
             for (int s = 0; s < 32; ++s) { valid[w][s] = false; tags[w][s] = 0; }
         target_way = 0;
@@ -197,11 +211,14 @@ public:
             errs.push_back("instr exp=" + dv::fmt_hex32(exp_instr) + " got=" + dv::fmt_hex32(out.cpu_instr_out));
 
         if (exp_hit) {
-            hits++;
+            hits++; cov.hit("cache/hit_0c");
             if (out.saw_axi_ar) errs.push_back("HIT issued AXI AR");
             if (out.latency_cycles != 1) errs.push_back("HIT lat=" + std::to_string(out.latency_cycles));
         } else {
-            misses++;
+            misses++; cov.hit("cache/miss_refill");
+            if (out.saw_axi_ar) cov.hit("axi/ar_burst", static_cast<uint64_t>(out.axi_ar_count));
+            if (out.ar_wait_cycles > 0) cov.hit("axi/ar_wait");
+            if (out.r_wait_cycles > 0) cov.hit("axi/r_wait");
             if (!out.saw_axi_ar || out.axi_ar_count != 1) errs.push_back("MISS ar_count=" + std::to_string(out.axi_ar_count));
             else if (out.axi_araddr != exp_ar) errs.push_back("ARADDR mismatch");
             if (out.axi_r_beats != 4) errs.push_back("R beats=" + std::to_string(out.axi_r_beats));
@@ -407,6 +424,8 @@ int main(int argc, char** argv) {
     }
 
     log.log_footer(opt.seed, sim.cycle, chk.total_checked, chk.pass_count, chk.fail_count);
+    chk.cov.write_json(opt.cov_out_path, "L1I_Cache", opt.seed, sim.cycle,
+                       chk.total_checked, chk.pass_count, chk.fail_count);
     dv::print_dv_summary("L1I_Cache", opt.seed, sim.cycle, chk.total_checked, chk.pass_count, chk.fail_count,
                          "verif/Fetch/L1I_Cache/L1I_Cache.trace", {
                              {"Hits / Misses", std::to_string(chk.hits) + " / " + std::to_string(chk.misses)},

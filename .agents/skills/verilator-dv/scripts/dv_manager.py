@@ -22,6 +22,7 @@ Provides a strict guardrail between the DV Engineer agent and RTL source files:
 
 import argparse
 import concurrent.futures
+import datetime
 import glob
 import json
 import os
@@ -55,6 +56,8 @@ DOCS_DB_DIR = PROJECT_ROOT / "docs" / "rtl_docs_db"
 PDF_DOC_PATH = PROJECT_ROOT / "docs" / "RTL_Documentation.pdf"
 VERIF_ROOT = PROJECT_ROOT / "verif"
 VERIF_COMMON_DIR = VERIF_ROOT / "common"
+COVERAGE_DB_PATH = VERIF_ROOT / "coverage_db.json"
+VERIF_README_PATH = VERIF_ROOT / "README.md"
 
 
 def ensure_repo_env() -> None:
@@ -525,6 +528,7 @@ def cmd_scaffold(args):
 // ============================================================================
 
 #include "V{mod_name}_dv.h"
+#include "dv_coverage.hpp"
 #include "dv_harness.hpp"
 #include "dv_monitor.hpp"
 #include "dv_rand.hpp"
@@ -640,6 +644,7 @@ int main(int argc, char** argv) {{
     //       log.log_row(...), mon.on_cycle_end(), and sim.tick().
 
     log.log_footer(opt.seed, sim.cycle, chk.total_checked, chk.pass_count, chk.fail_count);
+    // TODO: Record functional coverage bins via dv::CoverageCollector and call write_json(opt.cov_out_path, ...).
     dv::print_dv_summary("{mod_name}", opt.seed, sim.cycle, chk.total_checked,
                          chk.pass_count, chk.fail_count,
                          "verif/{doc.get('category')}/{mod_name}/{mod_name}.trace");
@@ -818,6 +823,172 @@ def compile_module(
     return True, exe_path, build_dir, mod_dir, ""
 
 
+def load_coverage_db() -> dict:
+    """Load persistent project-wide coverage database from verif/coverage_db.json."""
+    if COVERAGE_DB_PATH.exists():
+        try:
+            return json.loads(COVERAGE_DB_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return {
+        "schema_version": 1,
+        "updated_at": None,
+        "totals": {
+            "lifetime_runs": 0,
+            "lifetime_seeds": 0,
+            "lifetime_sequences": 0,
+            "lifetime_cycles": 0,
+        },
+        "modules": {},
+    }
+
+
+def render_readme_coverage(db: dict) -> bool:
+    """Refresh the <!-- COVERAGE:START --> ... <!-- COVERAGE:END --> block in verif/README.md."""
+    if not VERIF_README_PATH.exists():
+        return False
+    text = VERIF_README_PATH.read_text(encoding="utf-8")
+    start_tag = "<!-- COVERAGE:START -->"
+    end_tag = "<!-- COVERAGE:END -->"
+    if start_tag not in text or end_tag not in text:
+        return False
+
+    totals = db.get("totals", {})
+    updated = db.get("updated_at") or "never"
+    mods = db.get("modules", {})
+
+    lines = [
+        start_tag,
+        f"*Last Updated:* `{updated}` *(auto-updated by `dv_manager.py` from `verif/coverage_db.json`)*",
+        "",
+        "### Project-Wide Lifetime Totals",
+        "",
+        "| Metric | Cumulative Lifetime Count |",
+        "| :--- | ---: |",
+        f"| **Total Regression Runs** | `{totals.get('lifetime_runs', 0):,}` |",
+        f"| **Total Seeds Executed** | `{totals.get('lifetime_seeds', 0):,}` |",
+        f"| **Total Sequences Verified** | `{totals.get('lifetime_sequences', 0):,}` |",
+        f"| **Total Simulation Cycles** | `{totals.get('lifetime_cycles', 0):,}` |",
+        "",
+        "### Per-Module Coverage & Event Counters",
+        "",
+        "| Stage | Module | Latest Seeds | Latest Bins (Goal Met / Total) | Latest Seqs | Lifetime Seeds | Lifetime Seqs | Lifetime Cycles | Holes |",
+        "| :--- | :--- | :---: | :---: | ---: | ---: | ---: | ---: | :---: |",
+    ]
+
+    holes_list = []
+    for mname in sorted(mods.keys(), key=lambda k: (mods[k].get("stage", ""), k)):
+        m = mods[mname]
+        st = m.get("stage", "Other")
+        lat = m.get("latest", {})
+        life = m.get("lifetime", {})
+        b_tot = lat.get("bins_total", 0)
+        b_met = lat.get("bins_goal_met", 0)
+        b_pct = (100.0 * b_met / b_tot) if b_tot > 0 else 0.0
+        mod_holes = [bn for bn, bv in sorted(lat.get("bins", {}).items()) if bv.get("hits", 0) < bv.get("goal", 1)]
+        for h in mod_holes:
+            hv = lat["bins"][h]
+            holes_list.append((mname, h, hv.get("hits", 0), hv.get("goal", 1)))
+        hole_str = "✅ `0`" if not mod_holes else f"⚠️ `{len(mod_holes)}`"
+        lines.append(
+            f"| `{st}` | **`{mname}`** | `{lat.get('seeds_passed', 0)}/{lat.get('seeds_run', 0)}` "
+            f"| `{b_met}/{b_tot}` ({b_pct:.0f}%) | `{lat.get('sequences', 0):,}` "
+            f"| `{life.get('seeds_run', 0):,}` | `{life.get('sequences', 0):,}` "
+            f"| `{life.get('cycles', 0):,}` | {hole_str} |"
+        )
+
+    if holes_list:
+        lines.append("")
+        lines.append("#### Active Coverage Holes (Latest Run Below Goal)")
+        lines.append("")
+        lines.append("| Module | Event Bin | Hits / Goal |")
+        lines.append("| :--- | :--- | :---: |")
+        for mname, bname, hits, goal in holes_list:
+            lines.append(f"| `{mname}` | `{bname}` | `{hits} / {goal}` |")
+    else:
+        lines.append("")
+        lines.append("> All defined event bins across all verified modules meet their target goals (`0` coverage holes).")
+
+    lines.append(end_tag)
+    new_block = "\n".join(lines)
+    pattern = re.compile(re.escape(start_tag) + r".*?" + re.escape(end_tag), re.DOTALL)
+    new_text = pattern.sub(new_block, text, count=1)
+    VERIF_README_PATH.write_text(new_text, encoding="utf-8")
+    return True
+
+
+def merge_and_record_coverage(mod_name: str, stage: str, seed_results: list[dict]) -> dict | None:
+    """Merge per-seed coverage JSONs, update verif/coverage_db.json and verif/README.md."""
+    cov_items = [r["cov_data"] for r in seed_results if r.get("cov_data")]
+    if not cov_items:
+        return None
+
+    merged_bins: dict[str, dict[str, int]] = {}
+    run_cycles = 0
+    run_seqs = 0
+    for c in cov_items:
+        run_cycles += int(c.get("cycles", 0))
+        run_seqs += int(c.get("sequences", 0))
+        for bname, bval in c.get("bins", {}).items():
+            hits = int(bval.get("hits", 0))
+            goal = int(bval.get("goal", 1))
+            if bname not in merged_bins:
+                merged_bins[bname] = {"hits": hits, "goal": goal}
+            else:
+                merged_bins[bname]["hits"] += hits
+                merged_bins[bname]["goal"] = max(merged_bins[bname]["goal"], goal)
+
+    seeds_run = len(seed_results)
+    seeds_passed = sum(1 for r in seed_results if r.get("passed"))
+    bins_total = len(merged_bins)
+    bins_hit = sum(1 for v in merged_bins.values() if v["hits"] > 0)
+    bins_goal_met = sum(1 for v in merged_bins.values() if v["hits"] >= v["goal"])
+    now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+    db = load_coverage_db()
+    db["updated_at"] = now_iso
+    t = db.setdefault("totals", {"lifetime_runs": 0, "lifetime_seeds": 0, "lifetime_sequences": 0, "lifetime_cycles": 0})
+    t["lifetime_runs"] = int(t.get("lifetime_runs", 0)) + 1
+    t["lifetime_seeds"] = int(t.get("lifetime_seeds", 0)) + seeds_run
+    t["lifetime_sequences"] = int(t.get("lifetime_sequences", 0)) + run_seqs
+    t["lifetime_cycles"] = int(t.get("lifetime_cycles", 0)) + run_cycles
+
+    mod_entry = db.setdefault("modules", {}).setdefault(mod_name, {
+        "stage": stage,
+        "latest": {},
+        "lifetime": {"runs": 0, "seeds_run": 0, "seeds_passed": 0, "sequences": 0, "cycles": 0, "bins": {}},
+    })
+    mod_entry["stage"] = stage
+    mod_entry["latest"] = {
+        "timestamp": now_iso,
+        "seeds_run": seeds_run,
+        "seeds_passed": seeds_passed,
+        "sequences": run_seqs,
+        "cycles": run_cycles,
+        "bins_total": bins_total,
+        "bins_hit": bins_hit,
+        "bins_goal_met": bins_goal_met,
+        "bins": merged_bins,
+    }
+    life = mod_entry["lifetime"]
+    life["runs"] = int(life.get("runs", 0)) + 1
+    life["seeds_run"] = int(life.get("seeds_run", 0)) + seeds_run
+    life["seeds_passed"] = int(life.get("seeds_passed", 0)) + seeds_passed
+    life["sequences"] = int(life.get("sequences", 0)) + run_seqs
+    life["cycles"] = int(life.get("cycles", 0)) + run_cycles
+    life_bins = life.setdefault("bins", {})
+    for bname, bval in merged_bins.items():
+        if bname not in life_bins:
+            life_bins[bname] = {"hits": bval["hits"], "goal": bval["goal"]}
+        else:
+            life_bins[bname]["hits"] = int(life_bins[bname].get("hits", 0)) + bval["hits"]
+            life_bins[bname]["goal"] = max(int(life_bins[bname].get("goal", 1)), bval["goal"])
+
+    COVERAGE_DB_PATH.write_text(json.dumps(db, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    render_readme_coverage(db)
+    return mod_entry["latest"]
+
+
 def run_single_seed(
     exe_path: Path,
     run_dir: Path,
@@ -826,6 +997,7 @@ def run_single_seed(
     log_path: Path,
     enable_vcd: bool,
     timeout: int,
+    cov_out_path: Path | None = None,
 ) -> dict:
     """Execute one simulation seed inside `run_dir` and return a structured result."""
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -833,6 +1005,9 @@ def run_single_seed(
     seed_hex = f"0x{seed_val:08X}"
 
     sim_cmd = [str(exe_path), "--seed", seed_hex, "--trace-file", str(trace_file_path)]
+    if cov_out_path is not None:
+        cov_out_path.parent.mkdir(parents=True, exist_ok=True)
+        sim_cmd.extend(["--cov-out", str(cov_out_path)])
     if enable_vcd:
         sim_cmd.append("--trace")
 
@@ -863,6 +1038,12 @@ def run_single_seed(
     vcds = sorted(run_dir.glob("*.vcd")) if enable_vcd else []
     vcd_path = vcds[0] if vcds else None
     metrics = parse_sim_metrics(clean_stdout)
+    cov_data = None
+    if cov_out_path is not None and cov_out_path.exists():
+        try:
+            cov_data = json.loads(cov_out_path.read_text(encoding="utf-8"))
+        except Exception:
+            cov_data = None
 
     return {
         "seed": seed_val,
@@ -877,6 +1058,7 @@ def run_single_seed(
         "trace_path": trace_file_path if (trace_file_path != Path("/dev/null") and trace_file_path.exists()) else None,
         "vcd_path": vcd_path,
         "metrics": metrics,
+        "cov_data": cov_data,
     }
 
 
@@ -947,7 +1129,11 @@ def run_module_regression(
             log_path=canonical_log_path,
             enable_vcd=enable_vcd,
             timeout=timeout,
+            cov_out_path=build_dir / "cov.json",
         )
+        cov_latest = merge_and_record_coverage(mod_name, stage, [res])
+        if cov_latest:
+            print(f"[DV-COV] Recorded coverage for '{mod_name}': {cov_latest['bins_goal_met']}/{cov_latest['bins_total']} bins goal-met -> verif/coverage_db.json")
 
         if verbose_single:
             if res["stdout"]:
@@ -1016,6 +1202,7 @@ def run_module_regression(
             log_path=l_path,
             enable_vcd=enable_vcd,
             timeout=timeout,
+            cov_out_path=seed_dir / "cov.json",
         )
         return idx, r
 
@@ -1149,6 +1336,9 @@ def run_module_regression(
         tag = "first failing seed" if failing_results else "representative seed"
         print(f"[DV-TRACE-LOG] Saved {tag} ({rep_res['seed_hex']}) trace to: {canonical_trace_path.relative_to(PROJECT_ROOT)}")
     print(f"[DV-REGRESS] Regression JSON saved to: {json_path.relative_to(PROJECT_ROOT)}")
+    cov_latest = merge_and_record_coverage(mod_name, stage, ordered_results)
+    if cov_latest:
+        print(f"[DV-COV] Recorded coverage for '{mod_name}': {cov_latest['bins_goal_met']}/{cov_latest['bins_total']} bins goal-met -> verif/coverage_db.json")
 
     return {
         "module": mod_name,
@@ -1320,6 +1510,70 @@ def cmd_regress(args):
     sys.exit(0)
 
 
+def cmd_coverage(args):
+    """Display persistent live functional coverage & event counters from verif/coverage_db.json."""
+    db = load_coverage_db()
+    if args.render_readme:
+        if render_readme_coverage(db):
+            print("[DV-COV] Updated live coverage section in verif/README.md")
+        else:
+            print("[DV-COV] Warning: verif/README.md missing COVERAGE markers.", file=sys.stderr)
+        return
+
+    mods = db.get("modules", {})
+    if not mods:
+        print("No coverage data recorded yet. Run `dv_manager.py regress --all` first.")
+        return
+
+    if args.module:
+        if args.module not in mods:
+            print(f"[ERROR] No coverage data for module '{args.module}'.", file=sys.stderr)
+            sys.exit(1)
+        m = mods[args.module]
+        lat = m.get("latest", {})
+        life = m.get("lifetime", {})
+        print("=" * 84)
+        print(f" {args.module} ({m.get('stage')}) LIVE EVENT COUNTERS | Updated: {lat.get('timestamp')}")
+        print(f" Latest: {lat.get('seeds_passed',0)}/{lat.get('seeds_run',0)} seeds, {lat.get('sequences',0):,} seqs, {lat.get('cycles',0):,} cyc")
+        print(f" Lifetime: {life.get('runs',0)} runs, {life.get('seeds_run',0)} seeds, {life.get('sequences',0):,} seqs, {life.get('cycles',0):,} cyc")
+        print("-" * 84)
+        print(f" {'Event Bin':<36} | {'Latest':>10} | {'Goal':>6} | {'Lifetime':>12} | {'Status'}")
+        print("-" * 84)
+        for bname, bv in sorted(lat.get("bins", {}).items()):
+            lh = bv.get("hits", 0)
+            gl = bv.get("goal", 1)
+            cum = life.get("bins", {}).get(bname, {}).get("hits", lh)
+            st = "OK" if lh >= gl else ("HOLE(0)" if lh == 0 else "UNDER")
+            if args.holes and st == "OK":
+                continue
+            print(f" {bname:<36} | {lh:>10,} | {gl:>6,} | {cum:>12,} | {st}")
+        print("=" * 84)
+        return
+
+    t = db.get("totals", {})
+    print("=" * 102)
+    print(f" PROJECT-WIDE LIVE DV COVERAGE | Updated: {db.get('updated_at')}")
+    print(f" Lifetime Totals: {t.get('lifetime_runs',0):,} runs | {t.get('lifetime_seeds',0):,} seeds | "
+          f"{t.get('lifetime_sequences',0):,} seqs | {t.get('lifetime_cycles',0):,} cycles")
+    print("=" * 102)
+    print(f" {'Stage':<10} | {'Module':<16} | {'Bins Met':<12} | {'Lat Seqs':>9} | {'Life Seeds':>10} | {'Life Seqs':>11} | {'Holes':>5}")
+    print("-" * 102)
+    for mname in sorted(mods.keys(), key=lambda k: (mods[k].get("stage", ""), k)):
+        m = mods[mname]
+        lat = m.get("latest", {})
+        life = m.get("lifetime", {})
+        bt, bm = lat.get("bins_total", 0), lat.get("bins_goal_met", 0)
+        holes = sum(1 for bv in lat.get("bins", {}).values() if bv.get("hits", 0) < bv.get("goal", 1))
+        if args.holes and holes == 0:
+            continue
+        pct = f"{bm}/{bt} ({100*bm//bt if bt else 0}%)"
+        print(
+            f" {m.get('stage',''):<10} | {mname:<16} | {pct:<12} | {lat.get('sequences',0):>9,} "
+            f"| {life.get('seeds_run',0):>10,} | {life.get('sequences',0):>11,} | {holes:>5}"
+        )
+    print("=" * 102)
+
+
 def main():
     ensure_repo_env()
     parser = argparse.ArgumentParser(
@@ -1367,6 +1621,11 @@ def main():
     p_reg.add_argument("--no-build", action="store_true", help="Skip Verilator build for modules whose binary already exists")
     p_reg.add_argument("--timeout", type=int, default=30, help="Per-seed simulation runtime timeout in seconds (default: 30)")
 
+    p_cov = sub.add_parser("coverage", help="Display persistent live functional coverage & event counters")
+    p_cov.add_argument("-m", "--module", default=None, help="Show per-bin event counters for a single module")
+    p_cov.add_argument("--holes", action="store_true", help="Show only bins/modules with coverage holes")
+    p_cov.add_argument("--render-readme", action="store_true", help="Refresh the live coverage table in verif/README.md")
+
     args = parser.parse_args()
     if args.subcommand == "list":
         cmd_list(args)
@@ -1378,6 +1637,8 @@ def main():
         cmd_run(args)
     elif args.subcommand == "regress":
         cmd_regress(args)
+    elif args.subcommand == "coverage":
+        cmd_coverage(args)
 
 
 if __name__ == "__main__":

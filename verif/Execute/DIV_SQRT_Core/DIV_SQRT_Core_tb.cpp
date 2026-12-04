@@ -6,6 +6,7 @@
 // ============================================================================
 
 #include "VDIV_SQRT_Core_dv.h"
+#include "dv_coverage.hpp"
 #include "dv_harness.hpp"
 #include "dv_monitor.hpp"
 #include "dv_rand.hpp"
@@ -156,11 +157,24 @@ public:
 class DIV_SQRT_Core_Checker {
 public:
     std::map<uint64_t, DIV_SQRT_InTx> pending;
+    dv::CoverageCollector             cov;
     int pass_count = 0, fail_count = 0;
     int fast_c = 0, fdiv_s = 0, fsqrt_s = 0, fdiv_d = 0, fsqrt_d = 0;
 
+    DIV_SQRT_Core_Checker() {
+        for (const char* b : {"op/FDIV.S", "op/FDIV.D", "op/FSQRT.S", "op/FSQRT.D",
+                              "path/fast_1c", "path/fsm_multi_cycle",
+                              "rm/RNE", "rm/RTZ", "rm/RDN", "rm/RUP", "rm/RMM",
+                              "flags/NV", "flags/DZ", "flags/OF", "flags/UF", "flags/NX"})
+            cov.define(b, 5);
+        cov.define("corner/mid_op_reset", 2);
+    }
+
     void write_input(const DIV_SQRT_InTx& tx) { pending[tx.seq_id] = tx; }
-    void on_reset() { pending.clear(); }
+    void on_reset() {
+        if (!pending.empty()) cov.hit("corner/mid_op_reset");
+        pending.clear();
+    }
 
     std::string check_handshake(const DIV_SQRT_InTx&, const DIV_SQRT_OutTx& out,
                                 bool rst, uint64_t cyc) {
@@ -186,11 +200,20 @@ public:
         FpUnpacked b = unpack_fp_data_t(in_tx.opB);
         GoldenResult gr = golden_div_op(in_tx.FPUCtrl, in_tx.fmt, in_tx.rm, a, b);
 
-        if (gr.expected_latency == 1)       fast_c++;
-        else if (gr.expected_latency == 19) fdiv_s++;
-        else if (gr.expected_latency == 17) fsqrt_s++;
-        else if (gr.expected_latency == 34) fdiv_d++;
-        else if (gr.expected_latency == 32) fsqrt_d++;
+        if (gr.expected_latency == 1)       { fast_c++;  cov.hit("path/fast_1c"); }
+        else if (gr.expected_latency == 19) { fdiv_s++;  cov.hit("path/fsm_multi_cycle"); }
+        else if (gr.expected_latency == 17) { fsqrt_s++; cov.hit("path/fsm_multi_cycle"); }
+        else if (gr.expected_latency == 34) { fdiv_d++;  cov.hit("path/fsm_multi_cycle"); }
+        else if (gr.expected_latency == 32) { fsqrt_d++; cov.hit("path/fsm_multi_cycle"); }
+
+        cov.hit(in_tx.FPUCtrl == CTRL_FSQRT ? (in_tx.fmt ? "op/FSQRT.D" : "op/FSQRT.S")
+                                            : (in_tx.fmt ? "op/FDIV.D"  : "op/FDIV.S"));
+        cov.hit(std::string("rm/") + rm_name_3(in_tx.rm));
+        if (out.fflags & FLAG_NV) cov.hit("flags/NV");
+        if (out.fflags & FLAG_DZ) cov.hit("flags/DZ");
+        if (out.fflags & FLAG_OF) cov.hit("flags/OF");
+        if (out.fflags & FLAG_UF) cov.hit("flags/UF");
+        if (out.fflags & FLAG_NX) cov.hit("flags/NX");
 
         bool ok = (out.result == gr.result) &&
                   ((out.fflags & 0x1FU) == (gr.fflags & 0x1FU)) &&
@@ -375,6 +398,7 @@ int main(int argc, char** argv) {
 
     int total = chk.pass_count + chk.fail_count;
     log.log_footer(opt.seed, sim.cycle, total, chk.pass_count, chk.fail_count);
+    chk.cov.write_json(opt.cov_out_path, "DIV_SQRT_Core", opt.seed, sim.cycle, total, chk.pass_count, chk.fail_count);
     dv::print_dv_summary("DIV_SQRT_Core", opt.seed, sim.cycle, total, chk.pass_count, chk.fail_count,
                          "verif/Execute/DIV_SQRT_Core/DIV_SQRT_Core.trace", {
                              {"Fast Path (1c)",  std::to_string(chk.fast_c)},

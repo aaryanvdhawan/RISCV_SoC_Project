@@ -7,6 +7,7 @@
 // ============================================================================
 
 #include "VRV32M_dv.h"
+#include "dv_coverage.hpp"
 #include "dv_harness.hpp"
 #include "dv_monitor.hpp"
 #include "dv_rand.hpp"
@@ -177,9 +178,18 @@ public:
 class RV32M_Checker {
 public:
     std::map<uint64_t, RV32M_InTx> active;
+    dv::CoverageCollector          cov;
     int total_checked = 0;
     int pass_count    = 0;
     int fail_count    = 0;
+
+    RV32M_Checker() {
+        for (const char* op : {"MUL", "MULH", "MULHSU", "MULHU", "DIV", "DIVU", "REM", "REMU"})
+            cov.define(std::string("op/") + op, 10);
+        cov.define("corner/div_by_zero", 5);
+        cov.define("corner/signed_overflow", 2);
+        cov.define("corner/mid_op_reset", 2);
+    }
 
     struct Golden { uint32_t result; uint64_t latency; };
 
@@ -210,7 +220,10 @@ public:
     }
 
     void write_input(const RV32M_InTx& tx) { active[tx.seq_id] = tx; }
-    void on_reset() { active.clear(); }
+    void on_reset() {
+        if (!active.empty()) cov.hit("corner/mid_op_reset");
+        active.clear();
+    }
 
     std::string check_handshake(const RV32M_InTx& in_tx, const RV32M_OutTx& out_tx,
                                 bool rst, uint64_t cycle_num) {
@@ -249,6 +262,14 @@ public:
 
         Golden exp = compute_golden(in_tx);
         total_checked++;
+        {
+            static constexpr const char* OPN[8] = {"MUL", "MULH", "MULHSU", "MULHU", "DIV", "DIVU", "REM", "REMU"};
+            uint8_t f3 = in_tx.funct3 & 0x7;
+            cov.hit(std::string("op/") + OPN[f3]);
+            if (f3 >= OP_DIV && in_tx.rs2 == 0) cov.hit("corner/div_by_zero");
+            if ((f3 == OP_DIV || f3 == OP_REM) && in_tx.rs1 == 0x80000000U && in_tx.rs2 == 0xFFFFFFFFU)
+                cov.hit("corner/signed_overflow");
+        }
         bool ok = (out_tx.result == exp.result) && (out_tx.busy == 0) && (out_tx.latency_cycles == exp.latency);
         if (ok) {
             pass_count++;
@@ -465,6 +486,8 @@ int main(int argc, char** argv) {
     }
 
     trace_log.log_footer(opt.seed, sim.cycle, checker.total_checked, checker.pass_count, checker.fail_count);
+    checker.cov.write_json(opt.cov_out_path, "RV32M", opt.seed, sim.cycle,
+                           checker.total_checked, checker.pass_count, checker.fail_count);
     dv::print_dv_summary("RV32M", opt.seed, sim.cycle, checker.total_checked,
                          checker.pass_count, checker.fail_count, "verif/Execute/RV32M/RV32M.trace");
     return (checker.fail_count == 0 && checker.total_checked > 0) ? 0 : 1;

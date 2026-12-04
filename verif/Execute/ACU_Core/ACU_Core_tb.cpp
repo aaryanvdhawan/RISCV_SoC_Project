@@ -6,6 +6,7 @@
 // ============================================================================
 
 #include "VACU_Core_dv.h"
+#include "dv_coverage.hpp"
 #include "dv_harness.hpp"
 #include "dv_monitor.hpp"
 #include "dv_rand.hpp"
@@ -171,10 +172,23 @@ public:
 class ACU_Core_Checker {
 public:
     std::map<uint64_t, ACU_InTx> pending;
+    dv::CoverageCollector        cov;
     int total_checked = 0, pass_count = 0, fail_count = 0, proto_fails = 0;
 
+    ACU_Core_Checker() {
+        for (const char* b : {"op/FADD", "op/FSUB", "op/FSGNJ", "op/FMINMAX", "op/FCVT_SD",
+                              "op/FCMP", "op/FCVT_F2I", "op/FCVT_I2F", "op/FMV_CLASS", "op/FMV_I2F",
+                              "rm/RNE", "rm/RTZ", "rm/RDN", "rm/RUP", "rm/RMM",
+                              "flags/NV", "flags/OF", "flags/UF", "flags/NX"})
+            cov.define(b, 5);
+        cov.define("corner/mid_op_reset", 1);
+    }
+
     void write_input(const ACU_InTx& tx) { pending[tx.seq_id] = tx; }
-    void on_reset() { pending.clear(); }
+    void on_reset() {
+        if (!pending.empty()) cov.hit("corner/mid_op_reset");
+        pending.clear();
+    }
 
     std::string check_handshake(const ACU_InTx&, const ACU_OutTx& out, bool rst, uint64_t cyc) {
         if (rst && out.done) {
@@ -198,6 +212,24 @@ public:
                                          in_tx.rs2_subop, in_tx.raw_a_lo, in_tx.rs1_int,
                                          unpack_fp_data_t(in_tx.opA), unpack_fp_data_t(in_tx.opB));
         total_checked++;
+        switch (in_tx.FPUCtrl & 0x1FU) {
+            case CTRL_FADD:      cov.hit("op/FADD"); break;
+            case CTRL_FSUB:      cov.hit("op/FSUB"); break;
+            case CTRL_FSGNJ:     cov.hit("op/FSGNJ"); break;
+            case CTRL_FMINMAX:   cov.hit("op/FMINMAX"); break;
+            case CTRL_FCVT_SD:   cov.hit("op/FCVT_SD"); break;
+            case CTRL_FCMP:      cov.hit("op/FCMP"); break;
+            case CTRL_FCVT_F2I:  cov.hit("op/FCVT_F2I"); break;
+            case CTRL_FCVT_I2F:  cov.hit("op/FCVT_I2F"); break;
+            case CTRL_FMV_CLASS: cov.hit("op/FMV_CLASS"); break;
+            case CTRL_FMV_I2F:   cov.hit("op/FMV_I2F"); break;
+            default: break;
+        }
+        if (op_uses_rm(in_tx.FPUCtrl)) cov.hit(std::string("rm/") + rm_name_3(in_tx.rm));
+        if (out.fflags & FLAG_NV) cov.hit("flags/NV");
+        if (out.fflags & FLAG_OF) cov.hit("flags/OF");
+        if (out.fflags & FLAG_UF) cov.hit("flags/UF");
+        if (out.fflags & FLAG_NX) cov.hit("flags/NX");
         bool ok = (out.result == exp.result) &&
                   ((out.fflags & 0x1FU) == (exp.fflags & 0x1FU)) &&
                   (out.latency_cycles == exp.expected_latency);
@@ -372,6 +404,8 @@ int main(int argc, char** argv) {
 
     if (!chk.pending.empty()) chk.fail_count += static_cast<int>(chk.pending.size());
     log.log_footer(opt.seed, sim.cycle, chk.total_checked, chk.pass_count, chk.fail_count);
+    chk.cov.write_json(opt.cov_out_path, "ACU_Core", opt.seed, sim.cycle,
+                       chk.total_checked, chk.pass_count, chk.fail_count);
     dv::print_dv_summary("ACU_Core", opt.seed, sim.cycle, chk.total_checked,
                          chk.pass_count, chk.fail_count, "verif/Execute/ACU_Core/ACU_Core.trace");
     return (chk.fail_count == 0 && chk.total_checked > 0) ? 0 : 1;

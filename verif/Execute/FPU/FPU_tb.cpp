@@ -6,6 +6,7 @@
 // ============================================================================
 
 #include "VFPU_dv.h"
+#include "dv_coverage.hpp"
 #include "dv_harness.hpp"
 #include "dv_rand.hpp"
 #include "fp_golden.hpp"
@@ -169,10 +170,22 @@ class FPU_Checker {
 public:
     std::map<uint64_t, FPU_InTx> pending;
     std::map<std::string, int>   core_pass, core_fail;
+    dv::CoverageCollector        cov;
     int total_checked = 0, pass_count = 0, fail_count = 0, proto_fails = 0, wb_holds = 0;
 
+    FPU_Checker() {
+        for (const char* b : {"core/ACU", "core/FMA", "core/DIV",
+                              "feature/dyn_rm", "feature/unboxed_sp_qnan", "feature/wb_stall_hold",
+                              "flags/NV", "flags/DZ", "flags/OF", "flags/UF", "flags/NX"})
+            cov.define(b, 3);
+        cov.define("corner/mid_op_reset", 3);
+    }
+
     void write_input(const FPU_InTx& tx) { pending[tx.seq_id] = tx; }
-    void on_reset() { pending.clear(); }
+    void on_reset() {
+        if (!pending.empty()) cov.hit("corner/mid_op_reset");
+        pending.clear();
+    }
 
     void record_protocol_error(uint64_t cyc, const std::string& msg) {
         proto_fails++; fail_count++;
@@ -194,6 +207,16 @@ public:
                                         in_tx.SR_C_fp_EX, in_tx.rs1_int_EX);
         total_checked++;
         std::string core = core_tag_3(in_tx.FPUCtrl);
+        cov.hit("core/" + core);
+        if (in_tx.Funct3_EX == RM_DYN && op_uses_rm(in_tx.FPUCtrl)) cov.hit("feature/dyn_rm");
+        if (in_tx.fmt_EX == 0 && ((in_tx.SR_A_fp_EX >> 32) != 0xFFFFFFFFULL ||
+            (op_uses_opB(in_tx.FPUCtrl) && (in_tx.SR_B_fp_EX >> 32) != 0xFFFFFFFFULL)))
+            cov.hit("feature/unboxed_sp_qnan");
+        if (out.fpu_flags_EX & FLAG_NV) cov.hit("flags/NV");
+        if (out.fpu_flags_EX & FLAG_DZ) cov.hit("flags/DZ");
+        if (out.fpu_flags_EX & FLAG_OF) cov.hit("flags/OF");
+        if (out.fpu_flags_EX & FLAG_UF) cov.hit("flags/UF");
+        if (out.fpu_flags_EX & FLAG_NX) cov.hit("flags/NX");
         bool ok = (out.fpu_result_EX == g.result) &&
                   ((out.fpu_flags_EX & 0x1FU) == (g.fflags & 0x1FU)) &&
                   (out.latency_cycles == g.expected_latency);
@@ -359,7 +382,7 @@ public:
                 r.out.latency_cycles = (cyc - in_tx.start_cycle) + 1ULL;
                 r.verdict = chk.write_output(r.out);
             } else {
-                r.held_wb = true; chk.wb_holds++;
+                r.held_wb = true; chk.wb_holds++; chk.cov.hit("feature/wb_stall_hold");
                 if (r.out.fpu_result_EX != wb_res || r.out.fpu_flags_EX != wb_flags) {
                     chk.record_protocol_error(cyc, "fpu_result_EX/fpu_flags_EX mutated during stall_mem hold");
                 }
@@ -458,6 +481,8 @@ int main(int argc, char** argv) {
     if (!chk.pending.empty()) chk.fail_count += static_cast<int>(chk.pending.size());
 
     log.log_footer(opt.seed, sim.cycle, chk.total_checked, chk.pass_count, chk.fail_count);
+    chk.cov.write_json(opt.cov_out_path, "FPU", opt.seed, sim.cycle,
+                       chk.total_checked, chk.pass_count, chk.fail_count);
     std::string sub_str = "ACU=" + std::to_string(chk.core_pass["ACU"]) +
                           " FMA=" + std::to_string(chk.core_pass["FMA"]) +
                           " DIV=" + std::to_string(chk.core_pass["DIV"]);

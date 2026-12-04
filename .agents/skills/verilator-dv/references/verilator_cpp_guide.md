@@ -36,6 +36,7 @@ Generators should inject malformed, illegal, or out-of-spec inputs from a weight
 - `trace_logger.hpp` — `CycleTraceLogger` (cycle-collapsed aligned `.trace` writer; zero I/O when disabled or `/dev/null`).
 - `dv_monitor.hpp` — Passive `const VDut*` monitors: `GenericHandshakeMonitor<VDut, InTx, OutTx, PinAdapter>` (multi-cycle/stalling blocks with pin-stability checks) and `SingleCycleMonitor<VDut, InTx, OutTx, PinAdapter>` (1-cycle non-stalling blocks like `CSR_File`).
 - `dv_rand.hpp` — `DvRng`, `WeightedPicker<T>`, `NegPolicy`, `INT32_CORNERS`, `FP32_CORNERS`, `FP64_CORNERS`.
+- `dv_coverage.hpp` — `CoverageCollector` (black-box functional coverage event bins + `--cov-out` JSON export merged into `verif/coverage_db.json` and `verif/README.md`).
 - `fp_types.hpp` & `fp_golden.hpp` — RV32FD `FPU_Ctrl`/`FPU_RM`, 70-bit `fp_data_t` (`VlWide<3>`) `pack_fp_data_t`/`unpack_fp_data_t`, `UInt256`, `golden_round_unit`, `golden_acu_op`, `golden_fma_op`, `golden_div_op`, `golden_fpu_top`.
 - `axi4_dv.hpp` — `Axi4WaitProfile`, `Axi4SparseMemory` (byte-addressed 32b/64b + `.hex` loader), `Axi4ReadSlave32`, `Axi4Slave64`, `Axi4StabilityMonitor`.
 

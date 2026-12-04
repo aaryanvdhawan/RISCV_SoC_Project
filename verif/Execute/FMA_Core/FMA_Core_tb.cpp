@@ -6,6 +6,7 @@
 // ============================================================================
 
 #include "VFMA_Core_dv.h"
+#include "dv_coverage.hpp"
 #include "dv_harness.hpp"
 #include "dv_monitor.hpp"
 #include "dv_rand.hpp"
@@ -169,11 +170,24 @@ public:
 class FMA_Core_Checker {
 public:
     std::map<uint64_t, FMA_InTx> pending;
+    dv::CoverageCollector        cov;
     int pass_count = 0, fail_count = 0, reset_aborts = 0;
+
+    FMA_Core_Checker() {
+        for (const char* b : {"op/FMUL", "op/FMADD", "op/FMSUB", "op/FNMSUB", "op/FNMADD",
+                              "fmt/SP", "fmt/DP", "path/fast_1c", "path/fsm_10c",
+                              "rm/RNE", "rm/RTZ", "rm/RDN", "rm/RUP", "rm/RMM",
+                              "flags/NV", "flags/OF", "flags/UF", "flags/NX"})
+            cov.define(b, 5);
+        cov.define("corner/mid_op_reset", 1);
+    }
 
     void write_input(const FMA_InTx& tx) { pending[tx.seq_id] = tx; }
     void on_reset() {
-        reset_aborts += static_cast<int>(pending.size());
+        if (!pending.empty()) {
+            reset_aborts += static_cast<int>(pending.size());
+            cov.hit("corner/mid_op_reset", pending.size());
+        }
         pending.clear();
     }
 
@@ -199,6 +213,18 @@ public:
                                        unpack_fp_data_t(in_tx.opA),
                                        unpack_fp_data_t(in_tx.opB),
                                        unpack_fp_data_t(in_tx.opC));
+        const char* op_b = (in_tx.FPUCtrl == CTRL_FMUL) ? "op/FMUL"
+                         : (in_tx.FPUCtrl == CTRL_FMADD) ? "op/FMADD"
+                         : (in_tx.FPUCtrl == CTRL_FMSUB) ? "op/FMSUB"
+                         : (in_tx.FPUCtrl == CTRL_FNMSUB) ? "op/FNMSUB" : "op/FNMADD";
+        cov.hit(op_b);
+        cov.hit(in_tx.fmt ? "fmt/DP" : "fmt/SP");
+        cov.hit(g.expected_latency == 1 ? "path/fast_1c" : "path/fsm_10c");
+        cov.hit(std::string("rm/") + rm_name_3(in_tx.rm));
+        if (out.fflags & FLAG_NV) cov.hit("flags/NV");
+        if (out.fflags & FLAG_OF) cov.hit("flags/OF");
+        if (out.fflags & FLAG_UF) cov.hit("flags/UF");
+        if (out.fflags & FLAG_NX) cov.hit("flags/NX");
         bool ok = (out.result == g.result) &&
                   ((out.fflags & 0x1FU) == (g.fflags & 0x1FU)) &&
                   (out.latency_cycles == g.expected_latency);
@@ -370,6 +396,7 @@ int main(int argc, char** argv) {
 
     int total = chk.pass_count + chk.fail_count;
     log.log_footer(opt.seed, sim.cycle, total, chk.pass_count, chk.fail_count);
+    chk.cov.write_json(opt.cov_out_path, "FMA_Core", opt.seed, sim.cycle, total, chk.pass_count, chk.fail_count);
     dv::print_dv_summary("FMA_Core", opt.seed, sim.cycle, total, chk.pass_count, chk.fail_count,
                          "verif/Execute/FMA_Core/FMA_Core.trace", {
                              {"Reset Aborts", std::to_string(chk.reset_aborts)}
