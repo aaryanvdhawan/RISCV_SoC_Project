@@ -1,69 +1,63 @@
-# Black-Box Design Verification Report: `CSR_File`
+# Black-Box Design Verification Report: `CSR_File` (`Top_Level`)
 
-## 1. Metadata & Verification Assets
+- **Specification Source**: `docs/rtl_docs_db/Top_Level/CSR_File.json` (and `docs/RTL_Documentation.pdf`)
+- **Testbench**: `verif/Top_Level/CSR_File/CSR_File_tb.cpp`
+- **Representative Trace**: `verif/Top_Level/CSR_File/CSR_File.trace`
+- **Regression Summary**: `verif/Top_Level/CSR_File/build/regress/summary.json`
+- **Overall Verdict**: **PASS** (`10 / 10` seeds passed, `9,225` total sequences verified, `0` failures)
 
-| Field | Value |
+---
+
+## 1. Testbench Architecture
+
+`verif/Top_Level/CSR_File/CSR_File_tb.cpp` implements the decoupled 4-layer black-box Verilator DV architecture derived strictly from `docs/rtl_docs_db/Top_Level/CSR_File.json`:
+
+1. **`CSR_File_Generator`**: Produces a deterministic, seed-reproducible stimulus queue combining directed architectural tests, corner values (`dv::INT32_CORNERS`), negative/illegal tests (`DOC_ERROR`), undocumented/conflicting strobe stress (`PURE_GIGO`), and a weighted constrained-random bank (`450..750` random transactions per seed).
+2. **`CSR_File_Driver`**: Pulls transactions from the Generator, tracks monotonic `seq_id`, and drives all 23 non-clock input pins of `VCSR_File_dv`.
+3. **`CSR_File_Monitor` (`dv::SingleCycleMonitor`)**: Passive pin-level observer connected strictly to `const VCSR_File_dv* dut` (zero coupling to Generator/Driver). Reconstructs `CSR_File_InTx` and `CSR_File_OutTx` every cycle and logs cycle-collapsed aligned activity to `verif/Top_Level/CSR_File/CSR_File.trace`.
+4. **`CSR_File_Checker`**: Independent RISC-V Privileged Specification v1.12 RV32IMFD golden reference model checking all 19 DUT output ports every cycle (`csr_rdata`, `csr_illegal`, `trap_target_pc`, `trap_to_smode`, `mepc_out`, `sepc_out`, `irq_pending`, `irq_cause`, `irq_to_smode`, `frm_out`, `priv_mode_out`, `satp_out`, and all 7 `mstatus_*_out` fields) and advancing synchronous architectural state on each clock edge.
+
+---
+
+## 2. Test Plan & Functional Coverage Summary
+
+All **30 / 30** black-box functional coverage bins met their goals (`verif/coverage_db.json`):
+
+| Verification Area | Scenarios Verified |
 | :--- | :--- |
-| **Target Module** | `CSR_File` |
-| **Stage / Subsystem** | `Top_Level` |
-| **Specification Source** | `docs/rtl_docs_db/Top_Level/CSR_File.json` |
-| **Testbench Source** | `verif/Top_Level/CSR_File/CSR_File_tb.cpp` |
-| **Representative Trace** | `verif/Top_Level/CSR_File/CSR_File.trace` (seed `0xD0E4DBC8`) |
-| **Regression Summary JSON** | `verif/Top_Level/CSR_File/build/regress/summary.json` |
-| **Verification Mode** | Clean-Room Black-Box DV (no RTL `.sv` inspection) |
-| **Overall Status** | **PASS (10 / 10 seeds, 8,604 sequences verified, 0 failures)** |
+| **Reset & Post-Reset Sweep** | Synchronous active-high reset (`priv_mode=M`, `mstatus=0x8000_6000`, `sstatus=0x8000_6000`, `misa=0x4014_1128`, `mimpid=1`, `mhartid=0`, all others `0`), plus mid-simulation reset recovery. Read sweep of all 48 implemented CSRs. |
+| **WARL & Aliasing Semantics** | `mstatus` (`MPP=2'b10 -> PRIV_U`, `SD == (FS==2'b11)`), `sstatus` masked read/write (`0x800C_6122` / `0x000C_6122`), `mtvec`/`stvec` mode coercion (`!= 2'b01 -> 2'b00`), `mepc`/`sepc` 4-byte alignment, `medeleg` (`0xB3FF`), `mideleg` (`0x0222`), `mie` (`0x0AAA`), `sie` (`mie & mideleg`), `mip`/`sip` HW+SW ORing (`seip_irq \| mip_seip_sw`) and `mideleg[1]` gating, `mcounteren`/`scounteren` (`0x1F`), `misa`/`mstatush` write-ignore, and `RW`/`RS`/`RC`/`NONE` CSR ALU commands. |
+| **Illegal CSR Checks (All 5 Rules)** | (1) Unimplemented CSR addresses (`12` probed), (2) insufficient privilege (`S` accessing `M`, `U` accessing `S`/`M`), (3) RO write violation (`csr_we=1` traps, `csr_we=0` legal on `0xC00..0xC84`, `0xF11..0xF14`), (4) `satp` in S-mode with `mstatus.TVM=1`, (5) unprivileged counter shadows gated by `mcounteren` (S/U) and `scounteren` (U). Verified `csr_req=0` suppresses `csr_illegal`. |
+| **Traps, Delegation, Vectoring & RETs** | M/S/U exceptions and interrupts, `medeleg`/`mideleg` delegation (never delegated from M-mode), Direct vs. Vectored (`BASE + 4*cause` for IRQs only) on `mtvec` and `stvec`, `MRET` (`MPRV` cleared iff `MPP != M`), `SRET` (`MPRV` always cleared), and simultaneous strobe priority (`trap_valid > mret_valid > sret_valid > csr_commit`). |
+| **Interrupt Priority Arbitration** | Full Priv v1.12 §3.1.9 arbitration across M/S/U modes, `mstatus.MIE`/`SIE`, `mie`, and `mideleg`: M-mode preemption (`MEI(11) > MSI(3) > MTI(7) > SEI(9) > SSI(1) > STI(5)`) over S-mode (`SEI(9) > SSI(1) > STI(5)`). |
+| **64-Bit Counters & FPU Flags** | `mcycle`, `minstret`, `mhpmcounter3`, `mhpmcounter4` 32-bit rollover carry into high halves, simultaneous CSR write to low/high half during rollover, live combinational `mtime_in` via `time`/`timeh`, and `fpu_fflags_we` OR-accumulation vs. simultaneous `fflags`/`fcsr`/`frm` CSR writes. |
+| **Constrained-Random & GIGO** | 10 independent randomized seeds mixing valid CSR ops, corner writes, traps, MRET/SRET, IRQ sweeps, counter/FPU stress, `DOC_ERROR` illegal accesses, idle cycles, and `PURE_GIGO` (`csr_cmd=2'b00` and simultaneous strobes). |
 
 ---
 
-## 2. Layered Testbench Architecture
+## 3. Multi-Seed Regression Results
 
-`verif/Top_Level/CSR_File/CSR_File_tb.cpp` implements the decoupled 4-component verification architecture:
-
-1. **Generator (`CSR_File_Generator`)**: Produces deterministic directed tests, corner/boundary tests, and 600 cycles of constrained-random stimulus per 32-bit `seed` (`std::mt19937`).
-2. **Driver (`CSR_File_Driver`)**: Assigns monotonically increasing `seq_id` values on non-reset cycles and drives all documented input pins of `VCSR_File_dv`.
-3. **Passive Monitors (`CSR_File_InMonitor`, `CSR_File_OutMonitor`)**: Connected strictly to `const VCSR_File_dv* dut` with zero coupling to the Driver or Generator. Samples settled inputs and pre-edge combinational outputs (`csr_rdata`, `csr_illegal`, `trap_target_pc`, `trap_to_smode`, `irq_pending`, `irq_cause`, `irq_to_smode`) before `posedge clk`, and registered state outputs (`priv_mode_out`, `mepc_out`, `sepc_out`, `frm_out`, `satp_out`, `mstatus_*_out`) after `posedge clk`. Logs cycle-collapsed activity to `verif/Top_Level/CSR_File/CSR_File.trace`.
-4. **Checker / Scoreboard (`CSR_File_Checker`)**: Independent C++ golden reference model derived exclusively from `docs/rtl_docs_db/Top_Level/CSR_File.json`, checking all 19 output ports on every cycle across reset, combinational evaluation, and synchronous state updates.
-
----
-
-## 3. Test Plan & Functional Coverage Summary
-
-| Category | Scenarios Verified | Result |
-| :--- | :--- | :--- |
-| **Reset & Read-All-CSRs** | Synchronous active-high reset (`priv_mode_out=2'b11`, `mstatus=0x80006000`, `sstatus=0x80006000`, `misa=0x40141128`, `mimpid=0x1`, all other CSRs/counters 0); full readback of all 48 implemented CSRs; mid-run synchronous reset recovery. | PASS |
-| **Zicsr ALU & WARL Masking** | `CSR_CMD_RW` (`2'b01`), `CSR_CMD_RS` (`2'b10`), `CSR_CMD_RC` (`2'b11`), and `2'b00` (no-op); `mstatus.MPP` coercion (`2'b10 -> 2'b00`), `mstatus.SD = (FS == 2'b11)` read-only derivation, `sstatus` masked view/write (`0x000C6122`), `misa`/`mstatush` write-ignore, `medeleg`/`mideleg`/`mie`/`mcounteren`/`scounteren` WARL masks, `sie`/`sip` delegation masking, `mtvec`/`stvec` mode coercion (`10`/`11 -> 00`), `mepc`/`sepc` `[1:0]` alignment, `mip` HW/SW OR semantics (`seip_irq \| mip_seip_sw`). | PASS |
-| **FPU CSRs & Flag Accumulation** | `fflags` (`0x001`), `frm` (`0x002`), `fcsr` (`0x003`), `frm_out` tracking, `fpu_fflags_we` OR-accumulation, same-cycle CSR write priority over `fpu_fflags_we` on `fflags`/`fcsr`, and concurrent `frm` write + `fpu_fflags_we`. | PASS |
-| **64-Bit Performance Counters** | `mcycle`, `minstret` (`instret_inc`), `mhpmcounter3` (`l1i_miss_inc`), `mhpmcounter4` (`l1d_miss_inc`), live `mtime_in` pass-through on `time`/`timeh`, 32-bit low-to-high carry rollover, and simultaneous rollover + CSR write to low or high half. | PASS |
-| **Illegal Access Checking** | All 5 documented conditions across M/S/U modes: unimplemented CSRs (`0x000`, `0xB01`, `0xC05`, `0xF10`, etc.), insufficient privilege, RO CSR write attempt (`csr_we=1` vs legal read `csr_we=0`), `satp` access in S-mode with `mstatus.TVM=1` (vs legal with `TVM=0` or in M-mode), `mcounteren`/`scounteren` counter-shadow gating, and `csr_req=0` suppression. | PASS |
-| **Trap, Delegation, Vectoring & MRET/SRET** | M-mode non-delegation, S/U-mode delegation via `medeleg`/`mideleg`, Direct (`2'b00`) vs Vectored (`2'b01`, `BASE + 4*cause` for IRQs, `BASE` for exceptions) `trap_target_pc`, `MRET` (`MPRV` cleared iff `prev_MPP != M`), `SRET` (`MPRV` always cleared), and synchronous priority `trap_valid > mret_valid > sret_valid > csr_commit`. | PASS |
-| **Interrupt Priority Resolution** | M-mode and S-mode global interrupt enables across M/S/U modes, descending M-mode priority (`MEI(11) > MSI(3) > MTI(7) > SEI(9) > SSI(1) > STI(5)`), descending S-mode priority (`SEI(9) > SSI(1) > STI(5)`), and strict M-mode priority over delegated S-mode interrupts. | PASS |
-| **Constrained-Random Stress** | 600 randomized cycles per seed across 10 independent seeds covering mixed CSR accesses, privilege transitions, overlapping control strobes, IRQ pins, counter pulses, FPU flags, and mid-run resets. | PASS |
-
----
-
-## 4. Multi-Seed Regression Results
-
-Command executed:
+Executed via:
 ```bash
 python3 .agents/skills/verilator-dv/scripts/dv_manager.py run CSR_File --num-seeds 10 --vcd-on-fail
 ```
 
 | Seed | Status | Sequences Verified | Passed | Failed | Runtime |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| `0xD0E4DBC8` | PASS | 855 | 855 | 0 | 0.01s |
-| `0xD259F888` | PASS | 860 | 860 | 0 | 0.02s |
-| `0x3E6EB896` | PASS | 865 | 865 | 0 | 0.02s |
-| `0x73CC7118` | PASS | 861 | 861 | 0 | 0.01s |
-| `0x6ECB47C2` | PASS | 862 | 862 | 0 | 0.03s |
-| `0x850073A5` | PASS | 864 | 864 | 0 | 0.03s |
-| `0x61C57A03` | PASS | 856 | 856 | 0 | 0.02s |
-| `0x934FDC51` | PASS | 862 | 862 | 0 | 0.03s |
-| `0xED4955DC` | PASS | 862 | 862 | 0 | 0.02s |
-| `0x1B7015A8` | PASS | 857 | 857 | 0 | 0.01s |
-| **Total** | **10 / 10 PASS** | **8,604** | **8,604** | **0** | **11.28s (incl. build)** |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| `0xCE90E1E9` | PASS | 787 | 787 | 0 | 0.02s |
+| `0xE8AB8C98` | PASS | 986 | 986 | 0 | 0.02s |
+| `0x9AD3C07C` | PASS | 1050 | 1050 | 0 | 0.02s |
+| `0x2A9266D0` | PASS | 1014 | 1014 | 0 | 0.03s |
+| `0xD99DFBD2` | PASS | 1024 | 1024 | 0 | 0.02s |
+| `0xF8414942` | PASS | 781 | 781 | 0 | 0.02s |
+| `0xBD136B0E` | PASS | 1001 | 1001 | 0 | 0.03s |
+| `0x5EDF8506` | PASS | 806 | 806 | 0 | 0.02s |
+| `0xC9AB58FE` | PASS | 832 | 832 | 0 | 0.02s |
+| `0xCF6AC86E` | PASS | 944 | 944 | 0 | 0.03s |
+| **Total (10 Seeds)** | **PASS** | **9,225** | **9,225** | **0** | **10.77s (incl. build)** |
 
 ---
 
-## 5. Black-Box DV Findings
+## 4. Black-Box DV Findings
 
-None. All 10 randomized seeds (8,604 total sequences) matched the specification in `docs/rtl_docs_db/Top_Level/CSR_File.json` with zero discrepancies.
+None. All 9,225 verified sequences across 10 randomized seeds matched the `CSR_File` specification in `docs/rtl_docs_db/Top_Level/CSR_File.json` with zero discrepancies.

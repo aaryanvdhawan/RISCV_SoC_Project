@@ -1,910 +1,835 @@
 // ============================================================================
 // Layered Black-Box Verilator C++ Testbench for: CSR_File (Top_Level)
 // Location: verif/Top_Level/CSR_File/CSR_File_tb.cpp
-// Generated strictly from RTL Documentation (docs/rtl_docs_db/Top_Level/CSR_File.json)
+// Derived strictly from RTL Documentation: docs/rtl_docs_db/Top_Level/CSR_File.json
 //
 // Architecture:
-//   1. CSR_File_Generator  : Generates directed & constrained-random input sequences
-//   2. CSR_File_Driver     : Assigns Sequence ID (seq_id) & drives DUT inputs
-//   3. CSR_File_InMonitor  : Passive pin observer (const VCSR_File_dv*) -> .trace & Checker
-//   4. CSR_File_OutMonitor : Passive pin observer (const VCSR_File_dv*) -> .trace & Checker
-//   5. CSR_File_Checker    : Spec-derived Golden Reference Model verifying all outputs
+//   1. CSR_File_Generator  : Directed + Corner + Weighted Constrained-Random/GIGO
+//   2. CSR_File_Driver     : Drives DUT input pins, assigns monotonic seq_id
+//   3. CSR_File_Monitor    : Passive dv::SingleCycleMonitor (const VCSR_File_dv* ONLY)
+//   4. CSR_File_Checker    : Independent RV32IMFD Priv v1.12 Golden Reference Model
+//   5. CycleTraceLogger    : Aligned cycle-collapsed I/O trace writer
+//   6. CoverageCollector   : Black-box functional coverage bins + JSON export
 // ============================================================================
 
-#include <verilated.h>
-#include <verilated_vcd_c.h>
 #include "VCSR_File_dv.h"
+#include "dv_coverage.hpp"
+#include "dv_harness.hpp"
+#include "dv_monitor.hpp"
+#include "dv_rand.hpp"
+#include "trace_logger.hpp"
 
 #include <array>
 #include <cstdint>
-#include <cstdio>
-#include <cstdlib>
-#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <map>
 #include <queue>
-#include <random>
 #include <sstream>
 #include <string>
 #include <vector>
 
 // ============================================================================
-// Documented Architectural Constants (from docs/rtl_docs_db/Top_Level/CSR_File.json)
+// Architectural Constants (Strictly from docs/rtl_docs_db/Top_Level/CSR_File.json)
 // ============================================================================
 namespace csr_spec {
-    static constexpr uint32_t HART_ID        = 0x00000000u;
 
-    static constexpr uint8_t  PRIV_U         = 0x0u;
-    static constexpr uint8_t  PRIV_S         = 0x1u;
-    static constexpr uint8_t  PRIV_M         = 0x3u;
+constexpr uint32_t HART_ID        = 0x00000000U;
 
-    static constexpr uint8_t  CSR_CMD_NONE   = 0x0u;
-    static constexpr uint8_t  CSR_CMD_RW     = 0x1u;
-    static constexpr uint8_t  CSR_CMD_RS     = 0x2u;
-    static constexpr uint8_t  CSR_CMD_RC     = 0x3u;
+constexpr uint8_t  PRIV_U         = 0x0U;
+constexpr uint8_t  PRIV_S         = 0x1U;
+constexpr uint8_t  PRIV_M         = 0x3U;
 
-    static constexpr uint32_t MISA_VAL       = 0x40141128u;
-    static constexpr uint32_t MEDELEG_MASK   = 0x0000B3FFu;
-    static constexpr uint32_t MIDELEG_MASK   = 0x00000222u;
-    static constexpr uint32_t MIE_MASK       = 0x00000AAAu;
-    static constexpr uint32_t COUNTEREN_MASK = 0x0000001Fu;
-    static constexpr uint32_t SSTATUS_RMASK  = 0x800C6122u;
-    static constexpr uint32_t SSTATUS_WMASK  = 0x000C6122u;
+constexpr uint8_t  CSR_CMD_NONE   = 0x0U;
+constexpr uint8_t  CSR_CMD_RW     = 0x1U;
+constexpr uint8_t  CSR_CMD_RS     = 0x2U;
+constexpr uint8_t  CSR_CMD_RC     = 0x3U;
 
-    // Implemented CSR Addresses
-    static constexpr uint16_t CSR_FFLAGS        = 0x001u;
-    static constexpr uint16_t CSR_FRM           = 0x002u;
-    static constexpr uint16_t CSR_FCSR          = 0x003u;
+constexpr uint32_t MISA_VAL       = 0x40141128U;
+constexpr uint32_t MEDELEG_MASK   = 0x0000B3FFU;
+constexpr uint32_t MIDELEG_MASK   = 0x00000222U;
+constexpr uint32_t MIE_MASK       = 0x00000AAAU;
+constexpr uint32_t COUNTEREN_MASK = 0x0000001FU;
+constexpr uint32_t SSTATUS_RMASK  = 0x800C6122U;
+constexpr uint32_t SSTATUS_WMASK  = 0x000C6122U;
+constexpr uint32_t MSTATUS_WMASK  = 0x007E79AAU;
 
-    static constexpr uint16_t CSR_SSTATUS       = 0x100u;
-    static constexpr uint16_t CSR_SIE           = 0x104u;
-    static constexpr uint16_t CSR_STVEC         = 0x105u;
-    static constexpr uint16_t CSR_SCOUNTEREN    = 0x106u;
-    static constexpr uint16_t CSR_SSCRATCH      = 0x140u;
-    static constexpr uint16_t CSR_SEPC          = 0x141u;
-    static constexpr uint16_t CSR_SCAUSE        = 0x142u;
-    static constexpr uint16_t CSR_STVAL         = 0x143u;
-    static constexpr uint16_t CSR_SIP           = 0x144u;
-    static constexpr uint16_t CSR_SATP          = 0x180u;
+// CSR Addresses
+constexpr uint16_t CSR_FFLAGS        = 0x001U;
+constexpr uint16_t CSR_FRM           = 0x002U;
+constexpr uint16_t CSR_FCSR          = 0x003U;
 
-    static constexpr uint16_t CSR_MSTATUS       = 0x300u;
-    static constexpr uint16_t CSR_MISA          = 0x301u;
-    static constexpr uint16_t CSR_MEDELEG       = 0x302u;
-    static constexpr uint16_t CSR_MIDELEG       = 0x303u;
-    static constexpr uint16_t CSR_MIE           = 0x304u;
-    static constexpr uint16_t CSR_MTVEC         = 0x305u;
-    static constexpr uint16_t CSR_MCOUNTEREN    = 0x306u;
-    static constexpr uint16_t CSR_MSTATUSH      = 0x310u;
-    static constexpr uint16_t CSR_MSCRATCH      = 0x340u;
-    static constexpr uint16_t CSR_MEPC          = 0x341u;
-    static constexpr uint16_t CSR_MCAUSE        = 0x342u;
-    static constexpr uint16_t CSR_MTVAL         = 0x343u;
-    static constexpr uint16_t CSR_MIP           = 0x344u;
+constexpr uint16_t CSR_SSTATUS       = 0x100U;
+constexpr uint16_t CSR_SIE           = 0x104U;
+constexpr uint16_t CSR_STVEC         = 0x105U;
+constexpr uint16_t CSR_SCOUNTEREN    = 0x106U;
+constexpr uint16_t CSR_SSCRATCH      = 0x140U;
+constexpr uint16_t CSR_SEPC          = 0x141U;
+constexpr uint16_t CSR_SCAUSE        = 0x142U;
+constexpr uint16_t CSR_STVAL         = 0x143U;
+constexpr uint16_t CSR_SIP           = 0x144U;
+constexpr uint16_t CSR_SATP          = 0x180U;
 
-    static constexpr uint16_t CSR_MCYCLE        = 0xB00u;
-    static constexpr uint16_t CSR_MINSTRET      = 0xB02u;
-    static constexpr uint16_t CSR_MHPMCOUNTER3  = 0xB03u;
-    static constexpr uint16_t CSR_MHPMCOUNTER4  = 0xB04u;
-    static constexpr uint16_t CSR_MCYCLEH       = 0xB80u;
-    static constexpr uint16_t CSR_MINSTRETH     = 0xB82u;
-    static constexpr uint16_t CSR_MHPMCOUNTER3H = 0xB83u;
-    static constexpr uint16_t CSR_MHPMCOUNTER4H = 0xB84u;
+constexpr uint16_t CSR_MSTATUS       = 0x300U;
+constexpr uint16_t CSR_MISA          = 0x301U;
+constexpr uint16_t CSR_MEDELEG       = 0x302U;
+constexpr uint16_t CSR_MIDELEG       = 0x303U;
+constexpr uint16_t CSR_MIE           = 0x304U;
+constexpr uint16_t CSR_MTVEC         = 0x305U;
+constexpr uint16_t CSR_MCOUNTEREN    = 0x306U;
+constexpr uint16_t CSR_MSTATUSH      = 0x310U;
+constexpr uint16_t CSR_MSCRATCH      = 0x340U;
+constexpr uint16_t CSR_MEPC          = 0x341U;
+constexpr uint16_t CSR_MCAUSE        = 0x342U;
+constexpr uint16_t CSR_MTVAL         = 0x343U;
+constexpr uint16_t CSR_MIP           = 0x344U;
 
-    static constexpr uint16_t CSR_CYCLE         = 0xC00u;
-    static constexpr uint16_t CSR_TIME          = 0xC01u;
-    static constexpr uint16_t CSR_INSTRET       = 0xC02u;
-    static constexpr uint16_t CSR_HPMCOUNTER3   = 0xC03u;
-    static constexpr uint16_t CSR_HPMCOUNTER4   = 0xC04u;
-    static constexpr uint16_t CSR_CYCLEH        = 0xC80u;
-    static constexpr uint16_t CSR_TIMEH         = 0xC81u;
-    static constexpr uint16_t CSR_INSTRETH      = 0xC82u;
-    static constexpr uint16_t CSR_HPMCOUNTER3H  = 0xC83u;
-    static constexpr uint16_t CSR_HPMCOUNTER4H  = 0xC84u;
+constexpr uint16_t CSR_MCYCLE        = 0xB00U;
+constexpr uint16_t CSR_MINSTRET      = 0xB02U;
+constexpr uint16_t CSR_MHPMCOUNTER3  = 0xB03U;
+constexpr uint16_t CSR_MHPMCOUNTER4  = 0xB04U;
+constexpr uint16_t CSR_MCYCLEH       = 0xB80U;
+constexpr uint16_t CSR_MINSTRETH     = 0xB82U;
+constexpr uint16_t CSR_MHPMCOUNTER3H = 0xB83U;
+constexpr uint16_t CSR_MHPMCOUNTER4H = 0xB84U;
 
-    static constexpr uint16_t CSR_MVENDORID     = 0xF11u;
-    static constexpr uint16_t CSR_MARCHID       = 0xF12u;
-    static constexpr uint16_t CSR_MIMPID        = 0xF13u;
-    static constexpr uint16_t CSR_MHARTID       = 0xF14u;
+constexpr uint16_t CSR_CYCLE         = 0xC00U;
+constexpr uint16_t CSR_TIME          = 0xC01U;
+constexpr uint16_t CSR_INSTRET       = 0xC02U;
+constexpr uint16_t CSR_HPMCOUNTER3   = 0xC03U;
+constexpr uint16_t CSR_HPMCOUNTER4   = 0xC04U;
+constexpr uint16_t CSR_CYCLEH        = 0xC80U;
+constexpr uint16_t CSR_TIMEH         = 0xC81U;
+constexpr uint16_t CSR_INSTRETH      = 0xC82U;
+constexpr uint16_t CSR_HPMCOUNTER3H  = 0xC83U;
+constexpr uint16_t CSR_HPMCOUNTER4H  = 0xC84U;
 
-    static constexpr std::array<uint16_t, 48> ALL_CSRS = {
-        CSR_FFLAGS, CSR_FRM, CSR_FCSR,
-        CSR_SSTATUS, CSR_SIE, CSR_STVEC, CSR_SCOUNTEREN,
-        CSR_SSCRATCH, CSR_SEPC, CSR_SCAUSE, CSR_STVAL, CSR_SIP, CSR_SATP,
-        CSR_MSTATUS, CSR_MISA, CSR_MEDELEG, CSR_MIDELEG, CSR_MIE,
-        CSR_MTVEC, CSR_MCOUNTEREN, CSR_MSTATUSH,
-        CSR_MSCRATCH, CSR_MEPC, CSR_MCAUSE, CSR_MTVAL, CSR_MIP,
-        CSR_MCYCLE, CSR_MINSTRET, CSR_MHPMCOUNTER3, CSR_MHPMCOUNTER4,
-        CSR_MCYCLEH, CSR_MINSTRETH, CSR_MHPMCOUNTER3H, CSR_MHPMCOUNTER4H,
-        CSR_CYCLE, CSR_TIME, CSR_INSTRET, CSR_HPMCOUNTER3, CSR_HPMCOUNTER4,
-        CSR_CYCLEH, CSR_TIMEH, CSR_INSTRETH, CSR_HPMCOUNTER3H, CSR_HPMCOUNTER4H,
-        CSR_MVENDORID, CSR_MARCHID, CSR_MIMPID, CSR_MHARTID
-    };
+constexpr uint16_t CSR_MVENDORID     = 0xF11U;
+constexpr uint16_t CSR_MARCHID       = 0xF12U;
+constexpr uint16_t CSR_MIMPID        = 0xF13U;
+constexpr uint16_t CSR_MHARTID       = 0xF14U;
 
-    static inline bool is_implemented_csr(uint16_t addr) {
-        for (uint16_t c : ALL_CSRS) {
-            if (c == addr) return true;
-        }
-        return false;
+constexpr std::array<uint16_t, 48> ALL_IMPLEMENTED_CSRS = {
+    CSR_FFLAGS, CSR_FRM, CSR_FCSR,
+    CSR_SSTATUS, CSR_SIE, CSR_STVEC, CSR_SCOUNTEREN,
+    CSR_SSCRATCH, CSR_SEPC, CSR_SCAUSE, CSR_STVAL, CSR_SIP, CSR_SATP,
+    CSR_MSTATUS, CSR_MISA, CSR_MEDELEG, CSR_MIDELEG, CSR_MIE, CSR_MTVEC,
+    CSR_MCOUNTEREN, CSR_MSTATUSH, CSR_MSCRATCH, CSR_MEPC, CSR_MCAUSE,
+    CSR_MTVAL, CSR_MIP,
+    CSR_MCYCLE, CSR_MINSTRET, CSR_MHPMCOUNTER3, CSR_MHPMCOUNTER4,
+    CSR_MCYCLEH, CSR_MINSTRETH, CSR_MHPMCOUNTER3H, CSR_MHPMCOUNTER4H,
+    CSR_CYCLE, CSR_TIME, CSR_INSTRET, CSR_HPMCOUNTER3, CSR_HPMCOUNTER4,
+    CSR_CYCLEH, CSR_TIMEH, CSR_INSTRETH, CSR_HPMCOUNTER3H, CSR_HPMCOUNTER4H,
+    CSR_MVENDORID, CSR_MARCHID, CSR_MIMPID, CSR_MHARTID
+};
+
+constexpr std::array<uint16_t, 12> UNIMPLEMENTED_CSRS = {
+    0x000U, 0x004U, 0x101U, 0x102U, 0x307U, 0x345U,
+    0x7A0U, 0xB01U, 0xC05U, 0xC85U, 0xF10U, 0xFFFU
+};
+
+inline bool is_implemented_csr(uint16_t addr) {
+    for (uint16_t a : ALL_IMPLEMENTED_CSRS) {
+        if (a == addr) return true;
     }
+    return false;
+}
 
-    static inline bool is_unpriv_counter_shadow(uint16_t addr) {
-        return (addr >= 0xC00u && addr <= 0xC04u) || (addr >= 0xC80u && addr <= 0xC84u);
-    }
+inline bool is_counter_shadow(uint16_t addr) {
+    return (addr >= 0xC00U && addr <= 0xC04U) || (addr >= 0xC80U && addr <= 0xC84U);
+}
 
-    static inline const char* priv_str(uint8_t p) {
-        switch (p & 3u) {
-            case PRIV_U: return "U";
-            case PRIV_S: return "S";
-            case PRIV_M: return "M";
-            default:     return "?";
-        }
+inline const char* priv_name(uint8_t p) {
+    switch (p & 3U) {
+        case PRIV_U: return "U";
+        case PRIV_S: return "S";
+        case PRIV_M: return "M";
+        default:     return "?";
     }
-} // namespace csr_spec
+}
+
+inline const char* cmd_name(uint8_t cmd) {
+    switch (cmd & 3U) {
+        case CSR_CMD_RW: return "RW";
+        case CSR_CMD_RS: return "RS";
+        case CSR_CMD_RC: return "RC";
+        default:         return "NO";
+    }
+}
+
+}  // namespace csr_spec
 
 // ============================================================================
 // Transaction Structs
 // ============================================================================
 struct CSR_File_InTx {
-    uint64_t seq_id = 0;
-    uint64_t start_cycle = 0;
-    uint8_t  reset = 0;
-    uint16_t csr_addr = 0;
-    uint8_t  csr_req = 0;
-    uint8_t  csr_we = 0;
-    uint8_t  csr_cmd = 0;
-    uint32_t csr_wdata = 0;
-    uint8_t  csr_commit = 0;
-    uint8_t  trap_valid = 0;
-    uint8_t  trap_is_irq = 0;
-    uint8_t  trap_cause = 0;
-    uint32_t trap_pc = 0;
-    uint32_t trap_tval = 0;
-    uint8_t  mret_valid = 0;
-    uint8_t  sret_valid = 0;
-    uint8_t  msip_irq = 0;
-    uint8_t  mtip_irq = 0;
-    uint8_t  meip_irq = 0;
-    uint8_t  seip_irq = 0;
+    uint64_t      seq_id       = 0;
+    uint64_t      start_cycle  = 0;
+    dv::NegPolicy neg_policy   = dv::NegPolicy::NORMAL;
+    bool          assert_reset = false;
+    std::string   desc;
+
+    uint16_t csr_addr      = 0;
+    uint8_t  csr_req       = 0;
+    uint8_t  csr_we        = 0;
+    uint8_t  csr_cmd       = 0;
+    uint32_t csr_wdata     = 0;
+    uint8_t  csr_commit    = 0;
+
+    uint8_t  trap_valid    = 0;
+    uint8_t  trap_is_irq   = 0;
+    uint8_t  trap_cause    = 0;
+    uint32_t trap_pc       = 0;
+    uint32_t trap_tval     = 0;
+    uint8_t  mret_valid    = 0;
+    uint8_t  sret_valid    = 0;
+
+    uint8_t  msip_irq      = 0;
+    uint8_t  mtip_irq      = 0;
+    uint8_t  meip_irq      = 0;
+    uint8_t  seip_irq      = 0;
+
     uint8_t  fpu_fflags_we = 0;
     uint8_t  fpu_fflags_in = 0;
-    uint8_t  instret_inc = 0;
-    uint8_t  l1i_miss_inc = 0;
-    uint8_t  l1d_miss_inc = 0;
-    uint64_t mtime_in = 0;
+
+    uint8_t  instret_inc   = 0;
+    uint8_t  l1i_miss_inc  = 0;
+    uint8_t  l1d_miss_inc  = 0;
+    uint64_t mtime_in      = 0;
 };
 
 struct CSR_File_OutTx {
-    uint64_t seq_id = 0;
+    uint64_t seq_id         = 0;
     uint64_t complete_cycle = 0;
-    uint64_t latency_cycles = 1;
-    // Pre-edge combinational & current-state outputs
-    uint32_t csr_rdata = 0;
-    uint8_t  csr_illegal = 0;
-    uint32_t trap_target_pc = 0;
-    uint8_t  trap_to_smode = 0;
-    uint8_t  irq_pending = 0;
-    uint8_t  irq_cause = 0;
-    uint8_t  irq_to_smode = 0;
-    uint8_t  pre_priv_mode = 0;
-    // Post-edge registered state outputs
-    uint32_t mepc_out = 0;
-    uint32_t sepc_out = 0;
-    uint8_t  frm_out = 0;
-    uint8_t  priv_mode_out = 0;
-    uint32_t satp_out = 0;
-    uint8_t  mstatus_sum_out = 0;
-    uint8_t  mstatus_mxr_out = 0;
-    uint8_t  mstatus_tvm_out = 0;
-    uint8_t  mstatus_tw_out = 0;
-    uint8_t  mstatus_tsr_out = 0;
+    uint64_t latency_cycles = 0;
+
+    uint32_t csr_rdata        = 0;
+    uint8_t  csr_illegal      = 0;
+    uint32_t trap_target_pc   = 0;
+    uint8_t  trap_to_smode    = 0;
+    uint32_t mepc_out         = 0;
+    uint32_t sepc_out         = 0;
+    uint8_t  irq_pending      = 0;
+    uint8_t  irq_cause        = 0;
+    uint8_t  irq_to_smode     = 0;
+    uint8_t  frm_out          = 0;
+    uint8_t  priv_mode_out    = 0;
+    uint32_t satp_out         = 0;
+    uint8_t  mstatus_sum_out  = 0;
+    uint8_t  mstatus_mxr_out  = 0;
+    uint8_t  mstatus_tvm_out  = 0;
+    uint8_t  mstatus_tw_out   = 0;
+    uint8_t  mstatus_tsr_out  = 0;
     uint8_t  mstatus_mprv_out = 0;
-    uint8_t  mstatus_mpp_out = 0;
+    uint8_t  mstatus_mpp_out  = 0;
 };
 
 // ============================================================================
-// Cycle-Collapsed Trace Logger (Strict Column Alignment)
-// ============================================================================
-class CSR_File_TraceLogger {
-public:
-    std::ofstream ofs;
-    bool open_ok = false;
-
-    // Collapsed run state for consecutive RESET/IDLE cycles
-    bool     has_pending_run = false;
-    uint64_t run_start_cycle = 0;
-    uint64_t run_end_cycle   = 0;
-    std::string run_seq_tag;
-    std::string run_priv_tag;
-    std::string run_event_base;
-
-    void open(const std::string& path, uint32_t seed) {
-        ofs.open(path);
-        open_ok = ofs.is_open();
-        if (!open_ok) return;
-        ofs << "================================================================================================================================\n";
-        ofs << " Black-Box Verilator Cycle-Collapsed Trace: CSR_File (Top_Level)\n";
-        ofs << " Spec Source : docs/rtl_docs_db/Top_Level/CSR_File.json\n";
-        ofs << " Testbench   : verif/Top_Level/CSR_File/CSR_File_tb.cpp\n";
-        ofs << " Seed        : 0x" << std::hex << std::uppercase << std::setw(8) << std::setfill('0') << seed
-            << std::dec << std::nouppercase << " (" << seed << ")\n";
-        ofs << "================================================================================================================================\n";
-        // Exact column widths:
-        // Cycle(11) | SeqID(10) | Priv(6) | CSR Op(14) | WData(12) | RData(12) | Ill(5) | Trap/Ret(14) | IRQ(10) | Event & Verdict
-        ofs << "   Cycle   |  SeqID   | Priv |    CSR Op    |   WData    |   RData    | Ill |   Trap/Ret   |   IRQ    | Event & Verdict\n";
-        ofs << "-----------+----------+------+--------------+------------+------------+-----+--------------+----------+--------------------------------\n";
-    }
-
-    static std::string fmt_hex32(uint32_t v) {
-        char buf[16];
-        std::snprintf(buf, sizeof(buf), "0x%08X", v);
-        return std::string(buf);
-    }
-
-    void flush_run() {
-        if (!has_pending_run || !open_ok) return;
-        char cyc_buf[16];
-        uint64_t count = (run_end_cycle - run_start_cycle) + 1;
-        if (run_start_cycle == run_end_cycle) {
-            std::snprintf(cyc_buf, sizeof(cyc_buf), "%9llu", static_cast<unsigned long long>(run_start_cycle));
-        } else {
-            std::snprintf(cyc_buf, sizeof(cyc_buf), "%llu..%llu",
-                          static_cast<unsigned long long>(run_start_cycle),
-                          static_cast<unsigned long long>(run_end_cycle));
-        }
-        char line[256];
-        std::snprintf(line, sizeof(line),
-                      " %9s | %8s |  %2s  | %-12s | %-10s | %-10s |  %1s  | %-12s | %-8s | %s (%lluc)\n",
-                      cyc_buf, run_seq_tag.c_str(), run_priv_tag.c_str(),
-                      "-", "-", "-", "-", "-", "-",
-                      run_event_base.c_str(), static_cast<unsigned long long>(count));
-        ofs << line;
-        has_pending_run = false;
-    }
-
-    void log_reset_cycle(uint64_t cycle, uint8_t post_priv, bool ok, const std::string& err) {
-        if (!open_ok) return;
-        if (!ok) {
-            flush_run();
-            char cyc_buf[16];
-            std::snprintf(cyc_buf, sizeof(cyc_buf), "%9llu", static_cast<unsigned long long>(cycle));
-            char line[256];
-            std::snprintf(line, sizeof(line),
-                          " %9s | %8s |  %2s  | %-12s | %-10s | %-10s |  %1s  | %-12s | %-8s | FAIL %s\n",
-                          cyc_buf, "RESET", csr_spec::priv_str(post_priv),
-                          "-", "-", "-", "-", "-", "-", err.c_str());
-            ofs << line;
-            return;
-        }
-        std::string ptag = csr_spec::priv_str(post_priv);
-        if (has_pending_run && run_seq_tag == "RESET" && run_priv_tag == ptag && run_end_cycle + 1 == cycle) {
-            run_end_cycle = cycle;
-        } else {
-            flush_run();
-            has_pending_run = true;
-            run_start_cycle = cycle;
-            run_end_cycle = cycle;
-            run_seq_tag = "RESET";
-            run_priv_tag = ptag;
-            run_event_base = "DUT Reset asserted -> PASS";
-        }
-    }
-
-    void log_active_cycle(uint64_t cycle, const CSR_File_InTx& in, const CSR_File_OutTx& out,
-                          bool ok, const std::string& detail) {
-        if (!open_ok) return;
-        bool is_idle = !in.csr_req && !in.csr_commit && !in.trap_valid && !in.mret_valid && !in.sret_valid &&
-                       !in.fpu_fflags_we && !in.instret_inc && !in.l1i_miss_inc && !in.l1d_miss_inc &&
-                       !out.irq_pending && ok;
-        if (is_idle) {
-            std::string ptag = csr_spec::priv_str(out.priv_mode_out);
-            if (has_pending_run && run_seq_tag == "IDLE" && run_priv_tag == ptag && run_end_cycle + 1 == cycle) {
-                run_end_cycle = cycle;
-                return;
-            }
-            flush_run();
-            has_pending_run = true;
-            run_start_cycle = cycle;
-            run_end_cycle = cycle;
-            run_seq_tag = "IDLE";
-            run_priv_tag = ptag;
-            run_event_base = "IDLE -> PASS";
-            return;
-        }
-
-        flush_run();
-
-        char cyc_buf[16];
-        std::snprintf(cyc_buf, sizeof(cyc_buf), "%9llu", static_cast<unsigned long long>(cycle));
-
-        char seq_buf[16];
-        std::snprintf(seq_buf, sizeof(seq_buf), "SEQ#%04llu", static_cast<unsigned long long>(in.seq_id));
-
-        std::string csr_op = "-";
-        std::string wdata_s = "-";
-        std::string rdata_s = "-";
-        std::string ill_s = "-";
-        if (in.csr_req || in.csr_commit) {
-            const char* cmd_s = "RD";
-            if (in.csr_we) {
-                switch (in.csr_cmd & 3u) {
-                    case csr_spec::CSR_CMD_RW: cmd_s = in.csr_commit ? "RW*" : "RW"; break;
-                    case csr_spec::CSR_CMD_RS: cmd_s = in.csr_commit ? "RS*" : "RS"; break;
-                    case csr_spec::CSR_CMD_RC: cmd_s = in.csr_commit ? "RC*" : "RC"; break;
-                    default:                   cmd_s = in.csr_commit ? "N0*" : "N0"; break;
-                }
-                wdata_s = fmt_hex32(in.csr_wdata);
-            }
-            char op_buf[20];
-            std::snprintf(op_buf, sizeof(op_buf), "%-3s 0x%03X", cmd_s, in.csr_addr & 0xFFFu);
-            csr_op = op_buf;
-            rdata_s = fmt_hex32(out.csr_rdata);
-            ill_s = out.csr_illegal ? "1" : "0";
-        }
-
-        std::string tr_s = "-";
-        if (in.trap_valid) {
-            char tb[20];
-            std::snprintf(tb, sizeof(tb), "TRAP %c:%02u->%s",
-                          in.trap_is_irq ? 'I' : 'E',
-                          static_cast<unsigned>(in.trap_cause & 0xFu),
-                          out.trap_to_smode ? "S" : "M");
-            tr_s = tb;
-        } else if (in.mret_valid) {
-            char tb[20];
-            std::snprintf(tb, sizeof(tb), "MRET ->%s", csr_spec::priv_str(out.priv_mode_out));
-            tr_s = tb;
-        } else if (in.sret_valid) {
-            char tb[20];
-            std::snprintf(tb, sizeof(tb), "SRET ->%s", csr_spec::priv_str(out.priv_mode_out));
-            tr_s = tb;
-        }
-
-        std::string irq_s = "-";
-        if (out.irq_pending) {
-            char ib[16];
-            std::snprintf(ib, sizeof(ib), "%s:%02u", out.irq_to_smode ? "S" : "M",
-                          static_cast<unsigned>(out.irq_cause & 0xFu));
-            irq_s = ib;
-        }
-
-        char line[512];
-        std::snprintf(line, sizeof(line),
-                      " %9s | %8s |  %2s  | %-12s | %-10s | %-10s |  %1s  | %-12s | %-8s | %s\n",
-                      cyc_buf, seq_buf, csr_spec::priv_str(out.pre_priv_mode),
-                      csr_op.c_str(), wdata_s.c_str(), rdata_s.c_str(), ill_s.c_str(),
-                      tr_s.c_str(), irq_s.c_str(),
-                      ok ? "PASS" : detail.c_str());
-        ofs << line;
-    }
-
-    void close(int passed, int failed) {
-        if (!open_ok) return;
-        flush_run();
-        ofs << "--------------------------------------------------------------------------------------------------------------------------------\n";
-        ofs << " Summary: Sequences Verified = " << (passed + failed)
-            << " | Passed = " << passed << " | Failed = " << failed << "\n";
-        ofs << "================================================================================================================================\n";
-        ofs.close();
-    }
-};
-
-// ============================================================================
-// 1. GENERATOR (Directed + Boundary/Corner + Constrained-Random)
+// 1. GENERATOR: Directed + Corner Tables + Weighted Constrained-Random Bank
 // ============================================================================
 class CSR_File_Generator {
 public:
     std::queue<CSR_File_InTx> tx_queue;
 
-    static CSR_File_InTx make_idle(uint64_t mtime = 0) {
+    static CSR_File_InTx make_idle(uint64_t mtime = 0, const std::string& d = "IDLE") {
         CSR_File_InTx tx{};
         tx.mtime_in = mtime;
+        tx.desc = d;
         return tx;
     }
 
-    static CSR_File_InTx make_reset(uint64_t mtime = 0) {
+    static CSR_File_InTx make_reset(const std::string& d = "RESET") {
         CSR_File_InTx tx{};
-        tx.reset = 1;
-        tx.mtime_in = mtime;
+        tx.assert_reset = true;
+        tx.desc = d;
         return tx;
     }
 
-    static CSR_File_InTx make_csr_read(uint16_t addr, uint64_t mtime = 0) {
+    static CSR_File_InTx make_csr_read(uint16_t addr, uint64_t mtime = 0,
+                                       dv::NegPolicy pol = dv::NegPolicy::NORMAL,
+                                       const std::string& d = "CSR_RD") {
         CSR_File_InTx tx{};
-        tx.csr_addr = addr;
-        tx.csr_req = 1;
-        tx.csr_we = 0;
-        tx.csr_cmd = csr_spec::CSR_CMD_RS;
-        tx.csr_wdata = 0;
+        tx.csr_addr   = addr & 0xFFFU;
+        tx.csr_req    = 1;
+        tx.csr_we     = 0;
+        tx.csr_cmd    = csr_spec::CSR_CMD_RS;
+        tx.csr_wdata  = 0;
         tx.csr_commit = 0;
-        tx.mtime_in = mtime;
+        tx.mtime_in   = mtime;
+        tx.neg_policy = pol;
+        tx.desc       = d;
         return tx;
     }
 
     static CSR_File_InTx make_csr_write(uint16_t addr, uint8_t cmd, uint32_t wdata,
-                                        bool commit = true, uint64_t mtime = 0) {
+                                        bool commit = true, uint64_t mtime = 0,
+                                        dv::NegPolicy pol = dv::NegPolicy::NORMAL,
+                                        const std::string& d = "CSR_WR") {
         CSR_File_InTx tx{};
-        tx.csr_addr = addr;
-        tx.csr_req = 1;
-        tx.csr_we = 1;
-        tx.csr_cmd = cmd;
-        tx.csr_wdata = wdata;
+        tx.csr_addr   = addr & 0xFFFU;
+        tx.csr_req    = 1;
+        tx.csr_we     = 1;
+        tx.csr_cmd    = cmd & 3U;
+        tx.csr_wdata  = wdata;
         tx.csr_commit = commit ? 1 : 0;
-        tx.mtime_in = mtime;
+        tx.mtime_in   = mtime;
+        tx.neg_policy = pol;
+        tx.desc       = d;
         return tx;
     }
 
-    static CSR_File_InTx make_trap(uint8_t is_irq, uint8_t cause, uint32_t pc, uint32_t tval) {
+    static CSR_File_InTx make_trap(bool is_irq, uint8_t cause, uint32_t pc, uint32_t tval,
+                                   const std::string& d = "TRAP") {
         CSR_File_InTx tx{};
-        tx.trap_valid = 1;
-        tx.trap_is_irq = is_irq & 1u;
-        tx.trap_cause = cause & 0xFu;
-        tx.trap_pc = pc;
-        tx.trap_tval = tval;
+        tx.trap_valid  = 1;
+        tx.trap_is_irq = is_irq ? 1 : 0;
+        tx.trap_cause  = cause & 0xFU;
+        tx.trap_pc     = pc;
+        tx.trap_tval   = tval;
+        tx.desc        = d;
         return tx;
     }
 
-    static CSR_File_InTx make_mret() {
+    static CSR_File_InTx make_mret(const std::string& d = "MRET") {
         CSR_File_InTx tx{};
         tx.mret_valid = 1;
+        tx.desc       = d;
         return tx;
     }
 
-    static CSR_File_InTx make_sret() {
+    static CSR_File_InTx make_sret(const std::string& d = "SRET") {
         CSR_File_InTx tx{};
         tx.sret_valid = 1;
+        tx.desc       = d;
         return tx;
     }
 
     void push(const CSR_File_InTx& tx) { tx_queue.push(tx); }
 
-    void generate(uint32_t seed) {
-        std::mt19937 rng(seed);
+    // Helper: Transition M -> S using mstatus.MPP=S + MRET
+    void push_m_to_s(uint32_t mstatus_extra = 0) {
+        uint32_t val = (static_cast<uint32_t>(csr_spec::PRIV_S) << 11) | mstatus_extra;
+        push(make_csr_write(csr_spec::CSR_MSTATUS, csr_spec::CSR_CMD_RW, val, true, 0,
+                            dv::NegPolicy::NORMAL, "SET_MPP_S"));
+        push(make_mret("MRET_TO_S"));
+    }
+
+    // Helper: Transition M -> U using mstatus.MPP=U + MRET
+    void push_m_to_u(uint32_t mstatus_extra = 0) {
+        uint32_t val = (static_cast<uint32_t>(csr_spec::PRIV_U) << 11) | mstatus_extra;
+        push(make_csr_write(csr_spec::CSR_MSTATUS, csr_spec::CSR_CMD_RW, val, true, 0,
+                            dv::NegPolicy::NORMAL, "SET_MPP_U"));
+        push(make_mret("MRET_TO_U"));
+    }
+
+    void generate(uint32_t seed, uint64_t len_override = 0) {
         using namespace csr_spec;
+        dv::DvRng rng(seed);
+        uint64_t rand_len = rng.pick_test_length(450, 750, len_override);
 
         // --------------------------------------------------------------------
-        // Phase 0: Initial Reset (3 cycles)
+        // Phase 1: Post-Reset Read Sweep of ALL 48 Implemented CSRs
         // --------------------------------------------------------------------
-        for (int i = 0; i < 3; ++i) push(make_reset(0x1122334455667788ULL));
-
-        // --------------------------------------------------------------------
-        // Phase 1: Read All 48 Implemented CSRs Immediately After Reset
-        // --------------------------------------------------------------------
-        for (uint16_t addr : ALL_CSRS) {
-            push(make_csr_read(addr, 0xCAFEBABE12345678ULL));
+        uint64_t mtime = 0x123456789ABCDEF0ULL;
+        for (uint16_t addr : ALL_IMPLEMENTED_CSRS) {
+            push(make_csr_read(addr, mtime, dv::NegPolicy::NORMAL, "POST_RST_RD"));
+            mtime += 0x101U;
         }
 
         // --------------------------------------------------------------------
-        // Phase 2: WARL Masking & Zicsr RW/RS/RC/CMD=0 Tests (in M-mode)
+        // Phase 2: WARL Masking, Aliasing, & CSR ALU Commands (RW/RS/RC/NONE)
         // --------------------------------------------------------------------
-        // mstatus: write all 1s -> verify reserved bits masked, FS=11 -> SD=1, MPP=11
-        push(make_csr_write(CSR_MSTATUS, CSR_CMD_RW, 0xFFFFFFFFu));
-        push(make_csr_read(CSR_MSTATUS));
-        push(make_csr_read(CSR_SSTATUS));
-        // mstatus: MPP = 2'b10 (reserved) -> coerced to PRIV_U (2'b00); FS = 2'b01 -> SD=0
-        push(make_csr_write(CSR_MSTATUS, CSR_CMD_RW, (2u << 11) | (1u << 13) | (1u << 31)));
-        push(make_csr_read(CSR_MSTATUS));
-        push(make_csr_read(CSR_SSTATUS));
-        // mstatus: FS = 2'b00 -> SD=0, FS = 2'b10 -> SD=0, FS = 2'b11 -> SD=1
-        push(make_csr_write(CSR_MSTATUS, CSR_CMD_RW, (0u << 13)));
-        push(make_csr_read(CSR_MSTATUS));
-        push(make_csr_write(CSR_MSTATUS, CSR_CMD_RS, (2u << 13) | (1u << 22) | (1u << 21) | (1u << 20)));
-        push(make_csr_read(CSR_MSTATUS));
-        push(make_csr_write(CSR_MSTATUS, CSR_CMD_RS, (3u << 13)));
-        push(make_csr_read(CSR_MSTATUS));
-        push(make_csr_write(CSR_MSTATUS, CSR_CMD_RC, (1u << 22) | (1u << 20)));
-        push(make_csr_read(CSR_MSTATUS));
-        // CSR_CMD_NONE (0) with csr_we=1, csr_commit=1 leaves register unchanged
-        push(make_csr_write(CSR_MSTATUS, CSR_CMD_NONE, 0x00000000u));
-        push(make_csr_read(CSR_MSTATUS));
+        // mstatus: all-1s, MPP=2'b10 coercion to PRIV_U, FS=00/01/10/11 (SD check), RS/RC
+        push(make_csr_write(CSR_MSTATUS, CSR_CMD_RW, 0xFFFFFFFFU, true, 0, dv::NegPolicy::NORMAL, "MSTATUS_ALL1"));
+        push(make_csr_read(CSR_MSTATUS, 0, dv::NegPolicy::NORMAL, "MSTATUS_RD1"));
+        push(make_csr_write(CSR_MSTATUS, CSR_CMD_RW, (2U << 11) | (2U << 13), true, 0, dv::NegPolicy::NORMAL, "MSTATUS_MPP10_FS10"));
+        push(make_csr_read(CSR_MSTATUS, 0, dv::NegPolicy::NORMAL, "MSTATUS_RD2"));
+        push(make_csr_write(CSR_MSTATUS, CSR_CMD_RW, (1U << 13), true, 0, dv::NegPolicy::NORMAL, "MSTATUS_FS01"));
+        push(make_csr_read(CSR_MSTATUS, 0, dv::NegPolicy::NORMAL, "MSTATUS_RD3"));
+        push(make_csr_write(CSR_MSTATUS, CSR_CMD_RW, 0x00000000U, true, 0, dv::NegPolicy::NORMAL, "MSTATUS_ZERO"));
+        push(make_csr_read(CSR_MSTATUS, 0, dv::NegPolicy::NORMAL, "MSTATUS_RD4"));
+        push(make_csr_write(CSR_MSTATUS, CSR_CMD_RS, 0x007E79AAU, true, 0, dv::NegPolicy::NORMAL, "MSTATUS_RS"));
+        push(make_csr_read(CSR_MSTATUS, 0, dv::NegPolicy::NORMAL, "MSTATUS_RD5"));
+        push(make_csr_write(CSR_MSTATUS, CSR_CMD_RC, 0x00001800U, true, 0, dv::NegPolicy::NORMAL, "MSTATUS_RC"));
+        push(make_csr_read(CSR_MSTATUS, 0, dv::NegPolicy::NORMAL, "MSTATUS_RD6"));
+        // sstatus alias write/read (verify M-only bits preserved)
+        push(make_csr_write(CSR_SSTATUS, CSR_CMD_RW, 0x00000000U, true, 0, dv::NegPolicy::NORMAL, "SSTATUS_CLR"));
+        push(make_csr_read(CSR_MSTATUS, 0, dv::NegPolicy::NORMAL, "MSTATUS_AFTER_SCLR"));
+        push(make_csr_write(CSR_SSTATUS, CSR_CMD_RW, 0xFFFFFFFFU, true, 0, dv::NegPolicy::NORMAL, "SSTATUS_ALL1"));
+        push(make_csr_read(CSR_SSTATUS, 0, dv::NegPolicy::NORMAL, "SSTATUS_RD"));
+        push(make_csr_read(CSR_MSTATUS, 0, dv::NegPolicy::NORMAL, "MSTATUS_AFTER_SALL1"));
 
-        // sstatus: write all 1s -> must only touch SSTATUS_WMASK, leaving M-only bits intact
-        push(make_csr_write(CSR_MSTATUS, CSR_CMD_RW, (3u << 11) | (1u << 17) | (1u << 7) | (1u << 3)));
-        push(make_csr_write(CSR_SSTATUS, CSR_CMD_RW, 0xFFFFFFFFu));
-        push(make_csr_read(CSR_MSTATUS));
-        push(make_csr_read(CSR_SSTATUS));
-        push(make_csr_write(CSR_SSTATUS, CSR_CMD_RC, 0xFFFFFFFFu));
-        push(make_csr_read(CSR_MSTATUS));
-        push(make_csr_read(CSR_SSTATUS));
+        // mtvec & stvec mode coercion (00, 01, 10->00, 11->00)
+        for (uint32_t m = 0; m < 4; ++m) {
+            push(make_csr_write(CSR_MTVEC, CSR_CMD_RW, 0x80001000U | m, true, 0, dv::NegPolicy::NORMAL, "MTVEC_MODE"));
+            push(make_csr_read(CSR_MTVEC, 0, dv::NegPolicy::NORMAL, "MTVEC_RD"));
+            push(make_csr_write(CSR_STVEC, CSR_CMD_RW, 0x80002000U | m, true, 0, dv::NegPolicy::NORMAL, "STVEC_MODE"));
+            push(make_csr_read(CSR_STVEC, 0, dv::NegPolicy::NORMAL, "STVEC_RD"));
+        }
 
-        // misa & mstatush: writes ignored
-        push(make_csr_write(CSR_MISA, CSR_CMD_RW, 0x00000000u));
+        // mepc & sepc alignment
+        for (uint32_t lo = 0; lo < 4; ++lo) {
+            push(make_csr_write(CSR_MEPC, CSR_CMD_RW, 0x80000100U | lo, true, 0, dv::NegPolicy::NORMAL, "MEPC_ALIGN"));
+            push(make_csr_read(CSR_MEPC, 0, dv::NegPolicy::NORMAL, "MEPC_RD"));
+            push(make_csr_write(CSR_SEPC, CSR_CMD_RW, 0x80000200U | lo, true, 0, dv::NegPolicy::NORMAL, "SEPC_ALIGN"));
+            push(make_csr_read(CSR_SEPC, 0, dv::NegPolicy::NORMAL, "SEPC_RD"));
+        }
+
+        // WARL masks: medeleg, mideleg, mie, mcounteren, scounteren, misa, mstatush
+        push(make_csr_write(CSR_MEDELEG, CSR_CMD_RW, 0xFFFFFFFFU, true, 0, dv::NegPolicy::NORMAL, "MEDELEG_ALL1"));
+        push(make_csr_read(CSR_MEDELEG));
+        push(make_csr_write(CSR_MIDELEG, CSR_CMD_RW, 0xFFFFFFFFU, true, 0, dv::NegPolicy::NORMAL, "MIDELEG_ALL1"));
+        push(make_csr_read(CSR_MIDELEG));
+        push(make_csr_write(CSR_MIE, CSR_CMD_RW, 0xFFFFFFFFU, true, 0, dv::NegPolicy::NORMAL, "MIE_ALL1"));
+        push(make_csr_read(CSR_MIE));
+        push(make_csr_write(CSR_MCOUNTEREN, CSR_CMD_RW, 0xFFFFFFFFU, true, 0, dv::NegPolicy::NORMAL, "MCNTR_ALL1"));
+        push(make_csr_read(CSR_MCOUNTEREN));
+        push(make_csr_write(CSR_SCOUNTEREN, CSR_CMD_RW, 0xFFFFFFFFU, true, 0, dv::NegPolicy::NORMAL, "SCNTR_ALL1"));
+        push(make_csr_read(CSR_SCOUNTEREN));
+        push(make_csr_write(CSR_MISA, CSR_CMD_RW, 0x00000000U, true, 0, dv::NegPolicy::NORMAL, "MISA_WR_IGN"));
         push(make_csr_read(CSR_MISA));
-        push(make_csr_write(CSR_MSTATUSH, CSR_CMD_RW, 0xFFFFFFFFu));
+        push(make_csr_write(CSR_MSTATUSH, CSR_CMD_RW, 0xFFFFFFFFU, true, 0, dv::NegPolicy::NORMAL, "MSTATUSH_WR_IGN"));
         push(make_csr_read(CSR_MSTATUSH));
 
-        // medeleg, mideleg, mie, mcounteren, scounteren WARL masks
-        push(make_csr_write(CSR_MEDELEG, CSR_CMD_RW, 0xFFFFFFFFu));
-        push(make_csr_read(CSR_MEDELEG));
-        push(make_csr_write(CSR_MIDELEG, CSR_CMD_RW, 0xFFFFFFFFu));
-        push(make_csr_read(CSR_MIDELEG));
-        push(make_csr_write(CSR_MIE, CSR_CMD_RW, 0xFFFFFFFFu));
-        push(make_csr_read(CSR_MIE));
-        push(make_csr_write(CSR_MCOUNTEREN, CSR_CMD_RW, 0xFFFFFFFFu));
-        push(make_csr_read(CSR_MCOUNTEREN));
-        push(make_csr_write(CSR_SCOUNTEREN, CSR_CMD_RW, 0xFFFFFFFFu));
-        push(make_csr_read(CSR_SCOUNTEREN));
+        // sie masking by mideleg
+        push(make_csr_write(CSR_MIDELEG, CSR_CMD_RW, 0x00000022U, true, 0, dv::NegPolicy::NORMAL, "MIDELEG_PARTIAL"));
+        push(make_csr_write(CSR_MIE, CSR_CMD_RW, 0x00000AAAU, true, 0, dv::NegPolicy::NORMAL, "MIE_FULL"));
+        push(make_csr_read(CSR_SIE, 0, dv::NegPolicy::NORMAL, "SIE_RD_PARTIAL"));
+        push(make_csr_write(CSR_SIE, CSR_CMD_RW, 0x00000000U, true, 0, dv::NegPolicy::NORMAL, "SIE_CLR_PARTIAL"));
+        push(make_csr_read(CSR_MIE, 0, dv::NegPolicy::NORMAL, "MIE_AFTER_SIE_CLR"));
+        push(make_csr_write(CSR_SIE, CSR_CMD_RS, 0xFFFFFFFFU, true, 0, dv::NegPolicy::NORMAL, "SIE_SET_PARTIAL"));
+        push(make_csr_read(CSR_MIE, 0, dv::NegPolicy::NORMAL, "MIE_AFTER_SIE_SET"));
 
-        // sie masked by mideleg
-        push(make_csr_write(CSR_MIDELEG, CSR_CMD_RW, 0x00000022u)); // delegate SSIP(1) and STIP(5), NOT SEIP(9)
-        push(make_csr_write(CSR_SIE, CSR_CMD_RC, 0xFFFFFFFFu));     // should clear bits 1,5 in mie, leave 3,7,9,11!
-        push(make_csr_read(CSR_MIE));
-        push(make_csr_read(CSR_SIE));
-        push(make_csr_write(CSR_SIE, CSR_CMD_RW, 0xFFFFFFFFu));     // should set bits 1,5 only
-        push(make_csr_read(CSR_MIE));
-        push(make_csr_read(CSR_SIE));
-
-        // mtvec & stvec: all 4 MODE encodings (00, 01, 10->00, 11->00)
-        for (uint32_t mode = 0; mode < 4; ++mode) {
-            push(make_csr_write(CSR_MTVEC, CSR_CMD_RW, 0x80001000u | mode));
-            push(make_csr_read(CSR_MTVEC));
-            push(make_csr_write(CSR_STVEC, CSR_CMD_RW, 0x80002000u | mode));
-            push(make_csr_read(CSR_STVEC));
-        }
-
-        // mepc & sepc: bits [1:0] hardwired 0
-        push(make_csr_write(CSR_MEPC, CSR_CMD_RW, 0x8000123Fu));
-        push(make_csr_read(CSR_MEPC));
-        push(make_csr_write(CSR_SEPC, CSR_CMD_RW, 0x8000567Eu));
-        push(make_csr_read(CSR_SEPC));
-
-        // mscratch, sscratch, mcause, scause, mtval, stval, satp
-        push(make_csr_write(CSR_MSCRATCH, CSR_CMD_RW, 0xDEADBEEFu));
-        push(make_csr_read(CSR_MSCRATCH));
-        push(make_csr_write(CSR_SSCRATCH, CSR_CMD_RW, 0xCAFEBABEu));
-        push(make_csr_read(CSR_SSCRATCH));
-        push(make_csr_write(CSR_MCAUSE, CSR_CMD_RW, 0x8000000Bu));
-        push(make_csr_read(CSR_MCAUSE));
-        push(make_csr_write(CSR_SCAUSE, CSR_CMD_RW, 0x00000009u));
-        push(make_csr_read(CSR_SCAUSE));
-        push(make_csr_write(CSR_MTVAL, CSR_CMD_RW, 0x12345678u));
-        push(make_csr_read(CSR_MTVAL));
-        push(make_csr_write(CSR_STVAL, CSR_CMD_RW, 0x87654321u));
-        push(make_csr_read(CSR_STVAL));
-        push(make_csr_write(CSR_SATP, CSR_CMD_RW, 0x80081234u));
-        push(make_csr_read(CSR_SATP));
-
-        // mip & sip: HW pins + SW-writable SSIP/STIP/SEIP_sw + mideleg[1] gating
+        // mip & sip with HW IRQ pins and SW bits
         {
-            auto tx = make_csr_write(CSR_MIP, CSR_CMD_RW, 0xFFFFFFFFu);
-            tx.meip_irq = 1; tx.mtip_irq = 1; tx.msip_irq = 1; tx.seip_irq = 0;
+            auto tx = make_csr_write(CSR_MIP, CSR_CMD_RW, 0xFFFFFFFFU, true, 0, dv::NegPolicy::NORMAL, "MIP_SW_ALL1");
+            tx.msip_irq = 1; tx.mtip_irq = 0; tx.meip_irq = 1; tx.seip_irq = 0;
             push(tx);
-            auto r1 = make_csr_read(CSR_MIP);
-            r1.meip_irq = 0; r1.mtip_irq = 0; r1.msip_irq = 0; r1.seip_irq = 0;
-            push(r1); // should see only SSIP(1), STIP(5), SEIP_sw(9) = 0x222
-            auto r2 = make_csr_read(CSR_MIP);
-            r2.meip_irq = 1; r2.mtip_irq = 1; r2.msip_irq = 1; r2.seip_irq = 1;
-            push(r2); // should see 0xAAA
-            // Clear SEIP_sw while seip_irq=1 -> mip[9] stays 1 while seip_irq=1, drops to 0 when seip_irq=0
-            auto c1 = make_csr_write(CSR_MIP, CSR_CMD_RC, (1u << 9));
-            c1.seip_irq = 1;
-            push(c1);
-            auto r3 = make_csr_read(CSR_MIP); r3.seip_irq = 1; push(r3);
-            auto r4 = make_csr_read(CSR_MIP); r4.seip_irq = 0; push(r4);
+            auto rd = make_csr_read(CSR_MIP, 0, dv::NegPolicy::NORMAL, "MIP_RD_HW_SW");
+            rd.msip_irq = 0; rd.mtip_irq = 1; rd.meip_irq = 0; rd.seip_irq = 1;
+            push(rd);
+            // Clear mip_seip_sw while seip_irq=1, then check with seip_irq=0
+            push(make_csr_write(CSR_MIP, CSR_CMD_RW, 0x00000000U, true, 0, dv::NegPolicy::NORMAL, "MIP_SW_CLR"));
+            auto rd2 = make_csr_read(CSR_MIP, 0, dv::NegPolicy::NORMAL, "MIP_RD_SEIP_HW");
+            rd2.seip_irq = 1;
+            push(rd2);
+            push(make_csr_read(CSR_MIP, 0, dv::NegPolicy::NORMAL, "MIP_RD_ALL0"));
+            // sip write SSIP when mideleg[1]==1 vs mideleg[1]==0
+            push(make_csr_write(CSR_MIDELEG, CSR_CMD_RW, 0x00000002U, true, 0, dv::NegPolicy::NORMAL, "MIDELEG_SSIP"));
+            push(make_csr_write(CSR_SIP, CSR_CMD_RW, 0xFFFFFFFFU, true, 0, dv::NegPolicy::NORMAL, "SIP_SET_SSIP"));
+            push(make_csr_read(CSR_SIP, 0, dv::NegPolicy::NORMAL, "SIP_RD1"));
+            push(make_csr_write(CSR_MIDELEG, CSR_CMD_RW, 0x00000220U, true, 0, dv::NegPolicy::NORMAL, "MIDELEG_NO_SSIP"));
+            push(make_csr_write(CSR_SIP, CSR_CMD_RW, 0x00000000U, true, 0, dv::NegPolicy::NORMAL, "SIP_NO_CLR_SSIP"));
+            push(make_csr_read(CSR_MIP, 0, dv::NegPolicy::NORMAL, "MIP_SSIP_KEPT"));
+            push(make_csr_write(CSR_MIP, CSR_CMD_RW, 0x00000000U, true, 0, dv::NegPolicy::NORMAL, "MIP_CLEAN"));
         }
-        // sip write when mideleg[1]=0 vs mideleg[1]=1
-        push(make_csr_write(CSR_MIDELEG, CSR_CMD_RW, 0x00000220u)); // mideleg[1]=0
-        push(make_csr_write(CSR_SIP, CSR_CMD_RC, 0xFFFFFFFFu));     // must NOT clear SSIP!
-        push(make_csr_read(CSR_MIP));
-        push(make_csr_write(CSR_MIDELEG, CSR_CMD_RW, 0x00000222u)); // mideleg[1]=1
-        push(make_csr_write(CSR_SIP, CSR_CMD_RC, (1u << 1)));       // clears SSIP
-        push(make_csr_read(CSR_SIP));
-        push(make_csr_write(CSR_SIP, CSR_CMD_RS, (1u << 1)));       // sets SSIP
-        push(make_csr_read(CSR_SIP));
-        push(make_csr_write(CSR_MIP, CSR_CMD_RW, 0x00000000u));
 
-        // --------------------------------------------------------------------
-        // Phase 3: FPU CSRs (fflags, frm, fcsr) & fpu_fflags_we Priority
-        // --------------------------------------------------------------------
-        push(make_csr_write(CSR_FCSR, CSR_CMD_RW, 0xFFFFFFFFu)); // frm=7, fflags=0x1F
-        push(make_csr_read(CSR_FCSR));
-        push(make_csr_read(CSR_FRM));
+        // fflags, frm, fcsr & FPU flag accumulation
+        push(make_csr_write(CSR_FCSR, CSR_CMD_RW, 0xFFFFFFFFU, true, 0, dv::NegPolicy::NORMAL, "FCSR_ALL1"));
         push(make_csr_read(CSR_FFLAGS));
-        push(make_csr_write(CSR_FFLAGS, CSR_CMD_RW, 0x00u));
-        push(make_csr_write(CSR_FRM, CSR_CMD_RW, 0x03u));
+        push(make_csr_read(CSR_FRM));
         push(make_csr_read(CSR_FCSR));
+        push(make_csr_write(CSR_FFLAGS, CSR_CMD_RW, 0x00000000U, true, 0, dv::NegPolicy::NORMAL, "FFLAGS_CLR"));
+        push(make_csr_write(CSR_FRM, CSR_CMD_RW, 0x00000004U, true, 0, dv::NegPolicy::NORMAL, "FRM_SET4"));
         {
-            // fpu_fflags_we ORs into fflags
-            auto tx = make_idle();
-            tx.fpu_fflags_we = 1; tx.fpu_fflags_in = 0x05u;
-            push(tx);
-            push(make_csr_read(CSR_FFLAGS));
+            // fpu_fflags_we accumulation
+            CSR_File_InTx ftx = make_idle(0, "FPU_OR_05");
+            ftx.fpu_fflags_we = 1; ftx.fpu_fflags_in = 0x05U;
+            push(ftx);
+            ftx.fpu_fflags_in = 0x12U; ftx.desc = "FPU_OR_12";
+            push(ftx);
+            push(make_csr_read(CSR_FCSR, 0, dv::NegPolicy::NORMAL, "FCSR_AFTER_FPU"));
             // Simultaneous fpu_fflags_we + CSR write to fflags -> CSR write wins
-            auto tx2 = make_csr_write(CSR_FFLAGS, CSR_CMD_RW, 0x10u);
-            tx2.fpu_fflags_we = 1; tx2.fpu_fflags_in = 0x0Fu;
-            push(tx2);
+            auto sim1 = make_csr_write(CSR_FFLAGS, CSR_CMD_RW, 0x00000001U, true, 0, dv::NegPolicy::NORMAL, "FPU_VS_FFLAGS");
+            sim1.fpu_fflags_we = 1; sim1.fpu_fflags_in = 0x1EU;
+            push(sim1);
             push(make_csr_read(CSR_FFLAGS));
             // Simultaneous fpu_fflags_we + CSR write to fcsr -> CSR write wins
-            auto tx3 = make_csr_write(CSR_FCSR, CSR_CMD_RW, (0x2u << 5) | 0x01u);
-            tx3.fpu_fflags_we = 1; tx3.fpu_fflags_in = 0x1Eu;
-            push(tx3);
+            auto sim2 = make_csr_write(CSR_FCSR, CSR_CMD_RW, 0x00000062U, true, 0, dv::NegPolicy::NORMAL, "FPU_VS_FCSR");
+            sim2.fpu_fflags_we = 1; sim2.fpu_fflags_in = 0x1DU;
+            push(sim2);
             push(make_csr_read(CSR_FCSR));
-            // Simultaneous fpu_fflags_we + CSR write to frm -> BOTH apply!
-            auto tx4 = make_csr_write(CSR_FRM, CSR_CMD_RW, 0x4u);
-            tx4.fpu_fflags_we = 1; tx4.fpu_fflags_in = 0x08u;
-            push(tx4);
+            // Simultaneous fpu_fflags_we + CSR write to frm -> fpu_fflags_we still ORs into fflags!
+            auto sim3 = make_csr_write(CSR_FRM, CSR_CMD_RW, 0x00000001U, true, 0, dv::NegPolicy::NORMAL, "FPU_WITH_FRM");
+            sim3.fpu_fflags_we = 1; sim3.fpu_fflags_in = 0x08U;
+            push(sim3);
             push(make_csr_read(CSR_FCSR));
         }
 
+        // General RW registers: satp, mscratch, sscratch, mcause, scause, mtval, stval
+        push(make_csr_write(CSR_SATP, CSR_CMD_RW, 0x80355AA5U, true, 0, dv::NegPolicy::NORMAL, "SATP_WR"));
+        push(make_csr_read(CSR_SATP));
+        push(make_csr_write(CSR_MSCRATCH, CSR_CMD_RW, 0xDEADBEEFU));
+        push(make_csr_read(CSR_MSCRATCH));
+        push(make_csr_write(CSR_SSCRATCH, CSR_CMD_RW, 0xCAFEBABEU));
+        push(make_csr_read(CSR_SSCRATCH));
+        push(make_csr_write(CSR_MCAUSE, CSR_CMD_RW, 0x8000000BU));
+        push(make_csr_read(CSR_MCAUSE));
+        push(make_csr_write(CSR_SCAUSE, CSR_CMD_RW, 0x0000000DU));
+        push(make_csr_read(CSR_SCAUSE));
+        push(make_csr_write(CSR_MTVAL, CSR_CMD_RW, 0x11223344U));
+        push(make_csr_read(CSR_MTVAL));
+        push(make_csr_write(CSR_STVAL, CSR_CMD_RW, 0x55667788U));
+        push(make_csr_read(CSR_STVAL));
+
         // --------------------------------------------------------------------
-        // Phase 4: 64-Bit Performance Counters & 32-Bit Rollover + Same-Cycle Writes
+        // Phase 3: 64-Bit Performance Counters, 32-bit Rollover & Simultaneous Write
         // --------------------------------------------------------------------
         // mcycle rollover
-        push(make_csr_write(CSR_MCYCLEH, CSR_CMD_RW, 0x00000010u));
-        push(make_csr_write(CSR_MCYCLE,  CSR_CMD_RW, 0xFFFFFFFEu));
-        push(make_csr_read(CSR_MCYCLE));  // reads FFFFFFFE, increments to FFFFFFFF
-        push(make_csr_read(CSR_MCYCLE));  // reads FFFFFFFF, increments to 00000000 + carry!
-        push(make_csr_read(CSR_MCYCLEH)); // reads 00000011!
-        // mcycle rollover + simultaneous low write (high half must get carry!)
-        push(make_csr_write(CSR_MCYCLEH, CSR_CMD_RW, 0x00000020u));
-        push(make_csr_write(CSR_MCYCLE,  CSR_CMD_RW, 0xFFFFFFFFu));
-        push(make_csr_write(CSR_MCYCLE,  CSR_CMD_RW, 0x12345678u)); // rollover on this edge -> high=21, low=12345678
-        push(make_csr_read(CSR_MCYCLE));
-        push(make_csr_read(CSR_MCYCLEH));
-        // mcycle rollover + simultaneous high write (low wraps to 0, high gets written value)
-        push(make_csr_write(CSR_MCYCLE,  CSR_CMD_RW, 0xFFFFFFFFu));
-        push(make_csr_write(CSR_MCYCLEH, CSR_CMD_RW, 0xAAAABBBBu));
+        push(make_csr_write(CSR_MCYCLEH, CSR_CMD_RW, 0x00000005U, true, 0, dv::NegPolicy::NORMAL, "MCYCLEH_5"));
+        push(make_csr_write(CSR_MCYCLE,  CSR_CMD_RW, 0xFFFFFFFEU, true, 0, dv::NegPolicy::NORMAL, "MCYCLE_NEAR_OVF"));
+        push(make_csr_read(CSR_MCYCLE, 0, dv::NegPolicy::NORMAL, "MCYCLE_FF"));
+        push(make_csr_read(CSR_MCYCLEH, 0, dv::NegPolicy::NORMAL, "MCYCLEH_CARRY"));
+        push(make_csr_read(CSR_MCYCLE, 0, dv::NegPolicy::NORMAL, "MCYCLE_POST_OVF"));
+        // Simultaneous rollover + write to low half (high half must still get carry!)
+        push(make_csr_write(CSR_MCYCLE, CSR_CMD_RW, 0xFFFFFFFFU, true, 0, dv::NegPolicy::NORMAL, "MCYCLE_SET_MAX"));
+        push(make_csr_write(CSR_MCYCLE, CSR_CMD_RW, 0x12345678U, true, 0, dv::NegPolicy::NORMAL, "MCYCLE_OVF_WR_LO"));
+        push(make_csr_read(CSR_MCYCLEH, 0, dv::NegPolicy::NORMAL, "MCYCLEH_CARRY2"));
+        // Simultaneous rollover + write to high half (low half rolls to 0, high half takes write)
+        push(make_csr_write(CSR_MCYCLE,  CSR_CMD_RW, 0xFFFFFFFFU, true, 0, dv::NegPolicy::NORMAL, "MCYCLE_SET_MAX2"));
+        push(make_csr_write(CSR_MCYCLEH, CSR_CMD_RW, 0x0000ABCDU, true, 0, dv::NegPolicy::NORMAL, "MCYCLE_OVF_WR_HI"));
         push(make_csr_read(CSR_MCYCLE));
         push(make_csr_read(CSR_MCYCLEH));
 
         // minstret, mhpmcounter3, mhpmcounter4 rollover + simultaneous write
-        push(make_csr_write(CSR_MINSTRETH, CSR_CMD_RW, 0x00000005u));
-        push(make_csr_write(CSR_MINSTRET,  CSR_CMD_RW, 0xFFFFFFFFu));
-        {
-            auto tx = make_csr_write(CSR_MINSTRET, CSR_CMD_RW, 0x000000AAu);
-            tx.instret_inc = 1;
-            push(tx);
-        }
-        push(make_csr_read(CSR_MINSTRET));
-        push(make_csr_read(CSR_MINSTRETH));
-
-        push(make_csr_write(CSR_MHPMCOUNTER3H, CSR_CMD_RW, 0x00000001u));
-        push(make_csr_write(CSR_MHPMCOUNTER3,  CSR_CMD_RW, 0xFFFFFFFFu));
-        {
-            auto tx = make_idle(); tx.l1i_miss_inc = 1; push(tx);
-        }
-        push(make_csr_read(CSR_MHPMCOUNTER3));
-        push(make_csr_read(CSR_MHPMCOUNTER3H));
-
-        push(make_csr_write(CSR_MHPMCOUNTER4H, CSR_CMD_RW, 0x00000002u));
-        push(make_csr_write(CSR_MHPMCOUNTER4,  CSR_CMD_RW, 0xFFFFFFFFu));
-        {
-            auto tx = make_idle(); tx.l1d_miss_inc = 1; push(tx);
-        }
-        push(make_csr_read(CSR_MHPMCOUNTER4));
-        push(make_csr_read(CSR_MHPMCOUNTER4H));
-
-        // --------------------------------------------------------------------
-        // Phase 5: Interrupt Priority Resolution (All Modes & Delegation)
-        // --------------------------------------------------------------------
-        // Set up M-mode MIE=1, mie=all, mideleg=0
-        push(make_csr_write(CSR_MSTATUS, CSR_CMD_RW, (1u << 3) | (1u << 1))); // MIE=1, SIE=1
-        push(make_csr_write(CSR_MIE, CSR_CMD_RW, 0x00000AAAu));
-        push(make_csr_write(CSR_MIDELEG, CSR_CMD_RW, 0x00000000u));
-        push(make_csr_write(CSR_MIP, CSR_CMD_RW, 0x00000222u)); // SSIP, STIP, SEIP_sw all 1
-        // Peel off M-mode priority: MEI(11) > MSI(3) > MTI(7) > SEI(9) > SSI(1) > STI(5)
-        {
-            auto t1 = make_idle(); t1.meip_irq=1; t1.msip_irq=1; t1.mtip_irq=1; push(t1); // 11
-            auto t2 = make_idle(); t2.meip_irq=0; t2.msip_irq=1; t2.mtip_irq=1; push(t2); // 3
-            auto t3 = make_idle(); t3.meip_irq=0; t3.msip_irq=0; t3.mtip_irq=1; push(t3); // 7
-            push(make_idle());                                                             // 9
-            push(make_csr_write(CSR_MIP, CSR_CMD_RC, (1u << 9)));
-            push(make_idle());                                                             // 1
-            push(make_csr_write(CSR_MIP, CSR_CMD_RC, (1u << 1)));
-            push(make_idle());                                                             // 5
-            push(make_csr_write(CSR_MIP, CSR_CMD_RC, (1u << 5)));
-            push(make_idle());                                                             // none
-        }
-        // In M-mode with MIE=0, M-mode interrupts disabled
-        push(make_csr_write(CSR_MSTATUS, CSR_CMD_RC, (1u << 3)));
-        {
-            auto t = make_idle(); t.meip_irq = 1; push(t);
-        }
-
-        // Delegate SEI/SSI/STI to S-mode, transition to S-mode via MRET
-        push(make_csr_write(CSR_MIDELEG, CSR_CMD_RW, 0x00000222u));
-        push(make_csr_write(CSR_MIP, CSR_CMD_RW, 0x00000222u));
-        push(make_csr_write(CSR_MSTATUS, CSR_CMD_RW, (PRIV_S << 11) | (1u << 17) | (1u << 7) | (1u << 1))); // MPP=S, MPRV=1, MPIE=1, SIE=1
-        push(make_mret()); // enters S-mode, MIE=1, MPRV cleared to 0, MPP=U
-        // In S-mode with SIE=1: test M-mode IRQ overrides S-mode IRQ, then peel S-mode priority SEI(9)>SSI(1)>STI(5)
-        {
-            auto t1 = make_idle(); t1.mtip_irq = 1; push(t1); // M:7 overrides S:9!
-            push(make_idle());                                // S:9
-        }
-        // Disable SIE in S-mode -> S-mode IRQs suppressed, M-mode IRQs still enabled (priv != M)
-        push(make_csr_write(CSR_SSTATUS, CSR_CMD_RC, (1u << 1)));
-        push(make_idle());                                    // irq_pending=0
-        {
-            auto t = make_idle(); t.msip_irq = 1; push(t);    // M:3 still pending!
-        }
-
-        // --------------------------------------------------------------------
-        // Phase 6: Illegal Access Checking in S-mode, U-mode, and M-mode
-        // --------------------------------------------------------------------
-        // Currently in S-mode!
-        // 1. S-mode accessing MRW/MRO -> illegal
-        push(make_csr_read(CSR_MSTATUS));
-        push(make_csr_read(CSR_MHARTID));
-        // 2. S-mode accessing satp with TVM=0 (legal), then trap to M, set TVM=1, MRET to S -> satp illegal!
-        push(make_csr_read(CSR_SATP));
-        // 3. S-mode accessing counter shadows with mcounteren=0x1F (set earlier) -> legal
-        push(make_csr_read(CSR_CYCLE));
-        push(make_csr_read(CSR_TIMEH));
-        // 4. S-mode write to read-only counter shadow -> illegal
-        push(make_csr_write(CSR_CYCLE, CSR_CMD_RW, 0x1234u));
-        // 5. Unimplemented CSRs -> illegal
-        push(make_csr_read(0x000u));
-        push(make_csr_read(0xB01u));
-        push(make_csr_read(0xC05u));
-        push(make_csr_read(0xF10u));
-        // 6. csr_req=0 with unimplemented CSR -> csr_illegal=0
-        {
-            auto tx = make_idle();
-            tx.csr_addr = 0xFFFu; tx.csr_req = 0; tx.csr_we = 1;
-            push(tx);
-        }
-
-        // Trap from S-mode to M-mode (non-delegated exception: cause 11)
-        push(make_trap(0, 11, 0x80004003u, 0xBAD00001u)); // mepc aligned to 0x80004000
-        // Set TVM=1, mcounteren=0x05 (CY=1, TM=0, IR=1, HPM3=0, HPM4=0), scounteren=0x01 (CY=1 only)
-        push(make_csr_write(CSR_MSTATUS, CSR_CMD_RW, (1u << 20) | (PRIV_S << 11) | (1u << 17)));
-        push(make_csr_write(CSR_MCOUNTEREN, CSR_CMD_RW, 0x00000005u));
-        push(make_csr_write(CSR_SCOUNTEREN, CSR_CMD_RW, 0x00000001u));
-        // In M-mode with TVM=1, satp is still legal!
-        push(make_csr_read(CSR_SATP));
-        // Return to S-mode
-        push(make_mret());
-        // In S-mode with TVM=1 -> satp read & write are illegal!
-        push(make_csr_read(CSR_SATP));
-        push(make_csr_write(CSR_SATP, CSR_CMD_RW, 0x0u));
-        // In S-mode with mcounteren=0x05: CYCLE(0)/INSTRET(2) legal, TIME(1)/HPM3(3)/HPM4(4) illegal
-        push(make_csr_read(CSR_CYCLE));
-        push(make_csr_read(CSR_TIME));
-        push(make_csr_read(CSR_INSTRET));
-        push(make_csr_read(CSR_HPMCOUNTER3));
-        push(make_csr_read(CSR_HPMCOUNTER4H));
-
-        // Transition S -> U via SRET (SPP=0)
-        push(make_csr_write(CSR_SSTATUS, CSR_CMD_RC, (1u << 8))); // SPP=0
-        push(make_csr_write(CSR_SSTATUS, CSR_CMD_RS, (1u << 5))); // SPIE=1
-        push(make_sret()); // enters U-mode, SIE=1, SPIE=1, SPP=0, MPRV=0
-        // In U-mode:
-        // - URW (fflags/frm/fcsr) legal
-        push(make_csr_read(CSR_FCSR));
-        push(make_csr_write(CSR_FRM, CSR_CMD_RW, 0x1u));
-        // - SRW/MRW illegal
-        push(make_csr_read(CSR_SSTATUS));
-        push(make_csr_read(CSR_MSTATUS));
-        // - Counter shadows: mcounteren=0x05, scounteren=0x01 -> ONLY CYCLE/CYCLEH legal; INSTRET illegal!
-        push(make_csr_read(CSR_CYCLE));
-        push(make_csr_read(CSR_CYCLEH));
-        push(make_csr_read(CSR_INSTRET));
-        push(make_csr_read(CSR_TIME));
-        // - In U-mode, S-mode IRQs are globally enabled regardless of SIE!
-        push(make_idle());
-
-        // --------------------------------------------------------------------
-        // Phase 7: Trap Delegation, Direct vs Vectored Target PC, & Priority
-        // --------------------------------------------------------------------
-        // Currently in U-mode; medeleg=0xB3FF, mideleg=0x0222
-        // Delegated exception (cause 8 = U-mode ECALL) -> goes to S-mode (stvec)
-        push(make_trap(0, 8, 0x00010002u, 0x0u)); // enters S-mode
-        // Set stvec to Vectored mode (base 0x80002000 | 1)
-        push(make_csr_write(CSR_STVEC, CSR_CMD_RW, 0x80002001u));
-        // Delegated IRQ (cause 9 = SEI) in S-mode -> Vectored target = 0x80002000 + 4*9 = 0x80002024
-        push(make_trap(1, 9, 0x80003000u, 0x0u));
-        // Non-delegated exception (cause 11) in S-mode -> M-mode
-        push(make_trap(0, 11, 0x80003004u, 0x11112222u));
-        // Set mtvec to Vectored mode (base 0x80000100 | 1)
-        push(make_csr_write(CSR_MTVEC, CSR_CMD_RW, 0x80000101u));
-        // In M-mode, even delegated cause 9 IRQ stays in M-mode! Vectored = 0x80000124
-        push(make_trap(1, 9, 0x80000400u, 0x0u));
-        // Exception in Vectored mode uses Direct BASE (0x80000100)
-        push(make_trap(0, 2, 0x80000404u, 0xDEADC0DEu));
-        // MRET keeping MPRV=1 when MPP==M!
-        push(make_csr_write(CSR_MSTATUS, CSR_CMD_RW, (PRIV_M << 11) | (1u << 17)));
-        push(make_mret()); // prev_MPP==M -> MPRV MUST remain 1!
-        push(make_csr_read(CSR_MSTATUS));
-
-        // Priority on posedge: trap_valid > mret_valid > sret_valid > csr_commit
-        {
-            auto tx = make_csr_write(CSR_MSCRATCH, CSR_CMD_RW, 0x11111111u);
-            tx.trap_valid = 1; tx.trap_is_irq = 0; tx.trap_cause = 3; tx.trap_pc = 0x4000u; tx.trap_tval = 0x5555u;
-            tx.mret_valid = 1; tx.sret_valid = 1;
-            push(tx); // trap wins, mscratch unchanged!
-            push(make_csr_read(CSR_MSCRATCH));
-
-            auto tx2 = make_csr_write(CSR_MSCRATCH, CSR_CMD_RW, 0x22222222u);
-            tx2.mret_valid = 1; tx2.sret_valid = 1;
-            push(tx2); // mret wins!
-            push(make_csr_read(CSR_MSCRATCH));
-
-            auto tx3 = make_csr_write(CSR_MSCRATCH, CSR_CMD_RW, 0x33333333u);
-            tx3.sret_valid = 1;
-            push(tx3); // sret wins!
-            push(make_csr_read(CSR_MSCRATCH));
-        }
-
-        // --------------------------------------------------------------------
-        // Phase 8: Mid-Run Synchronous Reset Recovery
-        // --------------------------------------------------------------------
-        push(make_reset(0x0ULL));
-        push(make_csr_read(CSR_MSTATUS));
-        push(make_csr_read(CSR_MCYCLE));
-        push(make_csr_read(CSR_MSCRATCH));
-
-        // --------------------------------------------------------------------
-        // Phase 9: Constrained-Random Stress Sequence (600 cycles)
-        // --------------------------------------------------------------------
-        static constexpr std::array<uint16_t, 10> UNIMP_CSRS = {
-            0x000u, 0x004u, 0x101u, 0x181u, 0x307u, 0x311u, 0xB01u, 0xB81u, 0xC05u, 0xF15u
+        auto test_counter = [&](uint16_t lo, uint16_t hi, bool is_inst, bool is_l1i, bool is_l1d) {
+            push(make_csr_write(hi, CSR_CMD_RW, 0x0000000AU));
+            push(make_csr_write(lo, CSR_CMD_RW, 0xFFFFFFFFU));
+            CSR_File_InTx inc = make_csr_read(lo, 0, dv::NegPolicy::NORMAL, "CNTR_INC_OVF");
+            inc.instret_inc  = is_inst ? 1 : 0;
+            inc.l1i_miss_inc = is_l1i  ? 1 : 0;
+            inc.l1d_miss_inc = is_l1d  ? 1 : 0;
+            push(inc);
+            push(make_csr_read(hi, 0, dv::NegPolicy::NORMAL, "CNTR_HI_CARRY"));
+            push(make_csr_read(lo, 0, dv::NegPolicy::NORMAL, "CNTR_LO_ZERO"));
+            // Simultaneous increment + write to low half on rollover
+            push(make_csr_write(lo, CSR_CMD_RW, 0xFFFFFFFFU));
+            auto sim = make_csr_write(lo, CSR_CMD_RW, 0x0000BEEFU, true, 0, dv::NegPolicy::NORMAL, "CNTR_SIM_WRLO");
+            sim.instret_inc  = is_inst ? 1 : 0;
+            sim.l1i_miss_inc = is_l1i  ? 1 : 0;
+            sim.l1d_miss_inc = is_l1d  ? 1 : 0;
+            push(sim);
+            push(make_csr_read(hi, 0, dv::NegPolicy::NORMAL, "CNTR_HI_AFTER_SIM"));
+            push(make_csr_read(lo, 0, dv::NegPolicy::NORMAL, "CNTR_LO_AFTER_SIM"));
         };
+        test_counter(CSR_MINSTRET, CSR_MINSTRETH, true, false, false);
+        test_counter(CSR_MHPMCOUNTER3, CSR_MHPMCOUNTER3H, false, true, false);
+        test_counter(CSR_MHPMCOUNTER4, CSR_MHPMCOUNTER4H, false, false, true);
 
-        std::uniform_int_distribution<uint32_t> u32_dist(0u, 0xFFFFFFFFu);
-        std::uniform_int_distribution<int> pct_dist(0, 99);
-
-        for (int i = 0; i < 600; ++i) {
-            CSR_File_InTx tx{};
-            tx.mtime_in = (static_cast<uint64_t>(u32_dist(rng)) << 32) | u32_dist(rng);
-
-            // Occasional mid-run reset (~1%)
-            if (pct_dist(rng) < 1) {
-                tx.reset = 1;
-                push(tx);
-                continue;
-            }
-
-            // Random external interrupt lines
-            tx.msip_irq = (pct_dist(rng) < 20) ? 1 : 0;
-            tx.mtip_irq = (pct_dist(rng) < 20) ? 1 : 0;
-            tx.meip_irq = (pct_dist(rng) < 20) ? 1 : 0;
-            tx.seip_irq = (pct_dist(rng) < 20) ? 1 : 0;
-
-            // Random counter increments & FPU fflags
-            tx.instret_inc   = (pct_dist(rng) < 40) ? 1 : 0;
-            tx.l1i_miss_inc  = (pct_dist(rng) < 25) ? 1 : 0;
-            tx.l1d_miss_inc  = (pct_dist(rng) < 25) ? 1 : 0;
-            tx.fpu_fflags_we = (pct_dist(rng) < 25) ? 1 : 0;
-            tx.fpu_fflags_in = static_cast<uint8_t>(u32_dist(rng) & 0x1Fu);
-
-            // Random CSR access (~80%)
-            if (pct_dist(rng) < 80) {
-                tx.csr_req = 1;
-                if (pct_dist(rng) < 85) {
-                    tx.csr_addr = ALL_CSRS[u32_dist(rng) % ALL_CSRS.size()];
-                } else {
-                    tx.csr_addr = UNIMP_CSRS[u32_dist(rng) % UNIMP_CSRS.size()];
-                }
-                tx.csr_we = (pct_dist(rng) < 60) ? 1 : 0;
-                tx.csr_cmd = static_cast<uint8_t>(u32_dist(rng) & 3u);
-                // Mix corner values and full random wdata
-                int wpick = pct_dist(rng);
-                if (wpick < 10)      tx.csr_wdata = 0x00000000u;
-                else if (wpick < 20) tx.csr_wdata = 0xFFFFFFFFu;
-                else                 tx.csr_wdata = u32_dist(rng);
-                tx.csr_commit = (tx.csr_we && pct_dist(rng) < 80) ? 1 : 0;
-            }
-
-            // Random trap / mret / sret (~20% combined, including occasional overlaps)
-            if (pct_dist(rng) < 10) {
-                tx.trap_valid  = 1;
-                tx.trap_is_irq = static_cast<uint8_t>(u32_dist(rng) & 1u);
-                tx.trap_cause  = static_cast<uint8_t>(u32_dist(rng) & 0xFu);
-                tx.trap_pc     = u32_dist(rng);
-                tx.trap_tval   = u32_dist(rng);
-            }
-            if (pct_dist(rng) < 6) {
-                tx.mret_valid = 1;
-            }
-            if (pct_dist(rng) < 6) {
-                tx.sret_valid = 1;
-            }
-
-            push(tx);
+        // --------------------------------------------------------------------
+        // Phase 4: Illegal CSR Checks (All 5 Spec Conditions) across M / S / U
+        // --------------------------------------------------------------------
+        // Cond 1: Unimplemented CSRs
+        for (uint16_t bad : UNIMPLEMENTED_CSRS) {
+            push(make_csr_read(bad, 0, dv::NegPolicy::DOC_ERROR, "UNIMPL_RD"));
+            push(make_csr_write(bad, CSR_CMD_RW, 0xA5A5A5A5U, true, 0, dv::NegPolicy::DOC_ERROR, "UNIMPL_WR"));
+        }
+        // Cond 3: RO CSRs with csr_we=1 (illegal) vs csr_we=0 (legal)
+        for (uint16_t ro : {CSR_CYCLE, CSR_TIME, CSR_INSTRET, CSR_HPMCOUNTER3, CSR_HPMCOUNTER4,
+                            CSR_CYCLEH, CSR_TIMEH, CSR_INSTRETH, CSR_HPMCOUNTER3H, CSR_HPMCOUNTER4H,
+                            CSR_MVENDORID, CSR_MARCHID, CSR_MIMPID, CSR_MHARTID}) {
+            push(make_csr_write(ro, CSR_CMD_RW, 0x12345678U, true, 0, dv::NegPolicy::DOC_ERROR, "RO_WR_ILL"));
+            push(make_csr_read(ro, mtime, dv::NegPolicy::NORMAL, "RO_RD_OK"));
+        }
+        // csr_req=0 suppresses csr_illegal even on unimplemented + RO write
+        {
+            CSR_File_InTx no_req{};
+            no_req.csr_addr = 0xFFFU;
+            no_req.csr_req  = 0;
+            no_req.csr_we   = 1;
+            no_req.csr_cmd  = CSR_CMD_RW;
+            no_req.desc     = "NO_REQ_NO_ILL";
+            push(no_req);
         }
 
-        // Final observe/drain cycle
+        // Cond 4 & 5 in M-mode: TVM=1 and mcounteren=0, scounteren=0 -> still LEGAL in M-mode
+        push(make_csr_write(CSR_MCOUNTEREN, CSR_CMD_RW, 0x00000000U));
+        push(make_csr_write(CSR_SCOUNTEREN, CSR_CMD_RW, 0x00000000U));
+        push(make_csr_write(CSR_MSTATUS, CSR_CMD_RW, (1U << 20) | (1U << 17) | (PRIV_M << 11), true, 0,
+                            dv::NegPolicy::NORMAL, "M_TVM1_MPRV1"));
+        push(make_csr_read(CSR_SATP, 0, dv::NegPolicy::NORMAL, "M_SATP_TVM1_OK"));
+        push(make_csr_read(CSR_CYCLE, 0, dv::NegPolicy::NORMAL, "M_CYCLE_CNTR0_OK"));
+        // MRET with MPP=M preserves MPRV=1
+        push(make_mret("MRET_M_KEEP_MPRV"));
+        push(make_csr_read(CSR_MSTATUS, 0, dv::NegPolicy::NORMAL, "MSTATUS_MPRV1"));
+
+        // Enter S-mode with TVM=1, MPRV=1 (MRET clears MPRV), mcounteren=0x05 (CY, IR enabled)
+        push(make_csr_write(CSR_MCOUNTEREN, CSR_CMD_RW, 0x00000005U));
+        push(make_csr_write(CSR_SCOUNTEREN, CSR_CMD_RW, 0x00000003U));
+        push_m_to_s((1U << 20) | (1U << 17));  // TVM=1, MPRV=1 -> MRET clears MPRV
+        // S-mode: satp illegal (TVM=1)
+        push(make_csr_read(CSR_SATP, 0, dv::NegPolicy::DOC_ERROR, "S_SATP_TVM1_ILL"));
+        push(make_csr_write(CSR_SATP, CSR_CMD_RW, 0x0U, true, 0, dv::NegPolicy::DOC_ERROR, "S_SATP_WR_TVM1_ILL"));
+        // S-mode: M-mode CSR illegal (Cond 2)
+        push(make_csr_read(CSR_MSTATUS, 0, dv::NegPolicy::DOC_ERROR, "S_MSTATUS_ILL"));
+        push(make_csr_read(CSR_MVENDORID, 0, dv::NegPolicy::DOC_ERROR, "S_MVENDORID_ILL"));
+        // S-mode: counter gating (mcounteren=0x05 -> idx 0,2 legal; 1,3,4 illegal)
+        for (uint16_t off = 0; off < 5; ++off) {
+            bool ok = (off == 0 || off == 2);
+            push(make_csr_read(CSR_CYCLE + off, mtime, ok ? dv::NegPolicy::NORMAL : dv::NegPolicy::DOC_ERROR, "S_CNTR_LO"));
+            push(make_csr_read(CSR_CYCLEH + off, mtime, ok ? dv::NegPolicy::NORMAL : dv::NegPolicy::DOC_ERROR, "S_CNTR_HI"));
+        }
+        // S-mode -> U-mode via SRET (with SPP=0)
+        push(make_csr_write(CSR_SSTATUS, CSR_CMD_RC, (1U << 8), true, 0, dv::NegPolicy::NORMAL, "S_CLR_SPP"));
+        push(make_sret("SRET_TO_U"));
+        // U-mode: S-mode & M-mode CSRs illegal
+        push(make_csr_read(CSR_SSTATUS, 0, dv::NegPolicy::DOC_ERROR, "U_SSTATUS_ILL"));
+        push(make_csr_read(CSR_SATP, 0, dv::NegPolicy::DOC_ERROR, "U_SATP_ILL"));
+        push(make_csr_read(CSR_MSTATUS, 0, dv::NegPolicy::DOC_ERROR, "U_MSTATUS_ILL"));
+        // U-mode: fflags/frm/fcsr legal
+        push(make_csr_read(CSR_FCSR, 0, dv::NegPolicy::NORMAL, "U_FCSR_OK"));
+        // U-mode: counter gating (mcounteren=0x05 & scounteren=0x03 -> only idx 0 legal!)
+        for (uint16_t off = 0; off < 5; ++off) {
+            bool ok = (off == 0);
+            push(make_csr_read(CSR_CYCLE + off, mtime, ok ? dv::NegPolicy::NORMAL : dv::NegPolicy::DOC_ERROR, "U_CNTR_LO"));
+            push(make_csr_read(CSR_CYCLEH + off, mtime, ok ? dv::NegPolicy::NORMAL : dv::NegPolicy::DOC_ERROR, "U_CNTR_HI"));
+        }
+
+        // --------------------------------------------------------------------
+        // Phase 5: Trap Entry, Delegation, Direct/Vectored Targets, Priority
+        // --------------------------------------------------------------------
+        // Trap from U-mode -> M-mode (cause=11 not delegatable -> always M-mode)
+        push(make_trap(false, 11, 0x00001003U, 0x00000000U, "U_TRAP_ECALL_M"));
+        push(make_csr_read(CSR_MEPC));
+        push(make_csr_read(CSR_MCAUSE));
+        push(make_csr_read(CSR_MTVAL));
         push(make_csr_read(CSR_MSTATUS));
+
+        // Configure mtvec=Direct, stvec=Vectored, medeleg=0x0100 (U-ECALL=8), mideleg=0x0222
+        push(make_csr_write(CSR_MTVEC, CSR_CMD_RW, 0x80004000U, true, 0, dv::NegPolicy::NORMAL, "MTVEC_DIRECT"));
+        push(make_csr_write(CSR_STVEC, CSR_CMD_RW, 0x80008001U, true, 0, dv::NegPolicy::NORMAL, "STVEC_VECTORED"));
+        push(make_csr_write(CSR_MEDELEG, CSR_CMD_RW, 0x00000100U, true, 0, dv::NegPolicy::NORMAL, "MEDELEG_CAUSE8"));
+        push(make_csr_write(CSR_MIDELEG, CSR_CMD_RW, 0x00000222U, true, 0, dv::NegPolicy::NORMAL, "MIDELEG_ALLS"));
+        // M-mode exception with medeleg[8]=1 -> NEVER delegated!
+        push(make_trap(false, 8, 0x80000012U, 0xBAD00001U, "M_EXC_NO_DELEG"));
+        // Go to U-mode and trigger delegated exception (cause=8 -> S-mode, Direct target even though stvec is vectored!)
+        push_m_to_u((1U << 5) | (1U << 1));  // SPIE=1, SIE=1
+        push(make_trap(false, 8, 0x00002002U, 0x00000008U, "U_EXC_DELEG_S"));
+        push(make_csr_read(CSR_SEPC));
+        push(make_csr_read(CSR_SCAUSE));
+        push(make_csr_read(CSR_STVAL));
+        push(make_csr_read(CSR_SSTATUS));
+        // From S-mode, trigger delegated IRQ (cause=9 SEI -> S-mode, Vectored target BASE + 4*9)
+        push(make_trap(true, 9, 0x80008014U, 0x00000000U, "S_IRQ_DELEG_VEC"));
+        // SRET back to S-mode (SPP was 1)
+        push(make_sret("SRET_TO_S"));
+        // From S-mode, trigger non-delegated IRQ (cause=11 MEI -> M-mode)
+        push(make_trap(true, 11, 0x80008020U, 0x00000000U, "S_IRQ_TO_M"));
+        // Switch mtvec to Vectored and trigger M-mode IRQ (cause=7 MTI -> BASE + 4*7)
+        push(make_csr_write(CSR_MTVEC, CSR_CMD_RW, 0x80005001U, true, 0, dv::NegPolicy::NORMAL, "MTVEC_VECTORED"));
+        push(make_trap(true, 7, 0x80005104U, 0x00000000U, "M_IRQ_VEC"));
+
+        // Simultaneous strobe priority tests (trap > mret > sret > csr_commit)
+        {
+            CSR_File_InTx p1 = make_csr_write(CSR_MSCRATCH, CSR_CMD_RW, 0x11111111U, true, 0,
+                                              dv::NegPolicy::NORMAL, "PRIO_TRAP_WINS");
+            p1.trap_valid = 1; p1.trap_is_irq = 0; p1.trap_cause = 2; p1.trap_pc = 0x80006000U; p1.trap_tval = 0x2222U;
+            p1.mret_valid = 1; p1.sret_valid = 1;
+            push(p1);
+
+            CSR_File_InTx p2 = make_csr_write(CSR_MSCRATCH, CSR_CMD_RW, 0x22222222U, true, 0,
+                                              dv::NegPolicy::NORMAL, "PRIO_MRET_WINS");
+            p2.mret_valid = 1; p2.sret_valid = 1;
+            push(p2);
+
+            // Back to M-mode, test sret > csr_commit
+            push(make_trap(false, 3, 0x80006010U, 0x0U, "BACK_TO_M"));
+            CSR_File_InTx p3 = make_csr_write(CSR_MSCRATCH, CSR_CMD_RW, 0x33333333U, true, 0,
+                                              dv::NegPolicy::NORMAL, "PRIO_SRET_WINS");
+            p3.sret_valid = 1;
+            push(p3);
+            push(make_trap(false, 3, 0x80006020U, 0x0U, "BACK_TO_M2"));
+            push(make_csr_read(CSR_MSCRATCH, 0, dv::NegPolicy::NORMAL, "MSCRATCH_UNMOD"));
+        }
+
+        // --------------------------------------------------------------------
+        // Phase 6: Exhaustive Interrupt Priority Resolution (Priv v1.12 §3.1.9)
+        // --------------------------------------------------------------------
+        push(make_csr_write(CSR_MIE, CSR_CMD_RW, MIE_MASK, true, 0, dv::NegPolicy::NORMAL, "IRQ_MIE_ALL"));
+        push(make_csr_write(CSR_MIDELEG, CSR_CMD_RW, 0x00000000U, true, 0, dv::NegPolicy::NORMAL, "IRQ_MIDELEG_0"));
+        push(make_csr_write(CSR_MSTATUS, CSR_CMD_RW, (1U << 3) | (1U << 1), true, 0, dv::NegPolicy::NORMAL, "IRQ_MIE1_SIE1"));
+        // All 6 pending in M-mode -> MEI(11) > MSI(3) > MTI(7) > SEI(9) > SSI(1) > STI(5)
+        push(make_csr_write(CSR_MIP, CSR_CMD_RW, 0x00000222U, true, 0, dv::NegPolicy::NORMAL, "IRQ_MIP_SW_ALL"));
+        auto push_irq_probe = [&](uint8_t meip, uint8_t msip, uint8_t mtip, uint8_t seip, const std::string& d) {
+            CSR_File_InTx tx = make_csr_read(CSR_MIP, 0, dv::NegPolicy::NORMAL, d);
+            tx.meip_irq = meip; tx.msip_irq = msip; tx.mtip_irq = mtip; tx.seip_irq = seip;
+            push(tx);
+        };
+        push_irq_probe(1, 1, 1, 1, "PRIO_MEI_11");
+        push_irq_probe(0, 1, 1, 1, "PRIO_MSI_3");
+        push_irq_probe(0, 0, 1, 1, "PRIO_MTI_7");
+        push_irq_probe(0, 0, 0, 1, "PRIO_SEI_9");
+        push(make_csr_write(CSR_MIP, CSR_CMD_RW, 0x00000022U, true, 0, dv::NegPolicy::NORMAL, "IRQ_DROP_SEIP"));
+        push_irq_probe(0, 0, 0, 0, "PRIO_SSI_1");
+        push(make_csr_write(CSR_MIP, CSR_CMD_RW, 0x00000020U, true, 0, dv::NegPolicy::NORMAL, "IRQ_DROP_SSIP"));
+        push_irq_probe(0, 0, 0, 0, "PRIO_STI_5");
+
+        // Delegate S-IRQs (mideleg=0x0222), verify M-mode disables MIE=0 suppresses M-IRQs & S-IRQs in M-mode
+        push(make_csr_write(CSR_MIDELEG, CSR_CMD_RW, MIDELEG_MASK));
+        push(make_csr_write(CSR_MIP, CSR_CMD_RW, 0x00000222U));
+        push(make_csr_write(CSR_MSTATUS, CSR_CMD_RW, (1U << 1), true, 0, dv::NegPolicy::NORMAL, "M_MIE0_SIE1"));
+        push_irq_probe(1, 1, 1, 1, "M_MIE0_MASKED");
+
+        // Enter S-mode with SIE=1: M-IRQs (undel) ALWAYS enabled and preempt S-IRQs!
+        push_m_to_s((1U << 7) | (1U << 1));  // MPIE=1, SIE=1
+        push_irq_probe(0, 0, 1, 1, "S_MTI_PREEMPT_SEI");
+        push_irq_probe(0, 0, 0, 1, "S_DELEG_SEI_9");
+        // Enter S-mode with SIE=0: S-IRQs masked, M-IRQs still enabled!
+        push(make_csr_write(CSR_SSTATUS, CSR_CMD_RC, (1U << 1), true, 0, dv::NegPolicy::NORMAL, "S_SIE0"));
+        push_irq_probe(0, 0, 0, 1, "S_SIE0_S_MASKED");
+        push_irq_probe(0, 1, 0, 1, "S_SIE0_M_STILL_ON");
+
+        // Enter U-mode: BOTH M-IRQs and S-IRQs globally enabled even with MIE=0, SIE=0!
+        push(make_csr_write(CSR_SSTATUS, CSR_CMD_RC, (1U << 8) | (1U << 5), true, 0, dv::NegPolicy::NORMAL, "U_SPP0_SPIE0"));
+        push(make_sret("SRET_U_IRQ"));
+        push_irq_probe(0, 0, 0, 1, "U_DELEG_SEI_9");
+        push_irq_probe(1, 0, 0, 1, "U_MEI_PREEMPT");
+
+        // --------------------------------------------------------------------
+        // Phase 7: Mid-Simulation Synchronous Reset Recovery
+        // --------------------------------------------------------------------
+        push(make_reset("MID_RESET_1"));
+        push(make_reset("MID_RESET_2"));
+        push(make_csr_read(CSR_MSTATUS, 0, dv::NegPolicy::NORMAL, "POST_MIDRST_MSTATUS"));
+        push(make_csr_read(CSR_MCYCLE,  0, dv::NegPolicy::NORMAL, "POST_MIDRST_MCYCLE"));
+
+        // --------------------------------------------------------------------
+        // Phase 8: Weighted Constrained-Random & Negative/GIGO Stress Bank
+        // --------------------------------------------------------------------
+        enum class RandCat { CSR_VALID, CSR_CORNER_WR, TRAP, MRET, SRET, IRQ_PROBE, COUNTER_FPU, DOC_ERR, PURE_GIGO, IDLE };
+        dv::WeightedPicker<RandCat> picker;
+        picker.add(RandCat::CSR_VALID,    28)
+              .add(RandCat::CSR_CORNER_WR,16)
+              .add(RandCat::TRAP,         10)
+              .add(RandCat::MRET,          6)
+              .add(RandCat::SRET,          6)
+              .add(RandCat::IRQ_PROBE,    10)
+              .add(RandCat::COUNTER_FPU,   8)
+              .add(RandCat::DOC_ERR,       8)
+              .add(RandCat::PURE_GIGO,     4)
+              .add(RandCat::IDLE,          4);
+
+        for (uint64_t i = 0; i < rand_len; ++i) {
+            mtime += rng.range_u32(1, 10000);
+            CSR_File_InTx tx{};
+            tx.mtime_in = (static_cast<uint64_t>(rng.u32()) << 32) | rng.u32();
+
+            // Random background counter/FPU/IRQ activity on many cycles
+            if (rng.chance(30)) tx.instret_inc  = 1;
+            if (rng.chance(25)) tx.l1i_miss_inc = 1;
+            if (rng.chance(25)) tx.l1d_miss_inc = 1;
+            if (rng.chance(20)) { tx.fpu_fflags_we = 1; tx.fpu_fflags_in = rng.range_u32(0, 31); }
+            if (rng.chance(35)) tx.msip_irq = rng.range_u32(0, 1);
+            if (rng.chance(35)) tx.mtip_irq = rng.range_u32(0, 1);
+            if (rng.chance(35)) tx.meip_irq = rng.range_u32(0, 1);
+            if (rng.chance(35)) tx.seip_irq = rng.range_u32(0, 1);
+
+            RandCat cat = picker.pick(rng);
+            switch (cat) {
+                case RandCat::CSR_VALID: {
+                    tx.csr_addr   = rng.pick_one(ALL_IMPLEMENTED_CSRS);
+                    tx.csr_req    = 1;
+                    tx.csr_we     = rng.chance(60) ? 1 : 0;
+                    tx.csr_cmd    = rng.range_u32(1, 3);
+                    tx.csr_wdata  = rng.u32();
+                    tx.csr_commit = (tx.csr_we && rng.chance(85)) ? 1 : 0;
+                    tx.desc       = "RND_CSR";
+                    break;
+                }
+                case RandCat::CSR_CORNER_WR: {
+                    tx.csr_addr   = rng.pick_one(ALL_IMPLEMENTED_CSRS);
+                    tx.csr_req    = 1;
+                    tx.csr_we     = 1;
+                    tx.csr_cmd    = rng.range_u32(1, 3);
+                    tx.csr_wdata  = rng.pick_one(dv::INT32_CORNERS);
+                    tx.csr_commit = 1;
+                    tx.desc       = "RND_CORNER";
+                    break;
+                }
+                case RandCat::TRAP: {
+                    tx.trap_valid  = 1;
+                    tx.trap_is_irq = rng.range_u32(0, 1);
+                    tx.trap_cause  = rng.range_u32(0, 15);
+                    tx.trap_pc     = rng.u32();
+                    tx.trap_tval   = rng.u32();
+                    tx.desc        = "RND_TRAP";
+                    break;
+                }
+                case RandCat::MRET: {
+                    tx.mret_valid = 1;
+                    tx.desc       = "RND_MRET";
+                    break;
+                }
+                case RandCat::SRET: {
+                    tx.sret_valid = 1;
+                    tx.desc       = "RND_SRET";
+                    break;
+                }
+                case RandCat::IRQ_PROBE: {
+                    tx.csr_addr = rng.chance(50) ? CSR_MIP : CSR_SIP;
+                    tx.csr_req  = 1;
+                    tx.csr_we   = 0;
+                    tx.csr_cmd  = CSR_CMD_RS;
+                    tx.msip_irq = rng.range_u32(0, 1);
+                    tx.mtip_irq = rng.range_u32(0, 1);
+                    tx.meip_irq = rng.range_u32(0, 1);
+                    tx.seip_irq = rng.range_u32(0, 1);
+                    tx.desc     = "RND_IRQ";
+                    break;
+                }
+                case RandCat::COUNTER_FPU: {
+                    tx.instret_inc   = 1;
+                    tx.l1i_miss_inc  = 1;
+                    tx.l1d_miss_inc  = 1;
+                    tx.fpu_fflags_we = 1;
+                    tx.fpu_fflags_in = rng.range_u32(0, 31);
+                    tx.csr_addr      = rng.pick_one(std::array<uint16_t, 8>{
+                        CSR_MCYCLE, CSR_MINSTRET, CSR_MHPMCOUNTER3, CSR_MHPMCOUNTER4,
+                        CSR_CYCLE, CSR_TIME, CSR_FFLAGS, CSR_FCSR});
+                    tx.csr_req       = 1;
+                    tx.csr_we        = rng.chance(50) ? 1 : 0;
+                    tx.csr_cmd       = rng.range_u32(1, 3);
+                    tx.csr_wdata     = rng.pick_one(dv::INT32_CORNERS);
+                    tx.csr_commit    = tx.csr_we;
+                    tx.desc          = "RND_CNTR_FPU";
+                    break;
+                }
+                case RandCat::DOC_ERR: {
+                    tx.neg_policy = dv::NegPolicy::DOC_ERROR;
+                    tx.csr_addr   = rng.chance(60) ? rng.pick_one(UNIMPLEMENTED_CSRS)
+                                                   : rng.pick_one(std::array<uint16_t, 4>{CSR_MVENDORID, CSR_MIMPID, CSR_CYCLE, CSR_TIME});
+                    tx.csr_req    = 1;
+                    tx.csr_we     = 1;
+                    tx.csr_cmd    = rng.range_u32(1, 3);
+                    tx.csr_wdata  = rng.u32();
+                    tx.csr_commit = 1;
+                    tx.desc       = "RND_DOC_ERR";
+                    break;
+                }
+                case RandCat::PURE_GIGO: {
+                    // csr_cmd=2'b00 (non-RW/RS/RC) or simultaneous conflicting strobes
+                    tx.neg_policy = dv::NegPolicy::PURE_GIGO;
+                    tx.csr_addr   = rng.pick_one(ALL_IMPLEMENTED_CSRS);
+                    tx.csr_req    = 1;
+                    tx.csr_we     = 1;
+                    tx.csr_cmd    = CSR_CMD_NONE;
+                    tx.csr_wdata  = rng.u32();
+                    tx.csr_commit = 1;
+                    if (rng.chance(30)) tx.trap_valid = 1;
+                    if (rng.chance(30)) tx.mret_valid = 1;
+                    if (rng.chance(30)) tx.sret_valid = 1;
+                    tx.trap_cause = rng.range_u32(0, 15);
+                    tx.trap_pc    = rng.u32();
+                    tx.desc       = "RND_GIGO";
+                    break;
+                }
+                case RandCat::IDLE: {
+                    tx = make_idle(tx.mtime_in, "RND_IDLE");
+                    break;
+                }
+            }
+            push(tx);
+        }
     }
 
     bool has_next() const { return !tx_queue.empty(); }
@@ -916,211 +841,187 @@ public:
 };
 
 // ============================================================================
-// 2. DRIVER (Assigns seq_id and drives physical DUT input pins)
+// 2. DRIVER: Drives DUT Input Pins & Assigns Monotonic seq_id
 // ============================================================================
 class CSR_File_Driver {
 public:
-    VCSR_File_dv* dut;
     uint64_t next_seq_id = 1;
 
-    explicit CSR_File_Driver(VCSR_File_dv* d) : dut(d) {}
-
-    void drive(CSR_File_InTx& tx) {
-        if (!tx.reset) {
-            tx.seq_id = next_seq_id++;
-        } else {
-            tx.seq_id = 0;
-        }
-        dut->reset         = tx.reset & 1u;
-        dut->csr_addr      = tx.csr_addr & 0xFFFu;
-        dut->csr_req       = tx.csr_req & 1u;
-        dut->csr_we        = tx.csr_we & 1u;
-        dut->csr_cmd       = tx.csr_cmd & 3u;
+    void drive(VCSR_File_dv* dut, const CSR_File_InTx& tx) {
+        dut->reset         = tx.assert_reset ? 1 : 0;
+        dut->csr_addr      = tx.csr_addr & 0xFFFU;
+        dut->csr_req       = tx.csr_req & 1U;
+        dut->csr_we        = tx.csr_we & 1U;
+        dut->csr_cmd       = tx.csr_cmd & 3U;
         dut->csr_wdata     = tx.csr_wdata;
-        dut->csr_commit    = tx.csr_commit & 1u;
-        dut->trap_valid    = tx.trap_valid & 1u;
-        dut->trap_is_irq   = tx.trap_is_irq & 1u;
-        dut->trap_cause    = tx.trap_cause & 0xFu;
+        dut->csr_commit    = tx.csr_commit & 1U;
+        dut->trap_valid    = tx.trap_valid & 1U;
+        dut->trap_is_irq   = tx.trap_is_irq & 1U;
+        dut->trap_cause    = tx.trap_cause & 0xFU;
         dut->trap_pc       = tx.trap_pc;
         dut->trap_tval     = tx.trap_tval;
-        dut->mret_valid    = tx.mret_valid & 1u;
-        dut->sret_valid    = tx.sret_valid & 1u;
-        dut->msip_irq      = tx.msip_irq & 1u;
-        dut->mtip_irq      = tx.mtip_irq & 1u;
-        dut->meip_irq      = tx.meip_irq & 1u;
-        dut->seip_irq      = tx.seip_irq & 1u;
-        dut->fpu_fflags_we = tx.fpu_fflags_we & 1u;
-        dut->fpu_fflags_in = tx.fpu_fflags_in & 0x1Fu;
-        dut->instret_inc   = tx.instret_inc & 1u;
-        dut->l1i_miss_inc  = tx.l1i_miss_inc & 1u;
-        dut->l1d_miss_inc  = tx.l1d_miss_inc & 1u;
+        dut->mret_valid    = tx.mret_valid & 1U;
+        dut->sret_valid    = tx.sret_valid & 1U;
+        dut->msip_irq      = tx.msip_irq & 1U;
+        dut->mtip_irq      = tx.mtip_irq & 1U;
+        dut->meip_irq      = tx.meip_irq & 1U;
+        dut->seip_irq      = tx.seip_irq & 1U;
+        dut->fpu_fflags_we = tx.fpu_fflags_we & 1U;
+        dut->fpu_fflags_in = tx.fpu_fflags_in & 0x1FU;
+        dut->instret_inc   = tx.instret_inc & 1U;
+        dut->l1i_miss_inc  = tx.l1i_miss_inc & 1U;
+        dut->l1d_miss_inc  = tx.l1d_miss_inc & 1U;
         dut->mtime_in      = tx.mtime_in;
+
+        if (!tx.assert_reset &&
+            (tx.csr_req || tx.csr_commit || tx.trap_valid || tx.mret_valid || tx.sret_valid ||
+             tx.fpu_fflags_we || tx.instret_inc || tx.l1i_miss_inc || tx.l1d_miss_inc ||
+             tx.msip_irq || tx.mtip_irq || tx.meip_irq || tx.seip_irq)) {
+            next_seq_id++;
+        }
     }
 };
 
 // ============================================================================
-// 3a. PASSIVE INPUT MONITOR (Observes ONLY const VCSR_File_dv* dut pins)
-// ============================================================================
-class CSR_File_InMonitor {
-public:
-    const VCSR_File_dv* dut;
-    uint64_t mon_seq_id = 0;
-
-    explicit CSR_File_InMonitor(const VCSR_File_dv* d) : dut(d) {}
-
-    CSR_File_InTx sample(uint64_t cycle) {
-        CSR_File_InTx tx{};
-        tx.start_cycle   = cycle;
-        tx.reset         = dut->reset & 1u;
-        tx.seq_id        = tx.reset ? 0 : ++mon_seq_id;
-        tx.csr_addr      = dut->csr_addr & 0xFFFu;
-        tx.csr_req       = dut->csr_req & 1u;
-        tx.csr_we        = dut->csr_we & 1u;
-        tx.csr_cmd       = dut->csr_cmd & 3u;
-        tx.csr_wdata     = dut->csr_wdata;
-        tx.csr_commit    = dut->csr_commit & 1u;
-        tx.trap_valid    = dut->trap_valid & 1u;
-        tx.trap_is_irq   = dut->trap_is_irq & 1u;
-        tx.trap_cause    = dut->trap_cause & 0xFu;
-        tx.trap_pc       = dut->trap_pc;
-        tx.trap_tval     = dut->trap_tval;
-        tx.mret_valid    = dut->mret_valid & 1u;
-        tx.sret_valid    = dut->sret_valid & 1u;
-        tx.msip_irq      = dut->msip_irq & 1u;
-        tx.mtip_irq      = dut->mtip_irq & 1u;
-        tx.meip_irq      = dut->meip_irq & 1u;
-        tx.seip_irq      = dut->seip_irq & 1u;
-        tx.fpu_fflags_we = dut->fpu_fflags_we & 1u;
-        tx.fpu_fflags_in = dut->fpu_fflags_in & 0x1Fu;
-        tx.instret_inc   = dut->instret_inc & 1u;
-        tx.l1i_miss_inc  = dut->l1i_miss_inc & 1u;
-        tx.l1d_miss_inc  = dut->l1d_miss_inc & 1u;
-        tx.mtime_in      = dut->mtime_in;
-        return tx;
-    }
-};
-
-// ============================================================================
-// 3b. PASSIVE OUTPUT MONITOR (Observes ONLY const VCSR_File_dv* dut pins)
-// ============================================================================
-class CSR_File_OutMonitor {
-public:
-    const VCSR_File_dv* dut;
-
-    explicit CSR_File_OutMonitor(const VCSR_File_dv* d) : dut(d) {}
-
-    void sample_pre_edge(CSR_File_OutTx& out, uint64_t seq_id) const {
-        out.seq_id         = seq_id;
-        out.csr_rdata      = dut->csr_rdata;
-        out.csr_illegal    = dut->csr_illegal & 1u;
-        out.trap_target_pc = dut->trap_target_pc;
-        out.trap_to_smode  = dut->trap_to_smode & 1u;
-        out.irq_pending    = dut->irq_pending & 1u;
-        out.irq_cause      = dut->irq_cause & 0xFu;
-        out.irq_to_smode   = dut->irq_to_smode & 1u;
-        out.pre_priv_mode  = dut->priv_mode_out & 3u;
-    }
-
-    void sample_post_edge(CSR_File_OutTx& out, uint64_t cycle) const {
-        out.complete_cycle   = cycle;
-        out.latency_cycles   = 1;
-        out.mepc_out         = dut->mepc_out;
-        out.sepc_out         = dut->sepc_out;
-        out.frm_out          = dut->frm_out & 7u;
-        out.priv_mode_out    = dut->priv_mode_out & 3u;
-        out.satp_out         = dut->satp_out;
-        out.mstatus_sum_out  = dut->mstatus_sum_out & 1u;
-        out.mstatus_mxr_out  = dut->mstatus_mxr_out & 1u;
-        out.mstatus_tvm_out  = dut->mstatus_tvm_out & 1u;
-        out.mstatus_tw_out   = dut->mstatus_tw_out & 1u;
-        out.mstatus_tsr_out  = dut->mstatus_tsr_out & 1u;
-        out.mstatus_mprv_out = dut->mstatus_mprv_out & 1u;
-        out.mstatus_mpp_out  = dut->mstatus_mpp_out & 3u;
-    }
-};
-
-// ============================================================================
-// 4. CHECKER / SCOREBOARD (Independent Spec-Derived Golden Reference Model)
+// 3. CHECKER / SCOREBOARD (Independent RV32IMFD Priv v1.12 Golden Model)
 // ============================================================================
 class CSR_File_Checker {
 public:
-    // Architectural Golden State
-    uint8_t  priv_mode = csr_spec::PRIV_M;
-    // mstatus fields
-    uint8_t  m_tsr = 0, m_tw = 0, m_tvm = 0, m_mxr = 0, m_sum = 0, m_mprv = 0;
-    uint8_t  m_fs = 3u; // Resets to 2'b11 (SD=1)
-    uint8_t  m_mpp = 0, m_spp = 0, m_mpie = 0, m_spie = 0, m_mie = 0, m_sie = 0;
+    // Architectural state
+    uint8_t  priv_mode    = csr_spec::PRIV_M;
+    uint32_t mstatus      = 0x80006000U;  // FS=2'b11, SD=1
+    uint32_t medeleg      = 0;
+    uint32_t mideleg      = 0;
+    uint32_t mie          = 0;
+    uint32_t mtvec        = 0;
+    uint32_t mcounteren   = 0;
+    uint32_t mscratch     = 0;
+    uint32_t mepc         = 0;
+    uint32_t mcause       = 0;
+    uint32_t mtval        = 0;
+    uint8_t  mip_ssip     = 0;
+    uint8_t  mip_stip     = 0;
+    uint8_t  mip_seip_sw  = 0;
 
-    uint32_t medeleg = 0, mideleg = 0, mie = 0;
-    uint32_t mtvec = 0, stvec = 0;
-    uint32_t mcounteren = 0, scounteren = 0;
-    uint32_t mscratch = 0, sscratch = 0;
-    uint32_t mepc = 0, sepc = 0;
-    uint32_t mcause = 0, scause = 0;
-    uint32_t mtval = 0, stval = 0;
-    uint32_t satp = 0;
-    uint8_t  mip_ssip = 0, mip_stip = 0, mip_seip_sw = 0;
-    uint8_t  fflags = 0, frm = 0;
-    uint64_t mcycle = 0, minstret = 0, mhpmcounter3 = 0, mhpmcounter4 = 0;
+    uint32_t stvec        = 0;
+    uint32_t scounteren   = 0;
+    uint32_t sscratch     = 0;
+    uint32_t sepc         = 0;
+    uint32_t scause       = 0;
+    uint32_t stval        = 0;
+    uint32_t satp         = 0;
+
+    uint8_t  fflags       = 0;
+    uint8_t  frm          = 0;
+
+    uint64_t mcycle       = 0;
+    uint64_t minstret     = 0;
+    uint64_t mhpmcounter3 = 0;
+    uint64_t mhpmcounter4 = 0;
 
     std::map<uint64_t, CSR_File_InTx> pending_in;
-    int pass_count = 0;
-    int fail_count = 0;
-    std::string last_err;
+    dv::CoverageCollector cov;
+    int total_checked = 0;
+    int pass_count    = 0;
+    int fail_count    = 0;
+
+    CSR_File_Checker() {
+        reset_state();
+        init_coverage_bins();
+    }
+
+    void init_coverage_bins() {
+        cov.define("priv/M", 10);
+        cov.define("priv/S", 5);
+        cov.define("priv/U", 5);
+        cov.define("cmd/RW", 10);
+        cov.define("cmd/RS", 5);
+        cov.define("cmd/RC", 5);
+        cov.define("cmd/NONE", 1);
+        cov.define("illegal/unimpl", 2);
+        cov.define("illegal/priv", 2);
+        cov.define("illegal/ro_write", 2);
+        cov.define("illegal/tvm_satp", 1);
+        cov.define("illegal/counteren", 2);
+        cov.define("trap/to_M_direct", 1);
+        cov.define("trap/to_M_vectored", 1);
+        cov.define("trap/to_S_direct", 1);
+        cov.define("trap/to_S_vectored", 1);
+        cov.define("ret/mret", 2);
+        cov.define("ret/sret", 2);
+        cov.define("irq/to_M", 3);
+        cov.define("irq/to_S", 2);
+        cov.define("counter/mcycle_rollover", 1);
+        cov.define("counter/minstret_rollover", 1);
+        cov.define("counter/hpm3_rollover", 1);
+        cov.define("counter/hpm4_rollover", 1);
+        cov.define("fpu/fflags_accum", 2);
+        cov.define("fpu/csr_override_fflags", 1);
+        cov.define("prio/trap_over_mret", 1);
+        cov.define("prio/mret_over_sret", 1);
+        cov.define("prio/sret_over_csr", 1);
+        cov.define("reset/sync", 2);
+    }
 
     void reset_state() {
-        priv_mode = csr_spec::PRIV_M;
-        m_tsr = m_tw = m_tvm = m_mxr = m_sum = m_mprv = 0;
-        m_fs = 3u;
-        m_mpp = m_spp = m_mpie = m_spie = m_mie = m_sie = 0;
-        medeleg = mideleg = mie = 0;
-        mtvec = stvec = 0;
-        mcounteren = scounteren = 0;
-        mscratch = sscratch = 0;
-        mepc = sepc = 0;
-        mcause = scause = 0;
-        mtval = stval = 0;
-        satp = 0;
-        mip_ssip = mip_stip = mip_seip_sw = 0;
-        fflags = frm = 0;
-        mcycle = minstret = mhpmcounter3 = mhpmcounter4 = 0;
+        priv_mode    = csr_spec::PRIV_M;
+        mstatus      = 0x80006000U;
+        medeleg      = 0;
+        mideleg      = 0;
+        mie          = 0;
+        mtvec        = 0;
+        mcounteren   = 0;
+        mscratch     = 0;
+        mepc         = 0;
+        mcause       = 0;
+        mtval        = 0;
+        mip_ssip     = 0;
+        mip_stip     = 0;
+        mip_seip_sw  = 0;
+        stvec        = 0;
+        scounteren   = 0;
+        sscratch     = 0;
+        sepc         = 0;
+        scause       = 0;
+        stval        = 0;
+        satp         = 0;
+        fflags       = 0;
+        frm          = 0;
+        mcycle       = 0;
+        minstret     = 0;
+        mhpmcounter3 = 0;
+        mhpmcounter4 = 0;
     }
 
-    uint32_t compose_mstatus() const {
-        uint32_t sd = (m_fs == 3u) ? 1u : 0u;
-        return (sd << 31) |
-               (uint32_t(m_tsr & 1u) << 22) |
-               (uint32_t(m_tw  & 1u) << 21) |
-               (uint32_t(m_tvm & 1u) << 20) |
-               (uint32_t(m_mxr & 1u) << 19) |
-               (uint32_t(m_sum & 1u) << 18) |
-               (uint32_t(m_mprv & 1u) << 17) |
-               (uint32_t(m_fs  & 3u) << 13) |
-               (uint32_t(m_mpp & 3u) << 11) |
-               (uint32_t(m_spp & 1u) << 8)  |
-               (uint32_t(m_mpie & 1u) << 7) |
-               (uint32_t(m_spie & 1u) << 5) |
-               (uint32_t(m_mie & 1u) << 3)  |
-               (uint32_t(m_sie & 1u) << 1);
+    static uint32_t normalize_mstatus(uint32_t raw) {
+        uint32_t v = raw & csr_spec::MSTATUS_WMASK;
+        // Coerce reserved MPP == 2'b10 to PRIV_U (2'b00)
+        if (((v >> 11) & 3U) == 2U) {
+            v &= ~(3U << 11);
+        }
+        // SD bit 31 = (FS == 2'b11)
+        if (((v >> 13) & 3U) == 3U) {
+            v |= (1U << 31);
+        }
+        return v;
     }
 
-    uint32_t compose_mip(const CSR_File_InTx& in) const {
-        return (uint32_t(in.meip_irq & 1u) << 11) |
-               (uint32_t((in.seip_irq | mip_seip_sw) & 1u) << 9) |
-               (uint32_t(in.mtip_irq & 1u) << 7) |
-               (uint32_t(mip_stip & 1u) << 5) |
-               (uint32_t(in.msip_irq & 1u) << 3) |
-               (uint32_t(mip_ssip & 1u) << 1);
+    uint32_t calc_mip(const CSR_File_InTx& in) const {
+        return (static_cast<uint32_t>(in.meip_irq & 1U) << 11) |
+               (static_cast<uint32_t>((in.seip_irq | mip_seip_sw) & 1U) << 9) |
+               (static_cast<uint32_t>(in.mtip_irq & 1U) << 7) |
+               (static_cast<uint32_t>(mip_stip & 1U) << 5) |
+               (static_cast<uint32_t>(in.msip_irq & 1U) << 3) |
+               (static_cast<uint32_t>(mip_ssip & 1U) << 1);
     }
 
     uint32_t eval_csr_rdata(const CSR_File_InTx& in) const {
         using namespace csr_spec;
-        uint32_t mip_v = compose_mip(in);
         switch (in.csr_addr) {
-            case CSR_FFLAGS:        return uint32_t(fflags & 0x1Fu);
-            case CSR_FRM:           return uint32_t(frm & 0x7u);
-            case CSR_FCSR:          return (uint32_t(frm & 0x7u) << 5) | uint32_t(fflags & 0x1Fu);
-            case CSR_SSTATUS:       return compose_mstatus() & SSTATUS_RMASK;
+            case CSR_FFLAGS:        return static_cast<uint32_t>(fflags & 0x1FU);
+            case CSR_FRM:           return static_cast<uint32_t>(frm & 0x7U);
+            case CSR_FCSR:          return (static_cast<uint32_t>(frm & 0x7U) << 5) | (fflags & 0x1FU);
+            case CSR_SSTATUS:       return mstatus & SSTATUS_RMASK;
             case CSR_SIE:           return mie & mideleg;
             case CSR_STVEC:         return stvec;
             case CSR_SCOUNTEREN:    return scounteren;
@@ -1128,172 +1029,269 @@ public:
             case CSR_SEPC:          return sepc;
             case CSR_SCAUSE:        return scause;
             case CSR_STVAL:         return stval;
-            case CSR_SIP:           return mip_v & mideleg;
+            case CSR_SIP:           return calc_mip(in) & mideleg;
             case CSR_SATP:          return satp;
-            case CSR_MSTATUS:       return compose_mstatus();
+            case CSR_MSTATUS:       return mstatus;
             case CSR_MISA:          return MISA_VAL;
             case CSR_MEDELEG:       return medeleg;
             case CSR_MIDELEG:       return mideleg;
             case CSR_MIE:           return mie;
             case CSR_MTVEC:         return mtvec;
             case CSR_MCOUNTEREN:    return mcounteren;
-            case CSR_MSTATUSH:      return 0u;
+            case CSR_MSTATUSH:      return 0U;
             case CSR_MSCRATCH:      return mscratch;
             case CSR_MEPC:          return mepc;
             case CSR_MCAUSE:        return mcause;
             case CSR_MTVAL:         return mtval;
-            case CSR_MIP:           return mip_v;
-            case CSR_MCYCLE:        return uint32_t(mcycle & 0xFFFFFFFFULL);
-            case CSR_MINSTRET:      return uint32_t(minstret & 0xFFFFFFFFULL);
-            case CSR_MHPMCOUNTER3:  return uint32_t(mhpmcounter3 & 0xFFFFFFFFULL);
-            case CSR_MHPMCOUNTER4:  return uint32_t(mhpmcounter4 & 0xFFFFFFFFULL);
-            case CSR_MCYCLEH:       return uint32_t(mcycle >> 32);
-            case CSR_MINSTRETH:     return uint32_t(minstret >> 32);
-            case CSR_MHPMCOUNTER3H: return uint32_t(mhpmcounter3 >> 32);
-            case CSR_MHPMCOUNTER4H: return uint32_t(mhpmcounter4 >> 32);
-            case CSR_CYCLE:         return uint32_t(mcycle & 0xFFFFFFFFULL);
-            case CSR_TIME:          return uint32_t(in.mtime_in & 0xFFFFFFFFULL);
-            case CSR_INSTRET:       return uint32_t(minstret & 0xFFFFFFFFULL);
-            case CSR_HPMCOUNTER3:   return uint32_t(mhpmcounter3 & 0xFFFFFFFFULL);
-            case CSR_HPMCOUNTER4:   return uint32_t(mhpmcounter4 & 0xFFFFFFFFULL);
-            case CSR_CYCLEH:        return uint32_t(mcycle >> 32);
-            case CSR_TIMEH:         return uint32_t(in.mtime_in >> 32);
-            case CSR_INSTRETH:      return uint32_t(minstret >> 32);
-            case CSR_HPMCOUNTER3H:  return uint32_t(mhpmcounter3 >> 32);
-            case CSR_HPMCOUNTER4H:  return uint32_t(mhpmcounter4 >> 32);
-            case CSR_MVENDORID:     return 0x00000000u;
-            case CSR_MARCHID:       return 0x00000000u;
-            case CSR_MIMPID:        return 0x00000001u;
+            case CSR_MIP:           return calc_mip(in);
+            case CSR_MCYCLE:        return static_cast<uint32_t>(mcycle & 0xFFFFFFFFULL);
+            case CSR_MINSTRET:      return static_cast<uint32_t>(minstret & 0xFFFFFFFFULL);
+            case CSR_MHPMCOUNTER3:  return static_cast<uint32_t>(mhpmcounter3 & 0xFFFFFFFFULL);
+            case CSR_MHPMCOUNTER4:  return static_cast<uint32_t>(mhpmcounter4 & 0xFFFFFFFFULL);
+            case CSR_MCYCLEH:       return static_cast<uint32_t>(mcycle >> 32);
+            case CSR_MINSTRETH:     return static_cast<uint32_t>(minstret >> 32);
+            case CSR_MHPMCOUNTER3H: return static_cast<uint32_t>(mhpmcounter3 >> 32);
+            case CSR_MHPMCOUNTER4H: return static_cast<uint32_t>(mhpmcounter4 >> 32);
+            case CSR_CYCLE:         return static_cast<uint32_t>(mcycle & 0xFFFFFFFFULL);
+            case CSR_TIME:          return static_cast<uint32_t>(in.mtime_in & 0xFFFFFFFFULL);
+            case CSR_INSTRET:       return static_cast<uint32_t>(minstret & 0xFFFFFFFFULL);
+            case CSR_HPMCOUNTER3:   return static_cast<uint32_t>(mhpmcounter3 & 0xFFFFFFFFULL);
+            case CSR_HPMCOUNTER4:   return static_cast<uint32_t>(mhpmcounter4 & 0xFFFFFFFFULL);
+            case CSR_CYCLEH:        return static_cast<uint32_t>(mcycle >> 32);
+            case CSR_TIMEH:         return static_cast<uint32_t>(in.mtime_in >> 32);
+            case CSR_INSTRETH:      return static_cast<uint32_t>(minstret >> 32);
+            case CSR_HPMCOUNTER3H:  return static_cast<uint32_t>(mhpmcounter3 >> 32);
+            case CSR_HPMCOUNTER4H:  return static_cast<uint32_t>(mhpmcounter4 >> 32);
+            case CSR_MVENDORID:     return 0U;
+            case CSR_MARCHID:       return 0U;
+            case CSR_MIMPID:        return 0x00000001U;
             case CSR_MHARTID:       return HART_ID;
-            default:                return 0x00000000u;
+            default:                return 0U;
         }
     }
 
-    uint8_t eval_csr_illegal(const CSR_File_InTx& in) const {
+    uint8_t eval_csr_illegal(const CSR_File_InTx& in, bool record_cov = false) {
         using namespace csr_spec;
-        if (!in.csr_req) return 0u;
-        if (!is_implemented_csr(in.csr_addr)) return 1u;
-        uint8_t req_priv = (in.csr_addr >> 8) & 3u;
-        if (priv_mode < req_priv) return 1u;
-        bool is_ro = (((in.csr_addr >> 10) & 3u) == 3u);
-        if (in.csr_we && is_ro) return 1u;
-        if (in.csr_addr == CSR_SATP && priv_mode == PRIV_S && m_tvm) return 1u;
-        if (is_unpriv_counter_shadow(in.csr_addr)) {
-            uint8_t idx = in.csr_addr & 7u;
-            bool m_en = (mcounteren >> idx) & 1u;
-            bool s_en = (scounteren >> idx) & 1u;
-            if (priv_mode == PRIV_S && !m_en) return 1u;
-            if (priv_mode == PRIV_U && (!m_en || !s_en)) return 1u;
+        if (!in.csr_req) return 0;
+
+        bool ill_unimpl = !is_implemented_csr(in.csr_addr);
+        uint8_t min_priv = static_cast<uint8_t>((in.csr_addr >> 8) & 3U);
+        bool ill_priv = (priv_mode < min_priv);
+        bool ill_ro = (in.csr_we != 0) && (((in.csr_addr >> 10) & 3U) == 3U);
+        bool tvm = ((mstatus >> 20) & 1U) != 0;
+        bool ill_tvm = (in.csr_addr == CSR_SATP) && (priv_mode == PRIV_S) && tvm;
+        bool ill_cntr = false;
+        if (is_counter_shadow(in.csr_addr)) {
+            uint8_t idx = static_cast<uint8_t>(in.csr_addr & 0x7U);
+            bool m_en = ((mcounteren >> idx) & 1U) != 0;
+            bool s_en = ((scounteren >> idx) & 1U) != 0;
+            if (priv_mode == PRIV_S && !m_en) ill_cntr = true;
+            if (priv_mode == PRIV_U && (!m_en || !s_en)) ill_cntr = true;
         }
-        return 0u;
+
+        if (record_cov) {
+            if (ill_unimpl) cov.hit("illegal/unimpl");
+            if (ill_priv)   cov.hit("illegal/priv");
+            if (ill_ro)     cov.hit("illegal/ro_write");
+            if (ill_tvm)    cov.hit("illegal/tvm_satp");
+            if (ill_cntr)   cov.hit("illegal/counteren");
+        }
+        return (ill_unimpl || ill_priv || ill_ro || ill_tvm || ill_cntr) ? 1 : 0;
     }
 
-    void eval_irq(const CSR_File_InTx& in, uint8_t& pending, uint8_t& cause, uint8_t& to_smode) const {
+    CSR_File_OutTx eval_expected(const CSR_File_InTx& in, bool record_cov = false) {
         using namespace csr_spec;
-        uint32_t mip_v = compose_mip(in);
-        bool m_global_ie = (priv_mode != PRIV_M) || (m_mie != 0);
-        bool s_global_ie = (priv_mode == PRIV_U) || (priv_mode == PRIV_S && m_sie != 0);
-        uint32_t m_irqs = m_global_ie ? (mip_v & mie & ~mideleg) : 0u;
-        uint32_t s_irqs = s_global_ie ? (mip_v & mie &  mideleg) : 0u;
+        CSR_File_OutTx exp{};
 
-        if (m_irqs != 0u) {
-            pending = 1u;
-            to_smode = 0u;
-            if      (m_irqs & (1u << 11)) cause = 11u;
-            else if (m_irqs & (1u << 3))  cause = 3u;
-            else if (m_irqs & (1u << 7))  cause = 7u;
-            else if (m_irqs & (1u << 9))  cause = 9u;
-            else if (m_irqs & (1u << 1))  cause = 1u;
-            else if (m_irqs & (1u << 5))  cause = 5u;
-            else                          cause = 0u;
-        } else if (s_irqs != 0u) {
-            pending = 1u;
-            to_smode = 1u;
-            if      (s_irqs & (1u << 9))  cause = 9u;
-            else if (s_irqs & (1u << 1))  cause = 1u;
-            else if (s_irqs & (1u << 5))  cause = 5u;
-            else                          cause = 0u;
+        exp.csr_rdata   = eval_csr_rdata(in);
+        exp.csr_illegal = eval_csr_illegal(in, record_cov);
+
+        // Trap delegation & target PC
+        uint32_t deleg_reg = in.trap_is_irq ? mideleg : medeleg;
+        bool deleg = (priv_mode != PRIV_M) && (((deleg_reg >> (in.trap_cause & 0xFU)) & 1U) != 0);
+        exp.trap_to_smode = deleg ? 1 : 0;
+
+        uint32_t active_tvec = deleg ? stvec : mtvec;
+        uint32_t base = active_tvec & ~3U;
+        if (in.trap_is_irq && ((active_tvec & 3U) == 1U)) {
+            exp.trap_target_pc = base + (static_cast<uint32_t>(in.trap_cause & 0xFU) << 2);
         } else {
-            pending = 0u;
-            cause = 0u;
-            to_smode = 0u;
+            exp.trap_target_pc = base;
         }
+
+        // Interrupt priority resolution (Priv v1.12 §3.1.9)
+        uint32_t mip = calc_mip(in);
+        bool m_mie = ((mstatus >> 3) & 1U) != 0;
+        bool m_sie = ((mstatus >> 1) & 1U) != 0;
+        bool m_global_ie = (priv_mode != PRIV_M) || m_mie;
+        bool s_global_ie = (priv_mode == PRIV_U) || (priv_mode == PRIV_S && m_sie);
+
+        uint32_t m_irqs = m_global_ie ? (mip & mie & ~mideleg) : 0U;
+        uint32_t s_irqs = s_global_ie ? (mip & mie &  mideleg) : 0U;
+
+        exp.irq_pending  = 0;
+        exp.irq_cause    = 0;
+        exp.irq_to_smode = 0;
+
+        if (m_irqs != 0U) {
+            exp.irq_pending  = 1;
+            exp.irq_to_smode = 0;
+            constexpr std::array<uint8_t, 6> M_PRIO = {11, 3, 7, 9, 1, 5};
+            for (uint8_t c : M_PRIO) {
+                if ((m_irqs >> c) & 1U) { exp.irq_cause = c; break; }
+            }
+            if (record_cov) cov.hit("irq/to_M");
+        } else if (s_irqs != 0U) {
+            exp.irq_pending  = 1;
+            exp.irq_to_smode = 1;
+            constexpr std::array<uint8_t, 3> S_PRIO = {9, 1, 5};
+            for (uint8_t c : S_PRIO) {
+                if ((s_irqs >> c) & 1U) { exp.irq_cause = c; break; }
+            }
+            if (record_cov) cov.hit("irq/to_S");
+        }
+
+        exp.mepc_out         = mepc;
+        exp.sepc_out         = sepc;
+        exp.frm_out          = frm & 7U;
+        exp.priv_mode_out    = priv_mode & 3U;
+        exp.satp_out         = satp;
+        exp.mstatus_sum_out  = static_cast<uint8_t>((mstatus >> 18) & 1U);
+        exp.mstatus_mxr_out  = static_cast<uint8_t>((mstatus >> 19) & 1U);
+        exp.mstatus_tvm_out  = static_cast<uint8_t>((mstatus >> 20) & 1U);
+        exp.mstatus_tw_out   = static_cast<uint8_t>((mstatus >> 21) & 1U);
+        exp.mstatus_tsr_out  = static_cast<uint8_t>((mstatus >> 22) & 1U);
+        exp.mstatus_mprv_out = static_cast<uint8_t>((mstatus >> 17) & 1U);
+        exp.mstatus_mpp_out  = static_cast<uint8_t>((mstatus >> 11) & 3U);
+
+        return exp;
     }
 
-    void step_state(const CSR_File_InTx& in, uint32_t pre_rdata, uint8_t pre_illegal, uint8_t pre_trap_to_smode) {
+    void step_sync(const CSR_File_InTx& in) {
         using namespace csr_spec;
-        if (in.reset) {
-            reset_state();
-            return;
+
+        // Pre-edge combinational values
+        uint32_t old_rdata = eval_csr_rdata(in);
+        uint8_t  illegal   = eval_csr_illegal(in, false);
+        uint32_t new_val   = old_rdata;
+        switch (in.csr_cmd & 3U) {
+            case CSR_CMD_RW: new_val = in.csr_wdata; break;
+            case CSR_CMD_RS: new_val = old_rdata | in.csr_wdata; break;
+            case CSR_CMD_RC: new_val = old_rdata & ~in.csr_wdata; break;
+            default:         new_val = old_rdata; break;
         }
 
-        // 1. Default 64-bit counter increments & FPU fflags accumulation
-        uint64_t next_mcycle   = mcycle + 1ULL;
-        uint64_t next_minstret = minstret + (in.instret_inc ? 1ULL : 0ULL);
-        uint64_t next_mhpm3    = mhpmcounter3 + (in.l1i_miss_inc ? 1ULL : 0ULL);
-        uint64_t next_mhpm4    = mhpmcounter4 + (in.l1d_miss_inc ? 1ULL : 0ULL);
-        uint8_t  next_fflags   = (fflags | (in.fpu_fflags_we ? (in.fpu_fflags_in & 0x1Fu) : 0u)) & 0x1Fu;
+        // Coverage for current privilege & command
+        if (priv_mode == PRIV_M) cov.hit("priv/M");
+        else if (priv_mode == PRIV_S) cov.hit("priv/S");
+        else cov.hit("priv/U");
 
-        // 2. Priority: trap_valid > mret_valid > sret_valid > (csr_commit && csr_we && !csr_illegal)
+        if (in.csr_req) {
+            if (in.csr_cmd == CSR_CMD_RW) cov.hit("cmd/RW");
+            else if (in.csr_cmd == CSR_CMD_RS) cov.hit("cmd/RS");
+            else if (in.csr_cmd == CSR_CMD_RC) cov.hit("cmd/RC");
+            else cov.hit("cmd/NONE");
+        }
+
+        // 1. 64-bit Performance Counter increments (before CSR write override)
+        if ((mcycle & 0xFFFFFFFFULL) == 0xFFFFFFFFULL) cov.hit("counter/mcycle_rollover");
+        mcycle += 1ULL;
+
+        if (in.instret_inc) {
+            if ((minstret & 0xFFFFFFFFULL) == 0xFFFFFFFFULL) cov.hit("counter/minstret_rollover");
+            minstret += 1ULL;
+        }
+        if (in.l1i_miss_inc) {
+            if ((mhpmcounter3 & 0xFFFFFFFFULL) == 0xFFFFFFFFULL) cov.hit("counter/hpm3_rollover");
+            mhpmcounter3 += 1ULL;
+        }
+        if (in.l1d_miss_inc) {
+            if ((mhpmcounter4 & 0xFFFFFFFFULL) == 0xFFFFFFFFULL) cov.hit("counter/hpm4_rollover");
+            mhpmcounter4 += 1ULL;
+        }
+
+        bool csr_will_write = (!in.trap_valid && !in.mret_valid && !in.sret_valid &&
+                               in.csr_commit && in.csr_we && !illegal);
+
+        // 2. FPU flag accumulation (unless overridden by committing CSR write to fflags/fcsr)
+        bool csr_overrides_fflags = csr_will_write &&
+            (in.csr_addr == CSR_FFLAGS || in.csr_addr == CSR_FCSR);
+        if (in.fpu_fflags_we) {
+            if (csr_overrides_fflags) {
+                cov.hit("fpu/csr_override_fflags");
+            } else {
+                fflags = static_cast<uint8_t>((fflags | in.fpu_fflags_in) & 0x1FU);
+                cov.hit("fpu/fflags_accum");
+            }
+        }
+
+        // 3. State update priority: trap_valid > mret_valid > sret_valid > csr_commit
         if (in.trap_valid) {
-            if (pre_trap_to_smode) {
-                sepc   = in.trap_pc & ~3u;
-                scause = (uint32_t(in.trap_is_irq & 1u) << 31) | uint32_t(in.trap_cause & 0xFu);
+            if (in.mret_valid || in.sret_valid || in.csr_commit) cov.hit("prio/trap_over_mret");
+            uint32_t deleg_reg = in.trap_is_irq ? mideleg : medeleg;
+            bool to_s = (priv_mode != PRIV_M) && (((deleg_reg >> (in.trap_cause & 0xFU)) & 1U) != 0);
+            uint32_t tvec = to_s ? stvec : mtvec;
+            bool vec = (in.trap_is_irq && ((tvec & 3U) == 1U));
+            if (to_s) cov.hit(vec ? "trap/to_S_vectored" : "trap/to_S_direct");
+            else      cov.hit(vec ? "trap/to_M_vectored" : "trap/to_M_direct");
+
+            if (to_s) {
+                sepc   = in.trap_pc & ~3U;
+                scause = (static_cast<uint32_t>(in.trap_is_irq & 1U) << 31) | (in.trap_cause & 0xFU);
                 stval  = in.trap_tval;
-                m_spie = m_sie;
-                m_sie  = 0u;
-                m_spp  = priv_mode & 1u;
+                uint32_t sie = (mstatus >> 1) & 1U;
+                mstatus = (mstatus & ~((1U << 8) | (1U << 5) | (1U << 1))) |
+                          (static_cast<uint32_t>(priv_mode & 1U) << 8) |
+                          (sie << 5);
                 priv_mode = PRIV_S;
             } else {
-                mepc   = in.trap_pc & ~3u;
-                mcause = (uint32_t(in.trap_is_irq & 1u) << 31) | uint32_t(in.trap_cause & 0xFu);
+                mepc   = in.trap_pc & ~3U;
+                mcause = (static_cast<uint32_t>(in.trap_is_irq & 1U) << 31) | (in.trap_cause & 0xFU);
                 mtval  = in.trap_tval;
-                m_mpie = m_mie;
-                m_mie  = 0u;
-                m_mpp  = priv_mode & 3u;
+                uint32_t mie_bit = (mstatus >> 3) & 1U;
+                mstatus = (mstatus & ~((3U << 11) | (1U << 7) | (1U << 3))) |
+                          (static_cast<uint32_t>(priv_mode & 3U) << 11) |
+                          (mie_bit << 7);
                 priv_mode = PRIV_M;
             }
+            mstatus = normalize_mstatus(mstatus);
         } else if (in.mret_valid) {
-            uint8_t prev_mpp = m_mpp;
+            if (in.sret_valid || in.csr_commit) cov.hit("prio/mret_over_sret");
+            cov.hit("ret/mret");
+            uint8_t prev_mpp = static_cast<uint8_t>((mstatus >> 11) & 3U);
+            uint32_t mpie    = (mstatus >> 7) & 1U;
             priv_mode = prev_mpp;
-            m_mie     = m_mpie;
-            m_mpie    = 1u;
-            m_mpp     = PRIV_U;
+            mstatus = (mstatus & ~((3U << 11) | (1U << 7) | (1U << 3))) |
+                      (1U << 7) |
+                      (mpie << 3);
             if (prev_mpp != PRIV_M) {
-                m_mprv = 0u;
+                mstatus &= ~(1U << 17);  // Clear MPRV if previous MPP != M
             }
+            mstatus = normalize_mstatus(mstatus);
         } else if (in.sret_valid) {
-            priv_mode = m_spp & 1u;
-            m_sie     = m_spie;
-            m_spie    = 1u;
-            m_spp     = 0u;
-            m_mprv    = 0u;
-        } else if (in.csr_commit && in.csr_we && !pre_illegal) {
-            uint32_t new_val = pre_rdata;
-            switch (in.csr_cmd & 3u) {
-                case CSR_CMD_RW: new_val = in.csr_wdata; break;
-                case CSR_CMD_RS: new_val = pre_rdata | in.csr_wdata; break;
-                case CSR_CMD_RC: new_val = pre_rdata & ~in.csr_wdata; break;
-                default:         new_val = pre_rdata; break;
-            }
+            if (in.csr_commit) cov.hit("prio/sret_over_csr");
+            cov.hit("ret/sret");
+            uint8_t prev_spp = static_cast<uint8_t>((mstatus >> 8) & 1U);
+            uint32_t spie    = (mstatus >> 5) & 1U;
+            priv_mode = prev_spp;  // {0, SPP}
+            mstatus = (mstatus & ~((1U << 17) | (1U << 8) | (1U << 5) | (1U << 1))) |
+                      (1U << 5) |
+                      (spie << 1);
+            mstatus = normalize_mstatus(mstatus);
+        } else if (csr_will_write) {
             switch (in.csr_addr) {
                 case CSR_FFLAGS:
-                    next_fflags = new_val & 0x1Fu;
+                    fflags = static_cast<uint8_t>(new_val & 0x1FU);
                     break;
                 case CSR_FRM:
-                    frm = new_val & 0x7u;
+                    frm = static_cast<uint8_t>(new_val & 0x7U);
                     break;
                 case CSR_FCSR:
-                    next_fflags = new_val & 0x1Fu;
-                    frm = (new_val >> 5) & 0x7u;
+                    fflags = static_cast<uint8_t>(new_val & 0x1FU);
+                    frm    = static_cast<uint8_t>((new_val >> 5) & 0x7U);
                     break;
                 case CSR_SSTATUS:
-                    m_mxr  = (new_val >> 19) & 1u;
-                    m_sum  = (new_val >> 18) & 1u;
-                    m_fs   = (new_val >> 13) & 3u;
-                    m_spp  = (new_val >> 8)  & 1u;
-                    m_spie = (new_val >> 5)  & 1u;
-                    m_sie  = (new_val >> 1)  & 1u;
+                    mstatus = normalize_mstatus((mstatus & ~SSTATUS_WMASK) | (new_val & SSTATUS_WMASK));
                     break;
                 case CSR_SIE: {
                     uint32_t mask = mideleg & MIE_MASK;
@@ -1301,7 +1299,7 @@ public:
                     break;
                 }
                 case CSR_STVEC:
-                    stvec = (new_val & ~3u) | (((new_val & 3u) == 1u) ? 1u : 0u);
+                    stvec = (new_val & ~3U) | (((new_val & 3U) == 1U) ? 1U : 0U);
                     break;
                 case CSR_SCOUNTEREN:
                     scounteren = new_val & COUNTEREN_MASK;
@@ -1310,7 +1308,7 @@ public:
                     sscratch = new_val;
                     break;
                 case CSR_SEPC:
-                    sepc = new_val & ~3u;
+                    sepc = new_val & ~3U;
                     break;
                 case CSR_SCAUSE:
                     scause = new_val;
@@ -1319,33 +1317,20 @@ public:
                     stval = new_val;
                     break;
                 case CSR_SIP:
-                    if (mideleg & (1u << 1)) {
-                        mip_ssip = (new_val >> 1) & 1u;
+                    if ((mideleg >> 1) & 1U) {
+                        mip_ssip = static_cast<uint8_t>((new_val >> 1) & 1U);
                     }
                     break;
                 case CSR_SATP:
                     satp = new_val;
                     break;
-                case CSR_MSTATUS: {
-                    m_tsr  = (new_val >> 22) & 1u;
-                    m_tw   = (new_val >> 21) & 1u;
-                    m_tvm  = (new_val >> 20) & 1u;
-                    m_mxr  = (new_val >> 19) & 1u;
-                    m_sum  = (new_val >> 18) & 1u;
-                    m_mprv = (new_val >> 17) & 1u;
-                    m_fs   = (new_val >> 13) & 3u;
-                    uint8_t cand_mpp = (new_val >> 11) & 3u;
-                    m_mpp  = (cand_mpp == 2u) ? PRIV_U : cand_mpp;
-                    m_spp  = (new_val >> 8)  & 1u;
-                    m_mpie = (new_val >> 7)  & 1u;
-                    m_spie = (new_val >> 5)  & 1u;
-                    m_mie  = (new_val >> 3)  & 1u;
-                    m_sie  = (new_val >> 1)  & 1u;
+                case CSR_MSTATUS:
+                    mstatus = normalize_mstatus(new_val);
                     break;
-                }
                 case CSR_MISA:
                 case CSR_MSTATUSH:
-                    break; // writes ignored
+                    // Writes silently ignored
+                    break;
                 case CSR_MEDELEG:
                     medeleg = new_val & MEDELEG_MASK;
                     break;
@@ -1356,7 +1341,7 @@ public:
                     mie = new_val & MIE_MASK;
                     break;
                 case CSR_MTVEC:
-                    mtvec = (new_val & ~3u) | (((new_val & 3u) == 1u) ? 1u : 0u);
+                    mtvec = (new_val & ~3U) | (((new_val & 3U) == 1U) ? 1U : 0U);
                     break;
                 case CSR_MCOUNTEREN:
                     mcounteren = new_val & COUNTEREN_MASK;
@@ -1365,7 +1350,7 @@ public:
                     mscratch = new_val;
                     break;
                 case CSR_MEPC:
-                    mepc = new_val & ~3u;
+                    mepc = new_val & ~3U;
                     break;
                 case CSR_MCAUSE:
                     mcause = new_val;
@@ -1374,261 +1359,326 @@ public:
                     mtval = new_val;
                     break;
                 case CSR_MIP:
-                    mip_ssip    = (new_val >> 1) & 1u;
-                    mip_stip    = (new_val >> 5) & 1u;
-                    mip_seip_sw = (new_val >> 9) & 1u;
+                    mip_ssip    = static_cast<uint8_t>((new_val >> 1) & 1U);
+                    mip_stip    = static_cast<uint8_t>((new_val >> 5) & 1U);
+                    mip_seip_sw = static_cast<uint8_t>((new_val >> 9) & 1U);
                     break;
                 case CSR_MCYCLE:
-                    next_mcycle = (next_mcycle & 0xFFFFFFFF00000000ULL) | uint64_t(new_val);
+                    mcycle = (mcycle & 0xFFFFFFFF00000000ULL) | new_val;
                     break;
                 case CSR_MCYCLEH:
-                    next_mcycle = (uint64_t(new_val) << 32) | (next_mcycle & 0xFFFFFFFFULL);
+                    mcycle = (mcycle & 0x00000000FFFFFFFFULL) | (static_cast<uint64_t>(new_val) << 32);
                     break;
                 case CSR_MINSTRET:
-                    next_minstret = (next_minstret & 0xFFFFFFFF00000000ULL) | uint64_t(new_val);
+                    minstret = (minstret & 0xFFFFFFFF00000000ULL) | new_val;
                     break;
                 case CSR_MINSTRETH:
-                    next_minstret = (uint64_t(new_val) << 32) | (next_minstret & 0xFFFFFFFFULL);
+                    minstret = (minstret & 0x00000000FFFFFFFFULL) | (static_cast<uint64_t>(new_val) << 32);
                     break;
                 case CSR_MHPMCOUNTER3:
-                    next_mhpm3 = (next_mhpm3 & 0xFFFFFFFF00000000ULL) | uint64_t(new_val);
+                    mhpmcounter3 = (mhpmcounter3 & 0xFFFFFFFF00000000ULL) | new_val;
                     break;
                 case CSR_MHPMCOUNTER3H:
-                    next_mhpm3 = (uint64_t(new_val) << 32) | (next_mhpm3 & 0xFFFFFFFFULL);
+                    mhpmcounter3 = (mhpmcounter3 & 0x00000000FFFFFFFFULL) | (static_cast<uint64_t>(new_val) << 32);
                     break;
                 case CSR_MHPMCOUNTER4:
-                    next_mhpm4 = (next_mhpm4 & 0xFFFFFFFF00000000ULL) | uint64_t(new_val);
+                    mhpmcounter4 = (mhpmcounter4 & 0xFFFFFFFF00000000ULL) | new_val;
                     break;
                 case CSR_MHPMCOUNTER4H:
-                    next_mhpm4 = (uint64_t(new_val) << 32) | (next_mhpm4 & 0xFFFFFFFFULL);
+                    mhpmcounter4 = (mhpmcounter4 & 0x00000000FFFFFFFFULL) | (static_cast<uint64_t>(new_val) << 32);
                     break;
                 default:
                     break;
             }
         }
+    }
 
-        mcycle       = next_mcycle;
-        minstret     = next_minstret;
-        mhpmcounter3 = next_mhpm3;
-        mhpmcounter4 = next_mhpm4;
-        fflags       = next_fflags;
+    std::string compare_outputs(const CSR_File_InTx& in, const CSR_File_OutTx& got, const CSR_File_OutTx& exp) {
+        std::ostringstream diff;
+        auto chk32 = [&](const char* name, uint32_t g, uint32_t e) {
+            if (g != e) diff << " " << name << "(exp=" << dv::fmt_hex32(e) << " got=" << dv::fmt_hex32(g) << ")";
+        };
+        auto chk8 = [&](const char* name, uint8_t g, uint8_t e) {
+            if (g != e) diff << " " << name << "(exp=" << static_cast<int>(e) << " got=" << static_cast<int>(g) << ")";
+        };
+
+        chk32("csr_rdata",      got.csr_rdata,        exp.csr_rdata);
+        chk8 ("csr_illegal",    got.csr_illegal,      exp.csr_illegal);
+        chk32("trap_target_pc", got.trap_target_pc,   exp.trap_target_pc);
+        chk8 ("trap_to_smode",  got.trap_to_smode,    exp.trap_to_smode);
+        chk32("mepc_out",       got.mepc_out,         exp.mepc_out);
+        chk32("sepc_out",       got.sepc_out,         exp.sepc_out);
+        chk8 ("irq_pending",    got.irq_pending,      exp.irq_pending);
+        chk8 ("irq_cause",      got.irq_cause,        exp.irq_cause);
+        chk8 ("irq_to_smode",   got.irq_to_smode,     exp.irq_to_smode);
+        chk8 ("frm_out",        got.frm_out,          exp.frm_out);
+        chk8 ("priv_mode_out",  got.priv_mode_out,    exp.priv_mode_out);
+        chk32("satp_out",       got.satp_out,         exp.satp_out);
+        chk8 ("sum",            got.mstatus_sum_out,  exp.mstatus_sum_out);
+        chk8 ("mxr",            got.mstatus_mxr_out,  exp.mstatus_mxr_out);
+        chk8 ("tvm",            got.mstatus_tvm_out,  exp.mstatus_tvm_out);
+        chk8 ("tw",             got.mstatus_tw_out,   exp.mstatus_tw_out);
+        chk8 ("tsr",            got.mstatus_tsr_out,  exp.mstatus_tsr_out);
+        chk8 ("mprv",           got.mstatus_mprv_out, exp.mstatus_mprv_out);
+        chk8 ("mpp",            got.mstatus_mpp_out,  exp.mstatus_mpp_out);
+
+        std::string ds = diff.str();
+        if (ds.empty()) return "PASS";
+
+        std::cerr << "[FAIL] Cycle=" << got.complete_cycle
+                  << " SEQ#" << got.seq_id
+                  << " addr=" << dv::fmt_hex(in.csr_addr, 3)
+                  << " req=" << static_cast<int>(in.csr_req)
+                  << " we=" << static_cast<int>(in.csr_we)
+                  << " cmd=" << static_cast<int>(in.csr_cmd)
+                  << " wdata=" << dv::fmt_hex32(in.csr_wdata)
+                  << " commit=" << static_cast<int>(in.csr_commit)
+                  << " trap=" << static_cast<int>(in.trap_valid)
+                  << " mret=" << static_cast<int>(in.mret_valid)
+                  << " sret=" << static_cast<int>(in.sret_valid)
+                  << " |" << ds << "\n";
+        return "FAIL [" + ds.substr(1) + "]";
+    }
+
+    // Monitor callbacks (for dv::SingleCycleMonitor)
+    void on_reset() {
+        pending_in.clear();
+        reset_state();
+        cov.hit("reset/sync");
     }
 
     void write_input(const CSR_File_InTx& in_tx) {
         pending_in[in_tx.seq_id] = in_tx;
     }
 
-    bool verify_reset(const CSR_File_OutTx& out) {
-        reset_state();
-        std::ostringstream oss;
-        auto chk = [&](const char* name, uint32_t exp, uint32_t got) {
-            if (exp != got) {
-                if (!oss.str().empty()) oss << "; ";
-                oss << name << " exp=0x" << std::hex << exp << " got=0x" << got << std::dec;
-            }
-        };
-        chk("priv_mode_out",    priv_mode, out.priv_mode_out);
-        chk("mepc_out",         mepc,      out.mepc_out);
-        chk("sepc_out",         sepc,      out.sepc_out);
-        chk("frm_out",          frm,       out.frm_out);
-        chk("satp_out",         satp,      out.satp_out);
-        chk("mstatus_sum_out",  m_sum,     out.mstatus_sum_out);
-        chk("mstatus_mxr_out",  m_mxr,     out.mstatus_mxr_out);
-        chk("mstatus_tvm_out",  m_tvm,     out.mstatus_tvm_out);
-        chk("mstatus_tw_out",   m_tw,      out.mstatus_tw_out);
-        chk("mstatus_tsr_out",  m_tsr,     out.mstatus_tsr_out);
-        chk("mstatus_mprv_out", m_mprv,    out.mstatus_mprv_out);
-        chk("mstatus_mpp_out",  m_mpp,     out.mstatus_mpp_out);
-
-        last_err = oss.str();
-        if (!last_err.empty()) {
-            fail_count++;
-            std::cerr << "[FAIL] RESET cycle=" << out.complete_cycle << " " << last_err << "\n";
-            return false;
-        }
-        return true;
-    }
-
-    bool write_output(const CSR_File_OutTx& out) {
-        auto it = pending_in.find(out.seq_id);
+    std::string write_output(const CSR_File_OutTx& out_tx) {
+        auto it = pending_in.find(out_tx.seq_id);
         if (it == pending_in.end()) {
             fail_count++;
-            last_err = "Unrecorded seq_id";
-            std::cerr << "[CHECKER-ERROR] Unexpected output for unrecorded seq_id=" << out.seq_id << "\n";
-            return false;
+            std::cerr << "[CHECKER-ERROR] Unexpected output for unrecorded seq_id=" << out_tx.seq_id << "\n";
+            return "FAIL [Unknown SeqID]";
         }
-        const CSR_File_InTx in = it->second;
+        const CSR_File_InTx in_tx = it->second;
         pending_in.erase(it);
+        total_checked++;
 
-        // 1. Evaluate pre-edge combinational expectations
-        uint32_t exp_rdata = eval_csr_rdata(in);
-        uint8_t  exp_ill   = eval_csr_illegal(in);
-        uint8_t  exp_trap_to_smode = (priv_mode != csr_spec::PRIV_M) &&
-            (in.trap_is_irq ? ((mideleg >> in.trap_cause) & 1u) : ((medeleg >> in.trap_cause) & 1u));
-        uint32_t active_tvec = exp_trap_to_smode ? stvec : mtvec;
-        uint32_t tvec_base   = active_tvec & ~3u;
-        uint32_t exp_trap_target = (in.trap_is_irq && ((active_tvec & 3u) == 1u))
-            ? (tvec_base + (uint32_t(in.trap_cause & 0xFu) << 2))
-            : tvec_base;
-
-        uint8_t exp_irq_pending = 0, exp_irq_cause = 0, exp_irq_to_smode = 0;
-        eval_irq(in, exp_irq_pending, exp_irq_cause, exp_irq_to_smode);
-
-        // 2. Step golden architectural state across posedge clk
-        step_state(in, exp_rdata, exp_ill, exp_trap_to_smode);
-
-        // 3. Compare all pre-edge and post-edge outputs
-        std::ostringstream oss;
-        auto chk = [&](const char* name, uint32_t exp, uint32_t got) {
-            if (exp != got) {
-                if (!oss.str().empty()) oss << "; ";
-                oss << name << " exp=0x" << std::hex << exp << " got=0x" << got << std::dec;
-            }
-        };
-
-        chk("csr_rdata",        exp_rdata,         out.csr_rdata);
-        chk("csr_illegal",      exp_ill,           out.csr_illegal);
-        chk("trap_to_smode",    exp_trap_to_smode, out.trap_to_smode);
-        chk("trap_target_pc",   exp_trap_target,   out.trap_target_pc);
-        chk("irq_pending",      exp_irq_pending,   out.irq_pending);
-        chk("irq_cause",        exp_irq_cause,     out.irq_cause);
-        chk("irq_to_smode",     exp_irq_to_smode,  out.irq_to_smode);
-
-        chk("priv_mode_out",    priv_mode,         out.priv_mode_out);
-        chk("mepc_out",         mepc,              out.mepc_out);
-        chk("sepc_out",         sepc,              out.sepc_out);
-        chk("frm_out",          frm,               out.frm_out);
-        chk("satp_out",         satp,              out.satp_out);
-        chk("mstatus_sum_out",  m_sum,             out.mstatus_sum_out);
-        chk("mstatus_mxr_out",  m_mxr,             out.mstatus_mxr_out);
-        chk("mstatus_tvm_out",  m_tvm,             out.mstatus_tvm_out);
-        chk("mstatus_tw_out",   m_tw,              out.mstatus_tw_out);
-        chk("mstatus_tsr_out",  m_tsr,             out.mstatus_tsr_out);
-        chk("mstatus_mprv_out", m_mprv,            out.mstatus_mprv_out);
-        chk("mstatus_mpp_out",  m_mpp,             out.mstatus_mpp_out);
-
-        last_err = oss.str();
-        if (last_err.empty()) {
+        CSR_File_OutTx exp = eval_expected(in_tx, true);
+        std::string verdict = compare_outputs(in_tx, out_tx, exp);
+        if (verdict == "PASS") {
             pass_count++;
-            return true;
         } else {
             fail_count++;
-            std::cerr << "[FAIL] seq_id=" << in.seq_id << " cycle=" << out.complete_cycle
-                      << " addr=0x" << std::hex << in.csr_addr << std::dec
-                      << " " << last_err << "\n";
-            return false;
         }
+
+        // Advance golden model synchronous state for the upcoming posedge clk
+        step_sync(in_tx);
+        return verdict;
+    }
+
+    std::string check_idle(const CSR_File_InTx& in_tx, const CSR_File_OutTx& out_tx, uint64_t /*cycle_num*/) {
+        CSR_File_OutTx exp = eval_expected(in_tx, false);
+        std::string verdict = compare_outputs(in_tx, out_tx, exp);
+        if (verdict != "PASS") {
+            total_checked++;
+            fail_count++;
+        }
+        // Advance golden model synchronous state (mcycle still increments on idle cycles)
+        step_sync(in_tx);
+        return (verdict == "PASS") ? "IDLE" : verdict;
     }
 };
 
 // ============================================================================
-// Main Simulation Harness
+// 4. PASSIVE PIN ADAPTER (Strictly const VCSR_File_dv* ONLY)
+// ============================================================================
+struct CSR_File_PinAdapter {
+    static bool is_reset(const VCSR_File_dv* d) {
+        return (d->reset & 1U) != 0U;
+    }
+
+    static bool is_req_active(const VCSR_File_dv* d) {
+        return (d->csr_req || d->csr_commit || d->trap_valid || d->mret_valid || d->sret_valid ||
+                d->fpu_fflags_we || d->instret_inc || d->l1i_miss_inc || d->l1d_miss_inc ||
+                d->msip_irq || d->mtip_irq || d->meip_irq || d->seip_irq);
+    }
+
+    static CSR_File_InTx sample_in(const VCSR_File_dv* d) {
+        CSR_File_InTx in{};
+        in.assert_reset  = (d->reset & 1U) != 0U;
+        in.csr_addr      = static_cast<uint16_t>(d->csr_addr & 0xFFFU);
+        in.csr_req       = static_cast<uint8_t>(d->csr_req & 1U);
+        in.csr_we        = static_cast<uint8_t>(d->csr_we & 1U);
+        in.csr_cmd       = static_cast<uint8_t>(d->csr_cmd & 3U);
+        in.csr_wdata     = d->csr_wdata;
+        in.csr_commit    = static_cast<uint8_t>(d->csr_commit & 1U);
+        in.trap_valid    = static_cast<uint8_t>(d->trap_valid & 1U);
+        in.trap_is_irq   = static_cast<uint8_t>(d->trap_is_irq & 1U);
+        in.trap_cause    = static_cast<uint8_t>(d->trap_cause & 0xFU);
+        in.trap_pc       = d->trap_pc;
+        in.trap_tval     = d->trap_tval;
+        in.mret_valid    = static_cast<uint8_t>(d->mret_valid & 1U);
+        in.sret_valid    = static_cast<uint8_t>(d->sret_valid & 1U);
+        in.msip_irq      = static_cast<uint8_t>(d->msip_irq & 1U);
+        in.mtip_irq      = static_cast<uint8_t>(d->mtip_irq & 1U);
+        in.meip_irq      = static_cast<uint8_t>(d->meip_irq & 1U);
+        in.seip_irq      = static_cast<uint8_t>(d->seip_irq & 1U);
+        in.fpu_fflags_we = static_cast<uint8_t>(d->fpu_fflags_we & 1U);
+        in.fpu_fflags_in = static_cast<uint8_t>(d->fpu_fflags_in & 0x1FU);
+        in.instret_inc   = static_cast<uint8_t>(d->instret_inc & 1U);
+        in.l1i_miss_inc  = static_cast<uint8_t>(d->l1i_miss_inc & 1U);
+        in.l1d_miss_inc  = static_cast<uint8_t>(d->l1d_miss_inc & 1U);
+        in.mtime_in      = d->mtime_in;
+        return in;
+    }
+
+    static CSR_File_OutTx sample_out(const VCSR_File_dv* d) {
+        CSR_File_OutTx out{};
+        out.csr_rdata        = d->csr_rdata;
+        out.csr_illegal      = static_cast<uint8_t>(d->csr_illegal & 1U);
+        out.trap_target_pc   = d->trap_target_pc;
+        out.trap_to_smode    = static_cast<uint8_t>(d->trap_to_smode & 1U);
+        out.mepc_out         = d->mepc_out;
+        out.sepc_out         = d->sepc_out;
+        out.irq_pending      = static_cast<uint8_t>(d->irq_pending & 1U);
+        out.irq_cause        = static_cast<uint8_t>(d->irq_cause & 0xFU);
+        out.irq_to_smode     = static_cast<uint8_t>(d->irq_to_smode & 1U);
+        out.frm_out          = static_cast<uint8_t>(d->frm_out & 7U);
+        out.priv_mode_out    = static_cast<uint8_t>(d->priv_mode_out & 3U);
+        out.satp_out         = d->satp_out;
+        out.mstatus_sum_out  = static_cast<uint8_t>(d->mstatus_sum_out & 1U);
+        out.mstatus_mxr_out  = static_cast<uint8_t>(d->mstatus_mxr_out & 1U);
+        out.mstatus_tvm_out  = static_cast<uint8_t>(d->mstatus_tvm_out & 1U);
+        out.mstatus_tw_out   = static_cast<uint8_t>(d->mstatus_tw_out & 1U);
+        out.mstatus_tsr_out  = static_cast<uint8_t>(d->mstatus_tsr_out & 1U);
+        out.mstatus_mprv_out = static_cast<uint8_t>(d->mstatus_mprv_out & 1U);
+        out.mstatus_mpp_out  = static_cast<uint8_t>(d->mstatus_mpp_out & 3U);
+        return out;
+    }
+};
+
+using CSR_File_Monitor = dv::SingleCycleMonitor<
+    VCSR_File_dv, CSR_File_InTx, CSR_File_OutTx, CSR_File_PinAdapter>;
+
+// ============================================================================
+// Aligned Trace Column Formatter
+// ============================================================================
+static std::string format_trace_cols(const CSR_File_InTx& in, const CSR_File_OutTx& out, bool is_reset) {
+    std::ostringstream oss;
+    oss << dv::fmt_seq_id(in.seq_id, is_reset) << "|";
+    if (is_reset) {
+        oss << "  -  |   -   |  - |     -      |     -      |  -  |  -  |";
+    } else {
+        oss << "  " << csr_spec::priv_name(out.priv_mode_out) << "  |";
+        if (in.csr_req) {
+            oss << " " << dv::fmt_hex(in.csr_addr, 3) << " |"
+                << " " << csr_spec::cmd_name(in.csr_cmd) << " |"
+                << " " << (in.csr_we ? dv::fmt_hex32(in.csr_wdata) : "    -     ") << " |"
+                << " " << dv::fmt_hex32(out.csr_rdata) << " |"
+                << "  " << (out.csr_illegal ? "1" : "0") << "  |";
+        } else {
+            oss << "   -   |  - |     -      |     -      |  -  |";
+        }
+        if (out.irq_pending) {
+            oss << " " << (out.irq_to_smode ? "S" : "M") << ":" << std::setw(2) << std::setfill('0')
+                << static_cast<int>(out.irq_cause) << "|";
+        } else {
+            oss << "  -  |";
+        }
+    }
+    return oss.str();
+}
+
+// ============================================================================
+// Main Simulation Entry Point
 // ============================================================================
 int main(int argc, char** argv) {
-    Verilated::commandArgs(argc, argv);
-    uint32_t seed = 0;
-    bool seed_provided = false;
-    bool vcd_trace = false;
-    std::string trace_file_path = "../CSR_File.trace";
+    auto opt = dv::parse_dv_cli(argc, argv, "../CSR_File.trace");
+    dv::SimContext<VCSR_File_dv> sim(opt.vcd_trace, "CSR_File_waveform.vcd");
 
-    for (int i = 1; i < argc; ++i) {
-        std::string arg = argv[i];
-        if (arg == "--trace" || arg == "--vcd") {
-            vcd_trace = true;
-        } else if (arg == "--trace-file" && i + 1 < argc) {
-            trace_file_path = argv[++i];
-        } else if (arg == "--seed" && i + 1 < argc) {
-            seed = static_cast<uint32_t>(std::stoul(argv[++i], nullptr, 0));
-            seed_provided = true;
-        }
-    }
-    if (!seed_provided) {
-        std::random_device rd;
-        seed = rd();
-        if (seed == 0) seed = 1;
-    }
+    CSR_File_Generator gen;
+    gen.generate(opt.seed, opt.len);
+    CSR_File_Driver  drv;
+    CSR_File_Monitor mon(sim.dut.get());
+    CSR_File_Checker chk;
+    dv::CycleTraceLogger log;
 
-    VCSR_File_dv* dut = new VCSR_File_dv;
-    VerilatedVcdC* tfp = nullptr;
-    if (vcd_trace) {
-        Verilated::traceEverOn(true);
-        tfp = new VerilatedVcdC;
-        dut->trace(tfp, 99);
-        tfp->open("CSR_File_waveform.vcd");
+    // Exact column widths:
+    //  Cycle(12) | SeqID(10) |Priv(5)| Addr(7)|Cmd(4)|  WData(12) |  RData(12) |Ill(5)|IRQ(5)| Event & Verdict
+    const std::string hdr = "   Cycle    |  SeqID   |Priv |  Addr |Cmd |   WData    |   RData    | Ill | IRQ | Event & Verdict";
+    const std::string sep = "------------+----------+-----+-------+----+------------+------------+-----+-----+---------------------------";
+    if (!log.open(opt.trace_file_path, "CSR_File", opt.seed, hdr, sep, 108, 10)) return 1;
+
+    // Initial synchronous reset (3 cycles)
+    for (int r = 0; r < 3; ++r) {
+        CSR_File_InTx rtx = CSR_File_Generator::make_reset("INIT_RESET");
+        drv.drive(sim.dut.get(), rtx);
+        sim.eval();
+        CSR_File_InTx  mon_in{};
+        CSR_File_OutTx mon_out{};
+        std::string verdict;
+        mon.sample(sim.cycle, chk, mon_in, mon_out, verdict);
+        log.log_row(sim.cycle, true, "RESET", format_trace_cols(mon_in, mon_out, true), "DUT Reset asserted");
+        sim.tick();
     }
 
-    CSR_File_Generator   gen;
-    CSR_File_Driver      drv(dut);
-    CSR_File_InMonitor   in_mon(dut);
-    CSR_File_OutMonitor  out_mon(dut);
-    CSR_File_Checker     chk;
-    CSR_File_TraceLogger logger;
-
-    gen.generate(seed);
-    logger.open(trace_file_path, seed);
-
-    uint64_t sim_time = 0;
-    uint64_t cycle = 0;
-
+    // Main stimulus loop
     while (gen.has_next()) {
         CSR_File_InTx tx = gen.next();
+        drv.drive(sim.dut.get(), tx);
+        sim.eval();
 
-        // Low half-cycle: Drive inputs and let combinational paths settle
-        dut->clk = 0;
-        drv.drive(tx);
-        dut->eval();
-        if (tfp) tfp->dump(sim_time);
-        sim_time += 5;
-
-        // Passive monitors sample settled inputs & pre-edge combinational outputs
-        CSR_File_InTx  mon_in = in_mon.sample(cycle);
+        CSR_File_InTx  mon_in{};
         CSR_File_OutTx mon_out{};
-        if (!mon_in.reset) {
-            chk.write_input(mon_in);
-            out_mon.sample_pre_edge(mon_out, mon_in.seq_id);
-        }
+        std::string verdict;
+        mon.sample(sim.cycle, chk, mon_in, mon_out, verdict);
 
-        // Rising edge: synchronous state transition
-        dut->clk = 1;
-        dut->eval();
-        if (tfp) tfp->dump(sim_time);
-        sim_time += 5;
+        bool is_rst  = CSR_File_PinAdapter::is_reset(sim.dut.get());
+        bool is_idle = (!is_rst && mon_in.seq_id == 0 && verdict == "IDLE");
+        std::string cols = format_trace_cols(mon_in, mon_out, is_rst);
 
-        // Passive output monitor samples post-edge registered outputs
-        out_mon.sample_post_edge(mon_out, cycle);
-
-        if (mon_in.reset) {
-            bool ok = chk.verify_reset(mon_out);
-            logger.log_reset_cycle(cycle, mon_out.priv_mode_out, ok, chk.last_err);
+        if (is_rst) {
+            log.log_row(sim.cycle, true, "RESET", cols, "DUT Reset asserted");
+        } else if (is_idle) {
+            log.log_row(sim.cycle, true, "IDLE", cols, "IDLE");
         } else {
-            bool ok = chk.write_output(mon_out);
-            logger.log_active_cycle(cycle, mon_in, mon_out, ok,
-                                    ok ? "PASS" : ("FAIL [" + chk.last_err + "]"));
+            std::ostringstream ev;
+            if (mon_in.trap_valid)      ev << "TRAP(" << (mon_in.trap_is_irq ? "IRQ" : "EXC") << ":" << static_cast<int>(mon_in.trap_cause) << ") ";
+            else if (mon_in.mret_valid) ev << "MRET ";
+            else if (mon_in.sret_valid) ev << "SRET ";
+            else if (mon_in.csr_req)    ev << (mon_in.csr_commit && mon_in.csr_we ? "CSR_WR " : "CSR_RD ");
+            else                        ev << "EVENT ";
+            ev << "-> " << dv::CycleTraceLogger::strip_pass_details(verdict);
+            log.log_row(sim.cycle, false, "", cols, ev.str());
         }
 
-        cycle++;
+        sim.tick();
     }
 
-    logger.close(chk.pass_count, chk.fail_count);
-
-    if (tfp) {
-        tfp->close();
-        delete tfp;
+    // Final idle drain cycle to observe last synchronous commit
+    {
+        CSR_File_InTx idle = CSR_File_Generator::make_idle(0, "FINAL_IDLE");
+        drv.drive(sim.dut.get(), idle);
+        sim.eval();
+        CSR_File_InTx  mon_in{};
+        CSR_File_OutTx mon_out{};
+        std::string verdict;
+        mon.sample(sim.cycle, chk, mon_in, mon_out, verdict);
+        log.log_row(sim.cycle, true, "IDLE", format_trace_cols(mon_in, mon_out, false),
+                    (verdict == "IDLE") ? "IDLE" : verdict);
+        sim.tick();
     }
-    delete dut;
 
-    int total_seq = chk.pass_count + chk.fail_count;
-    std::cout << "========================================================\n";
-    std::cout << " CSR_File Layered Black-Box DV Summary\n";
-    std::cout << "--------------------------------------------------------\n";
-    std::cout << " Test Seed          : 0x" << std::hex << std::uppercase << std::setw(8) << std::setfill('0') << seed
-              << std::dec << std::nouppercase << " (" << seed << ")\n";
-    std::cout << " Cycles Simulated   : " << cycle << "\n";
-    std::cout << " Sequences Verified : " << total_seq << "\n";
-    std::cout << " Passed             : " << chk.pass_count << "\n";
-    std::cout << " Failed             : " << chk.fail_count << "\n";
-    std::cout << " Trace File         : verif/Top_Level/CSR_File/CSR_File.trace\n";
-    std::cout << "========================================================\n";
+    std::ostringstream cov_str;
+    cov_str << "Coverage=" << chk.cov.covered_bins() << "/" << chk.cov.total_bins() << " bins";
+    log.log_footer(opt.seed, sim.cycle, chk.total_checked, chk.pass_count, chk.fail_count, cov_str.str());
 
-    return (chk.fail_count == 0) ? 0 : 1;
+    chk.cov.write_json(opt.cov_out_path, "CSR_File", opt.seed, sim.cycle,
+                       chk.total_checked, chk.pass_count, chk.fail_count);
+
+    dv::print_dv_summary("CSR_File", opt.seed, sim.cycle, chk.total_checked,
+                         chk.pass_count, chk.fail_count,
+                         "verif/Top_Level/CSR_File/CSR_File.trace",
+                         {{"Functional Coverage", cov_str.str()}});
+
+    return (chk.fail_count == 0 && chk.total_checked > 0) ? 0 : 1;
 }
