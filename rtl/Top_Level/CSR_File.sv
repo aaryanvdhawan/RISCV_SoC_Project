@@ -375,9 +375,9 @@ module CSR_File #(
         counter_denied = 1'b0;
         if (is_u_counter) begin
             if (priv_mode_q == PRIV_S) begin
-                counter_denied = !mcounteren_q[csr_addr[2:0]];
+                counter_denied = !mcounteren_q[{2'b00, csr_addr[2:0]}];
             end else if (priv_mode_q == PRIV_U) begin
-                counter_denied = !mcounteren_q[csr_addr[2:0]] || !scounteren_q[csr_addr[2:0]];
+                counter_denied = !mcounteren_q[{2'b00, csr_addr[2:0]}] || !scounteren_q[{2'b00, csr_addr[2:0]}];
             end
         end
     end
@@ -453,7 +453,7 @@ module CSR_File #(
     logic [31:0] active_tvec;
 
     assign trap_to_smode = (priv_mode_q != PRIV_M) &&
-                           (trap_is_irq ? mideleg_q[trap_cause] : medeleg_q[trap_cause]);
+                           (trap_is_irq ? mideleg_q[{1'b0, trap_cause}] : medeleg_q[{1'b0, trap_cause}]);
 
     assign active_tvec = trap_to_smode ? stvec_q : mtvec_q;
 

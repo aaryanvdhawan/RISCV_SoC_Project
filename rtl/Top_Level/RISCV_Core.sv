@@ -210,9 +210,18 @@ module RISCV_Core (
     // Control Unit
     logic FpRegWrite_ID, fpuOp_ID, fpPrecision_ID;
     logic uses_int_rs1_ID, uses_int_rs2_ID, uses_fp_rs1_ID, uses_fp_rs2_ID, uses_fp_rs3_ID;
+    logic        csr_op_valid_ID, csr_use_imm_ID, csr_we_ID;
+    logic [1:0]  csr_cmd_ID;
+    logic        sys_ecall_ID, sys_ebreak_ID, sys_mret_ID, sys_sret_ID, sys_wfi_ID;
+    logic        sys_sfence_vma_ID, sys_fence_i_ID, illegal_instr_ID;
     ControlUnit control_unit (
         .opcode(opcode),
         .funct7(funct7),
+        .funct3(funct3),
+        .rs1(rs1_ID),
+        .rs2(rs2_ID),
+        .rd(rd_ID),
+        .funct12(instr_ID[31:20]),
         .regWrite(RegWrite_ID),
         .memWrite(MemWrite_ID),
         .branch(branch_ID),
@@ -228,8 +237,25 @@ module RISCV_Core (
         .uses_int_rs2(uses_int_rs2_ID),
         .uses_fp_rs1(uses_fp_rs1_ID),
         .uses_fp_rs2(uses_fp_rs2_ID),
-        .uses_fp_rs3(uses_fp_rs3_ID)
+        .uses_fp_rs3(uses_fp_rs3_ID),
+        .csr_op_valid(csr_op_valid_ID),
+        .csr_cmd(csr_cmd_ID),
+        .csr_use_imm(csr_use_imm_ID),
+        .csr_we(csr_we_ID),
+        .sys_ecall(sys_ecall_ID),
+        .sys_ebreak(sys_ebreak_ID),
+        .sys_mret(sys_mret_ID),
+        .sys_sret(sys_sret_ID),
+        .sys_wfi(sys_wfi_ID),
+        .sys_sfence_vma(sys_sfence_vma_ID),
+        .sys_fence_i(sys_fence_i_ID),
+        .illegal_instr(illegal_instr_ID)
     );
+    // Stage 2.2 decoded SYSTEM/illegal outputs (connected to trap/CSR pipeline in Stage 2.4)
+    logic _unused_ctrl_stage22;
+    assign _unused_ctrl_stage22 = &{1'b0, csr_op_valid_ID, csr_cmd_ID, csr_use_imm_ID, csr_we_ID,
+                                    sys_ecall_ID, sys_ebreak_ID, sys_mret_ID, sys_sret_ID,
+                                    sys_wfi_ID, sys_sfence_vma_ID, sys_fence_i_ID, illegal_instr_ID};
 
     // ALU Control
     ALUControl alu_control (
