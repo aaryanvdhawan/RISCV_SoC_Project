@@ -44,7 +44,9 @@ Every unit testbench (`verif/<Stage>/<Module>/<Module>_tb.cpp`) follows a decoup
 
 ## 3. Running Tests & Inspecting Coverage
 
-All commands are run from the repository root via `.agents/skills/verilator-dv/scripts/dv_manager.py`:
+All commands are run from the repository root.
+
+### Unit DV & Coverage (`dv_manager.py`)
 
 ```bash
 # List all documented modules and their DV status
@@ -60,6 +62,38 @@ python3 .agents/skills/verilator-dv/scripts/dv_manager.py regress --all --num-se
 python3 .agents/skills/verilator-dv/scripts/dv_manager.py coverage
 python3 .agents/skills/verilator-dv/scripts/dv_manager.py coverage --module L1D_Cache_64
 python3 .agents/skills/verilator-dv/scripts/dv_manager.py coverage --holes
+```
+
+### System Simulation (`RISCV_SoC_sim` & Legacy SV BIST)
+
+```bash
+# Run all modular RV32IMFD assembly tests (tests/isa/*.S) in fast AXI4 mode
+./flow.py sys-sim
+
+# Run all system tests across all 3 AXI4 wait-state profiles (fast, slow_wr, rand_bp)
+./flow.py sys-sim --all-modes
+
+# Run a specific .S, .hex, or .bin test with VCD waveform dump
+./flow.py sys-sim tests/isa/04_l1d_cache.S --axi-mode rand_bp --vcd
+
+# Run the legacy SystemVerilog BootROM BIST testbench
+CCACHE_DISABLE=1 ./flow.py verilator Testbenches/RISCV_Core_InOrder_tb.sv --no-vcd
+```
+
+### Full CI Verification Suite
+
+```bash
+# 1. RTL lint (zero errors)
+./flow.py verilator lint
+
+# 2. 10-seed black-box unit DV regression across all verified modules
+python3 .agents/skills/verilator-dv/scripts/dv_manager.py regress --all --num-seeds 10 --vcd-on-fail
+
+# 3. Scalable system simulation across all AXI4 wait-state profiles
+./flow.py sys-sim --all-modes
+
+# 4. Legacy SystemVerilog BootROM BIST
+CCACHE_DISABLE=1 ./flow.py verilator Testbenches/RISCV_Core_InOrder_tb.sv --no-vcd
 ```
 
 ---
