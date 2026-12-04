@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Fetch",
   "source_file": "rtl/Fetch/L1_Instr_cache.sv",
-  "file_sha256": "554369b028b58c37e16f3b7f72d886ff6053833c3883c3fc5e872b364082f34a",
-  "module_sha256": "618cb75ab59fe560c2f5254f18ebc5b967fdd7b7058c6f0a40e267b9da0c687d",
-  "last_updated": "2026-12-03 00:47 UTC",
+  "file_sha256": "969031c4e0632b8ea13e57e1cf7c8182743f8d91688ef5332cf81f91ff5ad0a1",
+  "module_sha256": "b3362c62ea96568817e771415ff26d2d3348cf793c38ad8e3e7536eaa590e117",
+  "last_updated": "2026-12-04 03:22 UTC",
   "overview": "1KB 2-way set-associative L1 Instruction Cache (32 sets x 2 ways x 16-byte cache lines) backed by two synchronous single-port 128x32-bit SRAM macros (`sram_sp_32x128`), flip-flop tag/valid arrays, and lookahead pre-read tag/valid shadow registers (`way_tag_q`, `way_valid_q`). Uses lookahead addressing (`cpu_next_pc`) in `COMPARE` and `ALLOCATE` to synchronously pre-read both SRAM data and set tag/valid shadows in parallel, delivering 32-bit instructions in zero stall cycles on a cache hit with minimal tag-compare critical path, and fetches 16-byte cache lines via 4-beat 32-bit `INCR` AXI4 read bursts written directly into the target way's SRAM on a cache miss.",
   "hierarchy": {
     "instantiated_by": [
@@ -83,6 +83,13 @@
       "description": "Active-high instruction fetch request indicator from the CPU (tied high in `RISCV_Core`)."
     },
     {
+      "name": "cache_inv_all",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Synchronous full cache invalidation strobe (FENCE.I)"
+    },
+    {
       "name": "cpu_instr_out",
       "direction": "output",
       "type": "logic",
@@ -94,7 +101,21 @@
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Active-high pipeline stall output asserted whenever `cpu_req_valid && (!cache_hit || state != COMPARE)`."
+      "description": "Active-high pipeline stall output asserted whenever `cpu_req_valid && (!cache_hit || state != COMPARE) && !cpu_bus_fault`. Deasserted for 1 cycle on `ALLOCATE` when `cpu_bus_fault` is asserted so IF captures the Instruction Access Fault."
+    },
+    {
+      "name": "cpu_bus_fault",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "1-cycle pulse asserted during `ALLOCATE` when any beat of the 4-beat AXI4 refill returned `m_axi_rresp != 2'b00` (`SLVERR`/`DECERR`). Suppresses cache line allocation, drives `cpu_instr_out = 32'b0`, and releases `cpu_stall = 1'b0` for that cycle."
+    },
+    {
+      "name": "perf_miss_pulse",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "1-cycle pulse asserted in `COMPARE` when `cache_miss && !cache_inv_all` launches an instruction cache refill (feeds `CSR_File` `mhpmcounter3`)."
     },
     {
       "name": "m_axi_araddr",
@@ -150,7 +171,7 @@
       "direction": "input",
       "type": "logic",
       "width": "[1:0]",
-      "description": "2-bit AXI4 read response status."
+      "description": "2-bit AXI4 read response status (`2'b00` = `OKAY`; any non-zero value during `AXI_R_WAIT` latches `refill_err_q`, suppressing line allocation and asserting `cpu_bus_fault` for 1 cycle in `ALLOCATE`)."
     },
     {
       "name": "m_axi_rlast",
@@ -184,7 +205,7 @@
           "name": "COMPARE",
           "encoding": "0",
           "behavior": "Compares `cpu_pc[31:9]` against the registered lookahead tag/valid shadow registers (`hit_ways[w] = way_valid_q[w] && (way_tag_q[w] == tag)`), selects the synchronous SRAM output `sram_dout[way]` for `cpu_instr_out` (`32'b0` on miss), and issues both a lookahead SRAM read at `{cpu_next_pc[8:4], cpu_next_pc[3:2]}` and a lookahead tag/valid shadow capture from `tags[w][cpu_next_pc[8:4]]` and `valid[w][cpu_next_pc[8:4]]` for the next cycle.",
-          "transitions": "If `cache_miss` (`hit_ways == 2'b00 && cpu_req_valid`), latches `miss_tag <= tag` and `miss_index <= index` and transitions to `AXI_AR_REQ`; otherwise remains in `COMPARE`."
+          "transitions": "If `!cache_inv_all && cache_miss` (`hit_ways == 2'b00 && cpu_req_valid`), latches `miss_tag <= tag` and `miss_index <= index`, pulses `perf_miss_pulse = 1`, and transitions to `AXI_AR_REQ`; if `cache_inv_all` is asserted, clears all `valid[][]` and `way_valid_q[]` and remains in `COMPARE`."
         },
         {
           "name": "AXI_AR_REQ",
@@ -195,14 +216,14 @@
         {
           "name": "AXI_R_WAIT",
           "encoding": "2",
-          "behavior": "Asserts `m_axi_rready = 1'b1`. On each `m_axi_rvalid` beat, writes `m_axi_rdata` directly into `target_way`'s SRAM at `{miss_index, beat_count}` and increments `beat_count`.",
+          "behavior": "Asserts `m_axi_rready = 1'b1`. On each `m_axi_rvalid` beat, writes `m_axi_rdata` directly into `target_way`'s SRAM at `{miss_index, beat_count}`, latches `refill_err_q <= 1'b1` if `m_axi_rresp != 2'b00`, and increments `beat_count`.",
           "transitions": "When `m_axi_rvalid && m_axi_rlast`, transitions to `ALLOCATE`; otherwise stays in `AXI_R_WAIT`."
         },
         {
           "name": "ALLOCATE",
           "encoding": "3",
-          "behavior": "Updates `valid[target_way][miss_index] <= 1'b1` and `tags[target_way][miss_index] <= miss_tag`, toggles `target_way <= ~target_way`, issues a lookahead SRAM read at `{cpu_next_pc[8:4], cpu_next_pc[3:2]}`, and captures lookahead `way_tag_q`/`way_valid_q` for `cpu_next_pc[8:4]` with write-through bypass forwarding (`miss_tag`, `1'b1`) when `w == target_way && cpu_next_pc[8:4] == miss_index`.",
-          "transitions": "Unconditionally transitions back to `COMPARE` on the next clock edge to resolve the CPU hit in zero additional stall cycles."
+          "behavior": "If `!refill_err_q && !cache_inv_all`: updates `valid[target_way][miss_index] <= 1'b1` and `tags[target_way][miss_index] <= miss_tag`, toggles `target_way <= ~target_way`, and forwards bypass `(miss_tag, 1'b1)` to lookahead `way_tag_q`/`way_valid_q` when `w == target_way && cpu_next_pc[8:4] == miss_index`. If `refill_err_q == 1'b1`: suppresses allocation (`tags` and `target_way` unchanged) and invalidates `valid[target_way][miss_index] <= 1'b0` (and lookahead `way_valid_q <= 1'b0` on `miss_index`) since `AXI_R_WAIT` overwrote the victim's SRAM beats, asserts `cpu_bus_fault = 1'b1`, forces `cpu_instr_out = 32'b0`, and releases `cpu_stall = 1'b0` for 1 cycle. Clears `refill_err_q <= 1'b0`.",
+          "transitions": "Unconditionally transitions back to `COMPARE` on the next clock edge (resolving the CPU hit in zero additional stall cycles on clean refill, or completing the 1-cycle fault pulse on bus error)."
         }
       ]
     }
@@ -213,9 +234,9 @@
       "description": "Splits `cpu_pc` into a 23-bit tag (`[31:9]`) and 5-bit set index (`[8:4]`). During `COMPARE` and `ALLOCATE`, drives both `sram_sp_32x128` arrays with `{cpu_next_pc[8:4], cpu_next_pc[3:2]}` and simultaneously captures `way_tag_q[0:1]` and `way_valid_q[0:1]` from `cpu_next_pc[8:4]` (with `ALLOCATE` bypass forwarding on `miss_index`). On the following cycle in `COMPARE`, hit detection compares `cpu_pc[31:9]` directly against `way_tag_q[0:1]` (eliminating the 32:1 tag mux from the `COMPARE` critical path) and selects `sram_dout[way]` for `cpu_instr_out`. Note that `cpu_next_pc` must present the upcoming cycle's PC on the prior clock edge whenever `state` is `COMPARE` or `ALLOCATE` (including holding `cpu_next_pc == cpu_pc` across a miss refill)."
     },
     {
-      "section": "Direct AXI-to-SRAM Refill & Toggle Replacement",
-      "description": "Eliminates any 128-bit flip-flop line buffer by writing each incoming 32-bit AXI beat directly into `target_way`'s SRAM during `AXI_R_WAIT`. Toggles `target_way` on each `ALLOCATE` for lightweight round-robin/toggle way replacement."
+      "section": "AXI4 Bus Fault Handling & Full Cache Invalidation (`FENCE.I`)",
+      "description": "During `AXI_R_WAIT`, any beat with `m_axi_rresp != 2'b00` sets `refill_err_q`. In `ALLOCATE`, `refill_err_q == 1` suppresses line allocation (`tags` and `target_way` remain unchanged) and invalidates `valid[target_way][miss_index] <= 1'b0` (and lookahead `way_valid_q` on `miss_index`) so the overwritten victim way cannot produce a stale hit, while asserting `cpu_bus_fault = 1` and `cpu_stall = 0` for 1 cycle with `cpu_instr_out = 32'b0`. Asserting synchronous `cache_inv_all = 1` clears all `valid[0:1][0:31]` and `way_valid_q[0:1]` in a single cycle and suppresses allocation/miss-launch on that cycle."
     }
   ],
-  "documented_sha256": "618cb75ab59fe560c2f5254f18ebc5b967fdd7b7058c6f0a40e267b9da0c687d"
+  "documented_sha256": "b3362c62ea96568817e771415ff26d2d3348cf793c38ad8e3e7536eaa590e117"
 }

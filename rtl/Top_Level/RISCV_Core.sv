@@ -138,18 +138,23 @@ module RISCV_Core (
     end
 
     logic l1_stall;
+    logic l1i_bus_fault, l1i_miss_pulse;
+    logic l1d_bus_fault, l1d_miss_pulse;
     assign l1_stall = l1i_stall || l1d_stall;
     // --- 1. L1 Instruction Cache ---
     L1I_Cache l1_icache_inst (
-        .clk            (clk),
-        .reset          (reset),
+        .clk             (clk),
+        .reset           (reset),
         
         // CPU Interface
-        .cpu_pc         (pc_IF),
-        .cpu_next_pc    (next_pc_IF),
-        .cpu_req_valid  (1'b1), // Always fetch
-        .cpu_instr_out  (instr_IF),
-        .cpu_stall      (l1i_stall),
+        .cpu_pc          (pc_IF),
+        .cpu_next_pc     (next_pc_IF),
+        .cpu_req_valid   (1'b1), // Always fetch
+        .cache_inv_all   (1'b0), // Connected to FENCE.I in Stage 2.4
+        .cpu_instr_out   (instr_IF),
+        .cpu_stall       (l1i_stall),
+        .cpu_bus_fault   (l1i_bus_fault),
+        .perf_miss_pulse (l1i_miss_pulse),
 
         // AXI4 Interface (Mapping flat ports to SV Interface)
         .m_axi_araddr   (l1i_axi.araddr),
@@ -251,11 +256,12 @@ module RISCV_Core (
         .sys_fence_i(sys_fence_i_ID),
         .illegal_instr(illegal_instr_ID)
     );
-    // Stage 2.2 decoded SYSTEM/illegal outputs (connected to trap/CSR pipeline in Stage 2.4)
+    // Stage 2.2/2.3 decoded SYSTEM/illegal & cache fault/perf outputs (connected in Stage 2.4)
     logic _unused_ctrl_stage22;
     assign _unused_ctrl_stage22 = &{1'b0, csr_op_valid_ID, csr_cmd_ID, csr_use_imm_ID, csr_we_ID,
                                     sys_ecall_ID, sys_ebreak_ID, sys_mret_ID, sys_sret_ID,
-                                    sys_wfi_ID, sys_sfence_vma_ID, sys_fence_i_ID, illegal_instr_ID};
+                                    sys_wfi_ID, sys_sfence_vma_ID, sys_fence_i_ID, illegal_instr_ID,
+                                    l1i_bus_fault, l1i_miss_pulse, l1d_bus_fault, l1d_miss_pulse};
 
     // ALU Control
     ALUControl alu_control (
@@ -640,17 +646,20 @@ module RISCV_Core (
 
     // L1 Data Cache
     L1D_Cache_64 l1_dcache_inst (
-        .clk            (clk),
-        .reset          (reset),
+        .clk             (clk),
+        .reset           (reset),
         
         // CPU Interface
-        .cpu_req_addr   (alu_result_MEM),
-        .cpu_req_valid  (ResultSrc_MEM == 3'b001 || MemWrite_MEM), // High for Loads/Stores
-        .cpu_write_en   (MemWrite_MEM),
-        .cpu_write_strb (cpu_write_strb_MEM), // Adjust based on SB/SH/SW decoding logic
-        .cpu_write_data (Write_data_MEM),
-        .cpu_read_data  (ReadData_MEM), 
-        .dcache_stall   (l1d_stall),
+        .cpu_req_addr    (alu_result_MEM),
+        .cpu_req_valid   (ResultSrc_MEM == 3'b001 || MemWrite_MEM), // High for Loads/Stores
+        .cpu_uncacheable (!alu_result_MEM[31]),                     // Uncacheable MMIO below 0x8000_0000
+        .cpu_write_en    (MemWrite_MEM),
+        .cpu_write_strb  (cpu_write_strb_MEM), // Adjust based on SB/SH/SW decoding logic
+        .cpu_write_data  (Write_data_MEM),
+        .cpu_read_data   (ReadData_MEM), 
+        .dcache_stall    (l1d_stall),
+        .cpu_bus_fault   (l1d_bus_fault),
+        .perf_miss_pulse (l1d_miss_pulse),
 
         // AXI4 Interface (Mapping flat ports to SV Interface)
         // AW Channel

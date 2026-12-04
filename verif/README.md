@@ -103,16 +103,16 @@ CCACHE_DISABLE=1 ./flow.py verilator Testbenches/RISCV_Core_InOrder_tb.sv --no-v
 Every `dv_manager.py run` and `regress` merges per-seed event counters into **`verif/coverage_db.json`** and automatically refreshes the tables below. Both **Latest Run** (for immediate coverage-hole detection) and **Lifetime Cumulative** counts (persistent across the project) are tracked.
 
 <!-- COVERAGE:START -->
-*Last Updated:* `2026-12-04 02:25:35 UTC` *(auto-updated by `dv_manager.py` from `verif/coverage_db.json`)*
+*Last Updated:* `2026-12-04 03:28:44 UTC` *(auto-updated by `dv_manager.py` from `verif/coverage_db.json`)*
 
 ### Project-Wide Lifetime Totals
 
 | Metric | Cumulative Lifetime Count |
 | :--- | ---: |
-| **Total Regression Runs** | `7` |
-| **Total Seeds Executed** | `70` |
-| **Total Sequences Verified** | `42,946` |
-| **Total Simulation Cycles** | `259,888` |
+| **Total Regression Runs** | `24` |
+| **Total Seeds Executed** | `266` |
+| **Total Sequences Verified** | `119,588` |
+| **Total Simulation Cycles** | `733,689` |
 
 ### Per-Module Coverage & Event Counters
 
@@ -123,8 +123,9 @@ Every `dv_manager.py run` and `regress` merges per-seed event counters into **`v
 | `Execute` | **`FMA_Core`** | `10/10` | `19/19` (100%) | `7,642` | `10` | `7,642` | `38,541` | ✅ `0` |
 | `Execute` | **`FPU`** | `10/10` | `12/12` (100%) | `2,812` | `10` | `2,812` | `24,513` | ✅ `0` |
 | `Execute` | **`RV32M`** | `10/10` | `11/11` (100%) | `5,794` | `10` | `5,794` | `38,690` | ✅ `0` |
-| `Fetch` | **`L1I_Cache`** | `10/10` | `6/6` (100%) | `2,950` | `10` | `2,950` | `14,152` | ✅ `0` |
-| `Memory` | **`L1D_Cache_64`** | `10/10` | `11/11` (100%) | `3,146` | `10` | `3,146` | `17,423` | ✅ `0` |
+| `Fetch` | **`L1I_Cache`** | `50/50` | `11/11` (100%) | `15,512` | `92` | `28,295` | `182,676` | ✅ `0` |
+| `Memory` | **`L1D_Cache_64`** | `50/50` | `18/18` (100%) | `20,051` | `113` | `44,431` | `312,316` | ✅ `0` |
+| `Top_Level` | **`CSR_File`** | `1/1` | `30/30` (100%) | `787` | `11` | `10,012` | `10,384` | ✅ `0` |
 
 > All defined event bins across all verified modules meet their target goals (`0` coverage holes).
 <!-- COVERAGE:END -->
