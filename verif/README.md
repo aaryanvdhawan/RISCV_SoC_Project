@@ -31,7 +31,14 @@ Every unit testbench (`verif/<Stage>/<Module>/<Module>_tb.cpp`) follows a decoup
 | `dv_rand.hpp` | `DvRng` (`pick_test_length`), `WeightedPicker<T>`, `NegPolicy`, and `INT32_CORNERS` / `FP32_CORNERS` / `FP64_CORNERS` pools |
 | `dv_coverage.hpp` | `CoverageCollector` — black-box functional coverage & event counter bins with goal thresholds and per-seed JSON export |
 | `fp_types.hpp` & `fp_golden.hpp` | Unified RV32FD types, 70-bit `fp_data_t` (`VlWide<3>`) packing, `UInt256`, `golden_round_unit`, `golden_acu_op`, `golden_fma_op`, `golden_div_op`, `golden_fpu_top` |
-| `axi4_dv.hpp` | `Axi4WaitProfile`, `Axi4SparseMemory` (32b/64b + `.hex` loader), `Axi4ReadSlave32`, `Axi4Slave64`, and `Axi4StabilityMonitor` |
+| `axi4_dv.hpp` | `Axi4WaitProfile`, `Axi4SparseMemory` (32b/64b + `.hex`/`.bin` loader), `Axi4ReadSlave32`, `Axi4Slave32`, `Axi4Slave64`, and `Axi4StabilityMonitor` |
+
+---
+
+## 2.5 Unit DV vs. System-Simulation Boundary
+
+- **Unit DV (`verif/<Stage>/<Module>/`)**: Reserved for complex datapath, stateful memory, and architectural privilege/bus blocks (`FPU`, `ACU_Core`, `FMA_Core`, `DIV_SQRT_Core`, `RV32M`, `L1I_Cache`, `L1D_Cache_64`, `CSR_File`, future `CLINT_AXI`/`PLIC_AXI`/`L2_Cache`/`TLB`/`PTW`).
+- **System Simulation (`verif/System/RISCV_SoC_sim.cpp` + `tests/isa/*.S`)**: Primary verification vehicle for control & pipeline glue (`ControlUnit`, `HazardUnit`, `SignExtend`, `RegFile`, `FP_RegFile`, forwarding/stall/branch-flush/trap-flush integration) via `./flow.py sys-sim --all-modes`, alongside legacy `Testbenches/RISCV_Core_InOrder_tb.sv`.
 
 ---
 

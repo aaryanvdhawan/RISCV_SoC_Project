@@ -410,8 +410,8 @@ module RISCV_Core (
         endcase
     end
 
-    // ALU Operand B Mux
-    assign OperandA = SR_A_EX;
+    // ALU Operand A/B Muxes (AUIPC uses pc_EX as OperandA)
+    assign OperandA = (opcode_EX == 7'b0010111) ? pc_EX : SR_A_EX;
     assign OperandB = aluSrc_EX ? imm_EX : SR_B_EX;
 
     // ALU
@@ -694,17 +694,41 @@ module RISCV_Core (
 
     // WB-Stage 64-bit Cache Lane Extraction & NaN-Boxing (Options 2B, 2D, 3A)
     logic [31:0] load_word_WB;
+    logic [7:0]  load_byte_WB;
+    logic [15:0] load_half_WB;
+    logic [31:0] int_load_data_WB;
     logic [63:0] fp_load_data_WB;
 
-    assign load_word_WB      = alu_result_WB[2] ? ReadData_WB[63:32] : ReadData_WB[31:0];
+    assign load_word_WB = alu_result_WB[2] ? ReadData_WB[63:32] : ReadData_WB[31:0];
+    always_comb begin
+        case (alu_result_WB[1:0])
+            2'b00: load_byte_WB = load_word_WB[7:0];
+            2'b01: load_byte_WB = load_word_WB[15:8];
+            2'b10: load_byte_WB = load_word_WB[23:16];
+            2'b11: load_byte_WB = load_word_WB[31:24];
+        endcase
+    end
+    assign load_half_WB = alu_result_WB[1] ? load_word_WB[31:16] : load_word_WB[15:0];
+
+    always_comb begin
+        case (funct3_WB)
+            3'b000:  int_load_data_WB = {{24{load_byte_WB[7]}}, load_byte_WB};   // LB
+            3'b001:  int_load_data_WB = {{16{load_half_WB[15]}}, load_half_WB};  // LH
+            3'b010:  int_load_data_WB = load_word_WB;                            // LW
+            3'b100:  int_load_data_WB = {24'b0, load_byte_WB};                   // LBU
+            3'b101:  int_load_data_WB = {16'b0, load_half_WB};                   // LHU
+            default: int_load_data_WB = load_word_WB;
+        endcase
+    end
+
     // FLW (funct3=010): NaN-box 32-bit word into 64-bit FP register; FLD (funct3=011): full 64-bit
     assign fp_load_data_WB   = (funct3_WB == 3'b010) ? {32'hFFFFFFFF, load_word_WB} : ReadData_WB;
     assign fp_ResultWB_final = (ResultSrc_WB == 3'b001) ? fp_load_data_WB : fpu_ResultWB;
 
     always_comb begin
         case (ResultSrc_WB)
-            3'b000:  ResultWB = alu_result_WB;      // ALU / RV32M
-            3'b001:  ResultWB = load_word_WB;       // Memory Load (LW)
+            3'b000:  ResultWB = alu_result_WB;      // ALU / RV32M / AUIPC
+            3'b001:  ResultWB = int_load_data_WB;   // Memory Load (LB/LH/LW/LBU/LHU)
             3'b010:  ResultWB = pc_plus_4_WB;       // Jump return
             3'b011:  ResultWB = imm_WB;             // LUI passthrough
             3'b100:  ResultWB = fpu_ResultWB[31:0]; // Int-destined FPU op (FEQ/FLT/FLE, FCVT.W*, FMV.X.W, FCLASS)

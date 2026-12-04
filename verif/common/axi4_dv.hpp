@@ -130,6 +130,18 @@ public:
         }
         return true;
     }
+
+    // Load raw little-endian binary image into sparse memory
+    bool load_bin(const std::string& path, uint32_t base_addr = 0x80000000U) {
+        std::ifstream ifs(path, std::ios::binary);
+        if (!ifs.is_open()) return false;
+        uint32_t cur_addr = base_addr;
+        char     byte_val = 0;
+        while (ifs.get(byte_val)) {
+            mem[cur_addr++] = static_cast<uint8_t>(byte_val);
+        }
+        return true;
+    }
 };
 
 // ----------------------------------------------------------------------------
@@ -349,6 +361,147 @@ public:
             if (dut->m_axi_wvalid && dut->m_axi_wready) {
                 mem.write_u64(wr_addr + static_cast<uint32_t>(wr_beat) * 8U,
                               dut->m_axi_wstrb, dut->m_axi_wdata);
+                w_wait_cnt = 0;
+                if (dut->m_axi_wlast || wr_beat >= wr_len) {
+                    if (wr_latched_mode == AXI_SLOW_WR)      wr_delay = 4;
+                    else if (wr_latched_mode == AXI_RAND_BP) wr_delay = static_cast<int>(rng() % 3);
+                    else                                     wr_delay = 0;
+                    wr_state = (wr_delay > 0) ? WR_BWAIT : WR_RESP;
+                } else {
+                    wr_beat++;
+                }
+            } else if (dut->m_axi_wvalid && !dut->m_axi_wready) {
+                w_wait_cnt++;
+            }
+        } else if (wr_state == WR_BWAIT) {
+            if (--wr_delay <= 0) wr_state = WR_RESP;
+        } else if (wr_state == WR_RESP) {
+            if (dut->m_axi_bvalid && dut->m_axi_bready) wr_state = WR_IDLE;
+        }
+    }
+};
+
+// ----------------------------------------------------------------------------
+// 32-Bit Read-Write AXI4 Slave Responder (for RISCV_SoC_Top System Simulation)
+// ----------------------------------------------------------------------------
+class Axi4Slave32 {
+public:
+    Axi4SparseMemory mem;
+    std::mt19937     rng;
+    std::function<void(uint32_t, uint8_t, uint32_t)> on_write_cb;
+
+    enum RdState { RD_IDLE, RD_WAIT, RD_BURST };
+    enum WrState { WR_IDLE, WR_DATA, WR_BWAIT, WR_RESP };
+
+    RdState  rd_state        = RD_IDLE;
+    uint32_t rd_addr         = 0;
+    uint8_t  rd_beat         = 0, rd_len = 0;
+    int      rd_delay        = 0;
+
+    WrState  wr_state        = WR_IDLE;
+    AxiMode  wr_latched_mode = AXI_FAST;
+    uint32_t wr_addr         = 0;
+    uint8_t  wr_beat         = 0, wr_len = 0;
+    int      wr_delay        = 0, aw_wait_cnt = 0, w_wait_cnt = 0;
+
+    explicit Axi4Slave32(uint32_t seed, Axi4SparseMemory::DefaultByteFn fn = nullptr)
+        : mem(std::move(fn)), rng(seed ^ 0x3C6EF372U) {}
+
+    bool busy() const { return (rd_state != RD_IDLE) || (wr_state != WR_IDLE); }
+
+    void reset() {
+        rd_state = RD_IDLE; wr_state = WR_IDLE; wr_latched_mode = AXI_FAST;
+        rd_delay = wr_delay = aw_wait_cnt = w_wait_cnt = 0;
+    }
+
+    template <typename VDut>
+    void drive_reset_outputs(VDut* dut) {
+        dut->m_axi_awready = 0; dut->m_axi_wready = 0;
+        dut->m_axi_bresp   = 0; dut->m_axi_bvalid = 0;
+        dut->m_axi_arready = 0; dut->m_axi_rdata  = 0;
+        dut->m_axi_rresp   = 0; dut->m_axi_rlast  = 0; dut->m_axi_rvalid = 0;
+        reset();
+    }
+
+    template <typename VDut>
+    void drive_outputs(VDut* dut, AxiMode mode) {
+        bool rd_bp = (mode == AXI_RAND_BP);
+        // Read channel
+        if (rd_state == RD_IDLE) {
+            dut->m_axi_arready = (!rd_bp || (rng() % 2 == 0)) ? 1 : 0;
+            dut->m_axi_rvalid  = 0; dut->m_axi_rdata = 0; dut->m_axi_rresp = 0; dut->m_axi_rlast = 0;
+        } else if (rd_state == RD_WAIT) {
+            dut->m_axi_arready = 0; dut->m_axi_rvalid = 0; dut->m_axi_rdata = 0; dut->m_axi_rresp = 0; dut->m_axi_rlast = 0;
+        } else {
+            dut->m_axi_arready = 0;
+            dut->m_axi_rvalid  = 1;
+            dut->m_axi_rdata   = mem.read_u32(rd_addr + static_cast<uint32_t>(rd_beat) * 4U);
+            dut->m_axi_rresp   = 0;
+            dut->m_axi_rlast   = (rd_beat == rd_len) ? 1 : 0;
+        }
+
+        // Write channel
+        if (wr_state == WR_IDLE) {
+            if (mode == AXI_FAST)         dut->m_axi_awready = 1;
+            else if (mode == AXI_SLOW_WR) dut->m_axi_awready = (aw_wait_cnt >= 3) ? 1 : 0;
+            else                          dut->m_axi_awready = (rng() % 2 == 0) ? 1 : 0;
+            dut->m_axi_wready = 0; dut->m_axi_bvalid = 0; dut->m_axi_bresp = 0;
+        } else if (wr_state == WR_DATA) {
+            dut->m_axi_awready = 0;
+            if (wr_latched_mode == AXI_FAST)         dut->m_axi_wready = 1;
+            else if (wr_latched_mode == AXI_SLOW_WR) dut->m_axi_wready = (w_wait_cnt >= 2) ? 1 : 0;
+            else                                     dut->m_axi_wready = (rng() % 2 == 0) ? 1 : 0;
+            dut->m_axi_bvalid = 0; dut->m_axi_bresp = 0;
+        } else if (wr_state == WR_BWAIT) {
+            dut->m_axi_awready = 0; dut->m_axi_wready = 0; dut->m_axi_bvalid = 0; dut->m_axi_bresp = 0;
+        } else {
+            dut->m_axi_awready = 0; dut->m_axi_wready = 0; dut->m_axi_bvalid = 1; dut->m_axi_bresp = 0;
+        }
+    }
+
+    template <typename VDut>
+    void step_before_posedge(const VDut* dut, AxiMode mode) {
+        bool rd_bp = (mode == AXI_RAND_BP);
+        // 1. Read channel
+        if (rd_state == RD_IDLE) {
+            if (dut->m_axi_arvalid && dut->m_axi_arready) {
+                rd_addr  = dut->m_axi_araddr;
+                rd_len   = dut->m_axi_arlen;
+                rd_beat  = 0;
+                rd_delay = rd_bp ? static_cast<int>(rng() % 2) : 0;
+                rd_state = (rd_delay > 0) ? RD_WAIT : RD_BURST;
+            }
+        } else if (rd_state == RD_WAIT) {
+            if (--rd_delay <= 0) rd_state = RD_BURST;
+        } else if (rd_state == RD_BURST) {
+            if (dut->m_axi_rvalid && dut->m_axi_rready) {
+                if (rd_beat >= rd_len) rd_state = RD_IDLE;
+                else {
+                    rd_beat++;
+                    rd_delay = rd_bp ? static_cast<int>(rng() % 2) : 0;
+                    if (rd_delay > 0) rd_state = RD_WAIT;
+                }
+            }
+        }
+
+        // 2. Write channel
+        if (wr_state == WR_IDLE) {
+            if (dut->m_axi_awvalid && dut->m_axi_awready) {
+                wr_addr = dut->m_axi_awaddr; wr_len = dut->m_axi_awlen; wr_beat = 0;
+                aw_wait_cnt = 0; w_wait_cnt = 0;
+                wr_latched_mode = mode; wr_state = WR_DATA;
+            } else if (dut->m_axi_awvalid && !dut->m_axi_awready) {
+                aw_wait_cnt++;
+            } else {
+                aw_wait_cnt = 0;
+            }
+        } else if (wr_state == WR_DATA) {
+            if (dut->m_axi_wvalid && dut->m_axi_wready) {
+                uint32_t beat_addr = wr_addr + static_cast<uint32_t>(wr_beat) * 4U;
+                uint32_t wdata     = static_cast<uint32_t>(dut->m_axi_wdata);
+                uint8_t  wstrb     = static_cast<uint8_t>(dut->m_axi_wstrb);
+                mem.write_u32(beat_addr, wstrb, wdata);
+                if (on_write_cb) on_write_cb(beat_addr, wstrb, wdata);
                 w_wait_cnt = 0;
                 if (dut->m_axi_wlast || wr_beat >= wr_len) {
                     if (wr_latched_mode == AXI_SLOW_WR)      wr_delay = 4;

@@ -1,0 +1,206 @@
+// ============================================================================
+// verif/System/RISCV_SoC_sim.cpp
+// Scalable C++ Verilator System-Simulation Runner for RISCV_SoC_Top
+//
+// Features:
+//   - Boots RISCV_SoC_Top (with -DBOOT_TO_RAM) directly into 0x8000_0000
+//   - Loads arbitrary RV32IMFD .hex (Verilog $readmemh) or .bin images into
+//     Axi4SparseMemory via 32-bit Read-Write Axi4Slave32
+//   - Monitors AXI4 channel stability (AR / AW / W valid-before-ready)
+//   - Detects riscv-tests-style `tohost` writes (1 = PASS, !=1 = FAIL)
+//   - Enforces configurable watchdog cycle timeout and returns 0/1 for CI
+// ============================================================================
+#include <cstdint>
+#include <cstdlib>
+#include <iostream>
+#include <string>
+
+#include "VRISCV_SoC_Top.h"
+#include "axi4_dv.hpp"
+#include "dv_harness.hpp"
+
+namespace {
+
+void print_usage(const char* prog) {
+    std::cout << "Usage: " << prog << " (--hex <path> | --bin <path>) [options]\n"
+              << "Options:\n"
+              << "  --hex <path>         Load Verilog $readmemh 32-bit word .hex image\n"
+              << "  --bin <path>         Load raw little-endian .bin image\n"
+              << "  --base <addr>        Load base address (default: 0x80000000)\n"
+              << "  --tohost <addr>      tohost word address (default: 0x8FFFFFF0)\n"
+              << "  --max-cycles <N>     Watchdog cycle limit (default: 100000)\n"
+              << "  --axi-mode <mode>    fast | slow_wr | rand_bp (default: fast)\n"
+              << "  --seed <val>         PRNG seed for AXI backpressure (default: 0x20261203)\n"
+              << "  --vcd | --trace      Enable VCD waveform dump\n"
+              << "  --vcd-file <path>    VCD output path (default: verif/System/RISCV_SoC_sim.vcd)\n"
+              << "  --no-axi-check       Disable Axi4StabilityMonitor\n";
+}
+
+dv::axi4::AxiMode parse_axi_mode(const std::string& s) {
+    if (s == "fast")    return dv::axi4::AXI_FAST;
+    if (s == "slow_wr") return dv::axi4::AXI_SLOW_WR;
+    if (s == "rand_bp") return dv::axi4::AXI_RAND_BP;
+    std::cerr << "ERROR: Unknown --axi-mode '" << s << "' (use fast|slow_wr|rand_bp)\n";
+    std::exit(2);
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    Verilated::commandArgs(argc, argv);
+
+    std::string hex_path;
+    std::string bin_path;
+    uint32_t    base_addr   = 0x80000000U;
+    uint32_t    tohost_addr = 0x8FFFFFF0U;
+    uint64_t    max_cycles  = 100000ULL;
+    uint32_t    seed        = 0x20261203U;
+    bool        enable_vcd  = false;
+    bool        axi_check   = true;
+    std::string vcd_path    = "verif/System/RISCV_SoC_sim.vcd";
+    dv::axi4::AxiMode axi_mode = dv::axi4::AXI_FAST;
+
+    for (int i = 1; i < argc; ++i) {
+        std::string arg = argv[i];
+        if (arg == "-h" || arg == "--help") {
+            print_usage(argv[0]);
+            return 0;
+        } else if (arg == "--hex" && i + 1 < argc) {
+            hex_path = argv[++i];
+        } else if (arg == "--bin" && i + 1 < argc) {
+            bin_path = argv[++i];
+        } else if (arg == "--base" && i + 1 < argc) {
+            base_addr = static_cast<uint32_t>(std::stoul(argv[++i], nullptr, 0));
+        } else if (arg == "--tohost" && i + 1 < argc) {
+            tohost_addr = static_cast<uint32_t>(std::stoul(argv[++i], nullptr, 0));
+        } else if (arg == "--max-cycles" && i + 1 < argc) {
+            max_cycles = static_cast<uint64_t>(std::stoull(argv[++i], nullptr, 0));
+        } else if (arg == "--axi-mode" && i + 1 < argc) {
+            axi_mode = parse_axi_mode(argv[++i]);
+        } else if (arg == "--seed" && i + 1 < argc) {
+            seed = static_cast<uint32_t>(std::stoul(argv[++i], nullptr, 0));
+        } else if (arg == "--vcd" || arg == "--trace") {
+            enable_vcd = true;
+        } else if ((arg == "--vcd-file" || arg == "--trace-file") && i + 1 < argc) {
+            vcd_path = argv[++i];
+        } else if (arg == "--no-axi-check") {
+            axi_check = false;
+        } else {
+            std::cerr << "ERROR: Unknown argument '" << arg << "'\n";
+            print_usage(argv[0]);
+            return 2;
+        }
+    }
+
+    if (hex_path.empty() && bin_path.empty()) {
+        std::cerr << "ERROR: Must specify --hex <path> or --bin <path>\n";
+        print_usage(argv[0]);
+        return 2;
+    }
+
+    dv::SimContext<VRISCV_SoC_Top> sim(enable_vcd, vcd_path);
+    auto*                          dut = sim.dut.get();
+
+    dv::axi4::Axi4Slave32 ram(seed);
+    if (!hex_path.empty()) {
+        if (!ram.mem.load_hex_words32(hex_path, base_addr)) {
+            std::cerr << "ERROR: Failed to load hex file: " << hex_path << "\n";
+            return 2;
+        }
+    } else {
+        if (!ram.mem.load_bin(bin_path, base_addr)) {
+            std::cerr << "ERROR: Failed to load bin file: " << bin_path << "\n";
+            return 2;
+        }
+    }
+
+    bool     tohost_hit = false;
+    uint32_t tohost_val = 0;
+    const uint32_t tohost_word_addr = tohost_addr & ~0x3U;
+
+    ram.on_write_cb = [&](uint32_t addr, uint8_t strb, uint32_t /*data*/) {
+        if ((addr & ~0x3U) == tohost_word_addr && strb != 0) {
+            uint32_t v = ram.mem.read_u32(tohost_word_addr);
+            if (v != 0U && !tohost_hit) {
+                tohost_hit = true;
+                tohost_val = v;
+            }
+        }
+    };
+
+    dv::axi4::Axi4StabilityMonitor axi_mon;
+
+    // Reset sequence
+    dut->reset = 1;
+    dut->start = 0;
+    ram.drive_reset_outputs(dut);
+    for (int c = 0; c < 4; ++c) {
+        sim.tick();
+    }
+    dut->reset = 0;
+    sim.tick();
+    dut->start = 1;
+
+    std::string axi_err;
+    uint64_t    axi_reads  = 0;
+    uint64_t    axi_writes = 0;
+
+    while (sim.cycle < max_cycles) {
+        dut->clk = 0;
+        ram.drive_outputs(dut, axi_mode);
+        dut->eval();
+        if (sim.tfp) sim.tfp->dump(sim.sim_time++);
+
+        if (axi_check) {
+            axi_err = axi_mon.check_ar(dut->m_axi_arvalid, dut->m_axi_arready,
+                                       dut->m_axi_araddr, dut->m_axi_arlen, 2, 1);
+            if (!axi_err.empty()) break;
+            axi_err = axi_mon.check_aw(dut->m_axi_awvalid, dut->m_axi_awready,
+                                       dut->m_axi_awaddr);
+            if (!axi_err.empty()) break;
+            axi_err = axi_mon.check_w(dut->m_axi_wvalid, dut->m_axi_wready,
+                                      dut->m_axi_wdata, dut->m_axi_wstrb, dut->m_axi_wlast);
+            if (!axi_err.empty()) break;
+        }
+
+        if (dut->m_axi_arvalid && dut->m_axi_arready) axi_reads++;
+        if (dut->m_axi_awvalid && dut->m_axi_awready) axi_writes++;
+
+        ram.step_before_posedge(dut, axi_mode);
+
+        dut->clk = 1;
+        dut->eval();
+        if (sim.tfp) sim.tfp->dump(sim.sim_time++);
+        sim.cycle++;
+
+        if (tohost_hit) break;
+    }
+
+    if (!axi_err.empty()) {
+        std::cerr << "FAIL [AXI4-PROTOCOL] cycle=" << sim.cycle << ": " << axi_err << "\n";
+        return 1;
+    }
+
+    if (!tohost_hit) {
+        std::cerr << "FAIL [TIMEOUT] No non-zero write to tohost (" << dv::fmt_hex32(tohost_word_addr)
+                  << ") within " << max_cycles << " cycles (axi_rd=" << axi_reads
+                  << ", axi_wr=" << axi_writes << ")\n";
+        return 1;
+    }
+
+    if (tohost_val == 1U) {
+        std::cout << "PASS tohost=" << dv::fmt_hex32(tohost_val)
+                  << " cycles=" << sim.cycle
+                  << " axi_rd=" << axi_reads
+                  << " axi_wr=" << axi_writes << "\n";
+        return 0;
+    }
+
+    uint32_t fail_id = tohost_val >> 1;
+    std::cerr << "FAIL tohost=" << dv::fmt_hex32(tohost_val)
+              << " test_case=" << fail_id
+              << " cycles=" << sim.cycle
+              << " axi_rd=" << axi_reads
+              << " axi_wr=" << axi_writes << "\n";
+    return 1;
+}
