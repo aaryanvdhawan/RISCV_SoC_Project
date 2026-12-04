@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/BootROM.sv",
-  "file_sha256": "529dc7aff83f8dd72815d8bc134dd5c50047ec778b3ea248b78325987e41d757",
-  "module_sha256": "82e4b3de0c860c9a38ab2af91bd3fe64f72a18502471bce0ba98815233a4cd5c",
-  "last_updated": "2026-11-27 18:25 UTC",
+  "file_sha256": "565e2a2bb903210d442e4c1a2801d0b6ae05f7a9cf4d9a70fdb502d0d840bb31",
+  "module_sha256": "24f657fdcc66036daa9dbde673ff811170e1a6bb23188e8c019adf9da912f7dd",
+  "last_updated": "2026-12-04 03:04 UTC",
   "overview": "Synchronous AXI4 read-only Boot ROM slave storing 128 x 32-bit words (512 bytes) at base address `0x0000_0000`. Implements a 3-state AXI4 burst read controller (`IDLE`, `READ_SRAM`, `SEND_DATA`) that models a 1-cycle synchronous SRAM read latency per beat and comes pre-initialized with a holistic RV32IMFD self-test program covering integer ALU forwarding, RV32M division/remainder, conditional branches, 4-way L1D cache eviction, and comprehensive single/double-precision floating-point arithmetic, FMA, conversions, rounding modes, and FP load-use hazards.",
   "hierarchy": {
     "instantiated_by": [
