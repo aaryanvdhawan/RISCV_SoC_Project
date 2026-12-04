@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/RISCV_Core.sv",
-  "file_sha256": "4f383e2501a25289c36291067e7ca93dd5f3c06664d1bb201d3613f983dbc359",
-  "module_sha256": "4ce187bb80104c5c485cc52f4bea00278da3fc9276042a335fe88eef063d2aef",
-  "last_updated": "2026-12-04 03:14 UTC",
+  "file_sha256": "b028031a27913f66fdbf1385b5fcc7f0e3fd7c0251303b2a6c56f1b0814e75da",
+  "module_sha256": "dea78637d29fb686687ac7250569a0f509bd78e30fdc2a970446f8150e64ab31",
+  "last_updated": "2026-12-04 16:45 UTC",
   "overview": "Top-level 5-stage pipelined RISC-V processor core (IF, ID, EX, MEM, WB) implementing RV32IMFD instructions with integrated L1 Instruction Cache (`L1I_Cache`), 64-bit L1 Data Cache (`L1D_Cache_64`), on-chip AXI4 Boot ROM (`BootROM_AXI`), and an internal 2x2 AXI4 bus interconnect (`AXI_Interconnect`). Supports full integer and floating-point data forwarding from MEM and WB stages, hardware hazard detection with ripple stalls and pipeline flushes, and an external AXI4 master interface to main memory.",
   "hierarchy": {
     "instantiated_by": [
@@ -86,6 +86,11 @@
         "description": "Top-level RV32F/RV32D IEEE-754 Floating-Point Unit dispatching to `ACU_Core`, `FMA_Core`, and `DIV_SQRT_Core` with boundary operand latching and `fcsr` flag accumulation."
       },
       {
+        "module_type": "CSR_File",
+        "instance_name": "csr_file",
+        "description": "RISC-V Privileged v1.12 CSR bank at the MEM single commit point managing M/S/U privilege modes, trap delegation/vectoring, MRET/SRET, real IEEE-754 fcsr/frm/fflags, Sv32 satp, interrupt priority, and 64-bit mcycle/minstret/HPM counters."
+      },
+      {
         "module_type": "L1D_Cache_64",
         "instance_name": "l1_dcache_inst",
         "description": "4KB 4-way set-associative write-back L1 Data Cache with 64-bit datapath and AXI4 burst interface."
@@ -130,6 +135,41 @@
       "description": "Active-high core enable gating Program Counter (`pc_IF`) updates during normal instruction fetch."
     },
     {
+      "name": "msip_irq",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Machine software interrupt pending (CLINT)"
+    },
+    {
+      "name": "mtip_irq",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Machine timer interrupt pending (CLINT)"
+    },
+    {
+      "name": "meip_irq",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Machine external interrupt pending (PLIC)"
+    },
+    {
+      "name": "seip_irq",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Supervisor external interrupt pending (PLIC)"
+    },
+    {
+      "name": "mtime_in",
+      "direction": "input",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": "64-bit CLINT mtime for RO time/timeh CSRs"
+    },
+    {
       "name": "ext_mainmem_bus",
       "direction": "interface",
       "type": "axi4_if.master",
@@ -160,5 +200,5 @@
       "description": "Combines `l1i_stall` and `l1d_stall` into `l1_stall` to freeze pipeline stages during cache misses. Routes instruction fetches (`L1I_Cache`) and data accesses (`L1D_Cache_64`) through `AXI_Interconnect` to `BootROM_AXI` (`0x0000_0000`) or `ext_mainmem_bus` (`0x8000_0000`)."
     }
   ],
-  "documented_sha256": "4ce187bb80104c5c485cc52f4bea00278da3fc9276042a335fe88eef063d2aef"
+  "documented_sha256": "dea78637d29fb686687ac7250569a0f509bd78e30fdc2a970446f8150e64ab31"
 }

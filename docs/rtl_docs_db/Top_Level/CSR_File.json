@@ -8,7 +8,12 @@
   "last_updated": "2026-12-04 03:05 UTC",
   "overview": "RISC-V Privileged Specification v1.12 Control and Status Register (CSR) file for an RV32IMFD processor implementing Machine (M), Supervisor (S), and User (U) privilege modes. It provides combinational CSR reads and illegal-access checking (unimplemented address, privilege level, read-only write, TVM satp trap, and mcounteren/scounteren counter gating), synchronous Zicsr read-modify-write commits (RW/RS/RC), M/S trap delegation and Direct/Vectored trap target calculation, MRET/SRET privilege stack restoration, IEEE-754 floating-point fcsr/frm/fflags management, Sv32 satp storage, combinational interrupt priority resolution (M-mode over S-mode, External > Software > Timer), and 64-bit Zicntr/HPM performance counters (mcycle, minstret, mhpmcounter3/4) with unprivileged read-only shadows.",
   "hierarchy": {
-    "instantiated_by": [],
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_Core",
+        "instance_name": "csr_file"
+      }
+    ],
     "submodules": []
   },
   "parameters": [

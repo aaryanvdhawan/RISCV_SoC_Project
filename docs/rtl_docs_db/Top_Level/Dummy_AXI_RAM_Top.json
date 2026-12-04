@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/RISCV_SoC_Top.sv",
-  "file_sha256": "5d8a8274d06e7da5870f1855efee12b4a0f98fa8cebefcfba0a99f32e6ac72b0",
+  "file_sha256": "cfb9faa261425ecffc81816b0e89e2da840701d3a80629c2870d443a5389114a",
   "module_sha256": "ef88f01ab586b88ee9ac6b2637c5cad851688917b0e9355d687406f175a956b7",
-  "last_updated": "2026-11-26 05:30 UTC",
+  "last_updated": "2026-12-04 16:44 UTC",
   "overview": "Synthesizable flat-port AXI4 slave wrapper around `Dummy_AXI_RAM` (`u_dummy_axi_ram`). Instantiates an internal `axi4_if` (`s_axi_bus`) and connects its `.slave` modport so `Dummy_AXI_RAM` elaborates cleanly as a child scope in slang/Yosys without an unconnected top-level SystemVerilog interface port.",
   "hierarchy": {
     "instantiated_by": [],
@@ -208,5 +208,6 @@
       "section": "Pure Combinational AXI4 Slave Interface Flattening",
       "description": "Continuously wires all incoming AXI4 master signals into `s_axi_bus` and exports all slave responses (`arready`, `rdata`, `rlast`, `rvalid`, `rresp`, `awready`, `wready`, `bresp`, `bvalid`) to flat top-level ports with zero added latency."
     }
-  ]
+  ],
+  "documented_sha256": "ef88f01ab586b88ee9ac6b2637c5cad851688917b0e9355d687406f175a956b7"
 }

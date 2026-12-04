@@ -3,6 +3,13 @@ module RISCV_Core (
     input  logic         clk,
     input  logic         reset,
     input  logic         start,
+
+    // External Interrupt & Timer Inputs (from CLINT / PLIC)
+    input  logic         msip_irq,  // Machine software interrupt pending (CLINT)
+    input  logic         mtip_irq,  // Machine timer interrupt pending (CLINT)
+    input  logic         meip_irq,  // Machine external interrupt pending (PLIC)
+    input  logic         seip_irq,  // Supervisor external interrupt pending (PLIC)
+    input  logic [63:0]  mtime_in,  // 64-bit CLINT mtime for RO time/timeh CSRs
     
     axi4_if.master       ext_mainmem_bus
 );
@@ -15,6 +22,7 @@ module RISCV_Core (
     logic [31:0] pc_IF, 
                  pc_ID, 
                  pc_EX,
+                 pc_MEM,
                  
                  pc_plus_4_IF, 
                  pc_plus_4_ID, 
@@ -25,7 +33,9 @@ module RISCV_Core (
                  pc_target_EX;
     
     logic [31:0] instr_IF, 
-                 instr_ID;
+                 instr_ID,
+                 instr_EX,
+                 instr_MEM;
     
     logic [6:0]  opcode, opcode_EX;
     
@@ -90,6 +100,44 @@ module RISCV_Core (
     logic fpRegWrite_WB; // Pipeline register for FPU reg write enable in WB
     logic [1:0] forwardA_fp_EX, forwardB_fp_EX, forwardC_fp_EX; // Forwarding control for FPU operands
 
+    // Privileged / Exception / CSR Pipeline Signals
+    logic        instr_valid_ID, instr_valid_EX, instr_valid_MEM;
+    logic        exc_valid_ID,   exc_valid_EX,   exc_valid_MEM;
+    logic [3:0]  exc_cause_ID,   exc_cause_EX,   exc_cause_MEM;
+    logic [31:0] exc_tval_ID,    exc_tval_EX,    exc_tval_MEM;
+
+    logic        csr_op_valid_EX, csr_use_imm_EX, csr_we_EX;
+    logic [1:0]  csr_cmd_EX;
+    logic [11:0] csr_addr_EX;
+    logic        sys_ecall_EX, sys_mret_EX, sys_sret_EX, sys_wfi_EX, sys_sfence_vma_EX, sys_fence_i_EX;
+
+    logic        csr_op_valid_MEM, csr_we_MEM;
+    logic [1:0]  csr_cmd_MEM;
+    logic [11:0] csr_addr_MEM;
+    logic [31:0] csr_wdata_MEM;
+    logic        sys_ecall_MEM, sys_mret_MEM, sys_sret_MEM, sys_wfi_MEM, sys_sfence_vma_MEM, sys_fence_i_MEM;
+
+    logic        fpu_valid_MEM;
+    logic [4:0]  fpu_flags_MEM;
+
+    logic [31:0] csr_rdata_MEM, csr_rdata_WB;
+    logic        csr_illegal_csr;
+    logic [31:0] trap_target_pc_csr, mepc_csr, sepc_csr;
+    logic        trap_to_smode_csr;
+    logic        irq_pending_csr, irq_to_smode_csr;
+    logic [3:0]  irq_cause_csr;
+    logic [2:0]  frm_csr;
+    logic [1:0]  priv_mode_csr;
+    logic [31:0] satp_csr;
+    logic        mstatus_sum_csr, mstatus_mxr_csr, mstatus_tvm_csr, mstatus_tw_csr, mstatus_tsr_csr, mstatus_mprv_csr;
+    logic [1:0]  mstatus_mpp_csr;
+
+    logic        trap_taken_MEM, trap_is_irq_MEM, trap_flush_MEM;
+    logic [3:0]  trap_cause_MEM;
+    logic [31:0] trap_tval_MEM, redirect_pc_MEM;
+    logic        mret_commit_MEM, sret_commit_MEM, fence_i_commit_MEM, sfence_vma_commit_MEM, csr_commit_MEM;
+    logic        fpu_fflags_we_MEM, instret_inc_MEM;
+
     
 
     AXI_Interconnect bus_matrix_inst (
@@ -110,15 +158,20 @@ module RISCV_Core (
 
     // logic pc_redirect;
     // assign pc_redirect = (branch_EX && take_branch) || jump_EX;
-    logic PCSrc_EX;
-    assign PCSrc_EX = (branch_EX && branch_taken_EX) || jump_EX;
+    logic PCSrc_EX_raw, PCSrc_EX, branch_misalign_EX;
+    assign PCSrc_EX_raw       = (branch_EX && branch_taken_EX) || jump_EX;
+    assign branch_misalign_EX = PCSrc_EX_raw && (pc_target_EX[1:0] != 2'b00);
+    assign PCSrc_EX           = PCSrc_EX_raw && !branch_misalign_EX && !exc_valid_EX;
 
     // PC Next-State Lookahead (shared by PC register and L1I_Cache synchronous SRAM)
     logic [31:0] next_pc_IF;
     always_comb begin
         next_pc_IF = pc_IF;
         if (start) begin
-            if (PCSrc_EX) begin
+            if (trap_flush_MEM) begin
+                next_pc_IF = redirect_pc_MEM;
+            end
+            else if (PCSrc_EX) begin
                 next_pc_IF = pc_target_EX;
             end
             else if (!stall_IF) begin
@@ -150,7 +203,7 @@ module RISCV_Core (
         .cpu_pc          (pc_IF),
         .cpu_next_pc     (next_pc_IF),
         .cpu_req_valid   (1'b1), // Always fetch
-        .cache_inv_all   (1'b0), // Connected to FENCE.I in Stage 2.4
+        .cache_inv_all   (fence_i_commit_MEM),
         .cpu_instr_out   (instr_IF),
         .cpu_stall       (l1i_stall),
         .cpu_bus_fault   (l1i_bus_fault),
@@ -179,26 +232,45 @@ module RISCV_Core (
         .bus(bootrom_axi.slave)
     );
 
+    // IF-stage exception detection (PC Misalign cause 0 > Instr Access Fault cause 1)
+    logic        if_exc_valid;
+    logic [3:0]  if_exc_cause;
+    logic [31:0] if_exc_tval;
+    assign if_exc_valid = (pc_IF[1:0] != 2'b00) || l1i_bus_fault;
+    assign if_exc_cause = (pc_IF[1:0] != 2'b00) ? 4'd0 : 4'd1;
+    assign if_exc_tval  = pc_IF;
+
     // IF/ID Pipeline Register
     always_ff @(posedge clk) begin
         if (reset) begin
-            pc_ID        <= 32'h0;
-            pc_plus_4_ID <= 32'h0;
-            instr_ID     <= NOP; // NOP
+            pc_ID          <= 32'h0;
+            pc_plus_4_ID   <= 32'h0;
+            instr_ID       <= NOP;
+            instr_valid_ID <= 1'b0;
+            exc_valid_ID   <= 1'b0;
+            exc_cause_ID   <= 4'd0;
+            exc_tval_ID    <= 32'h0;
         end 
         else if (flush_ID) begin
-            // Flush 
-            pc_ID        <= 32'h0;
-            pc_plus_4_ID <= 32'h0;
-            instr_ID     <= NOP; // Clear to NOP
+            pc_ID          <= 32'h0;
+            pc_plus_4_ID   <= 32'h0;
+            instr_ID       <= NOP;
+            instr_valid_ID <= 1'b0;
+            exc_valid_ID   <= 1'b0;
+            exc_cause_ID   <= 4'd0;
+            exc_tval_ID    <= 32'h0;
         end 
         else if (stall_ID) begin
             // Do Nothing - Hold current values
         end 
         else begin
-            pc_ID        <= pc_IF;
-            pc_plus_4_ID <= pc_plus_4_IF;
-            instr_ID     <= instr_IF;
+            pc_ID          <= pc_IF;
+            pc_plus_4_ID   <= pc_plus_4_IF;
+            instr_ID       <= if_exc_valid ? NOP : instr_IF;
+            instr_valid_ID <= start;
+            exc_valid_ID   <= start && if_exc_valid;
+            exc_cause_ID   <= if_exc_cause;
+            exc_tval_ID    <= if_exc_tval;
         end
     end
 
@@ -256,12 +328,34 @@ module RISCV_Core (
         .sys_fence_i(sys_fence_i_ID),
         .illegal_instr(illegal_instr_ID)
     );
-    // Stage 2.2/2.3 decoded SYSTEM/illegal & cache fault/perf outputs (connected in Stage 2.4)
-    logic _unused_ctrl_stage22;
-    assign _unused_ctrl_stage22 = &{1'b0, csr_op_valid_ID, csr_cmd_ID, csr_use_imm_ID, csr_we_ID,
-                                    sys_ecall_ID, sys_ebreak_ID, sys_mret_ID, sys_sret_ID,
-                                    sys_wfi_ID, sys_sfence_vma_ID, sys_fence_i_ID, illegal_instr_ID,
-                                    l1i_bus_fault, l1i_miss_pulse, l1d_bus_fault, l1d_miss_pulse};
+    // Stage 2.4 unused CSR/VM hook outputs (connected to Step 3 Sv32 TLB/PTW)
+    logic _unused_csr_hooks;
+    assign _unused_csr_hooks = &{1'b0, trap_to_smode_csr, irq_to_smode_csr, satp_csr,
+                                 mstatus_sum_csr, mstatus_mxr_csr, mstatus_mprv_csr, mstatus_mpp_csr};
+
+    // ID-stage exception aggregation (earliest exception wins)
+    logic        id_exc_valid;
+    logic [3:0]  id_exc_cause;
+    logic [31:0] id_exc_tval;
+    always_comb begin
+        if (exc_valid_ID) begin
+            id_exc_valid = 1'b1;
+            id_exc_cause = exc_cause_ID;
+            id_exc_tval  = exc_tval_ID;
+        end else if (instr_valid_ID && (illegal_instr_ID || (fpuOp_ID && !valid_fpu_op_ID))) begin
+            id_exc_valid = 1'b1;
+            id_exc_cause = 4'd2; // Illegal Instruction
+            id_exc_tval  = instr_ID;
+        end else if (instr_valid_ID && sys_ebreak_ID) begin
+            id_exc_valid = 1'b1;
+            id_exc_cause = 4'd3; // Breakpoint
+            id_exc_tval  = pc_ID;
+        end else begin
+            id_exc_valid = 1'b0;
+            id_exc_cause = 4'd0;
+            id_exc_tval  = 32'h0;
+        end
+    end
 
     // ALU Control
     ALUControl alu_control (
@@ -346,73 +440,124 @@ module RISCV_Core (
             opcode_EX       <= 7'b0000000;
             funct7_EX       <= 7'b0000000;
             // FPU/FP Register Pipeline
-            fpRegWrite_EX   <= 1'b0;
-            fpuOp_EX        <= 1'b0;
-            rs1_data_fp_EX  <= 64'h0;
-            rs2_data_fp_EX  <= 64'h0;
-            rs3_data_fp_EX  <= 64'h0;
-            fpPrecision_EX  <= 1'b0;
+            fpRegWrite_EX     <= 1'b0;
+            fpuOp_EX          <= 1'b0;
+            rs1_data_fp_EX    <= 64'h0;
+            rs2_data_fp_EX    <= 64'h0;
+            rs3_data_fp_EX    <= 64'h0;
+            fpPrecision_EX    <= 1'b0;
+            // Privileged / Exception / CSR Pipeline
+            instr_EX          <= NOP;
+            instr_valid_EX    <= 1'b0;
+            exc_valid_EX      <= 1'b0;
+            exc_cause_EX      <= 4'd0;
+            exc_tval_EX       <= 32'h0;
+            csr_op_valid_EX   <= 1'b0;
+            csr_cmd_EX        <= 2'b00;
+            csr_use_imm_EX    <= 1'b0;
+            csr_we_EX         <= 1'b0;
+            csr_addr_EX       <= 12'h0;
+            sys_ecall_EX      <= 1'b0;
+            sys_mret_EX       <= 1'b0;
+            sys_sret_EX       <= 1'b0;
+            sys_wfi_EX        <= 1'b0;
+            sys_sfence_vma_EX <= 1'b0;
+            sys_fence_i_EX    <= 1'b0;
         end
         else if (flush_EX) begin
-            pc_EX           <= 32'h0;
-            pc_plus_4_EX    <= 32'h0;
-            rd_EX           <= 5'h0;
-            rs1_EX          <= 5'h0;
-            rs2_EX          <= 5'h0;
-            rs3_EX          <= 5'h0;
-            imm_EX          <= 32'h0;
-            rs1_data_EX     <= 32'h0;
-            rs2_data_EX     <= 32'h0;
-            RegWrite_EX     <= 1'b0;
-            MemWrite_EX     <= 1'b0;
-            branch_EX       <= 1'b0;
-            aluSrc_EX       <= 1'b0;
-            jump_EX         <= 1'b0;
-            ALUCtrl_EX      <= 5'b00000;
-            FPUCtrl_EX      <= 5'b11111;
-            ResultSrc_EX    <= 3'b000;
-            funct3_EX       <= 3'b000;
-            opcode_EX       <= 7'b0000000;
-            funct7_EX       <= 7'b0000000;
+            pc_EX             <= 32'h0;
+            pc_plus_4_EX      <= 32'h0;
+            rd_EX             <= 5'h0;
+            rs1_EX            <= 5'h0;
+            rs2_EX            <= 5'h0;
+            rs3_EX            <= 5'h0;
+            imm_EX            <= 32'h0;
+            rs1_data_EX       <= 32'h0;
+            rs2_data_EX       <= 32'h0;
+            RegWrite_EX       <= 1'b0;
+            MemWrite_EX       <= 1'b0;
+            branch_EX         <= 1'b0;
+            aluSrc_EX         <= 1'b0;
+            jump_EX           <= 1'b0;
+            ALUCtrl_EX        <= 5'b00000;
+            FPUCtrl_EX        <= 5'b11111;
+            ResultSrc_EX      <= 3'b000;
+            funct3_EX         <= 3'b000;
+            opcode_EX         <= 7'b0000000;
+            funct7_EX         <= 7'b0000000;
             // FPU/FP Register Pipeline
-            fpRegWrite_EX   <= 1'b0;
-            fpuOp_EX        <= 1'b0;
-            rs1_data_fp_EX  <= 64'h0;
-            rs2_data_fp_EX  <= 64'h0;
-            rs3_data_fp_EX  <= 64'h0;
-            fpPrecision_EX  <= 1'b0;
+            fpRegWrite_EX     <= 1'b0;
+            fpuOp_EX          <= 1'b0;
+            rs1_data_fp_EX    <= 64'h0;
+            rs2_data_fp_EX    <= 64'h0;
+            rs3_data_fp_EX    <= 64'h0;
+            fpPrecision_EX    <= 1'b0;
+            // Privileged / Exception / CSR Pipeline
+            instr_EX          <= NOP;
+            instr_valid_EX    <= 1'b0;
+            exc_valid_EX      <= 1'b0;
+            exc_cause_EX      <= 4'd0;
+            exc_tval_EX       <= 32'h0;
+            csr_op_valid_EX   <= 1'b0;
+            csr_cmd_EX        <= 2'b00;
+            csr_use_imm_EX    <= 1'b0;
+            csr_we_EX         <= 1'b0;
+            csr_addr_EX       <= 12'h0;
+            sys_ecall_EX      <= 1'b0;
+            sys_mret_EX       <= 1'b0;
+            sys_sret_EX       <= 1'b0;
+            sys_wfi_EX        <= 1'b0;
+            sys_sfence_vma_EX <= 1'b0;
+            sys_fence_i_EX    <= 1'b0;
         end
         else if (stall_EX) begin
             // Do nothing - hold current values
         end
         else begin
-            pc_EX           <= pc_ID;
-            pc_plus_4_EX    <= pc_plus_4_ID;
-            rd_EX           <= rd_ID;
-            rs1_EX          <= rs1_ID;
-            rs2_EX          <= rs2_ID;
-            rs3_EX          <= rs3_ID;
-            imm_EX          <= imm_ID;
-            rs1_data_EX     <= rs1_data_ID;
-            rs2_data_EX     <= rs2_data_ID;
-            RegWrite_EX     <= fpuOp_ID ? (valid_fpu_op_ID && RegWrite_ID) : RegWrite_ID;
-            MemWrite_EX     <= MemWrite_ID;
-            branch_EX       <= branch_ID;
-            aluSrc_EX       <= aluSrc_ID;
-            jump_EX         <= jump_ID;
-            ALUCtrl_EX      <= ALUCtrl_ID;
-            FPUCtrl_EX      <= valid_fpu_op_ID ? FPUCtrl_ID : 5'b11111;
-            ResultSrc_EX    <= ResultSrc_ID;
-            funct3_EX       <= funct3;
-            opcode_EX       <= opcode;
-            funct7_EX       <= funct7;
+            pc_EX             <= pc_ID;
+            pc_plus_4_EX      <= pc_plus_4_ID;
+            rd_EX             <= rd_ID;
+            rs1_EX            <= rs1_ID;
+            rs2_EX            <= rs2_ID;
+            rs3_EX            <= rs3_ID;
+            imm_EX            <= imm_ID;
+            rs1_data_EX       <= rs1_data_ID;
+            rs2_data_EX       <= rs2_data_ID;
+            RegWrite_EX       <= id_exc_valid ? 1'b0 : (fpuOp_ID ? (valid_fpu_op_ID && RegWrite_ID) : RegWrite_ID);
+            MemWrite_EX       <= id_exc_valid ? 1'b0 : MemWrite_ID;
+            branch_EX         <= id_exc_valid ? 1'b0 : branch_ID;
+            aluSrc_EX         <= aluSrc_ID;
+            jump_EX           <= id_exc_valid ? 1'b0 : jump_ID;
+            ALUCtrl_EX        <= ALUCtrl_ID;
+            FPUCtrl_EX        <= (!id_exc_valid && valid_fpu_op_ID) ? FPUCtrl_ID : 5'b11111;
+            ResultSrc_EX      <= id_exc_valid ? 3'b000 : ResultSrc_ID;
+            funct3_EX         <= funct3;
+            opcode_EX         <= opcode;
+            funct7_EX         <= funct7;
             // FPU/FP Register Pipeline
-            fpRegWrite_EX   <= fpuOp_ID ? (valid_fpu_op_ID && FpRegWrite_ID) : FpRegWrite_ID;
-            fpuOp_EX        <= valid_fpu_op_ID;
-            rs1_data_fp_EX  <= fpu_rs1_data_ID;
-            rs2_data_fp_EX  <= fpu_rs2_data_ID;
-            rs3_data_fp_EX  <= fpu_rs3_data_ID;
-            fpPrecision_EX  <= fpPrecision_ID;
+            fpRegWrite_EX     <= id_exc_valid ? 1'b0 : (fpuOp_ID ? (valid_fpu_op_ID && FpRegWrite_ID) : FpRegWrite_ID);
+            fpuOp_EX          <= !id_exc_valid && valid_fpu_op_ID;
+            rs1_data_fp_EX    <= fpu_rs1_data_ID;
+            rs2_data_fp_EX    <= fpu_rs2_data_ID;
+            rs3_data_fp_EX    <= fpu_rs3_data_ID;
+            fpPrecision_EX    <= fpPrecision_ID;
+            // Privileged / Exception / CSR Pipeline
+            instr_EX          <= instr_ID;
+            instr_valid_EX    <= instr_valid_ID;
+            exc_valid_EX      <= id_exc_valid;
+            exc_cause_EX      <= id_exc_cause;
+            exc_tval_EX       <= id_exc_tval;
+            csr_op_valid_EX   <= !id_exc_valid && csr_op_valid_ID;
+            csr_cmd_EX        <= csr_cmd_ID;
+            csr_use_imm_EX    <= csr_use_imm_ID;
+            csr_we_EX         <= csr_we_ID;
+            csr_addr_EX       <= instr_ID[31:20];
+            sys_ecall_EX      <= !id_exc_valid && sys_ecall_ID;
+            sys_mret_EX       <= !id_exc_valid && sys_mret_ID;
+            sys_sret_EX       <= !id_exc_valid && sys_sret_ID;
+            sys_wfi_EX        <= !id_exc_valid && sys_wfi_ID;
+            sys_sfence_vma_EX <= !id_exc_valid && sys_sfence_vma_ID;
+            sys_fence_i_EX    <= !id_exc_valid && sys_fence_i_ID;
         end
     end
 
@@ -505,24 +650,11 @@ module RISCV_Core (
         endcase
     end
 
-    // Simplified fcsr stub registers (Option 7B) — ready for full CSR instructions later
-    logic [2:0]  frm_csr;
-    logic [4:0]  fflags_csr;
-
-    // FPU Instantiation
+    // FPU Instantiation (frm_csr driven by CSR_File; fflags accumulated on non-trapping MEM commit)
     logic [63:0] fpu_result_EX;
     logic        fpu_stall;
     logic        fpu_valid;
     logic [4:0]  fpu_flags_EX;
-
-    always_ff @(posedge clk) begin
-        if (reset) begin
-            frm_csr    <= 3'b000;  // Default RNE (Round to Nearest, ties to Even)
-            fflags_csr <= 5'b00000;
-        end else if (fpu_valid && !l1_stall) begin
-            fflags_csr <= fflags_csr | fpu_flags_EX;
-        end
-    end
 
     FPU fpu_unit (
         .clk          (clk),
@@ -586,10 +718,57 @@ module RISCV_Core (
         endcase
     end
 
+    // EX-stage CSR write operand & Load/Store/Branch Misaligned Exception Check
+    logic [31:0] csr_wdata_EX;
+    assign csr_wdata_EX = csr_use_imm_EX ? {27'b0, rs1_EX} : SR_A_EX;
+
+    logic is_load_EX, addr_misalign_EX;
+    assign is_load_EX = (ResultSrc_EX == 3'b001);
+    always_comb begin
+        addr_misalign_EX = 1'b0;
+        if (is_load_EX || MemWrite_EX) begin
+            case (funct3_EX)
+                3'b001, 3'b101: addr_misalign_EX = (alu_result_EX[0] != 1'b0);       // LH / LHU / SH
+                3'b010:         addr_misalign_EX = (alu_result_EX[1:0] != 2'b00);    // LW / SW / FLW / FSW
+                3'b011:         addr_misalign_EX = (alu_result_EX[2:0] != 3'b000);   // FLD / FSD
+                default:        addr_misalign_EX = 1'b0;
+            endcase
+        end
+    end
+
+    logic        ex_exc_valid;
+    logic [3:0]  ex_exc_cause;
+    logic [31:0] ex_exc_tval;
+    always_comb begin
+        if (exc_valid_EX) begin
+            ex_exc_valid = 1'b1;
+            ex_exc_cause = exc_cause_EX;
+            ex_exc_tval  = exc_tval_EX;
+        end else if (instr_valid_EX && branch_misalign_EX) begin
+            ex_exc_valid = 1'b1;
+            ex_exc_cause = 4'd0; // Instruction Address Misaligned
+            ex_exc_tval  = pc_target_EX;
+        end else if (instr_valid_EX && addr_misalign_EX) begin
+            ex_exc_valid = 1'b1;
+            ex_exc_cause = MemWrite_EX ? 4'd6 : 4'd4; // Store / Load Address Misaligned
+            ex_exc_tval  = alu_result_EX;
+        end else begin
+            ex_exc_valid = 1'b0;
+            ex_exc_cause = 4'd0;
+            ex_exc_tval  = 32'h0;
+        end
+    end
+
     // EX/MEM Pipeline Register
     logic fpRegWrite_MEM; // Pipeline register for FPU reg write enable in MEM stage
     always_ff @(posedge clk) begin
         if (reset || flush_MEM) begin
+            pc_MEM             <= 32'h0;
+            instr_MEM          <= NOP;
+            instr_valid_MEM    <= 1'b0;
+            exc_valid_MEM      <= 1'b0;
+            exc_cause_MEM      <= 4'd0;
+            exc_tval_MEM       <= 32'h0;
             RegWrite_MEM       <= 1'b0;
             MemWrite_MEM       <= 1'b0;
             ResultSrc_MEM      <= 3'b000;
@@ -602,6 +781,19 @@ module RISCV_Core (
             cpu_write_strb_MEM <= 8'h00;
             fpu_result_MEM     <= 64'h0;
             fpRegWrite_MEM     <= 1'b0;
+            fpu_valid_MEM      <= 1'b0;
+            fpu_flags_MEM      <= 5'b0;
+            csr_op_valid_MEM   <= 1'b0;
+            csr_cmd_MEM        <= 2'b00;
+            csr_we_MEM         <= 1'b0;
+            csr_addr_MEM       <= 12'h0;
+            csr_wdata_MEM      <= 32'h0;
+            sys_ecall_MEM      <= 1'b0;
+            sys_mret_MEM       <= 1'b0;
+            sys_sret_MEM       <= 1'b0;
+            sys_wfi_MEM        <= 1'b0;
+            sys_sfence_vma_MEM <= 1'b0;
+            sys_fence_i_MEM    <= 1'b0;
         end
         else if (stall_MEM) begin
             // Freeze everything. In physical hardware, this prevents
@@ -609,17 +801,36 @@ module RISCV_Core (
             // while the AXI bus is busy.
         end
         else begin
+            pc_MEM             <= pc_EX;
+            instr_MEM          <= instr_EX;
+            instr_valid_MEM    <= instr_valid_EX;
+            exc_valid_MEM      <= ex_exc_valid;
+            exc_cause_MEM      <= ex_exc_cause;
+            exc_tval_MEM       <= ex_exc_tval;
             pc_plus_4_MEM      <= pc_plus_4_EX;
             rd_MEM             <= rd_EX;
             funct3_MEM         <= funct3_EX;
             alu_result_MEM     <= final_execute_result;
-            RegWrite_MEM       <= RegWrite_EX;
-            MemWrite_MEM       <= MemWrite_EX;
-            ResultSrc_MEM      <= ResultSrc_EX;
+            RegWrite_MEM       <= ex_exc_valid ? 1'b0 : RegWrite_EX;
+            MemWrite_MEM       <= ex_exc_valid ? 1'b0 : MemWrite_EX;
+            ResultSrc_MEM      <= ex_exc_valid ? 3'b000 : ResultSrc_EX;
             imm_MEM            <= imm_EX;
             cpu_write_strb_MEM <= cpu_write_strb_EX;
             fpu_result_MEM     <= fpu_result_EX;
-            fpRegWrite_MEM     <= fpRegWrite_EX;
+            fpRegWrite_MEM     <= ex_exc_valid ? 1'b0 : fpRegWrite_EX;
+            fpu_valid_MEM      <= !ex_exc_valid && fpu_valid;
+            fpu_flags_MEM      <= fpu_flags_EX;
+            csr_op_valid_MEM   <= !ex_exc_valid && csr_op_valid_EX;
+            csr_cmd_MEM        <= csr_cmd_EX;
+            csr_we_MEM         <= csr_we_EX;
+            csr_addr_MEM       <= csr_addr_EX;
+            csr_wdata_MEM      <= csr_wdata_EX;
+            sys_ecall_MEM      <= !ex_exc_valid && sys_ecall_EX;
+            sys_mret_MEM       <= !ex_exc_valid && sys_mret_EX;
+            sys_sret_MEM       <= !ex_exc_valid && sys_sret_EX;
+            sys_wfi_MEM        <= !ex_exc_valid && sys_wfi_EX;
+            sys_sfence_vma_MEM <= !ex_exc_valid && sys_sfence_vma_EX;
+            sys_fence_i_MEM    <= !ex_exc_valid && sys_fence_i_EX;
 
             // Zero-delay lane replication so 64-bit L1D_Cache_64 byte strobes select the exact lane
             if (opcode_EX == 7'b0100111) begin // STORE-FP (FSW / FSD)
@@ -639,9 +850,130 @@ module RISCV_Core (
             3'b010:  Forward_Data_MEM = pc_plus_4_MEM;        // JAL/JALR
             3'b011:  Forward_Data_MEM = imm_MEM;              // LUI
             3'b100:  Forward_Data_MEM = fpu_result_MEM[31:0]; // Int-destined FPU op (Option 3A)
+            3'b101:  Forward_Data_MEM = csr_rdata_MEM;        // CSR read value
             default: Forward_Data_MEM = alu_result_MEM;       // ALU result (covers 000 and 001)
         endcase
     end
+
+    // =========================================================================
+    // MEM Stage: Single Architectural Commit & Precise Trap Point + CSR_File
+    // =========================================================================
+    logic priv_illegal_MEM;
+    assign priv_illegal_MEM = instr_valid_MEM && !exc_valid_MEM && (
+        (sys_mret_MEM       && (priv_mode_csr != 2'b11)) ||
+        (sys_sret_MEM       && ((priv_mode_csr == 2'b00) || (priv_mode_csr == 2'b01 && mstatus_tsr_csr))) ||
+        (sys_sfence_vma_MEM && ((priv_mode_csr == 2'b00) || (priv_mode_csr == 2'b01 && mstatus_tvm_csr))) ||
+        (sys_wfi_MEM        && (priv_mode_csr != 2'b11) && mstatus_tw_csr) ||
+        (csr_op_valid_MEM   && csr_illegal_csr)
+    );
+
+    logic        sync_exc_MEM;
+    logic [3:0]  sync_exc_cause_MEM;
+    logic [31:0] sync_exc_tval_MEM;
+    always_comb begin
+        sync_exc_MEM       = 1'b0;
+        sync_exc_cause_MEM = 4'd0;
+        sync_exc_tval_MEM  = 32'h0;
+        if (instr_valid_MEM) begin
+            if (exc_valid_MEM) begin
+                sync_exc_MEM       = 1'b1;
+                sync_exc_cause_MEM = exc_cause_MEM;
+                sync_exc_tval_MEM  = exc_tval_MEM;
+            end else if (priv_illegal_MEM) begin
+                sync_exc_MEM       = 1'b1;
+                sync_exc_cause_MEM = 4'd2; // Illegal Instruction (CSR/Priv violation)
+                sync_exc_tval_MEM  = instr_MEM;
+            end else if (sys_ecall_MEM) begin
+                sync_exc_MEM       = 1'b1;
+                sync_exc_cause_MEM = (priv_mode_csr == 2'b11) ? 4'd11 :
+                                     (priv_mode_csr == 2'b01) ? 4'd9  : 4'd8;
+                sync_exc_tval_MEM  = 32'h0;
+            end else if (l1d_bus_fault) begin
+                sync_exc_MEM       = 1'b1;
+                sync_exc_cause_MEM = MemWrite_MEM ? 4'd7 : 4'd5; // Store / Load Access Fault
+                sync_exc_tval_MEM  = alu_result_MEM;
+            end
+        end
+    end
+
+    logic irq_take_MEM;
+    assign irq_take_MEM    = irq_pending_csr && instr_valid_MEM && !l1_stall;
+    assign trap_taken_MEM  = !l1_stall && (irq_take_MEM || sync_exc_MEM);
+    assign trap_is_irq_MEM = irq_take_MEM;
+    assign trap_cause_MEM  = irq_take_MEM ? irq_cause_csr : sync_exc_cause_MEM;
+    assign trap_tval_MEM   = irq_take_MEM ? 32'h0 : sync_exc_tval_MEM;
+
+    assign mret_commit_MEM       = !l1_stall && !trap_taken_MEM && instr_valid_MEM && sys_mret_MEM && !priv_illegal_MEM;
+    assign sret_commit_MEM       = !l1_stall && !trap_taken_MEM && instr_valid_MEM && sys_sret_MEM && !priv_illegal_MEM;
+    assign fence_i_commit_MEM    = !l1_stall && !trap_taken_MEM && instr_valid_MEM && sys_fence_i_MEM;
+    assign sfence_vma_commit_MEM = !l1_stall && !trap_taken_MEM && instr_valid_MEM && sys_sfence_vma_MEM && !priv_illegal_MEM;
+    assign csr_commit_MEM        = !l1_stall && !trap_taken_MEM && instr_valid_MEM && csr_op_valid_MEM && !csr_illegal_csr;
+    assign fpu_fflags_we_MEM     = !l1_stall && !trap_taken_MEM && instr_valid_MEM && fpu_valid_MEM;
+    assign instret_inc_MEM       = !l1_stall && !trap_taken_MEM && instr_valid_MEM;
+
+    logic csr_serialize_MEM;
+    assign csr_serialize_MEM = csr_commit_MEM && csr_we_MEM && (
+        (csr_addr_MEM == 12'h002) || // frm
+        (csr_addr_MEM == 12'h003) || // fcsr
+        (csr_addr_MEM == 12'h100) || // sstatus
+        (csr_addr_MEM == 12'h180) || // satp
+        (csr_addr_MEM == 12'h300)    // mstatus
+    );
+
+    assign trap_flush_MEM  = trap_taken_MEM || mret_commit_MEM || sret_commit_MEM ||
+                             fence_i_commit_MEM || sfence_vma_commit_MEM || csr_serialize_MEM;
+
+    assign redirect_pc_MEM = trap_taken_MEM  ? trap_target_pc_csr :
+                             mret_commit_MEM ? mepc_csr :
+                             sret_commit_MEM ? sepc_csr :
+                                               pc_plus_4_MEM;
+
+    CSR_File csr_file (
+        .clk              (clk),
+        .reset            (reset),
+        .csr_addr         (csr_addr_MEM),
+        .csr_req          (instr_valid_MEM && !exc_valid_MEM && csr_op_valid_MEM),
+        .csr_we           (csr_we_MEM),
+        .csr_cmd          (csr_cmd_MEM),
+        .csr_wdata        (csr_wdata_MEM),
+        .csr_commit       (csr_commit_MEM),
+        .csr_rdata        (csr_rdata_MEM),
+        .csr_illegal      (csr_illegal_csr),
+        .trap_valid       (trap_taken_MEM),
+        .trap_is_irq      (trap_is_irq_MEM),
+        .trap_cause       (trap_cause_MEM),
+        .trap_pc          (pc_MEM),
+        .trap_tval        (trap_tval_MEM),
+        .mret_valid       (mret_commit_MEM),
+        .sret_valid       (sret_commit_MEM),
+        .trap_target_pc   (trap_target_pc_csr),
+        .trap_to_smode    (trap_to_smode_csr),
+        .mepc_out         (mepc_csr),
+        .sepc_out         (sepc_csr),
+        .msip_irq         (msip_irq),
+        .mtip_irq         (mtip_irq),
+        .meip_irq         (meip_irq),
+        .seip_irq         (seip_irq),
+        .irq_pending      (irq_pending_csr),
+        .irq_cause        (irq_cause_csr),
+        .irq_to_smode     (irq_to_smode_csr),
+        .fpu_fflags_we    (fpu_fflags_we_MEM),
+        .fpu_fflags_in    (fpu_flags_MEM),
+        .frm_out          (frm_csr),
+        .instret_inc      (instret_inc_MEM),
+        .l1i_miss_inc     (l1i_miss_pulse),
+        .l1d_miss_inc     (l1d_miss_pulse),
+        .mtime_in         (mtime_in),
+        .priv_mode_out    (priv_mode_csr),
+        .satp_out         (satp_csr),
+        .mstatus_sum_out  (mstatus_sum_csr),
+        .mstatus_mxr_out  (mstatus_mxr_csr),
+        .mstatus_tvm_out  (mstatus_tvm_csr),
+        .mstatus_tw_out   (mstatus_tw_csr),
+        .mstatus_tsr_out  (mstatus_tsr_csr),
+        .mstatus_mprv_out (mstatus_mprv_csr),
+        .mstatus_mpp_out  (mstatus_mpp_csr)
+    );
 
 
     // L1 Data Cache
@@ -708,22 +1040,24 @@ module RISCV_Core (
             imm_WB         <= 32'h0;
             fpu_ResultWB   <= 64'h0;
             fpRegWrite_WB  <= 1'b0;
+            csr_rdata_WB   <= 32'h0;
         end
         else if (stall_WB) begin
             // Do nothing - hold current values
         end
         else begin
-            // Normal Pipeline Flow
+            // Normal Pipeline Flow (suppress architectural write enables if MEM trapped)
             pc_plus_4_WB   <= pc_plus_4_MEM;
             rd_WB          <= rd_MEM;
             funct3_WB      <= funct3_MEM;
             alu_result_WB  <= alu_result_MEM;
             ReadData_WB    <= ReadData_MEM;
-            RegWrite_WB    <= RegWrite_MEM;
+            RegWrite_WB    <= trap_taken_MEM ? 1'b0 : RegWrite_MEM;
             ResultSrc_WB   <= ResultSrc_MEM;
             imm_WB         <= imm_MEM;
             fpu_ResultWB   <= fpu_result_MEM;
-            fpRegWrite_WB  <= fpRegWrite_MEM;
+            fpRegWrite_WB  <= trap_taken_MEM ? 1'b0 : fpRegWrite_MEM;
+            csr_rdata_WB   <= csr_rdata_MEM;
         end
     end
 
@@ -767,6 +1101,7 @@ module RISCV_Core (
             3'b010:  ResultWB = pc_plus_4_WB;       // Jump return
             3'b011:  ResultWB = imm_WB;             // LUI passthrough
             3'b100:  ResultWB = fpu_ResultWB[31:0]; // Int-destined FPU op (FEQ/FLT/FLE, FCVT.W*, FMV.X.W, FCLASS)
+            3'b101:  ResultWB = csr_rdata_WB;       // CSR read result
             default: ResultWB = alu_result_WB;
         endcase
     end
@@ -798,6 +1133,7 @@ module RISCV_Core (
         .busy_EX(busy_EX),
         .fpu_stall(fpu_stall),
         .l1_stall(l1_stall),
+        .trap_flush_MEM(trap_flush_MEM),
         .stall_IF(stall_IF),
         .stall_ID(stall_ID),
         .stall_EX(stall_EX),

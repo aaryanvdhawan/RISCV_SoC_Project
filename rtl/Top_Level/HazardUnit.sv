@@ -20,6 +20,7 @@ module HazardUnit (
     input  logic        busy_EX,         // From RV32M Multiplier/Divider
     input  logic        fpu_stall,       // From FPU multi-cycle execution
     input  logic        l1_stall,        // From L1I / L1D Cache Miss
+    input  logic        trap_flush_MEM,  // Global precise trap/MRET/SRET/FENCE.I/CSR serialize flush in MEM
 
     output logic        stall_IF,
     output logic        stall_ID,
@@ -56,22 +57,22 @@ module HazardUnit (
 
     assign load_use_hazard = int_load_use_hazard || fp_load_use_hazard;
 
-    // Ripple Stall Logic (Option 4B: MEM/WB drain while EX is busy)
+    // Ripple Stall Logic (Option 4B: MEM/WB drain while EX is busy; trap_flush_MEM overrides younger stalls)
     assign stall_WB   = l1_stall;
     assign stall_MEM  = l1_stall;
-    assign stall_EX   = l1_stall || ex_busy;
-    assign stall_ID   = l1_stall || ex_busy || load_use_hazard;
-    assign stall_IF   = l1_stall || ex_busy || load_use_hazard;
+    assign stall_EX   = (l1_stall || ex_busy) && !trap_flush_MEM;
+    assign stall_ID   = (l1_stall || ex_busy || load_use_hazard) && !trap_flush_MEM;
+    assign stall_IF   = (l1_stall || ex_busy || load_use_hazard) && !trap_flush_MEM;
 
     // Flushing Logic
-    // Clear IF/ID when a branch/jump is taken
-    assign flush_ID   = PCSrc_EX && !l1_stall && !ex_busy;
+    // Clear IF/ID on MEM trap/system redirect or taken EX branch/jump
+    assign flush_ID   = trap_flush_MEM || (PCSrc_EX && !l1_stall && !ex_busy);
 
-    // Clear ID/EX for taken branch/jump OR to insert a bubble for Load-Use hazard
-    assign flush_EX   = (PCSrc_EX || load_use_hazard) && !l1_stall && !ex_busy;
+    // Clear ID/EX on MEM trap/system redirect, taken EX branch/jump, or Load-Use bubble
+    assign flush_EX   = trap_flush_MEM || ((PCSrc_EX || load_use_hazard) && !l1_stall && !ex_busy);
 
-    // Insert a bubble into EX/MEM while EX is busy so unfinished ops are not committed repeatedly
-    assign flush_MEM  = ex_busy && !l1_stall;
+    // Clear EX/MEM on MEM trap/system redirect or while EX is busy
+    assign flush_MEM  = trap_flush_MEM || (ex_busy && !l1_stall);
 
     // Forwarding logic for Integer ALU (x0 hardwired to 0)
     always_comb begin

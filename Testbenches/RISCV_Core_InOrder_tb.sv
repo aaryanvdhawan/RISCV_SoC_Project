@@ -14,6 +14,11 @@ module RISCV_Core_tb;
         .clk(clk),
         .reset(reset),
         .start(start),
+        .msip_irq(1'b0),
+        .mtip_irq(1'b0),
+        .meip_irq(1'b0),
+        .seip_irq(1'b0),
+        .mtime_in(64'h0),
         .ext_mainmem_bus(mainmem_bus.master)
     );
 
@@ -218,14 +223,14 @@ module RISCV_Core_tb;
             dut.fp_reg_file.f_regs[30] === 64'hFFFFFFFF_40900000 && // FLW load-use -> FADD.S = 4.5f
             dut.fp_reg_file.f_regs[31] === 64'h40596000_00000000 && // FLD 101.5 (reloaded post-eviction)
             dut.fp_reg_file.f_regs[28] === 64'h4056E000_00000000 && // FLD load-use -> FSUB.D = 91.5
-            dut.fflags_csr             === 5'b11001 &&              // NV=1, DZ=1, NX=1 accumulated
+            dut.csr_file.fflags_q      === 5'b11001 &&              // NV=1, DZ=1, NX=1 accumulated
             (dut.pc_IF >= 32'h000001D4 && dut.pc_IF <= 32'h000001DC)) begin // Spinning in hang loop (rom[117] = 0x1D4)
             $display("PASS: FP Memory (FSW/FLW/FSD/FLD), Load-Use Hazards & fflags_csr (NV|DZ|NX) Verified!");
         end else begin
             $error("FAIL: FP Memory/Hazard/Flags mismatch. f28=%h f29=%h f30=%h f31=%h fflags=%b pc_IF=%h",
                     dut.fp_reg_file.f_regs[28], dut.fp_reg_file.f_regs[29],
                     dut.fp_reg_file.f_regs[30], dut.fp_reg_file.f_regs[31],
-                    dut.fflags_csr, dut.pc_IF);
+                    dut.csr_file.fflags_q, dut.pc_IF);
         end
 
         // --- 12B. Verify Full 16-Byte (64b<->32b AXI) Eviction & Refill in MainMem (0x8000_0040..4F) ---

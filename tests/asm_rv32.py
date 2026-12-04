@@ -40,6 +40,27 @@ for _idx, _name in enumerate(
 
 RM_MAP = {"rne": 0, "rtz": 1, "rdn": 2, "rup": 3, "rmm": 4, "dyn": 7}
 
+CSR_MAP: Dict[str, int] = {
+    "fflags": 0x001, "frm": 0x002, "fcsr": 0x003,
+    "sstatus": 0x100, "sie": 0x104, "stvec": 0x105, "scounteren": 0x106,
+    "sscratch": 0x140, "sepc": 0x141, "scause": 0x142, "stval": 0x143, "sip": 0x144, "satp": 0x180,
+    "mstatus": 0x300, "misa": 0x301, "medeleg": 0x302, "mideleg": 0x303, "mie": 0x304,
+    "mtvec": 0x305, "mcounteren": 0x306, "mstatush": 0x310,
+    "mscratch": 0x340, "mepc": 0x341, "mcause": 0x342, "mtval": 0x343, "mip": 0x344,
+    "mcycle": 0xB00, "minstret": 0xB02, "mhpmcounter3": 0xB03, "mhpmcounter4": 0xB04,
+    "mcycleh": 0xB80, "minstreth": 0xB82, "mhpmcounter3h": 0xB83, "mhpmcounter4h": 0xB84,
+    "cycle": 0xC00, "time": 0xC01, "instret": 0xC02, "hpmcounter3": 0xC03, "hpmcounter4": 0xC04,
+    "cycleh": 0xC80, "timeh": 0xC81, "instreth": 0xC82, "hpmcounter3h": 0xC83, "hpmcounter4h": 0xC84,
+    "mvendorid": 0xF11, "marchid": 0xF12, "mimpid": 0xF13, "mhartid": 0xF14,
+}
+
+
+def parse_csr(tok: str, equs: Dict[str, int]) -> int:
+    t = tok.strip().lower()
+    if t in CSR_MAP:
+        return CSR_MAP[t]
+    return parse_imm(tok, equs) & 0xFFF
+
 
 def reg_i(tok: str) -> int:
     t = tok.strip().lower()
@@ -157,6 +178,24 @@ def expand_macros(lines: List[str], equs: Dict[str, int]) -> List[Tuple[int, str
             out.append((lineno, f"xori {args[0]}, {args[1]}, -1"))
         elif op == "neg":
             out.append((lineno, f"sub {args[0]}, x0, {args[1]}"))
+        elif op == "csrr":
+            out.append((lineno, f"csrrs {args[0]}, {args[1]}, x0"))
+        elif op == "csrw":
+            out.append((lineno, f"csrrw x0, {args[0]}, {args[1]}"))
+        elif op == "csrs":
+            out.append((lineno, f"csrrs x0, {args[0]}, {args[1]}"))
+        elif op == "csrc":
+            out.append((lineno, f"csrrc x0, {args[0]}, {args[1]}"))
+        elif op == "csrwi":
+            out.append((lineno, f"csrrwi x0, {args[0]}, {args[1]}"))
+        elif op == "csrsi":
+            out.append((lineno, f"csrrsi x0, {args[0]}, {args[1]}"))
+        elif op == "csrci":
+            out.append((lineno, f"csrrci x0, {args[0]}, {args[1]}"))
+        elif op == "la":
+            # Two-instruction PC-relative/absolute label load resolved in pass 2 via pseudo-op
+            out.append((lineno, f"la_hi {args[0]}, {args[1]}"))
+            out.append((lineno, f"la_lo {args[0]}, {args[1]}"))
         elif op == "seqz":
             out.append((lineno, f"sltiu {args[0]}, {args[1]}, 1"))
         elif op == "snez":
@@ -261,6 +300,45 @@ def encode_stmt(s: str, cur_pc: int, labels: Dict[str, int], equs: Dict[str, int
 
     if op == ".word":
         return parse_imm(args[0], equs) & 0xFFFFFFFF
+
+    # Label address helper (la rd, label -> lui + addi)
+    if op == "la_hi":
+        target = labels[args[1].strip()]
+        hi, _ = split_li(target)
+        return enc_u(hi, reg_i(args[0]), 0x37)
+    if op == "la_lo":
+        target = labels[args[1].strip()]
+        _, lo = split_li(target)
+        return enc_i(lo, reg_i(args[0]), 0, reg_i(args[0]), 0x13)
+
+    # MISC-MEM & SYSTEM / Zicsr
+    if op == "fence":
+        return enc_i(0x0FF, 0, 0, 0, 0x0F)
+    if op == "fence.i":
+        return enc_i(0x000, 0, 1, 0, 0x0F)
+    if op == "ecall":
+        return enc_i(0x000, 0, 0, 0, 0x73)
+    if op == "ebreak":
+        return enc_i(0x001, 0, 0, 0, 0x73)
+    if op == "mret":
+        return enc_i(0x302, 0, 0, 0, 0x73)
+    if op == "sret":
+        return enc_i(0x102, 0, 0, 0, 0x73)
+    if op == "wfi":
+        return enc_i(0x105, 0, 0, 0, 0x73)
+    if op == "sfence.vma":
+        rs1 = reg_i(args[0]) if len(args) > 0 else 0
+        rs2 = reg_i(args[1]) if len(args) > 1 else 0
+        return enc_r(0x09, rs2, rs1, 0, 0, 0x73)
+
+    csr_reg_ops = {"csrrw": 1, "csrrs": 2, "csrrc": 3}
+    if op in csr_reg_ops:
+        return enc_i(parse_csr(args[1], equs), reg_i(args[2]), csr_reg_ops[op], reg_i(args[0]), 0x73)
+
+    csr_imm_ops = {"csrrwi": 5, "csrrsi": 6, "csrrci": 7}
+    if op in csr_imm_ops:
+        uimm = parse_imm(args[2], equs) & 0x1F
+        return enc_i(parse_csr(args[1], equs), uimm, csr_imm_ops[op], reg_i(args[0]), 0x73)
 
     # U-type
     if op == "lui":

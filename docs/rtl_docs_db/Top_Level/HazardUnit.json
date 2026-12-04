@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/HazardUnit.sv",
-  "file_sha256": "20ce2b59caf197cfb704c66644be7e6085f149f3d4f3979bdbf8d0e39483fb8e",
-  "module_sha256": "d4a14b3ea3c3d9ed929c4f8706da8fc03e6e6224005e1cda352a6f93f9adc8a9",
-  "last_updated": "2026-11-26 05:30 UTC",
+  "file_sha256": "4565504ea8f51cee2ed022be5cdb9986c0c19c032a711a6f3b52200fa69b90a1",
+  "module_sha256": "50fca2131d279701d0dcf3f5b08dc4bd297fc452d1a459a2ba38a6be26726194",
+  "last_updated": "2026-12-04 16:44 UTC",
   "overview": "Purely combinational pipeline hazard detection and data-forwarding unit for the 5-stage `RISCV_Core`. Resolves RAW hazards via EX-stage forwarding muxes for both 32-bit integer (`forwardA_EX`, `forwardB_EX`, masking `x0`) and 64-bit floating-point (`forwardA_fp_EX`, `forwardB_fp_EX`, `forwardC_fp_EX`, without masking writable `f0`) datapaths, performs exact register-file-aware load-use stall detection, stalls IF/ID/EX while flushing EX/MEM (`flush_MEM`) during multi-cycle `RV32M` (`busy_EX`) or `FPU` (`fpu_stall`) execution, freezes all stages on `l1_stall`, and flushes mispredicted instructions on taken branches/jumps (`PCSrc_EX`).",
   "hierarchy": {
     "instantiated_by": [
@@ -195,6 +195,13 @@
       "description": "Active-high combined L1I/L1D cache miss stall signal freezing all five pipeline stages (IF through WB)."
     },
     {
+      "name": "trap_flush_MEM",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Global precise trap/MRET/SRET/FENCE.I/CSR serialize flush in MEM"
+    },
+    {
       "name": "stall_IF",
       "direction": "output",
       "type": "logic",
@@ -300,5 +307,6 @@
       "section": "Priority Data Forwarding (Integer & Floating-Point)",
       "description": "Gives `MEM -> EX` forwarding (`2'b10`) priority over `WB -> EX` forwarding (`2'b01`). Masks `rs*_EX != 5'd0` for integer forwarding (`x0` hardwired zero) while allowing forwarding to `f0` on all three FP forwarding paths (`forwardA/B/C_fp_EX`)."
     }
-  ]
+  ],
+  "documented_sha256": "50fca2131d279701d0dcf3f5b08dc4bd297fc452d1a459a2ba38a6be26726194"
 }

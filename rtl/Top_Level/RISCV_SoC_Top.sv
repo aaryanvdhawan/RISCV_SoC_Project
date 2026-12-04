@@ -80,6 +80,11 @@ module RISCV_SoC_Top #(
         .clk             (clk),
         .reset           (reset),
         .start           (start),
+        .msip_irq        (1'b0),
+        .mtip_irq        (1'b0),
+        .meip_irq        (1'b0),
+        .seip_irq        (1'b0),
+        .mtime_in        (64'h0),
         .ext_mainmem_bus (ext_mainmem_bus.master)
     );
 

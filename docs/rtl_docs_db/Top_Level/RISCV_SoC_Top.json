@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/RISCV_SoC_Top.sv",
-  "file_sha256": "5d8a8274d06e7da5870f1855efee12b4a0f98fa8cebefcfba0a99f32e6ac72b0",
-  "module_sha256": "7e483c07b46c02eee0477db1941aaf97c2f93958fb66ab39c940536a88a1bf1d",
-  "last_updated": "2026-11-26 05:30 UTC",
+  "file_sha256": "cfb9faa261425ecffc81816b0e89e2da840701d3a80629c2870d443a5389114a",
+  "module_sha256": "01b74fe9468062f865036759c5c89360386d95bd5ad4b1f07a9a36eb4e05efd6",
+  "last_updated": "2026-12-04 16:44 UTC",
   "overview": "Synthesizable flat-port top-level wrapper around `RISCV_Core` (`u_riscv_core`). Instantiates an internal `axi4_if` (`ext_mainmem_bus`) and flattens all five AXI4 master channels (AR, R, AW, W, B) to standard top-level Verilog ports so Yosys (`read_slang`) and ASIC synthesis flows (LibreLane) can elaborate `RISCV_Core` as a child scope without a top-level SystemVerilog interface port.",
   "hierarchy": {
     "instantiated_by": [],
@@ -215,5 +215,6 @@
       "section": "Pure Combinational AXI4 Interface Flattening",
       "description": "Continuously maps all master-driven (`araddr`, `arlen`, `arvalid`, `rready`, `awaddr`, `awlen`, `awvalid`, `wdata`, `wlast`, `wvalid`, `wstrb`, `bready`) and slave-driven (`arready`, `rdata`, `rlast`, `rvalid`, `rresp`, `awready`, `wready`, `bresp`, `bvalid`) signals between `ext_mainmem_bus` and flat top-level pins with zero added latency."
     }
-  ]
+  ],
+  "documented_sha256": "01b74fe9468062f865036759c5c89360386d95bd5ad4b1f07a9a36eb4e05efd6"
 }
