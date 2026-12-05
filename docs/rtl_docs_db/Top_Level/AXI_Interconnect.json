@@ -3,10 +3,10 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/AXI_Interconnect.sv",
-  "file_sha256": "afdab8ff3203989fb4f4e81af5728f1408355dc5c70c602eb04706e8d1fa1769",
-  "module_sha256": "81633b074f737ab20b21cdd5cc30f28d98c14018d3f71e3867c7f9dbfa3146ba",
-  "last_updated": "2026-12-05 00:25 UTC",
-  "overview": "2-Master (`m_l1i`, `m_l1d`) by 4-Slave (`s_bootrom`, `s_clint`, `s_plic`, `s_mainmem`) AXI4 crossbar with 64<->32 width conversion for `m_l1d` and an internal `DECERR` (`2'b11`) error responder for unmapped addresses and writes to read-only `s_bootrom`.",
+  "file_sha256": "44b5a37400735fa7ed8f9727eb25e22827e2ddbd222c7d1d44d7e5e747929bda",
+  "module_sha256": "eb18ed4cebebe1c21cda506e3b4dc4678c490dbeaa26eb83185042f23d648816",
+  "last_updated": "2026-12-05 03:08 UTC",
+  "overview": "2-Master (`m_l1i`, `m_l1d`) by 8-Slave (`s_bootrom`, `s_clint`, `s_plic`, `s_uart`, `s_gpio`, `s_timer`, `s_spi`, `s_mainmem`) AXI4 crossbar with 64<->32 width conversion for `m_l1d` and an internal `DECERR` (`2'b11`) error responder for unmapped addresses and writes to read-only `s_bootrom`.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -18,7 +18,7 @@
       {
         "module_type": "AXI_Interconnect_core",
         "instance_name": "u_core",
-        "description": ""
+        "description": "Flat-port 2-master by 8-slave AXI4 crossbar core implementing address decoding, arbitration, 64<->32 width conversion, and internal DECERR responder."
       }
     ]
   },
@@ -73,6 +73,34 @@
       "type": "axi4_if.master",
       "width": "bus",
       "description": "AXI4 master modport driving PLIC_AXI mapped at 0x0C00_0000 - 0x0CFF_FFFF."
+    },
+    {
+      "name": "s_uart",
+      "direction": "interface",
+      "type": "axi4_if.master",
+      "width": "bus",
+      "description": "AXI4 master modport driving UART_AXI mapped at 0x1000_0000 - 0x1000_FFFF."
+    },
+    {
+      "name": "s_gpio",
+      "direction": "interface",
+      "type": "axi4_if.master",
+      "width": "bus",
+      "description": "AXI4 master modport driving GPIO_AXI mapped at 0x1001_0000 - 0x1001_FFFF."
+    },
+    {
+      "name": "s_timer",
+      "direction": "interface",
+      "type": "axi4_if.master",
+      "width": "bus",
+      "description": "AXI4 master modport driving Timer_AXI mapped at 0x1002_0000 - 0x1002_FFFF."
+    },
+    {
+      "name": "s_spi",
+      "direction": "interface",
+      "type": "axi4_if.master",
+      "width": "bus",
+      "description": "AXI4 master modport driving SPI_AXI mapped at 0x1003_0000 - 0x1003_FFFF."
     },
     {
       "name": "s_mainmem",
@@ -204,5 +232,5 @@
       "description": "Since `L1I_Cache` and `BootROM_AXI` are read-only, all AXI write channels (`AW`, `W`, `B`) are wired directly between `m_l1d` and `s_mainmem`, while `s_bootrom` write inputs (`awvalid`, `wvalid`) are tied off to zero."
     }
   ],
-  "documented_sha256": "d33d37a8a0d855764a2096f9f951ba075f01cc2b5742b8884e751cfd3fd5e6f2"
+  "documented_sha256": "eb18ed4cebebe1c21cda506e3b4dc4678c490dbeaa26eb83185042f23d648816"
 }

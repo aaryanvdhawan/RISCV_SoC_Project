@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/PLIC_AXI.sv",
-  "file_sha256": "24a300a464b1d52490c5f9d07d503a9a06e958cf836c7aadaa12601f38151730",
+  "file_sha256": "7768347ba4103b274fab3f8d98ed6cbbd4601d6f00e70f1d6b7ecc71200f08cc",
   "module_sha256": "c9b72e539d64b1752690cf50451e895985e4274e9b5429ad8d888f0c30b5fb95",
-  "last_updated": "2026-12-05 00:25 UTC",
+  "last_updated": "2026-12-05 01:15 UTC",
   "overview": "RISC-V Platform-Level Interrupt Controller (PLIC) mapped to a 16 MB AXI4 slave window (0x0C00_0000 - 0x0CFF_FFFF). Supports NUM_SOURCES (default 8) level-sensitive external interrupt inputs and 2 contexts (Context 0 = Hart 0 M-mode meip_irq, Context 1 = Hart 0 S-mode seip_irq) with 3-bit priorities (0..7, 0=disabled), per-context enable bitmaps, 3-bit priority thresholds, and atomic claim/complete gateway tracking.",
   "hierarchy": {
     "instantiated_by": [
@@ -18,7 +18,7 @@
       {
         "module_type": "PLIC_AXI_core",
         "instance_name": "u_core",
-        "description": ""
+        "description": "Flat-port RISC-V PLIC core implementing priority arbitration, per-context enables/thresholds, and atomic claim/complete gateway logic."
       }
     ]
   },
@@ -150,5 +150,5 @@
       "description": "For each context, selects pending_q[i] && enable_q[c][i] && (priority_q[i] > threshold_q[c]) with maximum priority_q[i], breaking ties in favor of the lowest source ID."
     }
   ],
-  "documented_sha256": "f3db15ca82a94aa2b9d731d4fc026c715f87c6392b6701102a5f8134230b2b1d"
+  "documented_sha256": "c9b72e539d64b1752690cf50451e895985e4274e9b5429ad8d888f0c30b5fb95"
 }

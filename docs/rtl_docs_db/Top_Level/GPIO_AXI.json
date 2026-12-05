@@ -1,0 +1,154 @@
+{
+  "module_name": "GPIO_AXI",
+  "unit_kind": "module",
+  "category": "Top_Level",
+  "source_file": "rtl/Top_Level/GPIO_AXI.sv",
+  "file_sha256": "15e4d6b390c612a18ae42a6c2f610fcf7e2e72556a8d9e01bb079ce46a8ab7a8",
+  "module_sha256": "8bac6bb7f263c0ba924426a55f3e1dc094801c8eac220058fd058db0e5f79e60",
+  "last_updated": "2026-12-05 03:08 UTC",
+  "overview": "32-bit General-Purpose I/O (GPIO) controller mapped to a 64 KB AXI4 slave window (0x1001_0000 - 0x1001_FFFF). Provides 2-FF synchronized input sampling (DATA_IN), output data/direction control (DATA_OUT, DIR), and per-pin rising/falling edge interrupt detection with sticky W1C IRQ_STATUS and IRQ_EN mask driving gpio_irq.",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_SoC_Top",
+        "instance_name": "u_gpio"
+      }
+    ],
+    "submodules": [
+      {
+        "module_type": "GPIO_AXI_core",
+        "instance_name": "u_core",
+        "description": "Flat-port 32-bit GPIO controller core implementing 2-FF input synchronization, output/OE registers, and edge-triggered W1C interrupts."
+      }
+    ]
+  },
+  "parameters": [
+    {
+      "name": "ADDR_WIDTH",
+      "kind": "parameter",
+      "type": "int",
+      "default": "32",
+      "description": "AXI4 address bus width in bits (32)."
+    },
+    {
+      "name": "DATA_WIDTH",
+      "kind": "parameter",
+      "type": "int",
+      "default": "32",
+      "description": "AXI4 data bus width in bits (32)."
+    }
+  ],
+  "custom_types": [],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock (active rising edge)."
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Synchronous active-high reset; clears all registers, synchronizer flip-flops, and IRQ status to 0."
+    },
+    {
+      "name": "bus",
+      "direction": "interface",
+      "type": "axi4_if.slave",
+      "width": "bus",
+      "description": "32-bit AXI4 slave interface supporting single-beat and INCR burst reads/writes with byte-level wstrb."
+    },
+    {
+      "name": "gpio_in",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "32-bit external GPIO input pins; captured through a 2-FF synchronizer (2-cycle latency) into DATA_IN."
+    },
+    {
+      "name": "gpio_out",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "32-bit GPIO output data pins (directly driven by DATA_OUT register)."
+    },
+    {
+      "name": "gpio_oe",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "32-bit GPIO output-enable pins (directly driven by DIR register; 1 = output, 0 = input)."
+    },
+    {
+      "name": "gpio_irq",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Combined level-sensitive interrupt output to PLIC: |(IRQ_STATUS & IRQ_EN)."
+    }
+  ],
+  "state_machines": [
+    {
+      "name": "r_state_t",
+      "state_enum": "enum logic { R_IDLE, R_DATA }",
+      "summary": "Independent AXI4 read channel FSM supporting single-beat and INCR multi-beat reads.",
+      "states": [
+        {
+          "name": "R_IDLE",
+          "encoding": "0",
+          "behavior": "Asserts bus.arready=1; latches r_addr_q, r_len_q, and clears r_beat_q=0 on AR handshake.",
+          "transitions": "R_IDLE -> R_DATA on (bus.arvalid && bus.arready)."
+        },
+        {
+          "name": "R_DATA",
+          "encoding": "1",
+          "behavior": "Asserts bus.rvalid=1, bus.rresp=2'b00, bus.rlast=(r_beat_q==r_len_q), and combinational rdata for r_addr_q[15:2].",
+          "transitions": "R_DATA -> R_IDLE on (bus.rvalid && bus.rready && bus.rlast); otherwise increments r_beat_q and r_addr_q+=4."
+        }
+      ]
+    },
+    {
+      "name": "w_state_t",
+      "state_enum": "enum logic [1:0] { W_IDLE, W_DATA, W_RESP }",
+      "summary": "Independent AXI4 write channel FSM supporting byte-strobed single-beat and INCR burst writes.",
+      "states": [
+        {
+          "name": "W_IDLE",
+          "encoding": "0",
+          "behavior": "Asserts bus.awready=1; latches w_addr_q on AW handshake.",
+          "transitions": "W_IDLE -> W_DATA on (bus.awvalid && bus.awready)."
+        },
+        {
+          "name": "W_DATA",
+          "encoding": "1",
+          "behavior": "Asserts bus.wready=1; applies byte-strobed updates to DATA_OUT, DIR, IRQ_EN, IRQ_RISE, IRQ_FALL, or W1C clear to IRQ_STATUS.",
+          "transitions": "W_DATA -> W_RESP on (bus.wvalid && bus.wready && bus.wlast); otherwise increments w_addr_q+=4."
+        },
+        {
+          "name": "W_RESP",
+          "encoding": "2",
+          "behavior": "Asserts bus.bvalid=1 and bus.bresp=2'b00 (OKAY).",
+          "transitions": "W_RESP -> W_IDLE on (bus.bvalid && bus.bready)."
+        }
+      ]
+    }
+  ],
+  "datapath_and_logic": [
+    {
+      "section": "Register Map",
+      "description": "Word offset addr[15:2]: +0x00 DATA_IN (RO: gpio_in_q, writes ignored), +0x04 DATA_OUT (RW, byte-strobed), +0x08 DIR (RW, byte-strobed), +0x0C IRQ_EN (RW, byte-strobed), +0x10 IRQ_RISE (RW, byte-strobed), +0x14 IRQ_FALL (RW, byte-strobed), +0x18 IRQ_STATUS (R/W1C, byte-strobed: writing 1 clears corresponding pending bit). All other offsets RAZ/WI with OKAY."
+    },
+    {
+      "section": "2-FF Input Synchronizer & Edge Detection",
+      "description": "Each cycle: gpio_in_sync1_q <= gpio_in; gpio_in_q <= gpio_in_sync1_q; gpio_in_prev_q <= gpio_in_q. Rising edges = (gpio_in_q & ~gpio_in_prev_q) & irq_rise_q; falling edges = (~gpio_in_q & gpio_in_prev_q) & irq_fall_q. New edge events are ORed into irq_status_q after applying any same-cycle W1C clear_mask: irq_status_q <= (irq_status_q & ~clear_mask) | edge_events."
+    },
+    {
+      "section": "Zero-Strobe Write Filtering",
+      "description": "Writes with bus.wstrb == 4'b0000 produce no register modification and no W1C clears."
+    }
+  ],
+  "documented_sha256": "8bac6bb7f263c0ba924426a55f3e1dc094801c8eac220058fd058db0e5f79e60"
+}

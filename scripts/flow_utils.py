@@ -113,7 +113,7 @@ def _source_env_sh(env_sh: Path, base_env: Dict[str, str]) -> Dict[str, str]:
 
     try:
         res = subprocess.run(
-            [bash_bin, "-c", 'set -e; source "$1" >/dev/null 2>&1; env -0', "_", str(env_sh)],
+            [bash_bin, "-c", 'source "$1" >/dev/null 2>&1 || true; env -0', "_", str(env_sh)],
             cwd=str(env_sh.parent),
             env=base_env,
             capture_output=True,

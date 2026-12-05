@@ -9,10 +9,17 @@ module RISCV_Core_tb;
     // 2. AXI Bus Declarations
     axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(32)) clint_bus();
     axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(32)) plic_bus();
+    axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(32)) uart_bus();
+    axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(32)) gpio_bus();
+    axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(32)) timer_bus();
+    axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(32)) spi_bus();
     axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(32)) mainmem_bus();
 
     logic        msip_irq, mtip_irq, meip_irq, seip_irq;
     logic [63:0] mtime_val;
+    logic        uart_tx, uart_irq, gpio_irq, pwm_out, timer_irq;
+    logic [31:0] gpio_out, gpio_oe;
+    logic        spi_sclk, spi_mosi, spi_cs_n, spi_irq;
 
     CLINT_AXI u_clint (
         .clk       (clk),
@@ -27,9 +34,47 @@ module RISCV_Core_tb;
         .clk      (clk),
         .reset    (reset),
         .bus      (plic_bus.slave),
-        .irq_src  (8'h0),
+        .irq_src  ({4'b0, spi_irq, timer_irq, gpio_irq, uart_irq}),
         .meip_irq (meip_irq),
         .seip_irq (seip_irq)
+    );
+
+    UART_AXI u_uart (
+        .clk      (clk),
+        .reset    (reset),
+        .bus      (uart_bus.slave),
+        .uart_tx  (uart_tx),
+        .uart_rx  (uart_tx),
+        .uart_irq (uart_irq)
+    );
+
+    GPIO_AXI u_gpio (
+        .clk      (clk),
+        .reset    (reset),
+        .bus      (gpio_bus.slave),
+        .gpio_in  (gpio_out & gpio_oe),
+        .gpio_out (gpio_out),
+        .gpio_oe  (gpio_oe),
+        .gpio_irq (gpio_irq)
+    );
+
+    Timer_AXI u_timer (
+        .clk       (clk),
+        .reset     (reset),
+        .bus       (timer_bus.slave),
+        .pwm_out   (pwm_out),
+        .timer_irq (timer_irq)
+    );
+
+    SPI_AXI u_spi (
+        .clk      (clk),
+        .reset    (reset),
+        .bus      (spi_bus.slave),
+        .spi_sclk (spi_sclk),
+        .spi_mosi (spi_mosi),
+        .spi_miso (spi_mosi),
+        .spi_cs_n (spi_cs_n),
+        .spi_irq  (spi_irq)
     );
 
     // 3. Instantiations
@@ -44,6 +89,10 @@ module RISCV_Core_tb;
         .mtime_in(mtime_val),
         .ext_clint_bus(clint_bus.master),
         .ext_plic_bus(plic_bus.master),
+        .ext_uart_bus(uart_bus.master),
+        .ext_gpio_bus(gpio_bus.master),
+        .ext_timer_bus(timer_bus.master),
+        .ext_spi_bus(spi_bus.master),
         .ext_mainmem_bus(mainmem_bus.master)
     );
 

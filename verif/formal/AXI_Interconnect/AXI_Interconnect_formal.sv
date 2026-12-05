@@ -60,6 +60,46 @@ module AXI_Interconnect_formal (
     input logic [1:0]  plic_bresp,
     input logic        plic_bvalid,
 
+    input logic        uart_arready,
+    input logic [31:0] uart_rdata,
+    input logic        uart_rlast,
+    input logic        uart_rvalid,
+    input logic [1:0]  uart_rresp,
+    input logic        uart_awready,
+    input logic        uart_wready,
+    input logic [1:0]  uart_bresp,
+    input logic        uart_bvalid,
+
+    input logic        gpio_arready,
+    input logic [31:0] gpio_rdata,
+    input logic        gpio_rlast,
+    input logic        gpio_rvalid,
+    input logic [1:0]  gpio_rresp,
+    input logic        gpio_awready,
+    input logic        gpio_wready,
+    input logic [1:0]  gpio_bresp,
+    input logic        gpio_bvalid,
+
+    input logic        timer_arready,
+    input logic [31:0] timer_rdata,
+    input logic        timer_rlast,
+    input logic        timer_rvalid,
+    input logic [1:0]  timer_rresp,
+    input logic        timer_awready,
+    input logic        timer_wready,
+    input logic [1:0]  timer_bresp,
+    input logic        timer_bvalid,
+
+    input logic        spi_arready,
+    input logic [31:0] spi_rdata,
+    input logic        spi_rlast,
+    input logic        spi_rvalid,
+    input logic [1:0]  spi_rresp,
+    input logic        spi_awready,
+    input logic        spi_wready,
+    input logic [1:0]  spi_bresp,
+    input logic        spi_bvalid,
+
     input logic        mainmem_arready,
     input logic [31:0] mainmem_rdata,
     input logic        mainmem_rlast,
@@ -94,6 +134,26 @@ module AXI_Interconnect_formal (
     logic [7:0]  s_plic_arlen, s_plic_awlen;
     logic [3:0]  s_plic_wstrb;
     logic        s_plic_arvalid, s_plic_rready, s_plic_awvalid, s_plic_wlast, s_plic_wvalid, s_plic_bready;
+
+    logic [31:0] s_uart_araddr, s_uart_awaddr, s_uart_wdata;
+    logic [7:0]  s_uart_arlen, s_uart_awlen;
+    logic [3:0]  s_uart_wstrb;
+    logic        s_uart_arvalid, s_uart_rready, s_uart_awvalid, s_uart_wlast, s_uart_wvalid, s_uart_bready;
+
+    logic [31:0] s_gpio_araddr, s_gpio_awaddr, s_gpio_wdata;
+    logic [7:0]  s_gpio_arlen, s_gpio_awlen;
+    logic [3:0]  s_gpio_wstrb;
+    logic        s_gpio_arvalid, s_gpio_rready, s_gpio_awvalid, s_gpio_wlast, s_gpio_wvalid, s_gpio_bready;
+
+    logic [31:0] s_timer_araddr, s_timer_awaddr, s_timer_wdata;
+    logic [7:0]  s_timer_arlen, s_timer_awlen;
+    logic [3:0]  s_timer_wstrb;
+    logic        s_timer_arvalid, s_timer_rready, s_timer_awvalid, s_timer_wlast, s_timer_wvalid, s_timer_bready;
+
+    logic [31:0] s_spi_araddr, s_spi_awaddr, s_spi_wdata;
+    logic [7:0]  s_spi_arlen, s_spi_awlen;
+    logic [3:0]  s_spi_wstrb;
+    logic        s_spi_arvalid, s_spi_rready, s_spi_awvalid, s_spi_wlast, s_spi_wvalid, s_spi_bready;
 
     logic [31:0] s_mainmem_araddr, s_mainmem_awaddr, s_mainmem_wdata;
     logic [7:0]  s_mainmem_arlen, s_mainmem_awlen;
@@ -202,6 +262,94 @@ module AXI_Interconnect_formal (
         .s_plic_bvalid     (plic_bvalid),
         .s_plic_bready     (s_plic_bready),
 
+        .s_uart_araddr     (s_uart_araddr),
+        .s_uart_arlen      (s_uart_arlen),
+        .s_uart_arvalid    (s_uart_arvalid),
+        .s_uart_arready    (uart_arready),
+        .s_uart_rdata      (uart_rdata),
+        .s_uart_rlast      (uart_rlast),
+        .s_uart_rvalid     (uart_rvalid),
+        .s_uart_rready     (s_uart_rready),
+        .s_uart_rresp      (uart_rresp),
+        .s_uart_awaddr     (s_uart_awaddr),
+        .s_uart_awlen      (s_uart_awlen),
+        .s_uart_awvalid    (s_uart_awvalid),
+        .s_uart_awready    (uart_awready),
+        .s_uart_wdata      (s_uart_wdata),
+        .s_uart_wlast      (s_uart_wlast),
+        .s_uart_wvalid     (s_uart_wvalid),
+        .s_uart_wready     (uart_wready),
+        .s_uart_wstrb      (s_uart_wstrb),
+        .s_uart_bresp      (uart_bresp),
+        .s_uart_bvalid     (uart_bvalid),
+        .s_uart_bready     (s_uart_bready),
+
+        .s_gpio_araddr     (s_gpio_araddr),
+        .s_gpio_arlen      (s_gpio_arlen),
+        .s_gpio_arvalid    (s_gpio_arvalid),
+        .s_gpio_arready    (gpio_arready),
+        .s_gpio_rdata      (gpio_rdata),
+        .s_gpio_rlast      (gpio_rlast),
+        .s_gpio_rvalid     (gpio_rvalid),
+        .s_gpio_rready     (s_gpio_rready),
+        .s_gpio_rresp      (gpio_rresp),
+        .s_gpio_awaddr     (s_gpio_awaddr),
+        .s_gpio_awlen      (s_gpio_awlen),
+        .s_gpio_awvalid    (s_gpio_awvalid),
+        .s_gpio_awready    (gpio_awready),
+        .s_gpio_wdata      (s_gpio_wdata),
+        .s_gpio_wlast      (s_gpio_wlast),
+        .s_gpio_wvalid     (s_gpio_wvalid),
+        .s_gpio_wready     (gpio_wready),
+        .s_gpio_wstrb      (s_gpio_wstrb),
+        .s_gpio_bresp      (gpio_bresp),
+        .s_gpio_bvalid     (gpio_bvalid),
+        .s_gpio_bready     (s_gpio_bready),
+
+        .s_timer_araddr    (s_timer_araddr),
+        .s_timer_arlen     (s_timer_arlen),
+        .s_timer_arvalid   (s_timer_arvalid),
+        .s_timer_arready   (timer_arready),
+        .s_timer_rdata     (timer_rdata),
+        .s_timer_rlast     (timer_rlast),
+        .s_timer_rvalid    (timer_rvalid),
+        .s_timer_rready    (s_timer_rready),
+        .s_timer_rresp     (timer_rresp),
+        .s_timer_awaddr    (s_timer_awaddr),
+        .s_timer_awlen     (s_timer_awlen),
+        .s_timer_awvalid   (s_timer_awvalid),
+        .s_timer_awready   (timer_awready),
+        .s_timer_wdata     (s_timer_wdata),
+        .s_timer_wlast     (s_timer_wlast),
+        .s_timer_wvalid    (s_timer_wvalid),
+        .s_timer_wready    (timer_wready),
+        .s_timer_wstrb     (s_timer_wstrb),
+        .s_timer_bresp     (timer_bresp),
+        .s_timer_bvalid    (timer_bvalid),
+        .s_timer_bready    (s_timer_bready),
+
+        .s_spi_araddr      (s_spi_araddr),
+        .s_spi_arlen       (s_spi_arlen),
+        .s_spi_arvalid     (s_spi_arvalid),
+        .s_spi_arready     (spi_arready),
+        .s_spi_rdata       (spi_rdata),
+        .s_spi_rlast       (spi_rlast),
+        .s_spi_rvalid      (spi_rvalid),
+        .s_spi_rready      (s_spi_rready),
+        .s_spi_rresp       (spi_rresp),
+        .s_spi_awaddr      (s_spi_awaddr),
+        .s_spi_awlen       (s_spi_awlen),
+        .s_spi_awvalid     (s_spi_awvalid),
+        .s_spi_awready     (spi_awready),
+        .s_spi_wdata       (s_spi_wdata),
+        .s_spi_wlast       (s_spi_wlast),
+        .s_spi_wvalid      (s_spi_wvalid),
+        .s_spi_wready      (spi_wready),
+        .s_spi_wstrb       (s_spi_wstrb),
+        .s_spi_bresp       (spi_bresp),
+        .s_spi_bvalid      (spi_bvalid),
+        .s_spi_bready      (s_spi_bready),
+
         .s_mainmem_araddr  (s_mainmem_araddr),
         .s_mainmem_arlen   (s_mainmem_arlen),
         .s_mainmem_arvalid (s_mainmem_arvalid),
@@ -264,21 +412,34 @@ module AXI_Interconnect_formal (
 
             // 1. Mutual Exclusion (No double-grant)
             assert($onehot0({m_l1d_arready, m_l1i_arready}));
-            assert($onehot0({s_bootrom_arvalid, s_clint_arvalid, s_plic_arvalid, s_mainmem_arvalid}));
+            assert($onehot0({s_bootrom_arvalid, s_clint_arvalid, s_plic_arvalid, s_uart_arvalid,
+                             s_gpio_arvalid, s_timer_arvalid, s_spi_arvalid, s_mainmem_arvalid}));
             assert(!(m_l1d_rvalid && m_l1i_rvalid));
-            assert($onehot0({s_bootrom_rready, s_clint_rready, s_plic_rready, s_mainmem_rready}));
-            assert($onehot0({s_clint_awvalid, s_plic_awvalid, s_mainmem_awvalid}));
-            assert($onehot0({s_clint_wvalid, s_plic_wvalid, s_mainmem_wvalid}));
-            assert($onehot0({s_clint_bready, s_plic_bready, s_mainmem_bready}));
+            assert($onehot0({s_bootrom_rready, s_clint_rready, s_plic_rready, s_uart_rready,
+                             s_gpio_rready, s_timer_rready, s_spi_rready, s_mainmem_rready}));
+            assert($onehot0({s_clint_awvalid, s_plic_awvalid, s_uart_awvalid,
+                             s_gpio_awvalid, s_timer_awvalid, s_spi_awvalid, s_mainmem_awvalid}));
+            assert($onehot0({s_clint_wvalid, s_plic_wvalid, s_uart_wvalid,
+                             s_gpio_wvalid, s_timer_wvalid, s_spi_wvalid, s_mainmem_wvalid}));
+            assert($onehot0({s_clint_bready, s_plic_bready, s_uart_bready,
+                             s_gpio_bready, s_timer_bready, s_spi_bready, s_mainmem_bready}));
 
             // 2. Address Decode Soundness
             if (s_bootrom_arvalid) assert(s_bootrom_araddr[31:25] == 7'h00);
             if (s_clint_arvalid)   assert(s_clint_araddr[31:16] == 16'h0200);
             if (s_plic_arvalid)    assert(s_plic_araddr[31:24] == 8'h0C);
+            if (s_uart_arvalid)    assert(s_uart_araddr[31:16] == 16'h1000);
+            if (s_gpio_arvalid)    assert(s_gpio_araddr[31:16] == 16'h1001);
+            if (s_timer_arvalid)   assert(s_timer_araddr[31:16] == 16'h1002);
+            if (s_spi_arvalid)     assert(s_spi_araddr[31:16] == 16'h1003);
             if (s_mainmem_arvalid) assert(s_mainmem_araddr[31] == 1'b1);
 
             if (s_clint_awvalid)   assert(s_clint_awaddr[31:16] == 16'h0200);
             if (s_plic_awvalid)    assert(s_plic_awaddr[31:24] == 8'h0C);
+            if (s_uart_awvalid)    assert(s_uart_awaddr[31:16] == 16'h1000);
+            if (s_gpio_awvalid)    assert(s_gpio_awaddr[31:16] == 16'h1001);
+            if (s_timer_awvalid)   assert(s_timer_awaddr[31:16] == 16'h1002);
+            if (s_spi_awvalid)     assert(s_spi_awaddr[31:16] == 16'h1003);
             if (s_mainmem_awvalid) assert(s_mainmem_awaddr[31] == 1'b1);
 
             // 3. Read-Only Protection
@@ -291,6 +452,10 @@ module AXI_Interconnect_formal (
             // 4. Reachability Covers
             cover(l1d_arvalid && m_l1d_arready && (l1d_araddr[31:16] == 16'h0200));
             cover(l1d_arvalid && m_l1d_arready && (l1d_araddr[31:24] == 8'h0C));
+            cover(l1d_arvalid && m_l1d_arready && (l1d_araddr[31:16] == 16'h1000));
+            cover(l1d_arvalid && m_l1d_arready && (l1d_araddr[31:16] == 16'h1001));
+            cover(l1d_arvalid && m_l1d_arready && (l1d_araddr[31:16] == 16'h1002));
+            cover(l1d_arvalid && m_l1d_arready && (l1d_araddr[31:16] == 16'h1003));
             cover(m_l1d_rvalid && l1d_rready && (m_l1d_rresp == 2'b11));
             cover(m_l1d_bvalid && l1d_bready && (m_l1d_bresp == 2'b11));
             cover(m_l1i_rvalid && l1i_rready && (m_l1i_rresp == 2'b00));

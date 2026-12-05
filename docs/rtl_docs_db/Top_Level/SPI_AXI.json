@@ -1,0 +1,193 @@
+{
+  "module_name": "SPI_AXI",
+  "unit_kind": "module",
+  "category": "Top_Level",
+  "source_file": "rtl/Top_Level/SPI_AXI.sv",
+  "file_sha256": "e4418ce441adc348512d8e37a783c9c51b0109024260d645034a29b413a7640f",
+  "module_sha256": "26e72f1866eec58f289330e66cd580f48fd293e23e7f73cded722a837976dee5",
+  "last_updated": "2026-12-05 01:14 UTC",
+  "overview": "Full-duplex 8-bit MSB-first SPI Master controller mapped to a 64 KB AXI4 slave window (0x1003_0000 - 0x1003_FFFF). Supports all four SPI modes (CPOL/CPHA 0-3), 16-bit programmable half-period clock divider (each SCLK half-cycle = CLKDIV + 1 cycles), software-controlled active-low chip select (spi_cs_n), internal MOSI->MISO loopback, and transfer-complete interrupt generation (spi_irq).",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_SoC_Top",
+        "instance_name": "u_spi"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [
+    {
+      "name": "ADDR_WIDTH",
+      "kind": "parameter",
+      "type": "int",
+      "default": "32",
+      "description": "AXI4 address bus width in bits (32)."
+    },
+    {
+      "name": "DATA_WIDTH",
+      "kind": "parameter",
+      "type": "int",
+      "default": "32",
+      "description": "AXI4 data bus width in bits (32)."
+    }
+  ],
+  "custom_types": [
+    {
+      "name": "spi_state_t",
+      "kind": "enum",
+      "definition": "enum logic { SPI_IDLE, SPI_RUN }",
+      "description": "SPI master 8-bit transfer FSM state."
+    },
+    {
+      "name": "r_state_t",
+      "kind": "enum",
+      "definition": "enum logic { R_IDLE, R_DATA }",
+      "description": "AXI4 read channel FSM state."
+    },
+    {
+      "name": "w_state_t",
+      "kind": "enum",
+      "definition": "enum logic [1:0] { W_IDLE, W_DATA, W_RESP }",
+      "description": "AXI4 write channel FSM state."
+    }
+  ],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock (active rising edge)."
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Synchronous active-high reset; clears ctrl_q=0, cs_q=0, rx_valid_q=0, sets clkdiv_q=16'd1, and returns FSMs to IDLE."
+    },
+    {
+      "name": "bus",
+      "direction": "interface",
+      "type": "axi4_if.slave",
+      "width": "bus",
+      "description": "32-bit AXI4 slave interface supporting single-beat and INCR burst reads/writes with byte-level wstrb."
+    },
+    {
+      "name": "spi_sclk",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "SPI serial clock output; idles at CTRL.cpol when SPI_IDLE and toggles every (CLKDIV + 1) cycles during SPI_RUN."
+    },
+    {
+      "name": "spi_mosi",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "SPI Master-Out Slave-In data output (drives MSB tx_shift_q[7])."
+    },
+    {
+      "name": "spi_miso",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "SPI Master-In Slave-Out data input; ignored when CTRL.loopback (bit 3) is 1."
+    },
+    {
+      "name": "spi_cs_n",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-low SPI chip select output (equals ~CS[0]; resets to 1 = deasserted)."
+    },
+    {
+      "name": "spi_irq",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Level-sensitive interrupt output to PLIC: CTRL.irq_en && STATUS.rx_valid."
+    }
+  ],
+  "state_machines": [
+    {
+      "name": "spi_state_t",
+      "state_enum": "enum logic { SPI_IDLE, SPI_RUN }",
+      "summary": "8-bit MSB-first full-duplex SPI master shift engine supporting Modes 0-3.",
+      "states": [
+        {
+          "name": "SPI_IDLE",
+          "encoding": "0",
+          "behavior": "Holds spi_sclk = CTRL.cpol and STATUS.busy = 0 (tx_empty = 1). Waits for AXI write to TXDATA (+0x00) with wstrb[0].",
+          "transitions": "SPI_IDLE -> SPI_RUN on TXDATA write: loads tx_data_q/tx_shift_q=wdata[7:0], rx_shift_q=0, bit_cnt_q=0, half_phase_q=0, sclk_q=cpol, div_cnt_q=clkdiv_q."
+        },
+        {
+          "name": "SPI_RUN",
+          "encoding": "1",
+          "behavior": "Each half-period counts div_cnt_q from clkdiv_q down to 0. On half_phase_q=0 completion (leading edge): sclk_q <= ~cpol, samples miso_in if CPHA=0, advances to half_phase_q=1. On half_phase_q=1 completion (trailing edge): sclk_q <= cpol, samples miso_in if CPHA=1; on bits 0..6 shifts tx_shift_q left and increments bit_cnt_q; on bit 7 latches rx_data_q and sets rx_valid_q=1.",
+          "transitions": "SPI_RUN -> SPI_IDLE on (div_cnt_q == 0 && half_phase_q == 1 && bit_cnt_q == 7)."
+        }
+      ]
+    },
+    {
+      "name": "r_state_t",
+      "state_enum": "enum logic { R_IDLE, R_DATA }",
+      "summary": "Independent AXI4 read channel FSM supporting single-beat and INCR multi-beat reads.",
+      "states": [
+        {
+          "name": "R_IDLE",
+          "encoding": "0",
+          "behavior": "Asserts bus.arready=1; latches r_addr_q, r_len_q, and clears r_beat_q=0 on AR handshake.",
+          "transitions": "R_IDLE -> R_DATA on (bus.arvalid && bus.arready)."
+        },
+        {
+          "name": "R_DATA",
+          "encoding": "1",
+          "behavior": "Asserts bus.rvalid=1, bus.rresp=2'b00, bus.rlast=(r_beat_q==r_len_q). Reading RXDATA (+0x04) clears STATUS.rx_valid on (rvalid && rready) unless spi_done simultaneously sets it.",
+          "transitions": "R_DATA -> R_IDLE on (bus.rvalid && bus.rready && bus.rlast); otherwise increments r_beat_q and r_addr_q+=4."
+        }
+      ]
+    },
+    {
+      "name": "w_state_t",
+      "state_enum": "enum logic [1:0] { W_IDLE, W_DATA, W_RESP }",
+      "summary": "Independent AXI4 write channel FSM supporting byte-strobed single-beat and INCR burst writes.",
+      "states": [
+        {
+          "name": "W_IDLE",
+          "encoding": "0",
+          "behavior": "Asserts bus.awready=1; latches w_addr_q on AW handshake.",
+          "transitions": "W_IDLE -> W_DATA on (bus.awvalid && bus.awready)."
+        },
+        {
+          "name": "W_DATA",
+          "encoding": "1",
+          "behavior": "Asserts bus.wready=1; starts SPI transfer on TXDATA write when SPI_IDLE, or updates CTRL, CLKDIV, or CS when |bus.wstrb.",
+          "transitions": "W_DATA -> W_RESP on (bus.wvalid && bus.wready && bus.wlast); otherwise increments w_addr_q+=4."
+        },
+        {
+          "name": "W_RESP",
+          "encoding": "2",
+          "behavior": "Asserts bus.bvalid=1 and bus.bresp=2'b00 (OKAY).",
+          "transitions": "W_RESP -> W_IDLE on (bus.bvalid && bus.bready)."
+        }
+      ]
+    }
+  ],
+  "datapath_and_logic": [
+    {
+      "section": "Register Map",
+      "description": "Word offset addr[15:2]: +0x00 TXDATA (RW [7:0] wstrb[0]: writing while SPI_IDLE starts 8-bit transfer; writing while SPI_RUN is ignored; reading returns last accepted tx_data_q), +0x04 RXDATA (RO [7:0]: last received byte; reading clears STATUS.rx_valid), +0x08 STATUS (RO: {29'h0, rx_valid, !busy, busy}), +0x0C CTRL (RW [3:0] wstrb[0]: [0]=cpol, [1]=cpha, [2]=irq_en, [3]=loopback, reset 0), +0x10 CLKDIV (RW [15:0] wstrb[1:0], reset 16'd1), +0x14 CS (RW [0] wstrb[0], reset 0; drives spi_cs_n = ~cs_q). All other offsets RAZ/WI with OKAY."
+    },
+    {
+      "section": "Transfer Timing & Modes 0-3",
+      "description": "Each 8-bit transfer takes 16 * (CLKDIV + 1) clock cycles in SPI_RUN. miso_in = CTRL.loopback ? spi_mosi : spi_miso. For CPHA=0, miso_in is sampled on the leading edge (~cpol); for CPHA=1, miso_in is sampled on the trailing edge (cpol). On bit 7 completion, rx_data_q updates and rx_valid_q asserts (taking priority over a same-cycle RXDATA read)."
+    },
+    {
+      "section": "Zero-Strobe Write Filtering",
+      "description": "Writes with bus.wstrb == 4'b0000 are ignored without side effects."
+    }
+  ],
+  "documented_sha256": "26e72f1866eec58f289330e66cd580f48fd293e23e7f73cded722a837976dee5"
+}

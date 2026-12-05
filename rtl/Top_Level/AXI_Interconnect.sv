@@ -1,11 +1,15 @@
 `timescale 1ns/1ps
 
 // ============================================================================
-// AXI_Interconnect_core - Flat-Port 2-Master x 4-Slave AXI4 Crossbar
+// AXI_Interconnect_core - Flat-Port 2-Master x 8-Slave AXI4 Crossbar
 // Address Map:
 //   0x0000_0000 - 0x01FF_FFFF : s_bootrom (RO)
 //   0x0200_0000 - 0x0200_FFFF : s_clint   (RW, Uncacheable MMIO)
 //   0x0C00_0000 - 0x0CFF_FFFF : s_plic    (RW, Uncacheable MMIO)
+//   0x1000_0000 - 0x1000_FFFF : s_uart    (RW, Uncacheable MMIO)
+//   0x1001_0000 - 0x1001_FFFF : s_gpio    (RW, Uncacheable MMIO)
+//   0x1002_0000 - 0x1002_FFFF : s_timer   (RW, Uncacheable MMIO)
+//   0x1003_0000 - 0x1003_FFFF : s_spi     (RW, Uncacheable MMIO)
 //   0x8000_0000 - 0xFFFF_FFFF : s_mainmem (RW, Cacheable Main Memory)
 //   All other addresses       : Internal Error Responder (DECERR = 2'b11)
 // ============================================================================
@@ -116,6 +120,98 @@ module AXI_Interconnect_core (
     input  logic        s_plic_bvalid,
     output logic        s_plic_bready,
 
+    // Slave: UART (32-bit, RW)
+    output logic [31:0] s_uart_araddr,
+    output logic [7:0]  s_uart_arlen,
+    output logic        s_uart_arvalid,
+    input  logic        s_uart_arready,
+    input  logic [31:0] s_uart_rdata,
+    input  logic        s_uart_rlast,
+    input  logic        s_uart_rvalid,
+    output logic        s_uart_rready,
+    input  logic [1:0]  s_uart_rresp,
+    output logic [31:0] s_uart_awaddr,
+    output logic [7:0]  s_uart_awlen,
+    output logic        s_uart_awvalid,
+    input  logic        s_uart_awready,
+    output logic [31:0] s_uart_wdata,
+    output logic        s_uart_wlast,
+    output logic        s_uart_wvalid,
+    input  logic        s_uart_wready,
+    output logic [3:0]  s_uart_wstrb,
+    input  logic [1:0]  s_uart_bresp,
+    input  logic        s_uart_bvalid,
+    output logic        s_uart_bready,
+
+    // Slave: GPIO (32-bit, RW)
+    output logic [31:0] s_gpio_araddr,
+    output logic [7:0]  s_gpio_arlen,
+    output logic        s_gpio_arvalid,
+    input  logic        s_gpio_arready,
+    input  logic [31:0] s_gpio_rdata,
+    input  logic        s_gpio_rlast,
+    input  logic        s_gpio_rvalid,
+    output logic        s_gpio_rready,
+    input  logic [1:0]  s_gpio_rresp,
+    output logic [31:0] s_gpio_awaddr,
+    output logic [7:0]  s_gpio_awlen,
+    output logic        s_gpio_awvalid,
+    input  logic        s_gpio_awready,
+    output logic [31:0] s_gpio_wdata,
+    output logic        s_gpio_wlast,
+    output logic        s_gpio_wvalid,
+    input  logic        s_gpio_wready,
+    output logic [3:0]  s_gpio_wstrb,
+    input  logic [1:0]  s_gpio_bresp,
+    input  logic        s_gpio_bvalid,
+    output logic        s_gpio_bready,
+
+    // Slave: Timer (32-bit, RW)
+    output logic [31:0] s_timer_araddr,
+    output logic [7:0]  s_timer_arlen,
+    output logic        s_timer_arvalid,
+    input  logic        s_timer_arready,
+    input  logic [31:0] s_timer_rdata,
+    input  logic        s_timer_rlast,
+    input  logic        s_timer_rvalid,
+    output logic        s_timer_rready,
+    input  logic [1:0]  s_timer_rresp,
+    output logic [31:0] s_timer_awaddr,
+    output logic [7:0]  s_timer_awlen,
+    output logic        s_timer_awvalid,
+    input  logic        s_timer_awready,
+    output logic [31:0] s_timer_wdata,
+    output logic        s_timer_wlast,
+    output logic        s_timer_wvalid,
+    input  logic        s_timer_wready,
+    output logic [3:0]  s_timer_wstrb,
+    input  logic [1:0]  s_timer_bresp,
+    input  logic        s_timer_bvalid,
+    output logic        s_timer_bready,
+
+    // Slave: SPI (32-bit, RW)
+    output logic [31:0] s_spi_araddr,
+    output logic [7:0]  s_spi_arlen,
+    output logic        s_spi_arvalid,
+    input  logic        s_spi_arready,
+    input  logic [31:0] s_spi_rdata,
+    input  logic        s_spi_rlast,
+    input  logic        s_spi_rvalid,
+    output logic        s_spi_rready,
+    input  logic [1:0]  s_spi_rresp,
+    output logic [31:0] s_spi_awaddr,
+    output logic [7:0]  s_spi_awlen,
+    output logic        s_spi_awvalid,
+    input  logic        s_spi_awready,
+    output logic [31:0] s_spi_wdata,
+    output logic        s_spi_wlast,
+    output logic        s_spi_wvalid,
+    input  logic        s_spi_wready,
+    output logic [3:0]  s_spi_wstrb,
+    input  logic [1:0]  s_spi_bresp,
+    input  logic        s_spi_bvalid,
+    output logic        s_spi_bready,
+
     // Slave: MainMem (32-bit, RW)
     output logic [31:0] s_mainmem_araddr,
     output logic [7:0]  s_mainmem_arlen,
@@ -143,12 +239,16 @@ module AXI_Interconnect_core (
     // ------------------------------------------------------------------------
     // 1. Address Decoding Helpers
     // ------------------------------------------------------------------------
-    typedef enum logic [2:0] {
-        TGT_BOOTROM = 3'd0,
-        TGT_CLINT   = 3'd1,
-        TGT_PLIC    = 3'd2,
-        TGT_MAINMEM = 3'd3,
-        TGT_ERR     = 3'd4
+    typedef enum logic [3:0] {
+        TGT_BOOTROM = 4'd0,
+        TGT_CLINT   = 4'd1,
+        TGT_PLIC    = 4'd2,
+        TGT_UART    = 4'd3,
+        TGT_GPIO    = 4'd4,
+        TGT_TIMER   = 4'd5,
+        TGT_SPI     = 4'd6,
+        TGT_MAINMEM = 4'd7,
+        TGT_ERR     = 4'd8
     } target_t;
 
     function automatic target_t decode_addr(input logic [31:0] addr);
@@ -160,6 +260,14 @@ module AXI_Interconnect_core (
             decode_addr = TGT_CLINT;                   // 0x0200_0000 - 0x0200_FFFF
         end else if (addr[31:24] == 8'h0C) begin
             decode_addr = TGT_PLIC;                    // 0x0C00_0000 - 0x0CFF_FFFF
+        end else if (addr[31:16] == 16'h1000) begin
+            decode_addr = TGT_UART;                    // 0x1000_0000 - 0x1000_FFFF
+        end else if (addr[31:16] == 16'h1001) begin
+            decode_addr = TGT_GPIO;                    // 0x1001_0000 - 0x1001_FFFF
+        end else if (addr[31:16] == 16'h1002) begin
+            decode_addr = TGT_TIMER;                   // 0x1002_0000 - 0x1002_FFFF
+        end else if (addr[31:16] == 16'h1003) begin
+            decode_addr = TGT_SPI;                     // 0x1003_0000 - 0x1003_FFFF
         end else begin
             decode_addr = TGT_ERR;                     // Unmapped -> DECERR
         end
@@ -202,11 +310,19 @@ module AXI_Interconnect_core (
     assign s_bootrom_araddr = active_araddr;
     assign s_clint_araddr   = active_araddr;
     assign s_plic_araddr    = active_araddr;
+    assign s_uart_araddr    = active_araddr;
+    assign s_gpio_araddr    = active_araddr;
+    assign s_timer_araddr   = active_araddr;
+    assign s_spi_araddr     = active_araddr;
     assign s_mainmem_araddr = active_araddr;
 
     assign s_bootrom_arlen  = active_arlen;
     assign s_clint_arlen    = active_arlen;
     assign s_plic_arlen     = active_arlen;
+    assign s_uart_arlen     = active_arlen;
+    assign s_gpio_arlen     = active_arlen;
+    assign s_timer_arlen    = active_arlen;
+    assign s_spi_arlen      = active_arlen;
     assign s_mainmem_arlen  = active_arlen;
 
     always_comb begin
@@ -216,6 +332,10 @@ module AXI_Interconnect_core (
         s_bootrom_arvalid = 1'b0;
         s_clint_arvalid   = 1'b0;
         s_plic_arvalid    = 1'b0;
+        s_uart_arvalid    = 1'b0;
+        s_gpio_arvalid    = 1'b0;
+        s_timer_arvalid   = 1'b0;
+        s_spi_arvalid     = 1'b0;
         s_mainmem_arvalid = 1'b0;
         ar_slave_ready    = 1'b0;
 
@@ -233,6 +353,10 @@ module AXI_Interconnect_core (
                     TGT_BOOTROM: begin s_bootrom_arvalid = 1'b1; ar_slave_ready = s_bootrom_arready; end
                     TGT_CLINT:   begin s_clint_arvalid   = 1'b1; ar_slave_ready = s_clint_arready;   end
                     TGT_PLIC:    begin s_plic_arvalid    = 1'b1; ar_slave_ready = s_plic_arready;    end
+                    TGT_UART:    begin s_uart_arvalid    = 1'b1; ar_slave_ready = s_uart_arready;    end
+                    TGT_GPIO:    begin s_gpio_arvalid    = 1'b1; ar_slave_ready = s_gpio_arready;    end
+                    TGT_TIMER:   begin s_timer_arvalid   = 1'b1; ar_slave_ready = s_timer_arready;   end
+                    TGT_SPI:     begin s_spi_arvalid     = 1'b1; ar_slave_ready = s_spi_arready;     end
                     TGT_MAINMEM: begin s_mainmem_arvalid = 1'b1; ar_slave_ready = s_mainmem_arready; end
                     TGT_ERR:     begin ar_slave_ready    = 1'b1; end
                     default:     begin ar_slave_ready    = 1'b1; end
@@ -275,6 +399,30 @@ module AXI_Interconnect_core (
                     active_rlast  = s_plic_rlast;
                     active_rresp  = s_plic_rresp;
                 end
+                TGT_UART: begin
+                    active_rdata  = s_uart_rdata;
+                    active_rvalid = s_uart_rvalid;
+                    active_rlast  = s_uart_rlast;
+                    active_rresp  = s_uart_rresp;
+                end
+                TGT_GPIO: begin
+                    active_rdata  = s_gpio_rdata;
+                    active_rvalid = s_gpio_rvalid;
+                    active_rlast  = s_gpio_rlast;
+                    active_rresp  = s_gpio_rresp;
+                end
+                TGT_TIMER: begin
+                    active_rdata  = s_timer_rdata;
+                    active_rvalid = s_timer_rvalid;
+                    active_rlast  = s_timer_rlast;
+                    active_rresp  = s_timer_rresp;
+                end
+                TGT_SPI: begin
+                    active_rdata  = s_spi_rdata;
+                    active_rvalid = s_spi_rvalid;
+                    active_rlast  = s_spi_rlast;
+                    active_rresp  = s_spi_rresp;
+                end
                 TGT_MAINMEM: begin
                     active_rdata  = s_mainmem_rdata;
                     active_rvalid = s_mainmem_rvalid;
@@ -308,6 +456,10 @@ module AXI_Interconnect_core (
     assign s_bootrom_rready = read_in_flight && (r_target_q == TGT_BOOTROM) && active_rready;
     assign s_clint_rready   = read_in_flight && (r_target_q == TGT_CLINT)   && active_rready;
     assign s_plic_rready    = read_in_flight && (r_target_q == TGT_PLIC)    && active_rready;
+    assign s_uart_rready    = read_in_flight && (r_target_q == TGT_UART)    && active_rready;
+    assign s_gpio_rready    = read_in_flight && (r_target_q == TGT_GPIO)    && active_rready;
+    assign s_timer_rready   = read_in_flight && (r_target_q == TGT_TIMER)   && active_rready;
+    assign s_spi_rready     = read_in_flight && (r_target_q == TGT_SPI)     && active_rready;
     assign s_mainmem_rready = read_in_flight && (r_target_q == TGT_MAINMEM) && active_rready;
 
     // ------------------------------------------------------------------------
@@ -323,22 +475,38 @@ module AXI_Interconnect_core (
 
     assign s_clint_awaddr   = m_l1d_awaddr;
     assign s_plic_awaddr    = m_l1d_awaddr;
+    assign s_uart_awaddr    = m_l1d_awaddr;
+    assign s_gpio_awaddr    = m_l1d_awaddr;
+    assign s_timer_awaddr   = m_l1d_awaddr;
+    assign s_spi_awaddr     = m_l1d_awaddr;
     assign s_mainmem_awaddr = m_l1d_awaddr;
 
     assign s_clint_awlen    = {m_l1d_awlen[6:0], 1'b1};
     assign s_plic_awlen     = {m_l1d_awlen[6:0], 1'b1};
+    assign s_uart_awlen     = {m_l1d_awlen[6:0], 1'b1};
+    assign s_gpio_awlen     = {m_l1d_awlen[6:0], 1'b1};
+    assign s_timer_awlen    = {m_l1d_awlen[6:0], 1'b1};
+    assign s_spi_awlen      = {m_l1d_awlen[6:0], 1'b1};
     assign s_mainmem_awlen  = {m_l1d_awlen[6:0], 1'b1};
 
     always_comb begin
         m_l1d_awready     = 1'b0;
         s_clint_awvalid   = 1'b0;
         s_plic_awvalid    = 1'b0;
+        s_uart_awvalid    = 1'b0;
+        s_gpio_awvalid    = 1'b0;
+        s_timer_awvalid   = 1'b0;
+        s_spi_awvalid     = 1'b0;
         s_mainmem_awvalid = 1'b0;
 
         if ((w_state == W_IDLE) && m_l1d_awvalid) begin
             case (aw_target)
                 TGT_CLINT:   begin s_clint_awvalid   = 1'b1; m_l1d_awready = s_clint_awready;   end
                 TGT_PLIC:    begin s_plic_awvalid    = 1'b1; m_l1d_awready = s_plic_awready;    end
+                TGT_UART:    begin s_uart_awvalid    = 1'b1; m_l1d_awready = s_uart_awready;    end
+                TGT_GPIO:    begin s_gpio_awvalid    = 1'b1; m_l1d_awready = s_gpio_awready;    end
+                TGT_TIMER:   begin s_timer_awvalid   = 1'b1; m_l1d_awready = s_timer_awready;   end
+                TGT_SPI:     begin s_spi_awvalid     = 1'b1; m_l1d_awready = s_spi_awready;     end
                 TGT_MAINMEM: begin s_mainmem_awvalid = 1'b1; m_l1d_awready = s_mainmem_awready; end
                 TGT_ERR:     begin m_l1d_awready     = 1'b1; end
                 default:     begin m_l1d_awready     = 1'b1; end
@@ -357,19 +525,35 @@ module AXI_Interconnect_core (
 
     assign s_clint_wdata   = unpack_wdata;
     assign s_plic_wdata    = unpack_wdata;
+    assign s_uart_wdata    = unpack_wdata;
+    assign s_gpio_wdata    = unpack_wdata;
+    assign s_timer_wdata   = unpack_wdata;
+    assign s_spi_wdata     = unpack_wdata;
     assign s_mainmem_wdata = unpack_wdata;
 
     assign s_clint_wstrb   = unpack_wstrb;
     assign s_plic_wstrb    = unpack_wstrb;
+    assign s_uart_wstrb    = unpack_wstrb;
+    assign s_gpio_wstrb    = unpack_wstrb;
+    assign s_timer_wstrb   = unpack_wstrb;
+    assign s_spi_wstrb     = unpack_wstrb;
     assign s_mainmem_wstrb = unpack_wstrb;
 
     assign s_clint_wlast   = unpack_wlast;
     assign s_plic_wlast    = unpack_wlast;
+    assign s_uart_wlast    = unpack_wlast;
+    assign s_gpio_wlast    = unpack_wlast;
+    assign s_timer_wlast   = unpack_wlast;
+    assign s_spi_wlast     = unpack_wlast;
     assign s_mainmem_wlast = unpack_wlast;
 
     always_comb begin
         s_clint_wvalid   = 1'b0;
         s_plic_wvalid    = 1'b0;
+        s_uart_wvalid    = 1'b0;
+        s_gpio_wvalid    = 1'b0;
+        s_timer_wvalid   = 1'b0;
+        s_spi_wvalid     = 1'b0;
         s_mainmem_wvalid = 1'b0;
         w_slave_ready    = 1'b0;
 
@@ -377,6 +561,10 @@ module AXI_Interconnect_core (
             case (w_target_q)
                 TGT_CLINT:   begin s_clint_wvalid   = 1'b1; w_slave_ready = s_clint_wready;   end
                 TGT_PLIC:    begin s_plic_wvalid    = 1'b1; w_slave_ready = s_plic_wready;    end
+                TGT_UART:    begin s_uart_wvalid    = 1'b1; w_slave_ready = s_uart_wready;    end
+                TGT_GPIO:    begin s_gpio_wvalid    = 1'b1; w_slave_ready = s_gpio_wready;    end
+                TGT_TIMER:   begin s_timer_wvalid   = 1'b1; w_slave_ready = s_timer_wready;   end
+                TGT_SPI:     begin s_spi_wvalid     = 1'b1; w_slave_ready = s_spi_wready;     end
                 TGT_MAINMEM: begin s_mainmem_wvalid = 1'b1; w_slave_ready = s_mainmem_wready; end
                 TGT_ERR:     begin w_slave_ready    = 1'b1; end
                 default:     begin w_slave_ready    = 1'b1; end
@@ -391,12 +579,20 @@ module AXI_Interconnect_core (
         m_l1d_bresp      = 2'b00;
         s_clint_bready   = 1'b0;
         s_plic_bready    = 1'b0;
+        s_uart_bready    = 1'b0;
+        s_gpio_bready    = 1'b0;
+        s_timer_bready   = 1'b0;
+        s_spi_bready     = 1'b0;
         s_mainmem_bready = 1'b0;
 
         if (w_state == W_RESP) begin
             case (w_target_q)
                 TGT_CLINT:   begin m_l1d_bvalid = s_clint_bvalid;   m_l1d_bresp = s_clint_bresp;   s_clint_bready   = m_l1d_bready; end
                 TGT_PLIC:    begin m_l1d_bvalid = s_plic_bvalid;    m_l1d_bresp = s_plic_bresp;    s_plic_bready    = m_l1d_bready; end
+                TGT_UART:    begin m_l1d_bvalid = s_uart_bvalid;    m_l1d_bresp = s_uart_bresp;    s_uart_bready    = m_l1d_bready; end
+                TGT_GPIO:    begin m_l1d_bvalid = s_gpio_bvalid;    m_l1d_bresp = s_gpio_bresp;    s_gpio_bready    = m_l1d_bready; end
+                TGT_TIMER:   begin m_l1d_bvalid = s_timer_bvalid;   m_l1d_bresp = s_timer_bresp;   s_timer_bready   = m_l1d_bready; end
+                TGT_SPI:     begin m_l1d_bvalid = s_spi_bvalid;     m_l1d_bresp = s_spi_bresp;     s_spi_bready     = m_l1d_bready; end
                 TGT_MAINMEM: begin m_l1d_bvalid = s_mainmem_bvalid; m_l1d_bresp = s_mainmem_bresp; s_mainmem_bready = m_l1d_bready; end
                 TGT_ERR:     begin m_l1d_bvalid = 1'b1;             m_l1d_bresp = 2'b11;           end
                 default:     begin m_l1d_bvalid = 1'b1;             m_l1d_bresp = 2'b11;           end
@@ -510,11 +706,15 @@ module AXI_Interconnect_core (
     end
 
 `ifdef FORMAL
-    // Inductive DECERR invariants (internal to AXI_Interconnect_core)
+    // Inductive invariants (internal to AXI_Interconnect_core)
     always @(posedge clk) begin
         if (!reset) begin
+            assert(!(read_in_flight && (ar_state != AR_IDLE)));
             if (w_state == W_RESP && w_target_q == TGT_ERR) begin
                 assert(m_l1d_bvalid && m_l1d_bresp == 2'b11);
+            end
+            if (read_in_flight && r_target_q == TGT_ERR && r_pack_phase) begin
+                assert(r_lo_resp == 2'b11);
             end
             if (read_in_flight && r_target_q == TGT_ERR && m_l1d_rvalid) begin
                 assert(m_l1d_rresp == 2'b11);
@@ -547,6 +747,10 @@ module AXI_Interconnect (
     axi4_if.master s_bootrom,
     axi4_if.master s_clint,
     axi4_if.master s_plic,
+    axi4_if.master s_uart,
+    axi4_if.master s_gpio,
+    axi4_if.master s_timer,
+    axi4_if.master s_spi,
     axi4_if.master s_mainmem
 );
 
@@ -651,6 +855,94 @@ module AXI_Interconnect (
         .s_plic_bresp      (s_plic.bresp),
         .s_plic_bvalid     (s_plic.bvalid),
         .s_plic_bready     (s_plic.bready),
+
+        .s_uart_araddr     (s_uart.araddr),
+        .s_uart_arlen      (s_uart.arlen),
+        .s_uart_arvalid    (s_uart.arvalid),
+        .s_uart_arready    (s_uart.arready),
+        .s_uart_rdata      (s_uart.rdata),
+        .s_uart_rlast      (s_uart.rlast),
+        .s_uart_rvalid     (s_uart.rvalid),
+        .s_uart_rready     (s_uart.rready),
+        .s_uart_rresp      (s_uart.rresp),
+        .s_uart_awaddr     (s_uart.awaddr),
+        .s_uart_awlen      (s_uart.awlen),
+        .s_uart_awvalid    (s_uart.awvalid),
+        .s_uart_awready    (s_uart.awready),
+        .s_uart_wdata      (s_uart.wdata),
+        .s_uart_wlast      (s_uart.wlast),
+        .s_uart_wvalid     (s_uart.wvalid),
+        .s_uart_wready     (s_uart.wready),
+        .s_uart_wstrb      (s_uart.wstrb),
+        .s_uart_bresp      (s_uart.bresp),
+        .s_uart_bvalid     (s_uart.bvalid),
+        .s_uart_bready     (s_uart.bready),
+
+        .s_gpio_araddr     (s_gpio.araddr),
+        .s_gpio_arlen      (s_gpio.arlen),
+        .s_gpio_arvalid    (s_gpio.arvalid),
+        .s_gpio_arready    (s_gpio.arready),
+        .s_gpio_rdata      (s_gpio.rdata),
+        .s_gpio_rlast      (s_gpio.rlast),
+        .s_gpio_rvalid     (s_gpio.rvalid),
+        .s_gpio_rready     (s_gpio.rready),
+        .s_gpio_rresp      (s_gpio.rresp),
+        .s_gpio_awaddr     (s_gpio.awaddr),
+        .s_gpio_awlen      (s_gpio.awlen),
+        .s_gpio_awvalid    (s_gpio.awvalid),
+        .s_gpio_awready    (s_gpio.awready),
+        .s_gpio_wdata      (s_gpio.wdata),
+        .s_gpio_wlast      (s_gpio.wlast),
+        .s_gpio_wvalid     (s_gpio.wvalid),
+        .s_gpio_wready     (s_gpio.wready),
+        .s_gpio_wstrb      (s_gpio.wstrb),
+        .s_gpio_bresp      (s_gpio.bresp),
+        .s_gpio_bvalid     (s_gpio.bvalid),
+        .s_gpio_bready     (s_gpio.bready),
+
+        .s_timer_araddr    (s_timer.araddr),
+        .s_timer_arlen     (s_timer.arlen),
+        .s_timer_arvalid   (s_timer.arvalid),
+        .s_timer_arready   (s_timer.arready),
+        .s_timer_rdata     (s_timer.rdata),
+        .s_timer_rlast     (s_timer.rlast),
+        .s_timer_rvalid    (s_timer.rvalid),
+        .s_timer_rready    (s_timer.rready),
+        .s_timer_rresp     (s_timer.rresp),
+        .s_timer_awaddr    (s_timer.awaddr),
+        .s_timer_awlen     (s_timer.awlen),
+        .s_timer_awvalid   (s_timer.awvalid),
+        .s_timer_awready   (s_timer.awready),
+        .s_timer_wdata     (s_timer.wdata),
+        .s_timer_wlast     (s_timer.wlast),
+        .s_timer_wvalid    (s_timer.wvalid),
+        .s_timer_wready    (s_timer.wready),
+        .s_timer_wstrb     (s_timer.wstrb),
+        .s_timer_bresp     (s_timer.bresp),
+        .s_timer_bvalid    (s_timer.bvalid),
+        .s_timer_bready    (s_timer.bready),
+
+        .s_spi_araddr      (s_spi.araddr),
+        .s_spi_arlen       (s_spi.arlen),
+        .s_spi_arvalid     (s_spi.arvalid),
+        .s_spi_arready     (s_spi.arready),
+        .s_spi_rdata       (s_spi.rdata),
+        .s_spi_rlast       (s_spi.rlast),
+        .s_spi_rvalid      (s_spi.rvalid),
+        .s_spi_rready      (s_spi.rready),
+        .s_spi_rresp       (s_spi.rresp),
+        .s_spi_awaddr      (s_spi.awaddr),
+        .s_spi_awlen       (s_spi.awlen),
+        .s_spi_awvalid     (s_spi.awvalid),
+        .s_spi_awready     (s_spi.awready),
+        .s_spi_wdata       (s_spi.wdata),
+        .s_spi_wlast       (s_spi.wlast),
+        .s_spi_wvalid      (s_spi.wvalid),
+        .s_spi_wready      (s_spi.wready),
+        .s_spi_wstrb       (s_spi.wstrb),
+        .s_spi_bresp       (s_spi.bresp),
+        .s_spi_bvalid      (s_spi.bvalid),
+        .s_spi_bready      (s_spi.bready),
 
         .s_mainmem_araddr  (s_mainmem.araddr),
         .s_mainmem_arlen   (s_mainmem.arlen),

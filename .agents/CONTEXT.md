@@ -1,7 +1,7 @@
 # `.agents/CONTEXT.md` — RISC-V SoC Live Engineering Context & Routing Table
 
 > **Scope:** Designer, Architecture, and EDA Session Context (ICM Layer 1). **Clean-Room DV (`[CLEAN-ROOM-DV-SESSION]`) agents must ignore this file** and derive testbenches exclusively from `dv_manager.py spec <Module>` and `docs/rtl_docs_db/`.
-> **Last Updated:** 2026-12-04 (`priv_core` — Phase 2 Stages 2.1–2.5 Complete)
+> **Last Updated:** 2026-12-05 (`priv_core` — Phase 2 Stages 2.1–2.6 Complete)
 
 ---
 
@@ -13,7 +13,7 @@ We are executing a staged single-core progression before scaling to Out-of-Order
 | :--- | :--- | :---: | :--- |
 | **Step 0_A *(Side-Step)*** | *Nice-to-Do (Active Pre-Step 2 on `main`):* **Part A:** `verif/common/` consolidation (`dv_harness`, `trace_logger`, generic `dv_monitor`, `dv_rand` weighted/GIGO policy, `fp_golden`, `axi4_dv`) + **Part B:** Scalable System-Sim RAM `.hex`/`.bin` loader (`verif/System/RISCV_SoC_sim.cpp`) & `tohost` BIST (`tests/isa/*.S`) | **Complete** | `plans/step0_A_verif_cpp_consolidation_plan.md` |
 | **Step 1 (Phase 0 Closeout)** | Reusable-block PPA (`RV32M`, `L1I`, `L1D` Tag-SRAM + Victim Buffer), Sky130 OpenRAM wrapper, `100 MHz @ nom_tt` SoC baseline | **Complete** | `plans/step1_phase0_ppa_optimizations_plan.md` |
-| **Step 2 (Phase 2 Privileged)** | `CSR_File` (`fcsr`, `mcycle`/`minstret`, M/S trap CSRs, `satp`), `M`/`S`/`U` modes, single-commit-point precise exceptions, `CLINT_AXI`/`PLIC_AXI` + `DECERR` (2.1–2.5 Done) → `UART`/`GPIO`/`Timer`/`SPI` (2.6) | **In Progress (2.6 Next)** | `plans/step2_phase2_privileged_csr_traps_plan.md` |
+| **Step 2 (Phase 2 Privileged)** | `CSR_File` (`fcsr`, `mcycle`/`minstret`, M/S trap CSRs, `satp`), `M`/`S`/`U` modes, single-commit-point precise exceptions, `CLINT_AXI`/`PLIC_AXI` + `DECERR`, `UART_AXI`/`GPIO_AXI`/`Timer_AXI`/`SPI_AXI` | **Complete** | `plans/step2_phase2_privileged_csr_traps_plan.md` |
 | **Step 3 (Phase 3 Memory)** | **3A:** Unified PIPT `L2_Cache` (OpenRAM, optional OBL prefetcher) → **3B:** `Sv32` split I/D-TLB, Hardware 2-level PTW, VIPT L1 tags | **Planned** | `plans/step3_phase3_l2_and_sv32_vm_plan.md` |
 
 * **Explicitly Deferred to Phase 4 (OoO):** Enhanced branch prediction (BTB/Gshare/RAS), non-blocking cache MSHRs, and deep tuning of `RegFile`/`FP_RegFile`/`HazardUnit` (all replaced by PRF/RAT/ROB/LSQ).
@@ -23,14 +23,14 @@ We are executing a staged single-core progression before scaling to Out-of-Order
 
 ## 2. Core Microarchitecture & Memory Invariants
 
-* **CPU Core (`rtl/Top_Level/RISCV_Core.sv`):** 5-stage in-order `RV32IMFD` (`IF/ID/EX/MEM/WB`), full integer/FP forwarding, load-use & multi-cycle (`busy_EX`, `fpu_stall`, `l1_stall`) ripple stalls, 2-cycle taken-branch flush in EX. Currently has only a 2-register `frm_csr`/`fflags_csr` stub (no `SYSTEM`/CSRs/exceptions yet).
+* **CPU Core (`rtl/Top_Level/RISCV_Core.sv`):** 5-stage in-order `RV32IMFD` (`IF/ID/EX/MEM/WB`), full integer/FP forwarding, load-use & multi-cycle (`busy_EX`, `fpu_stall`, `l1_stall`) ripple stalls, 2-cycle taken-branch flush in EX, full `CSR_File` (`M`/`S`/`U` modes, real `fcsr`/`frm`/`fflags`, `satp`, 64-bit `mcycle`/`minstret`/`mhpmcounter3-4`), single-commit-point precise traps at MEM, and strictly-once uncacheable MMIO hold latch (`uc_done_q`) across concurrent `l1i_stall` cycles.
 * **Execute Units:**
   * `FPU` (`ACU_Core`, `FMA_Core`, `DIV_SQRT_Core`, `FPU_Rounding_Unit`, `LZC_64`): Full IEEE-754 single/double precision, optimized to `100+ MHz @ nom_tt`.
   * `RV32M`: Shared **2-cycle pipelined 33×33 signed multiplier** (17×17 partial-product decomposition) + 19-cycle `SRT_Radix4_Divider` (2c div-by-0 bypass).
 * **L1 Caches (Both Already Satisfy Zero-Synonym VIPT: $\text{Way Size} \le 4\text{ KB Page Size}$):**
   * `L1I_Cache` (`rtl/Fetch/L1_Instr_cache.sv`): **1 KB**, 2-way × 32 sets × 16 B (**512 B/way**, `pc[8:0]` $\subset$ 12b page offset). Lookahead SRAM + lookahead tag/valid shadow pre-read on `cpu_next_pc` (`0`-stall hits), toggle replacement, 32-bit AXI4 RO.
   * `L1D_Cache_64` (`rtl/Memory/L1D_Cache_64.sv`): **4 KB**, 4-way × 64 sets × 16 B (**1 KB/way**, `addr[9:0]` $\subset$ 12b page offset). Parallel `88x64` Tag SRAM + 4-way Data SRAM lookup (`IDLE -> TAG_CHECK`, `2c` load/store hits, unchanged CPU ports for future LSQ), 3-bit tree PLRU, write-back/write-allocate, **decoupled 1-entry 128-bit writeback victim buffer** (`vb_state_t`) with same-address coherency guard (`vb_addr_conflict`), 64-bit AXI4 RW.
-* **Bus & Address Map (`AXI_Interconnect.sv`):** 2-master (`L1D` 64b > `L1I` 32b priority, 64↔32 packer/unpacker) to 4-slave (`0x0000_xxxx` → `BootROM_AXI` RO, `0x0200_xxxx` → `CLINT_AXI`, `0x0C00_xxxx` → `PLIC_AXI`, `0x8000_xxxx` → `ext_mainmem_bus` / `Dummy_AXI_RAM`) + internal `DECERR` (`2'b11`) responder on unmapped/BootROM-write accesses.
+* **Bus & Address Map (`AXI_Interconnect.sv`):** 2-master (`L1D` 64b > `L1I` 32b priority, 64↔32 packer/unpacker) to 8-slave (`0x0000_xxxx` → `BootROM_AXI` RO, `0x0200_xxxx` → `CLINT_AXI`, `0x0C00_xxxx` → `PLIC_AXI`, `0x1000_xxxx` → `UART_AXI` [PLIC ID 1], `0x1001_xxxx` → `GPIO_AXI` [PLIC ID 2], `0x1002_xxxx` → `Timer_AXI` [PLIC ID 3], `0x1003_xxxx` → `SPI_AXI` [PLIC ID 4], `0x8000_xxxx` → `ext_mainmem_bus` / `Dummy_AXI_RAM`) + internal `DECERR` (`2'b11`) responder on unmapped/BootROM-write accesses.
 
 ---
 
@@ -68,10 +68,10 @@ We are executing a staged single-core progression before scaling to Out-of-Order
 
 ## 5. Verification & Documentation Status
 
-* **RTL Docs (`sv-doc-gen`):** Stage 2.1–2.5 modules documented & stamped in `docs/rtl_docs_db/`; `docs/RTL_Documentation.pdf` rebuild is deferred to Stage 2.6 closeout.
-* **Black-Box C++ DV (`verif/`, 10-seed PASS):** **10** units (`ACU_Core`, `DIV_SQRT_Core`, `FMA_Core`, `FPU`, `RV32M`, `L1I_Cache`, `L1D_Cache_64`, `CSR_File`, `CLINT_AXI`, `PLIC_AXI`). Always invoke via `clean_dv_workflow.py` from designer sessions.
-* **Formal Verification (`verif/formal/<Module>/`, `sby` + `z3`):** `AXI_Interconnect` (`bmc`, `prove`, `cover` **PASS**) and `PLIC_AXI` (`bmc`, `prove`, `cover` **PASS**). Formal is an approved substitute for `verilator-dv` on control-, CSR-, arbiter-, and protocol-centric modules.
-* **System Simulation (`verif/System/RISCV_SoC_sim.cpp` + `tests/isa/*.S`):** **24/24 PASS** (`01`–`08_clint_plic_irqs` across `fast`/`slow_wr`/`rand_bp` AXI4 profiles), verifying pipeline glue, privileged traps, CLINT IRQs, PLIC MMIO, and `DECERR` bus faults.
+* **RTL Docs (`sv-doc-gen`):** All Phase 2 modules (`CSR_File`, `ControlUnit`, `HazardUnit`, `L1I_Cache`, `L1D_Cache_64`, `CLINT_AXI`, `PLIC_AXI`, `AXI_Interconnect`, `UART_AXI`, `GPIO_AXI`, `Timer_AXI`, `SPI_AXI`, `RISCV_Core`, `RISCV_SoC_Top`) documented & stamped in `docs/rtl_docs_db/` and compiled into `docs/RTL_Documentation.pdf`.
+* **Black-Box C++ DV (`verif/`, 10-seed PASS):** **13** units (`ACU_Core`, `DIV_SQRT_Core`, `FMA_Core`, `FPU`, `RV32M`, `L1I_Cache`, `L1D_Cache_64`, `CSR_File`, `CLINT_AXI`, `PLIC_AXI`, `UART_AXI`, `Timer_AXI`, `SPI_AXI`). Always invoke via `clean_dv_workflow.py` from designer sessions.
+* **Formal Verification (`verif/formal/<Module>/`, `sby` + `z3`):** `AXI_Interconnect` (updated for 8 slaves), `PLIC_AXI`, and `GPIO_AXI` (new in Stage 2.6). Formal is an approved substitute for `verilator-dv` on control-, CSR-, arbiter-, and protocol-centric modules.
+* **System Simulation (`verif/System/RISCV_SoC_sim.cpp` + `tests/isa/*.S`):** **27/27 PASS** (`01`–`09_mmio_peripherals` across `fast`/`slow_wr`/`rand_bp` AXI4 profiles), verifying pipeline glue, privileged traps, CLINT/PLIC IRQs, UART/GPIO/Timer/SPI pin-level loopbacks + PLIC routing, and `DECERR` bus faults.
 * **Verification Method Selection (Cost / Benefit Guide):**
   | Method | Best Fit | Strengths | Costs / Blind Spots |
   | :--- | :--- | :--- | :--- |
@@ -85,7 +85,7 @@ We are executing a staged single-core progression before scaling to Out-of-Order
   ./flow.py sys-sim --all-modes
   python3 .agents/skills/verilator-dv/scripts/dv_manager.py regress --all --num-seeds 10
   # Locally (outside sandbox):
-  source env.sh && sby -f verif/formal/AXI_Interconnect/AXI_Interconnect.sby && sby -f verif/formal/PLIC_AXI/PLIC_AXI.sby
+  ./flow.py sby
   ```
 
 > **Maintenance Rule:** Update this file at phase/milestone completions (new PPA baselines, completed steps, new macros/CSR/memory map invariants) so every fresh session starts with accurate ground truth.

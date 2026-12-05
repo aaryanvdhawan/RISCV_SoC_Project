@@ -1,0 +1,242 @@
+{
+  "module_name": "UART_AXI",
+  "unit_kind": "module",
+  "category": "Top_Level",
+  "source_file": "rtl/Top_Level/UART_AXI.sv",
+  "file_sha256": "767acc61dda252e0d490228938ab017cddbdb89a88e801f2b225a980a3aca5d9",
+  "module_sha256": "1a90e602a37aaeeb3eec91df2492828333697d66d62f1c8d62cd54f5b26bb31c",
+  "last_updated": "2026-12-05 01:25 UTC",
+  "overview": "Full-duplex 8N1 UART controller mapped to a 64 KB AXI4 slave window (0x1000_0000 - 0x1000_FFFF) with configurable TX/RX ring FIFOs (default depth 16), 16-bit programmable baud divider (bit period = baud_div + 1 cycles, reset 867), 2-FF RX synchronizer, internal TX->RX loopback mode, and TX-empty/RX-valid interrupt generation.",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_SoC_Top",
+        "instance_name": "u_uart"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [
+    {
+      "name": "ADDR_WIDTH",
+      "kind": "parameter",
+      "type": "int",
+      "default": "32",
+      "description": "AXI4 address bus width in bits (32)."
+    },
+    {
+      "name": "DATA_WIDTH",
+      "kind": "parameter",
+      "type": "int",
+      "default": "32",
+      "description": "AXI4 data bus width in bits (32)."
+    },
+    {
+      "name": "FIFO_DEPTH",
+      "kind": "parameter",
+      "type": "int",
+      "default": "16",
+      "description": "Depth of both TX and RX byte FIFOs (must be a power of 2)."
+    },
+    {
+      "name": "PTR_W",
+      "kind": "localparam",
+      "type": "int",
+      "default": "$clog2(FIFO_DEPTH)",
+      "description": "FIFO index pointer width; full/empty pointers use PTR_W+1 bits with MSB wrap bit."
+    }
+  ],
+  "custom_types": [
+    {
+      "name": "tx_state_t",
+      "kind": "enum",
+      "definition": "enum logic [1:0] { TX_IDLE, TX_START, TX_DATA, TX_STOP }",
+      "description": "8N1 UART transmitter serializer FSM state."
+    },
+    {
+      "name": "rx_state_t",
+      "kind": "enum",
+      "definition": "enum logic [1:0] { RX_IDLE, RX_START, RX_DATA, RX_STOP }",
+      "description": "8N1 UART receiver deserializer FSM state."
+    },
+    {
+      "name": "r_state_t",
+      "kind": "enum",
+      "definition": "enum logic { R_IDLE, R_DATA }",
+      "description": "AXI4 read channel FSM state."
+    },
+    {
+      "name": "w_state_t",
+      "kind": "enum",
+      "definition": "enum logic [1:0] { W_IDLE, W_DATA, W_RESP }",
+      "description": "AXI4 write channel FSM state."
+    }
+  ],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock (active rising edge)."
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Synchronous active-high reset; clears FIFOs, FSMs, ctrl_q=0, rx_overrun_q=0, and sets baud_div_q=16'd867 and RX sync FFs to 1."
+    },
+    {
+      "name": "bus",
+      "direction": "interface",
+      "type": "axi4_if.slave",
+      "width": "bus",
+      "description": "32-bit AXI4 slave interface supporting single-beat and INCR burst reads/writes with byte-level wstrb."
+    },
+    {
+      "name": "uart_tx",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Serial 8N1 transmit output (idles high = 1 in TX_IDLE and TX_STOP, drives 0 in TX_START, LSB-first in TX_DATA)."
+    },
+    {
+      "name": "uart_rx",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Serial 8N1 receive input (idle high = 1); ignored when CTRL.loopback (bit 4) is 1."
+    },
+    {
+      "name": "uart_irq",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Level-sensitive interrupt output to PLIC: (CTRL.tx_irq_en && tx_empty) || (CTRL.rx_irq_en && !rx_empty)."
+    }
+  ],
+  "state_machines": [
+    {
+      "name": "tx_state_t",
+      "state_enum": "enum logic [1:0] { TX_IDLE, TX_START, TX_DATA, TX_STOP }",
+      "summary": "8N1 UART TX shift-register FSM. Each bit lasts exactly (baud_div_q + 1) clock cycles.",
+      "states": [
+        {
+          "name": "TX_IDLE",
+          "encoding": "0",
+          "behavior": "Drives uart_tx=1. When ctrl_tx_en && !tx_empty, pops oldest TX FIFO byte into tx_shift_q, loads tx_clk_cnt_q=baud_div_q and tx_bit_cnt_q=0.",
+          "transitions": "TX_IDLE -> TX_START on (ctrl_tx_en && !tx_empty)."
+        },
+        {
+          "name": "TX_START",
+          "encoding": "1",
+          "behavior": "Drives uart_tx=0 (start bit) and decrements tx_clk_cnt_q each cycle.",
+          "transitions": "TX_START -> TX_DATA when tx_clk_cnt_q == 0 (reloads tx_clk_cnt_q=baud_div_q)."
+        },
+        {
+          "name": "TX_DATA",
+          "encoding": "2",
+          "behavior": "Drives uart_tx=tx_shift_q[0] (LSB first); on tx_clk_cnt_q==0 shifts tx_shift_q right by 1 and reloads tx_clk_cnt_q=baud_div_q.",
+          "transitions": "TX_DATA -> TX_STOP when (tx_clk_cnt_q == 0 && tx_bit_cnt_q == 7); otherwise increments tx_bit_cnt_q."
+        },
+        {
+          "name": "TX_STOP",
+          "encoding": "3",
+          "behavior": "Drives uart_tx=1 (stop bit) and decrements tx_clk_cnt_q each cycle.",
+          "transitions": "TX_STOP -> TX_IDLE when tx_clk_cnt_q == 0."
+        }
+      ]
+    },
+    {
+      "name": "rx_state_t",
+      "state_enum": "enum logic [1:0] { RX_IDLE, RX_START, RX_DATA, RX_STOP }",
+      "summary": "8N1 UART RX deserializer FSM sampling 2-FF synchronized rx_sync2_q at bit midpoints.",
+      "states": [
+        {
+          "name": "RX_IDLE",
+          "encoding": "0",
+          "behavior": "Waits for ctrl_rx_en && (rx_sync2_q == 0). Resets rx_bit_cnt_q=0.",
+          "transitions": "If baud_div_q == 0 transitions directly to RX_DATA (rx_clk_cnt_q=0); otherwise loads rx_clk_cnt_q=(baud_div_q >> 1) and enters RX_START."
+        },
+        {
+          "name": "RX_START",
+          "encoding": "1",
+          "behavior": "Counts down half a bit period to the start-bit midpoint and re-verifies rx_sync2_q == 0.",
+          "transitions": "On rx_clk_cnt_q==0: if rx_sync2_q==0 loads rx_clk_cnt_q=baud_div_q and enters RX_DATA; else returns to RX_IDLE (false start glitch)."
+        },
+        {
+          "name": "RX_DATA",
+          "encoding": "2",
+          "behavior": "On rx_clk_cnt_q==0 shifts {rx_sync2_q, rx_shift_q[7:1]} (LSB first) and reloads rx_clk_cnt_q=baud_div_q.",
+          "transitions": "RX_DATA -> RX_STOP when (rx_clk_cnt_q == 0 && rx_bit_cnt_q == 7); otherwise increments rx_bit_cnt_q."
+        },
+        {
+          "name": "RX_STOP",
+          "encoding": "3",
+          "behavior": "Waits one bit period to sample stop bit. On rx_clk_cnt_q==0, if rx_sync2_q==1 pushes rx_shift_q into RX FIFO (or sets rx_overrun_q=1 if rx_full).",
+          "transitions": "RX_STOP -> RX_IDLE when rx_clk_cnt_q == 0."
+        }
+      ]
+    },
+    {
+      "name": "r_state_t",
+      "state_enum": "enum logic { R_IDLE, R_DATA }",
+      "summary": "Independent AXI4 read channel FSM supporting single-beat and INCR multi-beat reads.",
+      "states": [
+        {
+          "name": "R_IDLE",
+          "encoding": "0",
+          "behavior": "Asserts bus.arready=1; latches r_addr_q, r_len_q, clears r_beat_q=0, and registers bus.rdata (r_rdata_q) from the addressed register on AR handshake (pre-update value).",
+          "transitions": "R_IDLE -> R_DATA on (bus.arvalid && bus.arready)."
+        },
+        {
+          "name": "R_DATA",
+          "encoding": "1",
+          "behavior": "Asserts bus.rvalid=1, bus.rresp=2'b00, bus.rlast=(r_beat_q==r_len_q), and holds registered r_rdata_q stable across rready=0 stalls (AXI4 A3.2.1 compliant). Reading +0x04 (RXDATA) pops 1 byte from RX FIFO on (rvalid && rready && !rx_empty); on non-last beats, next-beat r_rdata_q is latched from the pre-update state on the R handshake.",
+          "transitions": "R_DATA -> R_IDLE on (bus.rvalid && bus.rready && bus.rlast); otherwise increments r_beat_q and r_addr_q+=4."
+        }
+      ]
+    },
+    {
+      "name": "w_state_t",
+      "state_enum": "enum logic [1:0] { W_IDLE, W_DATA, W_RESP }",
+      "summary": "Independent AXI4 write channel FSM supporting byte-strobed single-beat and INCR burst writes.",
+      "states": [
+        {
+          "name": "W_IDLE",
+          "encoding": "0",
+          "behavior": "Asserts bus.awready=1; latches w_addr_q on AW handshake.",
+          "transitions": "W_IDLE -> W_DATA on (bus.awvalid && bus.awready)."
+        },
+        {
+          "name": "W_DATA",
+          "encoding": "1",
+          "behavior": "Asserts bus.wready=1; updates TXDATA push, STATUS.rx_overrun W1C, BAUD_DIV, or CTRL when |bus.wstrb.",
+          "transitions": "W_DATA -> W_RESP on (bus.wvalid && bus.wready && bus.wlast); otherwise increments w_addr_q+=4."
+        },
+        {
+          "name": "W_RESP",
+          "encoding": "2",
+          "behavior": "Asserts bus.bvalid=1 and bus.bresp=2'b00 (OKAY).",
+          "transitions": "W_RESP -> W_IDLE on (bus.bvalid && bus.bready)."
+        }
+      ]
+    }
+  ],
+  "datapath_and_logic": [
+    {
+      "section": "Register Map",
+      "description": "Word offset addr[15:2]: +0x00 TXDATA (W with wstrb[0]: pushes wdata[7:0] to TX FIFO if !tx_full; R: {tx_full, 31'h0}), +0x04 RXDATA (R: {rx_empty, 23'h0, rx_empty ? 8'h0 : front_byte}, pops RX FIFO on R handshake; W: ignored), +0x08 STATUS (R: {26'h0, rx_overrun, tx_busy, rx_full, !rx_empty, tx_empty, tx_full}; W with wstrb[0] & wdata[5]: W1C clears rx_overrun), +0x0C BAUD_DIV (RW [15:0], byte-strobed wstrb[1:0], reset 16'd867), +0x10 CTRL (RW [4:0] wstrb[0]: [0]=tx_en, [1]=rx_en, [2]=tx_irq_en, [3]=rx_irq_en, [4]=loopback, reset 0). All other offsets RAZ/WI with OKAY."
+    },
+    {
+      "section": "Loopback & Synchronizer Latency",
+      "description": "rx_line_in = CTRL.loopback ? uart_tx : uart_rx passes through a 2-FF synchronizer (rx_sync1_q -> rx_sync2_q, reset to 1) before entering the RX FSM, adding exactly 2 clock cycles of input latency."
+    },
+    {
+      "section": "Interrupts & Zero-Strobe Writes",
+      "description": "uart_irq = (CTRL[2] && tx_empty) || (CTRL[3] && !rx_empty). AXI writes with wstrb == 4'b0000 are ignored without side effects."
+    }
+  ],
+  "documented_sha256": "1a90e602a37aaeeb3eec91df2492828333697d66d62f1c8d62cd54f5b26bb31c"
+}

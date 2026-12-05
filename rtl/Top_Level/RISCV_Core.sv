@@ -13,6 +13,10 @@ module RISCV_Core (
     
     axi4_if.master       ext_clint_bus,
     axi4_if.master       ext_plic_bus,
+    axi4_if.master       ext_uart_bus,
+    axi4_if.master       ext_gpio_bus,
+    axi4_if.master       ext_timer_bus,
+    axi4_if.master       ext_spi_bus,
     axi4_if.master       ext_mainmem_bus
 );
     localparam NOP = 32'h00000013; // ADDI x0, x0, 0
@@ -79,7 +83,9 @@ module RISCV_Core (
                  
                  ResultWB;
 
-    logic [63:0] Write_data_MEM, ReadData_MEM, ReadData_WB ;
+    logic [63:0] Write_data_MEM, ReadData_MEM_raw, ReadData_MEM, ReadData_WB ;
+    logic        uc_done_q, uc_fault_hold_q;
+    logic [63:0] uc_rdata_hold_q;
 
     logic [31:0] OperandA, OperandB; 
 
@@ -150,11 +156,15 @@ module RISCV_Core (
         .m_l1i      (l1i_axi),
         .m_l1d      (l1d_axi),
         
-        // Slaves (Memory & Interrupt Controller targets)
-        .s_bootrom  (bootrom_axi),     // Connect to your BootROM module
+        // Slaves (Memory & Peripheral targets)
+        .s_bootrom  (bootrom_axi),     // Connect to BootROM module
         .s_clint    (ext_clint_bus),   // Exits Core to CLINT_AXI
         .s_plic     (ext_plic_bus),    // Exits Core to PLIC_AXI
-        .s_mainmem  (ext_mainmem_bus)  // Exits the Core to talk to RAM
+        .s_uart     (ext_uart_bus),    // Exits Core to UART_AXI
+        .s_gpio     (ext_gpio_bus),    // Exits Core to GPIO_AXI
+        .s_timer    (ext_timer_bus),   // Exits Core to Timer_AXI
+        .s_spi      (ext_spi_bus),     // Exits Core to SPI_AXI
+        .s_mainmem  (ext_mainmem_bus)  // Exits Core to MainMem / RAM
     );
 
     // IF Stage
@@ -196,7 +206,7 @@ module RISCV_Core (
 
     logic l1_stall;
     logic l1i_bus_fault, l1i_miss_pulse;
-    logic l1d_bus_fault, l1d_miss_pulse;
+    logic l1d_bus_fault_raw, l1d_bus_fault, l1d_miss_pulse;
     assign l1_stall = l1i_stall || l1d_stall;
     // --- 1. L1 Instruction Cache ---
     L1I_Cache l1_icache_inst (
@@ -981,6 +991,30 @@ module RISCV_Core (
     );
 
 
+    // Strictly-once uncacheable MMIO hold latch:
+    // If an uncacheable MMIO load/store in MEM finishes (!l1d_stall) while L1I is still
+    // stalling the pipeline (stall_MEM=1), capture the response and suppress re-issuing
+    // cpu_req_valid until MEM advances (prevents double-claiming PLIC / double-popping UART).
+    logic mem_is_uc_req;
+    assign mem_is_uc_req = (ResultSrc_MEM == 3'b001 || MemWrite_MEM) && !alu_result_MEM[31];
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            uc_done_q       <= 1'b0;
+            uc_rdata_hold_q <= 64'h0;
+            uc_fault_hold_q <= 1'b0;
+        end else if (!stall_MEM) begin
+            uc_done_q       <= 1'b0;
+        end else if (mem_is_uc_req && !uc_done_q && !l1d_stall) begin
+            uc_done_q       <= 1'b1;
+            uc_rdata_hold_q <= ReadData_MEM_raw;
+            uc_fault_hold_q <= l1d_bus_fault_raw;
+        end
+    end
+
+    assign ReadData_MEM  = uc_done_q ? uc_rdata_hold_q : ReadData_MEM_raw;
+    assign l1d_bus_fault = uc_done_q ? uc_fault_hold_q : l1d_bus_fault_raw;
+
     // L1 Data Cache
     L1D_Cache_64 l1_dcache_inst (
         .clk             (clk),
@@ -988,14 +1022,14 @@ module RISCV_Core (
         
         // CPU Interface
         .cpu_req_addr    (alu_result_MEM),
-        .cpu_req_valid   (ResultSrc_MEM == 3'b001 || MemWrite_MEM), // High for Loads/Stores
-        .cpu_uncacheable (!alu_result_MEM[31]),                     // Uncacheable MMIO below 0x8000_0000
+        .cpu_req_valid   ((ResultSrc_MEM == 3'b001 || MemWrite_MEM) && !uc_done_q), // High for Loads/Stores
+        .cpu_uncacheable (!alu_result_MEM[31]),                                     // Uncacheable MMIO below 0x8000_0000
         .cpu_write_en    (MemWrite_MEM),
         .cpu_write_strb  (cpu_write_strb_MEM), // Adjust based on SB/SH/SW decoding logic
         .cpu_write_data  (Write_data_MEM),
-        .cpu_read_data   (ReadData_MEM), 
+        .cpu_read_data   (ReadData_MEM_raw), 
         .dcache_stall    (l1d_stall),
-        .cpu_bus_fault   (l1d_bus_fault),
+        .cpu_bus_fault   (l1d_bus_fault_raw),
         .perf_miss_pulse (l1d_miss_pulse),
 
         // AXI4 Interface (Mapping flat ports to SV Interface)

@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/PLIC_AXI.sv",
-  "file_sha256": "24a300a464b1d52490c5f9d07d503a9a06e958cf836c7aadaa12601f38151730",
-  "module_sha256": "8251cc36c5157eeb4d1cfe411f0e587257b2d7ede40d4a14e3329bbd1b44cbe9",
-  "last_updated": "2026-12-05 00:25 UTC",
+  "file_sha256": "7768347ba4103b274fab3f8d98ed6cbbd4601d6f00e70f1d6b7ecc71200f08cc",
+  "module_sha256": "b82ac12c53cb774d756d8f9f0768328f863e32f57417e77801d2bec090efa9c0",
+  "last_updated": "2026-12-05 01:13 UTC",
   "overview": "",
   "hierarchy": {
     "instantiated_by": [

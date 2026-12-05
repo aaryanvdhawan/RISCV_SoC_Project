@@ -9,15 +9,15 @@
           },
           "flags/NV": {
             "goal": 5,
-            "hits": 1816
+            "hits": 1756
           },
           "flags/NX": {
             "goal": 5,
-            "hits": 1945
+            "hits": 1758
           },
           "flags/OF": {
             "goal": 5,
-            "hits": 174
+            "hits": 179
           },
           "flags/UF": {
             "goal": 5,
@@ -25,162 +25,162 @@
           },
           "op/FADD": {
             "goal": 5,
-            "hits": 728
+            "hits": 675
           },
           "op/FCMP": {
             "goal": 5,
-            "hits": 2801
+            "hits": 2759
           },
           "op/FCVT_F2I": {
             "goal": 5,
-            "hits": 1609
+            "hits": 1526
           },
           "op/FCVT_I2F": {
             "goal": 5,
-            "hits": 1811
+            "hits": 1721
           },
           "op/FCVT_SD": {
             "goal": 5,
-            "hits": 1278
+            "hits": 1255
           },
           "op/FMINMAX": {
             "goal": 5,
-            "hits": 2021
+            "hits": 1954
           },
           "op/FMV_CLASS": {
             "goal": 5,
-            "hits": 667
+            "hits": 595
           },
           "op/FMV_I2F": {
             "goal": 5,
-            "hits": 448
+            "hits": 382
           },
           "op/FSGNJ": {
             "goal": 5,
-            "hits": 2837
+            "hits": 2714
           },
           "op/FSUB": {
             "goal": 5,
-            "hits": 699
+            "hits": 622
           },
           "rm/RDN": {
             "goal": 5,
-            "hits": 1231
+            "hits": 1177
           },
           "rm/RMM": {
             "goal": 5,
-            "hits": 1223
+            "hits": 1167
           },
           "rm/RNE": {
             "goal": 5,
-            "hits": 1242
+            "hits": 1177
           },
           "rm/RTZ": {
             "goal": 5,
-            "hits": 1211
+            "hits": 1146
           },
           "rm/RUP": {
             "goal": 5,
-            "hits": 1218
+            "hits": 1132
           }
         },
         "bins_goal_met": 20,
         "bins_hit": 20,
         "bins_total": 20,
-        "cycles": 39239,
+        "cycles": 37212,
         "seeds_passed": 10,
         "seeds_run": 10,
-        "sequences": 14899,
-        "timestamp": "2026-12-04 02:25:11 UTC"
+        "sequences": 14203,
+        "timestamp": "2026-12-05 01:28:09 UTC"
       },
       "lifetime": {
         "bins": {
           "corner/mid_op_reset": {
             "goal": 1,
-            "hits": 10
+            "hits": 20
           },
           "flags/NV": {
             "goal": 5,
-            "hits": 1816
+            "hits": 3572
           },
           "flags/NX": {
             "goal": 5,
-            "hits": 1945
+            "hits": 3703
           },
           "flags/OF": {
             "goal": 5,
-            "hits": 174
+            "hits": 353
           },
           "flags/UF": {
             "goal": 5,
-            "hits": 86
+            "hits": 172
           },
           "op/FADD": {
             "goal": 5,
-            "hits": 728
+            "hits": 1403
           },
           "op/FCMP": {
             "goal": 5,
-            "hits": 2801
+            "hits": 5560
           },
           "op/FCVT_F2I": {
             "goal": 5,
-            "hits": 1609
+            "hits": 3135
           },
           "op/FCVT_I2F": {
             "goal": 5,
-            "hits": 1811
+            "hits": 3532
           },
           "op/FCVT_SD": {
             "goal": 5,
-            "hits": 1278
+            "hits": 2533
           },
           "op/FMINMAX": {
             "goal": 5,
-            "hits": 2021
+            "hits": 3975
           },
           "op/FMV_CLASS": {
             "goal": 5,
-            "hits": 667
+            "hits": 1262
           },
           "op/FMV_I2F": {
             "goal": 5,
-            "hits": 448
+            "hits": 830
           },
           "op/FSGNJ": {
             "goal": 5,
-            "hits": 2837
+            "hits": 5551
           },
           "op/FSUB": {
             "goal": 5,
-            "hits": 699
+            "hits": 1321
           },
           "rm/RDN": {
             "goal": 5,
-            "hits": 1231
+            "hits": 2408
           },
           "rm/RMM": {
             "goal": 5,
-            "hits": 1223
+            "hits": 2390
           },
           "rm/RNE": {
             "goal": 5,
-            "hits": 1242
+            "hits": 2419
           },
           "rm/RTZ": {
             "goal": 5,
-            "hits": 1211
+            "hits": 2357
           },
           "rm/RUP": {
             "goal": 5,
-            "hits": 1218
+            "hits": 2350
           }
         },
-        "cycles": 39239,
-        "runs": 1,
-        "seeds_passed": 10,
-        "seeds_run": 10,
-        "sequences": 14899
+        "cycles": 76451,
+        "runs": 2,
+        "seeds_passed": 20,
+        "seeds_run": 20,
+        "sequences": 29102
       },
       "stage": "Execute"
     },
@@ -189,70 +189,70 @@
         "bins": {
           "axi_read_beat": {
             "goal": 1,
-            "hits": 1573
+            "hits": 1370
           },
           "axi_read_burst": {
             "goal": 1,
-            "hits": 944
+            "hits": 817
           },
           "axi_write_burst": {
             "goal": 1,
-            "hits": 304
+            "hits": 262
           },
           "axi_write_resp": {
             "goal": 1,
-            "hits": 1081
+            "hits": 952
           },
           "msip_irq_high": {
             "goal": 1,
-            "hits": 1453
+            "hits": 749
           },
           "mtip_irq_high": {
             "goal": 1,
-            "hits": 2011
+            "hits": 1941
           }
         },
         "bins_goal_met": 6,
         "bins_hit": 6,
         "bins_total": 6,
-        "cycles": 8270,
+        "cycles": 7368,
         "seeds_passed": 10,
         "seeds_run": 10,
-        "sequences": 3612,
-        "timestamp": "2026-12-05 00:18:42 UTC"
+        "sequences": 3160,
+        "timestamp": "2026-12-05 01:29:06 UTC"
       },
       "lifetime": {
         "bins": {
           "axi_read_beat": {
             "goal": 1,
-            "hits": 3281
+            "hits": 4651
           },
           "axi_read_burst": {
             "goal": 1,
-            "hits": 1965
+            "hits": 2782
           },
           "axi_write_burst": {
             "goal": 1,
-            "hits": 651
+            "hits": 913
           },
           "axi_write_resp": {
             "goal": 1,
-            "hits": 2264
+            "hits": 3216
           },
           "msip_irq_high": {
             "goal": 1,
-            "hits": 3000
+            "hits": 3749
           },
           "mtip_irq_high": {
             "goal": 1,
-            "hits": 4110
+            "hits": 6051
           }
         },
-        "cycles": 17427,
-        "runs": 3,
-        "seeds_passed": 10,
-        "seeds_run": 21,
-        "sequences": 10285
+        "cycles": 24795,
+        "runs": 4,
+        "seeds_passed": 20,
+        "seeds_run": 31,
+        "sequences": 13445
       },
       "stage": "Top_Level"
     },
@@ -261,262 +261,262 @@
         "bins": {
           "cmd/NONE": {
             "goal": 1,
-            "hits": 24
+            "hits": 222
           },
           "cmd/RC": {
             "goal": 5,
-            "hits": 90
+            "hits": 1201
           },
           "cmd/RS": {
             "goal": 5,
-            "hits": 331
+            "hits": 3778
           },
           "cmd/RW": {
             "goal": 10,
-            "hits": 235
+            "hits": 2354
           },
           "counter/hpm3_rollover": {
             "goal": 1,
-            "hits": 2
+            "hits": 22
           },
           "counter/hpm4_rollover": {
             "goal": 1,
-            "hits": 2
+            "hits": 20
           },
           "counter/mcycle_rollover": {
             "goal": 1,
-            "hits": 3
+            "hits": 30
           },
           "counter/minstret_rollover": {
             "goal": 1,
-            "hits": 2
+            "hits": 21
           },
           "fpu/csr_override_fflags": {
             "goal": 1,
-            "hits": 8
+            "hits": 94
           },
           "fpu/fflags_accum": {
             "goal": 2,
-            "hits": 117
+            "hits": 1433
           },
           "illegal/counteren": {
             "goal": 2,
-            "hits": 38
+            "hits": 490
           },
           "illegal/priv": {
             "goal": 2,
-            "hits": 120
+            "hits": 1563
           },
           "illegal/ro_write": {
             "goal": 2,
-            "hits": 98
+            "hits": 1135
           },
           "illegal/tvm_satp": {
             "goal": 1,
-            "hits": 2
+            "hits": 21
           },
           "illegal/unimpl": {
             "goal": 2,
-            "hits": 46
+            "hits": 497
           },
           "irq/to_M": {
             "goal": 3,
-            "hits": 19
+            "hits": 439
           },
           "irq/to_S": {
             "goal": 2,
-            "hits": 3
+            "hits": 30
           },
           "prio/mret_over_sret": {
             "goal": 1,
-            "hits": 9
+            "hits": 53
           },
           "prio/sret_over_csr": {
             "goal": 1,
-            "hits": 8
+            "hits": 48
           },
           "prio/trap_over_mret": {
             "goal": 1,
-            "hits": 7
+            "hits": 80
           },
           "priv/M": {
             "goal": 10,
-            "hits": 554
+            "hits": 5927
           },
           "priv/S": {
             "goal": 5,
-            "hits": 39
+            "hits": 581
           },
           "priv/U": {
             "goal": 5,
-            "hits": 219
+            "hits": 2693
           },
           "reset/sync": {
             "goal": 2,
-            "hits": 5
+            "hits": 50
           },
           "ret/mret": {
             "goal": 2,
-            "hits": 33
+            "hits": 420
           },
           "ret/sret": {
             "goal": 2,
-            "hits": 37
+            "hits": 428
           },
           "trap/to_M_direct": {
             "goal": 1,
-            "hits": 55
+            "hits": 627
           },
           "trap/to_M_vectored": {
             "goal": 1,
-            "hits": 1
+            "hits": 26
           },
           "trap/to_S_direct": {
             "goal": 1,
-            "hits": 2
+            "hits": 49
           },
           "trap/to_S_vectored": {
             "goal": 1,
-            "hits": 1
+            "hits": 12
           }
         },
         "bins_goal_met": 30,
         "bins_hit": 30,
         "bins_total": 30,
-        "cycles": 817,
-        "seeds_passed": 1,
-        "seeds_run": 1,
-        "sequences": 787,
-        "timestamp": "2026-12-04 03:15:30 UTC"
+        "cycles": 9251,
+        "seeds_passed": 10,
+        "seeds_run": 10,
+        "sequences": 8956,
+        "timestamp": "2026-12-05 01:29:06 UTC"
       },
       "lifetime": {
         "bins": {
           "cmd/NONE": {
             "goal": 1,
-            "hits": 271
+            "hits": 493
           },
           "cmd/RC": {
             "goal": 5,
-            "hits": 1382
+            "hits": 2583
           },
           "cmd/RS": {
             "goal": 5,
-            "hits": 4137
+            "hits": 7915
           },
           "cmd/RW": {
             "goal": 10,
-            "hits": 2699
+            "hits": 5053
           },
           "counter/hpm3_rollover": {
             "goal": 1,
-            "hits": 23
+            "hits": 45
           },
           "counter/hpm4_rollover": {
             "goal": 1,
-            "hits": 24
+            "hits": 44
           },
           "counter/mcycle_rollover": {
             "goal": 1,
-            "hits": 33
+            "hits": 63
           },
           "counter/minstret_rollover": {
             "goal": 1,
-            "hits": 22
+            "hits": 43
           },
           "fpu/csr_override_fflags": {
             "goal": 1,
-            "hits": 104
+            "hits": 198
           },
           "fpu/fflags_accum": {
             "goal": 2,
-            "hits": 1607
+            "hits": 3040
           },
           "illegal/counteren": {
             "goal": 2,
-            "hits": 539
+            "hits": 1029
           },
           "illegal/priv": {
             "goal": 2,
-            "hits": 1689
+            "hits": 3252
           },
           "illegal/ro_write": {
             "goal": 2,
-            "hits": 1336
+            "hits": 2471
           },
           "illegal/tvm_satp": {
             "goal": 1,
-            "hits": 22
+            "hits": 43
           },
           "illegal/unimpl": {
             "goal": 2,
-            "hits": 590
+            "hits": 1087
           },
           "irq/to_M": {
             "goal": 3,
-            "hits": 904
+            "hits": 1343
           },
           "irq/to_S": {
             "goal": 2,
-            "hits": 39
+            "hits": 69
           },
           "prio/mret_over_sret": {
             "goal": 1,
-            "hits": 76
+            "hits": 129
           },
           "prio/sret_over_csr": {
             "goal": 1,
-            "hits": 59
+            "hits": 107
           },
           "prio/trap_over_mret": {
             "goal": 1,
-            "hits": 79
+            "hits": 159
           },
           "priv/M": {
             "goal": 10,
-            "hits": 6819
+            "hits": 12746
           },
           "priv/S": {
             "goal": 5,
-            "hits": 559
+            "hits": 1140
           },
           "priv/U": {
             "goal": 5,
-            "hits": 2951
+            "hits": 5644
           },
           "reset/sync": {
             "goal": 2,
-            "hits": 55
+            "hits": 105
           },
           "ret/mret": {
             "goal": 2,
-            "hits": 473
+            "hits": 893
           },
           "ret/sret": {
             "goal": 2,
-            "hits": 436
+            "hits": 864
           },
           "trap/to_M_direct": {
             "goal": 1,
-            "hits": 727
+            "hits": 1354
           },
           "trap/to_M_vectored": {
             "goal": 1,
-            "hits": 16
+            "hits": 42
           },
           "trap/to_S_direct": {
             "goal": 1,
-            "hits": 52
+            "hits": 101
           },
           "trap/to_S_vectored": {
             "goal": 1,
-            "hits": 11
+            "hits": 23
           }
         },
-        "cycles": 10384,
-        "runs": 2,
-        "seeds_passed": 11,
-        "seeds_run": 11,
-        "sequences": 10012
+        "cycles": 19635,
+        "runs": 3,
+        "seeds_passed": 21,
+        "seeds_run": 21,
+        "sequences": 18968
       },
       "stage": "Top_Level"
     },
@@ -529,154 +529,154 @@
           },
           "flags/DZ": {
             "goal": 5,
-            "hits": 173
+            "hits": 158
           },
           "flags/NV": {
             "goal": 5,
-            "hits": 801
+            "hits": 798
           },
           "flags/NX": {
             "goal": 5,
-            "hits": 2974
+            "hits": 2871
           },
           "flags/OF": {
             "goal": 5,
-            "hits": 180
+            "hits": 181
           },
           "flags/UF": {
             "goal": 5,
-            "hits": 295
+            "hits": 276
           },
           "op/FDIV.D": {
             "goal": 5,
-            "hits": 1788
+            "hits": 1762
           },
           "op/FDIV.S": {
             "goal": 5,
-            "hits": 1773
+            "hits": 1752
           },
           "op/FSQRT.D": {
             "goal": 5,
-            "hits": 1089
+            "hits": 982
           },
           "op/FSQRT.S": {
             "goal": 5,
-            "hits": 1053
+            "hits": 1044
           },
           "path/fast_1c": {
             "goal": 5,
-            "hits": 2410
+            "hits": 2348
           },
           "path/fsm_multi_cycle": {
             "goal": 5,
-            "hits": 3293
+            "hits": 3192
           },
           "rm/RDN": {
             "goal": 5,
-            "hits": 858
+            "hits": 844
           },
           "rm/RMM": {
             "goal": 5,
-            "hits": 827
+            "hits": 793
           },
           "rm/RNE": {
             "goal": 5,
-            "hits": 2291
+            "hits": 2282
           },
           "rm/RTZ": {
             "goal": 5,
-            "hits": 864
+            "hits": 824
           },
           "rm/RUP": {
             "goal": 5,
-            "hits": 863
+            "hits": 797
           }
         },
         "bins_goal_met": 17,
         "bins_hit": 17,
         "bins_total": 17,
-        "cycles": 87330,
+        "cycles": 83724,
         "seeds_passed": 10,
         "seeds_run": 10,
-        "sequences": 5703,
-        "timestamp": "2026-12-04 02:25:15 UTC"
+        "sequences": 5540,
+        "timestamp": "2026-12-05 01:28:18 UTC"
       },
       "lifetime": {
         "bins": {
           "corner/mid_op_reset": {
             "goal": 2,
-            "hits": 20
+            "hits": 40
           },
           "flags/DZ": {
             "goal": 5,
-            "hits": 173
+            "hits": 331
           },
           "flags/NV": {
             "goal": 5,
-            "hits": 801
+            "hits": 1599
           },
           "flags/NX": {
             "goal": 5,
-            "hits": 2974
+            "hits": 5845
           },
           "flags/OF": {
             "goal": 5,
-            "hits": 180
+            "hits": 361
           },
           "flags/UF": {
             "goal": 5,
-            "hits": 295
+            "hits": 571
           },
           "op/FDIV.D": {
             "goal": 5,
-            "hits": 1788
+            "hits": 3550
           },
           "op/FDIV.S": {
             "goal": 5,
-            "hits": 1773
+            "hits": 3525
           },
           "op/FSQRT.D": {
             "goal": 5,
-            "hits": 1089
+            "hits": 2071
           },
           "op/FSQRT.S": {
             "goal": 5,
-            "hits": 1053
+            "hits": 2097
           },
           "path/fast_1c": {
             "goal": 5,
-            "hits": 2410
+            "hits": 4758
           },
           "path/fsm_multi_cycle": {
             "goal": 5,
-            "hits": 3293
+            "hits": 6485
           },
           "rm/RDN": {
             "goal": 5,
-            "hits": 858
+            "hits": 1702
           },
           "rm/RMM": {
             "goal": 5,
-            "hits": 827
+            "hits": 1620
           },
           "rm/RNE": {
             "goal": 5,
-            "hits": 2291
+            "hits": 4573
           },
           "rm/RTZ": {
             "goal": 5,
-            "hits": 864
+            "hits": 1688
           },
           "rm/RUP": {
             "goal": 5,
-            "hits": 863
+            "hits": 1660
           }
         },
-        "cycles": 87330,
-        "runs": 1,
-        "seeds_passed": 10,
-        "seeds_run": 10,
-        "sequences": 5703
+        "cycles": 171054,
+        "runs": 2,
+        "seeds_passed": 20,
+        "seeds_run": 20,
+        "sequences": 11243
       },
       "stage": "Execute"
     },
@@ -689,170 +689,170 @@
           },
           "flags/NV": {
             "goal": 5,
-            "hits": 1957
+            "hits": 2016
           },
           "flags/NX": {
             "goal": 5,
-            "hits": 2572
+            "hits": 2989
           },
           "flags/OF": {
             "goal": 5,
-            "hits": 171
+            "hits": 201
           },
           "flags/UF": {
             "goal": 5,
-            "hits": 144
+            "hits": 142
           },
           "fmt/DP": {
             "goal": 5,
-            "hits": 3827
+            "hits": 4202
           },
           "fmt/SP": {
             "goal": 5,
-            "hits": 3815
+            "hits": 4179
           },
           "op/FMADD": {
             "goal": 5,
-            "hits": 1598
+            "hits": 1711
           },
           "op/FMSUB": {
             "goal": 5,
-            "hits": 1482
+            "hits": 1642
           },
           "op/FMUL": {
             "goal": 5,
-            "hits": 1644
+            "hits": 1774
           },
           "op/FNMADD": {
             "goal": 5,
-            "hits": 1424
+            "hits": 1612
           },
           "op/FNMSUB": {
             "goal": 5,
-            "hits": 1494
+            "hits": 1642
           },
           "path/fast_1c": {
             "goal": 5,
-            "hits": 4221
+            "hits": 4507
           },
           "path/fsm_10c": {
             "goal": 5,
-            "hits": 3421
+            "hits": 3874
           },
           "rm/RDN": {
             "goal": 5,
-            "hits": 969
+            "hits": 1130
           },
           "rm/RMM": {
             "goal": 5,
-            "hits": 972
+            "hits": 1088
           },
           "rm/RNE": {
             "goal": 5,
-            "hits": 3767
+            "hits": 3897
           },
           "rm/RTZ": {
             "goal": 5,
-            "hits": 966
+            "hits": 1144
           },
           "rm/RUP": {
             "goal": 5,
-            "hits": 968
+            "hits": 1122
           }
         },
         "bins_goal_met": 19,
         "bins_hit": 19,
         "bins_total": 19,
-        "cycles": 38541,
+        "cycles": 43357,
         "seeds_passed": 10,
         "seeds_run": 10,
-        "sequences": 7642,
-        "timestamp": "2026-12-04 02:25:18 UTC"
+        "sequences": 8381,
+        "timestamp": "2026-12-05 01:28:27 UTC"
       },
       "lifetime": {
         "bins": {
           "corner/mid_op_reset": {
             "goal": 1,
-            "hits": 10
+            "hits": 20
           },
           "flags/NV": {
             "goal": 5,
-            "hits": 1957
+            "hits": 3973
           },
           "flags/NX": {
             "goal": 5,
-            "hits": 2572
+            "hits": 5561
           },
           "flags/OF": {
             "goal": 5,
-            "hits": 171
+            "hits": 372
           },
           "flags/UF": {
             "goal": 5,
-            "hits": 144
+            "hits": 286
           },
           "fmt/DP": {
             "goal": 5,
-            "hits": 3827
+            "hits": 8029
           },
           "fmt/SP": {
             "goal": 5,
-            "hits": 3815
+            "hits": 7994
           },
           "op/FMADD": {
             "goal": 5,
-            "hits": 1598
+            "hits": 3309
           },
           "op/FMSUB": {
             "goal": 5,
-            "hits": 1482
+            "hits": 3124
           },
           "op/FMUL": {
             "goal": 5,
-            "hits": 1644
+            "hits": 3418
           },
           "op/FNMADD": {
             "goal": 5,
-            "hits": 1424
+            "hits": 3036
           },
           "op/FNMSUB": {
             "goal": 5,
-            "hits": 1494
+            "hits": 3136
           },
           "path/fast_1c": {
             "goal": 5,
-            "hits": 4221
+            "hits": 8728
           },
           "path/fsm_10c": {
             "goal": 5,
-            "hits": 3421
+            "hits": 7295
           },
           "rm/RDN": {
             "goal": 5,
-            "hits": 969
+            "hits": 2099
           },
           "rm/RMM": {
             "goal": 5,
-            "hits": 972
+            "hits": 2060
           },
           "rm/RNE": {
             "goal": 5,
-            "hits": 3767
+            "hits": 7664
           },
           "rm/RTZ": {
             "goal": 5,
-            "hits": 966
+            "hits": 2110
           },
           "rm/RUP": {
             "goal": 5,
-            "hits": 968
+            "hits": 2090
           }
         },
-        "cycles": 38541,
-        "runs": 1,
-        "seeds_passed": 10,
-        "seeds_run": 10,
-        "sequences": 7642
+        "cycles": 81898,
+        "runs": 2,
+        "seeds_passed": 20,
+        "seeds_run": 20,
+        "sequences": 16023
       },
       "stage": "Execute"
     },
@@ -861,15 +861,15 @@
         "bins": {
           "core/ACU": {
             "goal": 3,
-            "hits": 1599
+            "hits": 1813
           },
           "core/DIV": {
             "goal": 3,
-            "hits": 386
+            "hits": 413
           },
           "core/FMA": {
             "goal": 3,
-            "hits": 827
+            "hits": 962
           },
           "corner/mid_op_reset": {
             "goal": 3,
@@ -877,102 +877,102 @@
           },
           "feature/dyn_rm": {
             "goal": 3,
-            "hits": 976
+            "hits": 1102
           },
           "feature/unboxed_sp_qnan": {
             "goal": 3,
-            "hits": 241
+            "hits": 250
           },
           "feature/wb_stall_hold": {
             "goal": 3,
-            "hits": 824
+            "hits": 907
           },
           "flags/DZ": {
             "goal": 3,
-            "hits": 13
+            "hits": 10
           },
           "flags/NV": {
             "goal": 3,
-            "hits": 170
+            "hits": 178
           },
           "flags/NX": {
             "goal": 3,
-            "hits": 1122
+            "hits": 1296
           },
           "flags/OF": {
             "goal": 3,
-            "hits": 29
+            "hits": 36
           },
           "flags/UF": {
             "goal": 3,
-            "hits": 44
+            "hits": 45
           }
         },
         "bins_goal_met": 12,
         "bins_hit": 12,
         "bins_total": 12,
-        "cycles": 24513,
+        "cycles": 27208,
         "seeds_passed": 10,
         "seeds_run": 10,
-        "sequences": 2812,
-        "timestamp": "2026-12-04 02:25:23 UTC"
+        "sequences": 3188,
+        "timestamp": "2026-12-05 01:28:37 UTC"
       },
       "lifetime": {
         "bins": {
           "core/ACU": {
             "goal": 3,
-            "hits": 1599
+            "hits": 3412
           },
           "core/DIV": {
             "goal": 3,
-            "hits": 386
+            "hits": 799
           },
           "core/FMA": {
             "goal": 3,
-            "hits": 827
+            "hits": 1789
           },
           "corner/mid_op_reset": {
             "goal": 3,
-            "hits": 30
+            "hits": 60
           },
           "feature/dyn_rm": {
             "goal": 3,
-            "hits": 976
+            "hits": 2078
           },
           "feature/unboxed_sp_qnan": {
             "goal": 3,
-            "hits": 241
+            "hits": 491
           },
           "feature/wb_stall_hold": {
             "goal": 3,
-            "hits": 824
+            "hits": 1731
           },
           "flags/DZ": {
             "goal": 3,
-            "hits": 13
+            "hits": 23
           },
           "flags/NV": {
             "goal": 3,
-            "hits": 170
+            "hits": 348
           },
           "flags/NX": {
             "goal": 3,
-            "hits": 1122
+            "hits": 2418
           },
           "flags/OF": {
             "goal": 3,
-            "hits": 29
+            "hits": 65
           },
           "flags/UF": {
             "goal": 3,
-            "hits": 44
+            "hits": 89
           }
         },
-        "cycles": 24513,
-        "runs": 1,
-        "seeds_passed": 10,
-        "seeds_run": 10,
-        "sequences": 2812
+        "cycles": 51721,
+        "runs": 2,
+        "seeds_passed": 20,
+        "seeds_run": 20,
+        "sequences": 6000
       },
       "stage": "Execute"
     },
@@ -981,166 +981,166 @@
         "bins": {
           "axi/ar_burst": {
             "goal": 2,
-            "hits": 9302
+            "hits": 1963
           },
           "axi/aw_burst": {
             "goal": 2,
-            "hits": 4393
+            "hits": 977
           },
           "axi/overlap_cycle": {
             "goal": 2,
-            "hits": 11917
+            "hits": 2717
           },
           "cpu/load_hit": {
             "goal": 2,
-            "hits": 5131
+            "hits": 1087
           },
           "cpu/load_miss": {
             "goal": 2,
-            "hits": 4051
+            "hits": 862
           },
           "cpu/store_hit": {
             "goal": 2,
-            "hits": 4274
+            "hits": 942
           },
           "cpu/store_miss": {
             "goal": 2,
-            "hits": 3181
+            "hits": 661
           },
           "fault/refill_load": {
             "goal": 2,
-            "hits": 337
+            "hits": 60
           },
           "fault/refill_store": {
             "goal": 2,
-            "hits": 113
+            "hits": 22
           },
           "uc/read_fault": {
             "goal": 2,
-            "hits": 206
+            "hits": 46
           },
           "uc/read_ok": {
             "goal": 2,
-            "hits": 1414
+            "hits": 312
           },
           "uc/wait_vb_drain": {
             "goal": 2,
-            "hits": 384
+            "hits": 79
           },
           "uc/write_fault": {
             "goal": 2,
-            "hits": 211
+            "hits": 46
           },
           "uc/write_ok": {
             "goal": 2,
-            "hits": 1133
+            "hits": 250
           },
           "vb/addr_conflict": {
             "goal": 2,
-            "hits": 121
+            "hits": 22
           },
           "vb/dirty_evict": {
             "goal": 2,
-            "hits": 3049
+            "hits": 681
           },
           "vb/full_stall": {
             "goal": 2,
-            "hits": 476
+            "hits": 115
           },
           "vb/hit_during_drain": {
             "goal": 2,
-            "hits": 840
+            "hits": 175
           }
         },
         "bins_goal_met": 18,
         "bins_hit": 18,
         "bins_total": 18,
-        "cycles": 116471,
-        "seeds_passed": 50,
-        "seeds_run": 50,
-        "sequences": 20051,
-        "timestamp": "2026-12-04 03:28:44 UTC"
+        "cycles": 24869,
+        "seeds_passed": 10,
+        "seeds_run": 10,
+        "sequences": 4288,
+        "timestamp": "2026-12-05 01:29:06 UTC"
       },
       "lifetime": {
         "bins": {
           "axi/ar_burst": {
             "goal": 2,
-            "hits": 20121
+            "hits": 22084
           },
           "axi/aw_burst": {
             "goal": 2,
-            "hits": 9626
+            "hits": 10603
           },
           "axi/overlap_cycle": {
             "goal": 2,
-            "hits": 26930
+            "hits": 29647
           },
           "cpu/load_hit": {
             "goal": 2,
-            "hits": 11813
+            "hits": 12900
           },
           "cpu/load_miss": {
             "goal": 2,
-            "hits": 8861
+            "hits": 9723
           },
           "cpu/store_hit": {
             "goal": 2,
-            "hits": 9716
+            "hits": 10658
           },
           "cpu/store_miss": {
             "goal": 2,
-            "hits": 7057
+            "hits": 7718
           },
           "fault/refill_load": {
             "goal": 2,
-            "hits": 666
+            "hits": 726
           },
           "fault/refill_store": {
             "goal": 2,
-            "hits": 231
+            "hits": 253
           },
           "uc/read_fault": {
             "goal": 2,
-            "hits": 432
+            "hits": 478
           },
           "uc/read_ok": {
             "goal": 2,
-            "hits": 2874
+            "hits": 3186
           },
           "uc/wait_vb_drain": {
             "goal": 2,
-            "hits": 732
+            "hits": 811
           },
           "uc/write_fault": {
             "goal": 2,
-            "hits": 448
+            "hits": 494
           },
           "uc/write_ok": {
             "goal": 2,
-            "hits": 2333
+            "hits": 2583
           },
           "vb/addr_conflict": {
             "goal": 2,
-            "hits": 262
+            "hits": 284
           },
           "vb/dirty_evict": {
             "goal": 2,
-            "hits": 6845
+            "hits": 7526
           },
           "vb/full_stall": {
             "goal": 2,
-            "hits": 1072
+            "hits": 1187
           },
           "vb/hit_during_drain": {
             "goal": 2,
-            "hits": 2016
+            "hits": 2191
           }
         },
-        "cycles": 312316,
-        "runs": 10,
-        "seeds_passed": 99,
-        "seeds_run": 113,
-        "sequences": 44431
+        "cycles": 337185,
+        "runs": 11,
+        "seeds_passed": 109,
+        "seeds_run": 123,
+        "sequences": 48719
       },
       "stage": "Memory"
     },
@@ -1149,110 +1149,110 @@
         "bins": {
           "axi/ar_burst": {
             "goal": 10,
-            "hits": 8589
+            "hits": 1770
           },
           "axi/ar_wait": {
             "goal": 3,
-            "hits": 3236
+            "hits": 656
           },
           "axi/r_wait": {
             "goal": 3,
-            "hits": 4232
+            "hits": 883
           },
           "cache/bus_fault_decerr": {
             "goal": 3,
-            "hits": 515
+            "hits": 101
           },
           "cache/bus_fault_slverr": {
             "goal": 4,
-            "hits": 462
+            "hits": 108
           },
           "cache/fault_victim_inv": {
             "goal": 2,
-            "hits": 195
+            "hits": 44
           },
           "cache/fence_i_inv": {
             "goal": 4,
-            "hits": 1100
+            "hits": 220
           },
           "cache/hit_0c": {
             "goal": 20,
-            "hits": 6973
+            "hits": 1464
           },
           "cache/inv_on_allocate": {
             "goal": 1,
-            "hits": 50
+            "hits": 10
           },
           "cache/miss_refill": {
             "goal": 10,
-            "hits": 8539
+            "hits": 1760
           },
           "corner/mid_sim_reset": {
             "goal": 1,
-            "hits": 150
+            "hits": 30
           }
         },
         "bins_goal_met": 11,
         "bins_hit": 11,
         "bins_total": 11,
-        "cycles": 102238,
-        "seeds_passed": 50,
-        "seeds_run": 50,
-        "sequences": 15512,
-        "timestamp": "2026-12-04 03:27:20 UTC"
+        "cycles": 21094,
+        "seeds_passed": 10,
+        "seeds_run": 10,
+        "sequences": 3224,
+        "timestamp": "2026-12-05 01:28:56 UTC"
       },
       "lifetime": {
         "bins": {
           "axi/ar_burst": {
             "goal": 10,
-            "hits": 15234
+            "hits": 17004
           },
           "axi/ar_wait": {
             "goal": 3,
-            "hits": 5818
+            "hits": 6474
           },
           "axi/r_wait": {
             "goal": 3,
-            "hits": 7592
+            "hits": 8475
           },
           "cache/bus_fault_decerr": {
             "goal": 3,
-            "hits": 832
+            "hits": 933
           },
           "cache/bus_fault_slverr": {
             "goal": 4,
-            "hits": 760
+            "hits": 868
           },
           "cache/fault_victim_inv": {
             "goal": 2,
-            "hits": 236
+            "hits": 280
           },
           "cache/fence_i_inv": {
             "goal": 4,
-            "hits": 1868
+            "hits": 2088
           },
           "cache/hit_0c": {
             "goal": 20,
-            "hits": 13133
+            "hits": 14597
           },
           "cache/inv_on_allocate": {
             "goal": 1,
-            "hits": 82
+            "hits": 92
           },
           "cache/miss_refill": {
             "goal": 10,
-            "hits": 15162
+            "hits": 16922
           },
           "corner/mid_sim_reset": {
             "goal": 1,
-            "hits": 276
+            "hits": 306
           }
         },
-        "cycles": 182676,
-        "runs": 7,
-        "seeds_passed": 71,
-        "seeds_run": 92,
-        "sequences": 28295
+        "cycles": 203770,
+        "runs": 8,
+        "seeds_passed": 81,
+        "seeds_run": 102,
+        "sequences": 31519
       },
       "stage": "Fetch"
     },
@@ -1261,63 +1261,63 @@
         "bins": {
           "axi/b_backpressure": {
             "goal": 2,
-            "hits": 29
+            "hits": 238
           },
           "axi/r_backpressure": {
             "goal": 2,
-            "hits": 52
+            "hits": 456
           },
           "axi/read_burst": {
             "goal": 2,
-            "hits": 8
+            "hits": 45
           },
           "axi/write_burst": {
             "goal": 2,
-            "hits": 5
+            "hits": 52
           },
           "irq/claim_ctx0": {
             "goal": 2,
-            "hits": 6
+            "hits": 73
           },
           "irq/claim_ctx1": {
             "goal": 2,
-            "hits": 4
+            "hits": 57
           },
           "irq/complete_ctx0": {
             "goal": 2,
-            "hits": 15
+            "hits": 149
           },
           "irq/complete_ctx1": {
             "goal": 2,
-            "hits": 11
+            "hits": 100
           },
           "irq/meip_asserted": {
             "goal": 2,
-            "hits": 271
+            "hits": 2038
           },
           "irq/seip_asserted": {
             "goal": 2,
-            "hits": 235
+            "hits": 2542
           },
           "reg/enable_ctx0_wr": {
             "goal": 2,
-            "hits": 15
+            "hits": 107
           },
           "reg/enable_ctx1_wr": {
             "goal": 2,
-            "hits": 11
+            "hits": 110
           },
           "reg/priority_wr": {
             "goal": 8,
-            "hits": 52
+            "hits": 549
           },
           "reg/threshold_ctx0_wr": {
             "goal": 2,
-            "hits": 9
+            "hits": 112
           },
           "reg/threshold_ctx1_wr": {
             "goal": 2,
-            "hits": 9
+            "hits": 100
           },
           "reset/mid_flight": {
             "goal": 1,
@@ -1327,84 +1327,84 @@
         "bins_goal_met": 15,
         "bins_hit": 15,
         "bins_total": 16,
-        "cycles": 740,
-        "seeds_passed": 1,
-        "seeds_run": 1,
-        "sequences": 221,
-        "timestamp": "2026-12-05 00:19:57 UTC"
+        "cycles": 7262,
+        "seeds_passed": 10,
+        "seeds_run": 10,
+        "sequences": 2097,
+        "timestamp": "2026-12-05 01:29:15 UTC"
       },
       "lifetime": {
         "bins": {
           "axi/b_backpressure": {
             "goal": 2,
-            "hits": 290
+            "hits": 528
           },
           "axi/r_backpressure": {
             "goal": 2,
-            "hits": 452
+            "hits": 908
           },
           "axi/read_burst": {
             "goal": 2,
-            "hits": 69
+            "hits": 114
           },
           "axi/write_burst": {
             "goal": 2,
-            "hits": 57
+            "hits": 109
           },
           "irq/claim_ctx0": {
             "goal": 2,
-            "hits": 83
+            "hits": 156
           },
           "irq/claim_ctx1": {
             "goal": 2,
-            "hits": 49
+            "hits": 106
           },
           "irq/complete_ctx0": {
             "goal": 2,
-            "hits": 137
+            "hits": 286
           },
           "irq/complete_ctx1": {
             "goal": 2,
-            "hits": 117
+            "hits": 217
           },
           "irq/meip_asserted": {
             "goal": 2,
-            "hits": 2693
+            "hits": 4731
           },
           "irq/seip_asserted": {
             "goal": 2,
-            "hits": 2436
+            "hits": 4978
           },
           "reg/enable_ctx0_wr": {
             "goal": 2,
-            "hits": 136
+            "hits": 243
           },
           "reg/enable_ctx1_wr": {
             "goal": 2,
-            "hits": 124
+            "hits": 234
           },
           "reg/priority_wr": {
             "goal": 8,
-            "hits": 609
+            "hits": 1158
           },
           "reg/threshold_ctx0_wr": {
             "goal": 2,
-            "hits": 117
+            "hits": 229
           },
           "reg/threshold_ctx1_wr": {
             "goal": 2,
-            "hits": 110
+            "hits": 210
           },
           "reset/mid_flight": {
             "goal": 1,
             "hits": 0
           }
         },
-        "cycles": 7876,
-        "runs": 2,
-        "seeds_passed": 11,
-        "seeds_run": 11,
-        "sequences": 2343
+        "cycles": 15138,
+        "runs": 3,
+        "seeds_passed": 21,
+        "seeds_run": 21,
+        "sequences": 4440
       },
       "stage": "Top_Level"
     },
@@ -1413,7 +1413,7 @@
         "bins": {
           "corner/div_by_zero": {
             "goal": 5,
-            "hits": 200
+            "hits": 207
           },
           "corner/mid_op_reset": {
             "goal": 2,
@@ -1421,112 +1421,1072 @@
           },
           "corner/signed_overflow": {
             "goal": 2,
-            "hits": 40
+            "hits": 42
           },
           "op/DIV": {
             "goal": 10,
-            "hits": 464
+            "hits": 494
           },
           "op/DIVU": {
             "goal": 10,
-            "hits": 430
+            "hits": 397
           },
           "op/MUL": {
             "goal": 10,
-            "hits": 1019
+            "hits": 1047
           },
           "op/MULH": {
             "goal": 10,
-            "hits": 1008
+            "hits": 1030
           },
           "op/MULHSU": {
             "goal": 10,
-            "hits": 996
+            "hits": 1000
           },
           "op/MULHU": {
             "goal": 10,
-            "hits": 992
+            "hits": 989
           },
           "op/REM": {
             "goal": 10,
-            "hits": 456
+            "hits": 490
           },
           "op/REMU": {
             "goal": 10,
-            "hits": 429
+            "hits": 442
           }
         },
         "bins_goal_met": 11,
         "bins_hit": 11,
         "bins_total": 11,
-        "cycles": 38690,
+        "cycles": 39498,
         "seeds_passed": 10,
         "seeds_run": 10,
-        "sequences": 5794,
-        "timestamp": "2026-12-04 02:25:27 UTC"
+        "sequences": 5889,
+        "timestamp": "2026-12-05 01:28:46 UTC"
       },
       "lifetime": {
         "bins": {
           "corner/div_by_zero": {
             "goal": 5,
-            "hits": 200
+            "hits": 407
           },
           "corner/mid_op_reset": {
             "goal": 2,
-            "hits": 20
+            "hits": 40
           },
           "corner/signed_overflow": {
             "goal": 2,
-            "hits": 40
+            "hits": 82
           },
           "op/DIV": {
             "goal": 10,
-            "hits": 464
+            "hits": 958
           },
           "op/DIVU": {
             "goal": 10,
-            "hits": 430
+            "hits": 827
           },
           "op/MUL": {
             "goal": 10,
-            "hits": 1019
+            "hits": 2066
           },
           "op/MULH": {
             "goal": 10,
-            "hits": 1008
+            "hits": 2038
           },
           "op/MULHSU": {
             "goal": 10,
-            "hits": 996
+            "hits": 1996
           },
           "op/MULHU": {
             "goal": 10,
-            "hits": 992
+            "hits": 1981
           },
           "op/REM": {
             "goal": 10,
-            "hits": 456
+            "hits": 946
           },
           "op/REMU": {
             "goal": 10,
-            "hits": 429
+            "hits": 871
           }
         },
-        "cycles": 38690,
-        "runs": 1,
-        "seeds_passed": 10,
-        "seeds_run": 10,
-        "sequences": 5794
+        "cycles": 78188,
+        "runs": 2,
+        "seeds_passed": 20,
+        "seeds_run": 20,
+        "sequences": 11683
       },
       "stage": "Execute"
+    },
+    "SPI_AXI": {
+      "latest": {
+        "bins": {
+          "axi/backpressure_bready": {
+            "goal": 1,
+            "hits": 993
+          },
+          "axi/backpressure_rready": {
+            "goal": 1,
+            "hits": 1601
+          },
+          "axi/burst_read": {
+            "goal": 1,
+            "hits": 185
+          },
+          "axi/burst_write": {
+            "goal": 1,
+            "hits": 80
+          },
+          "axi/concurrent_rw": {
+            "goal": 1,
+            "hits": 562
+          },
+          "axi/reg_clkdiv_rw": {
+            "goal": 2,
+            "hits": 542
+          },
+          "axi/reg_cs_rw": {
+            "goal": 2,
+            "hits": 633
+          },
+          "axi/reg_ctrl_rw": {
+            "goal": 2,
+            "hits": 525
+          },
+          "axi/reg_rxdata_r": {
+            "goal": 2,
+            "hits": 737
+          },
+          "axi/reg_status_r": {
+            "goal": 2,
+            "hits": 274
+          },
+          "axi/reg_txdata_rw": {
+            "goal": 2,
+            "hits": 1015
+          },
+          "axi/wvalid_delay": {
+            "goal": 1,
+            "hits": 1178
+          },
+          "corner/mid_flight_reset_spi_run": {
+            "goal": 1,
+            "hits": 10
+          },
+          "corner/simultaneous_spi_done_and_rxread": {
+            "goal": 1,
+            "hits": 10
+          },
+          "corner/tx_write_while_busy_ignored": {
+            "goal": 1,
+            "hits": 114
+          },
+          "neg/partial_wstrb_clkdiv": {
+            "goal": 2,
+            "hits": 77
+          },
+          "neg/reserved_bits_masked": {
+            "goal": 2,
+            "hits": 969
+          },
+          "neg/ro_reg_write_ignored": {
+            "goal": 2,
+            "hits": 60
+          },
+          "neg/unmapped_raz_wi": {
+            "goal": 2,
+            "hits": 231
+          },
+          "neg/zero_wstrb_ignored": {
+            "goal": 2,
+            "hits": 79
+          },
+          "spi/clkdiv_0": {
+            "goal": 1,
+            "hits": 77
+          },
+          "spi/clkdiv_1_default": {
+            "goal": 1,
+            "hits": 224
+          },
+          "spi/clkdiv_large": {
+            "goal": 1,
+            "hits": 10
+          },
+          "spi/clkdiv_small": {
+            "goal": 2,
+            "hits": 397
+          },
+          "spi/cs_assert": {
+            "goal": 2,
+            "hits": 26279
+          },
+          "spi/cs_deassert": {
+            "goal": 2,
+            "hits": 37899
+          },
+          "spi/data_00": {
+            "goal": 1,
+            "hits": 40
+          },
+          "spi/data_55": {
+            "goal": 1,
+            "hits": 48
+          },
+          "spi/data_aa": {
+            "goal": 1,
+            "hits": 45
+          },
+          "spi/data_ff": {
+            "goal": 1,
+            "hits": 42
+          },
+          "spi/irq_assert": {
+            "goal": 2,
+            "hits": 4928
+          },
+          "spi/irq_clear_on_rxread": {
+            "goal": 2,
+            "hits": 634
+          },
+          "spi/irq_masked_by_en": {
+            "goal": 1,
+            "hits": 5092
+          },
+          "spi/loopback_off": {
+            "goal": 4,
+            "hits": 329
+          },
+          "spi/loopback_on": {
+            "goal": 4,
+            "hits": 379
+          },
+          "spi/mode0": {
+            "goal": 2,
+            "hits": 311
+          },
+          "spi/mode1": {
+            "goal": 2,
+            "hits": 133
+          },
+          "spi/mode2": {
+            "goal": 2,
+            "hits": 110
+          },
+          "spi/mode3": {
+            "goal": 2,
+            "hits": 154
+          }
+        },
+        "bins_goal_met": 39,
+        "bins_hit": 39,
+        "bins_total": 39,
+        "cycles": 64302,
+        "seeds_passed": 10,
+        "seeds_run": 10,
+        "sequences": 4644,
+        "timestamp": "2026-12-05 01:29:16 UTC"
+      },
+      "lifetime": {
+        "bins": {
+          "axi/backpressure_bready": {
+            "goal": 1,
+            "hits": 2911
+          },
+          "axi/backpressure_rready": {
+            "goal": 1,
+            "hits": 4611
+          },
+          "axi/burst_read": {
+            "goal": 1,
+            "hits": 524
+          },
+          "axi/burst_write": {
+            "goal": 1,
+            "hits": 241
+          },
+          "axi/concurrent_rw": {
+            "goal": 1,
+            "hits": 1543
+          },
+          "axi/reg_clkdiv_rw": {
+            "goal": 2,
+            "hits": 1585
+          },
+          "axi/reg_cs_rw": {
+            "goal": 2,
+            "hits": 1838
+          },
+          "axi/reg_ctrl_rw": {
+            "goal": 2,
+            "hits": 1557
+          },
+          "axi/reg_rxdata_r": {
+            "goal": 2,
+            "hits": 2146
+          },
+          "axi/reg_status_r": {
+            "goal": 2,
+            "hits": 808
+          },
+          "axi/reg_txdata_rw": {
+            "goal": 2,
+            "hits": 2942
+          },
+          "axi/wvalid_delay": {
+            "goal": 1,
+            "hits": 3409
+          },
+          "corner/mid_flight_reset_spi_run": {
+            "goal": 1,
+            "hits": 30
+          },
+          "corner/simultaneous_spi_done_and_rxread": {
+            "goal": 1,
+            "hits": 30
+          },
+          "corner/tx_write_while_busy_ignored": {
+            "goal": 1,
+            "hits": 323
+          },
+          "neg/partial_wstrb_clkdiv": {
+            "goal": 2,
+            "hits": 228
+          },
+          "neg/reserved_bits_masked": {
+            "goal": 2,
+            "hits": 2814
+          },
+          "neg/ro_reg_write_ignored": {
+            "goal": 2,
+            "hits": 156
+          },
+          "neg/unmapped_raz_wi": {
+            "goal": 2,
+            "hits": 744
+          },
+          "neg/zero_wstrb_ignored": {
+            "goal": 2,
+            "hits": 242
+          },
+          "spi/clkdiv_0": {
+            "goal": 1,
+            "hits": 231
+          },
+          "spi/clkdiv_1_default": {
+            "goal": 1,
+            "hits": 673
+          },
+          "spi/clkdiv_large": {
+            "goal": 1,
+            "hits": 30
+          },
+          "spi/clkdiv_small": {
+            "goal": 2,
+            "hits": 1115
+          },
+          "spi/cs_assert": {
+            "goal": 2,
+            "hits": 2180395
+          },
+          "spi/cs_deassert": {
+            "goal": 2,
+            "hits": 2037629
+          },
+          "spi/data_00": {
+            "goal": 1,
+            "hits": 119
+          },
+          "spi/data_55": {
+            "goal": 1,
+            "hits": 131
+          },
+          "spi/data_aa": {
+            "goal": 1,
+            "hits": 118
+          },
+          "spi/data_ff": {
+            "goal": 1,
+            "hits": 119
+          },
+          "spi/irq_assert": {
+            "goal": 2,
+            "hits": 1591561
+          },
+          "spi/irq_clear_on_rxread": {
+            "goal": 2,
+            "hits": 1828
+          },
+          "spi/irq_masked_by_en": {
+            "goal": 1,
+            "hits": 2470096
+          },
+          "spi/loopback_off": {
+            "goal": 4,
+            "hits": 965
+          },
+          "spi/loopback_on": {
+            "goal": 4,
+            "hits": 1084
+          },
+          "spi/mode0": {
+            "goal": 2,
+            "hits": 893
+          },
+          "spi/mode1": {
+            "goal": 2,
+            "hits": 425
+          },
+          "spi/mode2": {
+            "goal": 2,
+            "hits": 373
+          },
+          "spi/mode3": {
+            "goal": 2,
+            "hits": 358
+          }
+        },
+        "cycles": 4218388,
+        "runs": 3,
+        "seeds_passed": 30,
+        "seeds_run": 30,
+        "sequences": 13585
+      },
+      "stage": "Top_Level"
+    },
+    "Timer_AXI": {
+      "latest": {
+        "bins": {
+          "axi/bready_backpressure": {
+            "goal": 1,
+            "hits": 698
+          },
+          "axi/burst_read": {
+            "goal": 1,
+            "hits": 470
+          },
+          "axi/burst_write": {
+            "goal": 1,
+            "hits": 840
+          },
+          "axi/concurrent_rw": {
+            "goal": 1,
+            "hits": 844
+          },
+          "axi/rready_backpressure": {
+            "goal": 1,
+            "hits": 1486
+          },
+          "collision/match_vs_w1c": {
+            "goal": 1,
+            "hits": 38
+          },
+          "collision/oneshot_vs_ctrl_wr": {
+            "goal": 1,
+            "hits": 10
+          },
+          "collision/tick_vs_count_wr": {
+            "goal": 1,
+            "hits": 56
+          },
+          "irq/asserted": {
+            "goal": 1,
+            "hits": 2914
+          },
+          "irq/masked": {
+            "goal": 1,
+            "hits": 1916
+          },
+          "pwm/high": {
+            "goal": 1,
+            "hits": 1410
+          },
+          "pwm/low_while_en": {
+            "goal": 1,
+            "hits": 936
+          },
+          "reg_rd/COMPARE": {
+            "goal": 1,
+            "hits": 329
+          },
+          "reg_rd/COUNT": {
+            "goal": 1,
+            "hits": 345
+          },
+          "reg_rd/CTRL": {
+            "goal": 1,
+            "hits": 219
+          },
+          "reg_rd/PRESCALER": {
+            "goal": 1,
+            "hits": 258
+          },
+          "reg_rd/PWM_DUTY": {
+            "goal": 1,
+            "hits": 365
+          },
+          "reg_rd/STATUS": {
+            "goal": 1,
+            "hits": 397
+          },
+          "reg_rd/UNMAPPED_RAZ": {
+            "goal": 1,
+            "hits": 801
+          },
+          "reg_wr/COMPARE": {
+            "goal": 1,
+            "hits": 377
+          },
+          "reg_wr/COUNT": {
+            "goal": 1,
+            "hits": 365
+          },
+          "reg_wr/CTRL": {
+            "goal": 1,
+            "hits": 348
+          },
+          "reg_wr/PRESCALER": {
+            "goal": 1,
+            "hits": 351
+          },
+          "reg_wr/PWM_DUTY": {
+            "goal": 1,
+            "hits": 364
+          },
+          "reg_wr/STATUS_W1C": {
+            "goal": 1,
+            "hits": 268
+          },
+          "reg_wr/UNMAPPED_WI": {
+            "goal": 1,
+            "hits": 263
+          },
+          "reset/initial": {
+            "goal": 1,
+            "hits": 10
+          },
+          "reset/mid_flight": {
+            "goal": 1,
+            "hits": 189
+          },
+          "timer/match_autoreload": {
+            "goal": 1,
+            "hits": 415
+          },
+          "timer/match_oneshot": {
+            "goal": 1,
+            "hits": 56
+          },
+          "timer/presc_wr_clears_cnt": {
+            "goal": 1,
+            "hits": 59
+          },
+          "timer/tick_presc0": {
+            "goal": 1,
+            "hits": 1620
+          },
+          "timer/tick_presc_gt0": {
+            "goal": 1,
+            "hits": 913
+          },
+          "wstrb/full": {
+            "goal": 1,
+            "hits": 1371
+          },
+          "wstrb/partial": {
+            "goal": 1,
+            "hits": 1090
+          },
+          "wstrb/zero_filtered": {
+            "goal": 1,
+            "hits": 293
+          }
+        },
+        "bins_goal_met": 36,
+        "bins_hit": 36,
+        "bins_total": 36,
+        "cycles": 15650,
+        "seeds_passed": 10,
+        "seeds_run": 10,
+        "sequences": 4736,
+        "timestamp": "2026-12-05 01:29:16 UTC"
+      },
+      "lifetime": {
+        "bins": {
+          "axi/bready_backpressure": {
+            "goal": 1,
+            "hits": 2137
+          },
+          "axi/burst_read": {
+            "goal": 1,
+            "hits": 1579
+          },
+          "axi/burst_write": {
+            "goal": 1,
+            "hits": 2947
+          },
+          "axi/concurrent_rw": {
+            "goal": 1,
+            "hits": 2780
+          },
+          "axi/rready_backpressure": {
+            "goal": 1,
+            "hits": 4751
+          },
+          "collision/match_vs_w1c": {
+            "goal": 1,
+            "hits": 121
+          },
+          "collision/oneshot_vs_ctrl_wr": {
+            "goal": 1,
+            "hits": 32
+          },
+          "collision/tick_vs_count_wr": {
+            "goal": 1,
+            "hits": 157
+          },
+          "irq/asserted": {
+            "goal": 1,
+            "hits": 9497
+          },
+          "irq/masked": {
+            "goal": 1,
+            "hits": 5515
+          },
+          "pwm/high": {
+            "goal": 1,
+            "hits": 3229
+          },
+          "pwm/low_while_en": {
+            "goal": 1,
+            "hits": 2715
+          },
+          "reg_rd/COMPARE": {
+            "goal": 1,
+            "hits": 1106
+          },
+          "reg_rd/COUNT": {
+            "goal": 1,
+            "hits": 1143
+          },
+          "reg_rd/CTRL": {
+            "goal": 1,
+            "hits": 725
+          },
+          "reg_rd/PRESCALER": {
+            "goal": 1,
+            "hits": 826
+          },
+          "reg_rd/PWM_DUTY": {
+            "goal": 1,
+            "hits": 1171
+          },
+          "reg_rd/STATUS": {
+            "goal": 1,
+            "hits": 1286
+          },
+          "reg_rd/UNMAPPED_RAZ": {
+            "goal": 1,
+            "hits": 2754
+          },
+          "reg_wr/COMPARE": {
+            "goal": 1,
+            "hits": 1337
+          },
+          "reg_wr/COUNT": {
+            "goal": 1,
+            "hits": 1252
+          },
+          "reg_wr/CTRL": {
+            "goal": 1,
+            "hits": 1098
+          },
+          "reg_wr/PRESCALER": {
+            "goal": 1,
+            "hits": 1187
+          },
+          "reg_wr/PWM_DUTY": {
+            "goal": 1,
+            "hits": 1120
+          },
+          "reg_wr/STATUS_W1C": {
+            "goal": 1,
+            "hits": 879
+          },
+          "reg_wr/UNMAPPED_WI": {
+            "goal": 1,
+            "hits": 855
+          },
+          "reset/initial": {
+            "goal": 1,
+            "hits": 32
+          },
+          "reset/mid_flight": {
+            "goal": 1,
+            "hits": 617
+          },
+          "timer/match_autoreload": {
+            "goal": 1,
+            "hits": 1234
+          },
+          "timer/match_oneshot": {
+            "goal": 1,
+            "hits": 196
+          },
+          "timer/presc_wr_clears_cnt": {
+            "goal": 1,
+            "hits": 174
+          },
+          "timer/tick_presc0": {
+            "goal": 1,
+            "hits": 5437
+          },
+          "timer/tick_presc_gt0": {
+            "goal": 1,
+            "hits": 2772
+          },
+          "wstrb/full": {
+            "goal": 1,
+            "hits": 4529
+          },
+          "wstrb/partial": {
+            "goal": 1,
+            "hits": 3606
+          },
+          "wstrb/zero_filtered": {
+            "goal": 1,
+            "hits": 927
+          }
+        },
+        "cycles": 51083,
+        "runs": 5,
+        "seeds_passed": 30,
+        "seeds_run": 32,
+        "sequences": 15411
+      },
+      "stage": "Top_Level"
+    },
+    "UART_AXI": {
+      "latest": {
+        "bins": {
+          "axi/read_backpressure": {
+            "goal": 1,
+            "hits": 698
+          },
+          "axi/read_baud_div": {
+            "goal": 1,
+            "hits": 159
+          },
+          "axi/read_burst": {
+            "goal": 1,
+            "hits": 141
+          },
+          "axi/read_ctrl": {
+            "goal": 1,
+            "hits": 112
+          },
+          "axi/read_rxdata_empty": {
+            "goal": 1,
+            "hits": 173
+          },
+          "axi/read_rxdata_valid": {
+            "goal": 1,
+            "hits": 338
+          },
+          "axi/read_status": {
+            "goal": 1,
+            "hits": 289
+          },
+          "axi/read_txdata": {
+            "goal": 1,
+            "hits": 57
+          },
+          "axi/read_unmapped": {
+            "goal": 1,
+            "hits": 204
+          },
+          "axi/simultaneous_rw": {
+            "goal": 1,
+            "hits": 254
+          },
+          "axi/write_baud_strb_both": {
+            "goal": 1,
+            "hits": 167
+          },
+          "axi/write_baud_strb_hi": {
+            "goal": 1,
+            "hits": 17
+          },
+          "axi/write_baud_strb_lo": {
+            "goal": 1,
+            "hits": 15
+          },
+          "axi/write_bready_stall": {
+            "goal": 1,
+            "hits": 459
+          },
+          "axi/write_burst": {
+            "goal": 1,
+            "hits": 10
+          },
+          "axi/write_ctrl": {
+            "goal": 1,
+            "hits": 217
+          },
+          "axi/write_rxdata_ignored": {
+            "goal": 1,
+            "hits": 13
+          },
+          "axi/write_status_w1c_clear": {
+            "goal": 1,
+            "hits": 10
+          },
+          "axi/write_txdata_full_drop": {
+            "goal": 1,
+            "hits": 10
+          },
+          "axi/write_txdata_push": {
+            "goal": 1,
+            "hits": 515
+          },
+          "axi/write_unmapped": {
+            "goal": 1,
+            "hits": 44
+          },
+          "axi/write_zero_strb": {
+            "goal": 1,
+            "hits": 74
+          },
+          "irq/deassert": {
+            "goal": 1,
+            "hits": 21530
+          },
+          "irq/rx_irq_assert": {
+            "goal": 1,
+            "hits": 443
+          },
+          "irq/tx_irq_assert": {
+            "goal": 1,
+            "hits": 411
+          },
+          "loopback/frame_received": {
+            "goal": 4,
+            "hits": 135
+          },
+          "reset/sync_reset": {
+            "goal": 2,
+            "hits": 70
+          },
+          "rx/baud_div_zero": {
+            "goal": 1,
+            "hits": 85
+          },
+          "rx/false_start_glitch": {
+            "goal": 1,
+            "hits": 27
+          },
+          "rx/fifo_full": {
+            "goal": 1,
+            "hits": 10
+          },
+          "rx/frame_complete": {
+            "goal": 16,
+            "hits": 347
+          },
+          "rx/framing_error_drop": {
+            "goal": 1,
+            "hits": 20
+          },
+          "rx/overrun_set": {
+            "goal": 1,
+            "hits": 10
+          },
+          "tx/baud_div_zero": {
+            "goal": 1,
+            "hits": 107
+          },
+          "tx/fifo_full": {
+            "goal": 1,
+            "hits": 10
+          },
+          "tx/frame_complete": {
+            "goal": 16,
+            "hits": 409
+          }
+        },
+        "bins_goal_met": 36,
+        "bins_hit": 36,
+        "bins_total": 36,
+        "cycles": 22360,
+        "seeds_passed": 10,
+        "seeds_run": 10,
+        "sequences": 3231,
+        "timestamp": "2026-12-05 01:29:16 UTC"
+      },
+      "lifetime": {
+        "bins": {
+          "axi/read_backpressure": {
+            "goal": 1,
+            "hits": 3010
+          },
+          "axi/read_baud_div": {
+            "goal": 1,
+            "hits": 682
+          },
+          "axi/read_burst": {
+            "goal": 1,
+            "hits": 621
+          },
+          "axi/read_ctrl": {
+            "goal": 1,
+            "hits": 511
+          },
+          "axi/read_rxdata_empty": {
+            "goal": 1,
+            "hits": 783
+          },
+          "axi/read_rxdata_valid": {
+            "goal": 1,
+            "hits": 1365
+          },
+          "axi/read_status": {
+            "goal": 1,
+            "hits": 1184
+          },
+          "axi/read_txdata": {
+            "goal": 1,
+            "hits": 219
+          },
+          "axi/read_unmapped": {
+            "goal": 1,
+            "hits": 920
+          },
+          "axi/simultaneous_rw": {
+            "goal": 1,
+            "hits": 1077
+          },
+          "axi/write_baud_strb_both": {
+            "goal": 1,
+            "hits": 719
+          },
+          "axi/write_baud_strb_hi": {
+            "goal": 1,
+            "hits": 56
+          },
+          "axi/write_baud_strb_lo": {
+            "goal": 1,
+            "hits": 55
+          },
+          "axi/write_bready_stall": {
+            "goal": 1,
+            "hits": 1989
+          },
+          "axi/write_burst": {
+            "goal": 1,
+            "hits": 42
+          },
+          "axi/write_ctrl": {
+            "goal": 1,
+            "hits": 937
+          },
+          "axi/write_rxdata_ignored": {
+            "goal": 1,
+            "hits": 59
+          },
+          "axi/write_status_w1c_clear": {
+            "goal": 1,
+            "hits": 42
+          },
+          "axi/write_txdata_full_drop": {
+            "goal": 1,
+            "hits": 42
+          },
+          "axi/write_txdata_push": {
+            "goal": 1,
+            "hits": 2240
+          },
+          "axi/write_unmapped": {
+            "goal": 1,
+            "hits": 209
+          },
+          "axi/write_zero_strb": {
+            "goal": 1,
+            "hits": 290
+          },
+          "irq/deassert": {
+            "goal": 1,
+            "hits": 90645
+          },
+          "irq/rx_irq_assert": {
+            "goal": 1,
+            "hits": 3687
+          },
+          "irq/tx_irq_assert": {
+            "goal": 1,
+            "hits": 2994
+          },
+          "loopback/frame_received": {
+            "goal": 4,
+            "hits": 563
+          },
+          "reset/sync_reset": {
+            "goal": 2,
+            "hits": 294
+          },
+          "rx/baud_div_zero": {
+            "goal": 1,
+            "hits": 352
+          },
+          "rx/false_start_glitch": {
+            "goal": 1,
+            "hits": 115
+          },
+          "rx/fifo_full": {
+            "goal": 1,
+            "hits": 42
+          },
+          "rx/frame_complete": {
+            "goal": 16,
+            "hits": 1445
+          },
+          "rx/framing_error_drop": {
+            "goal": 1,
+            "hits": 112
+          },
+          "rx/overrun_set": {
+            "goal": 1,
+            "hits": 42
+          },
+          "tx/baud_div_zero": {
+            "goal": 1,
+            "hits": 427
+          },
+          "tx/fifo_full": {
+            "goal": 1,
+            "hits": 42
+          },
+          "tx/frame_complete": {
+            "goal": 16,
+            "hits": 1718
+          }
+        },
+        "cycles": 96580,
+        "runs": 6,
+        "seeds_passed": 21,
+        "seeds_run": 42,
+        "sequences": 13846
+      },
+      "stage": "Top_Level"
     }
   },
   "schema_version": 1,
   "totals": {
-    "lifetime_cycles": 758992,
-    "lifetime_runs": 29,
-    "lifetime_seeds": 298,
-    "lifetime_sequences": 132216
+    "lifetime_cycles": 5425886,
+    "lifetime_runs": 53,
+    "lifetime_seeds": 502,
+    "lifetime_sequences": 233984
   },
-  "updated_at": "2026-12-05 00:19:57 UTC"
+  "updated_at": "2026-12-05 01:29:16 UTC"
 }

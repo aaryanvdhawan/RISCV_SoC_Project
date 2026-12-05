@@ -34,6 +34,22 @@
         "instance_name": "ext_plic_bus"
       },
       {
+        "parent_module": "RISCV_SoC_Top",
+        "instance_name": "ext_uart_bus"
+      },
+      {
+        "parent_module": "RISCV_SoC_Top",
+        "instance_name": "ext_gpio_bus"
+      },
+      {
+        "parent_module": "RISCV_SoC_Top",
+        "instance_name": "ext_timer_bus"
+      },
+      {
+        "parent_module": "RISCV_SoC_Top",
+        "instance_name": "ext_spi_bus"
+      },
+      {
         "parent_module": "Dummy_AXI_RAM_Top",
         "instance_name": "s_axi_bus"
       }

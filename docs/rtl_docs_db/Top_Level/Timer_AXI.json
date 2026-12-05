@@ -1,0 +1,147 @@
+{
+  "module_name": "Timer_AXI",
+  "unit_kind": "module",
+  "category": "Top_Level",
+  "source_file": "rtl/Top_Level/Timer_AXI.sv",
+  "file_sha256": "4741b72e14889c6d5305e754d567ada4801548af66cf9a8fb79d8dd047277d3c",
+  "module_sha256": "ae4ef16286ca6d3cecef6ff70a6ccd33cb62b3951bf6e8fbb11c9608979976e8",
+  "last_updated": "2026-12-05 01:14 UTC",
+  "overview": "32-bit general-purpose Timer and PWM peripheral mapped to a 64 KB AXI4 slave window (0x1002_0000 - 0x1002_FFFF). Supports a programmable 32-bit prescaler (tick every PRESCALER + 1 cycles), one-shot and auto-reload modes, compare-match W1C interrupt flag (timer_irq), and duty-cycle PWM output (pwm_out).",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_SoC_Top",
+        "instance_name": "u_timer"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [
+    {
+      "name": "ADDR_WIDTH",
+      "kind": "parameter",
+      "type": "int",
+      "default": "32",
+      "description": "AXI4 address bus width in bits (32)."
+    },
+    {
+      "name": "DATA_WIDTH",
+      "kind": "parameter",
+      "type": "int",
+      "default": "32",
+      "description": "AXI4 data bus width in bits (32)."
+    }
+  ],
+  "custom_types": [
+    {
+      "name": "r_state_t",
+      "kind": "enum",
+      "definition": "enum logic { R_IDLE, R_DATA }",
+      "description": "AXI4 read channel FSM state."
+    },
+    {
+      "name": "w_state_t",
+      "kind": "enum",
+      "definition": "enum logic [1:0] { W_IDLE, W_DATA, W_RESP }",
+      "description": "AXI4 write channel FSM state."
+    }
+  ],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock (active rising edge)."
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Synchronous active-high reset; clears ctrl_q, prescaler_q, presc_cnt_q, count_q, status_match_q, pwm_duty_q to 0 and sets compare_q=0xFFFF_FFFF."
+    },
+    {
+      "name": "bus",
+      "direction": "interface",
+      "type": "axi4_if.slave",
+      "width": "bus",
+      "description": "32-bit AXI4 slave interface supporting single-beat and INCR burst reads/writes with byte-level wstrb."
+    },
+    {
+      "name": "pwm_out",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Combinational PWM output: CTRL.pwm_en && CTRL.en && (COUNT < PWM_DUTY)."
+    },
+    {
+      "name": "timer_irq",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Level-sensitive interrupt output to PLIC: STATUS.match_flag && CTRL.irq_en."
+    }
+  ],
+  "state_machines": [
+    {
+      "name": "r_state_t",
+      "state_enum": "enum logic { R_IDLE, R_DATA }",
+      "summary": "Independent AXI4 read channel FSM supporting single-beat and INCR multi-beat reads.",
+      "states": [
+        {
+          "name": "R_IDLE",
+          "encoding": "0",
+          "behavior": "Asserts bus.arready=1; latches r_addr_q, r_len_q, and clears r_beat_q=0 on AR handshake.",
+          "transitions": "R_IDLE -> R_DATA on (bus.arvalid && bus.arready)."
+        },
+        {
+          "name": "R_DATA",
+          "encoding": "1",
+          "behavior": "Asserts bus.rvalid=1, bus.rresp=2'b00, bus.rlast=(r_beat_q==r_len_q), and combinational rdata for r_addr_q[15:2].",
+          "transitions": "R_DATA -> R_IDLE on (bus.rvalid && bus.rready && bus.rlast); otherwise increments r_beat_q and r_addr_q+=4."
+        }
+      ]
+    },
+    {
+      "name": "w_state_t",
+      "state_enum": "enum logic [1:0] { W_IDLE, W_DATA, W_RESP }",
+      "summary": "Independent AXI4 write channel FSM supporting byte-strobed single-beat and INCR burst writes.",
+      "states": [
+        {
+          "name": "W_IDLE",
+          "encoding": "0",
+          "behavior": "Asserts bus.awready=1; latches w_addr_q on AW handshake.",
+          "transitions": "W_IDLE -> W_DATA on (bus.awvalid && bus.awready)."
+        },
+        {
+          "name": "W_DATA",
+          "encoding": "1",
+          "behavior": "Asserts bus.wready=1; applies byte-strobed updates to CTRL, PRESCALER (also clearing presc_cnt_q), COUNT, COMPARE, PWM_DUTY, or W1C clear to STATUS[0].",
+          "transitions": "W_DATA -> W_RESP on (bus.wvalid && bus.wready && bus.wlast); otherwise increments w_addr_q+=4."
+        },
+        {
+          "name": "W_RESP",
+          "encoding": "2",
+          "behavior": "Asserts bus.bvalid=1 and bus.bresp=2'b00 (OKAY).",
+          "transitions": "W_RESP -> W_IDLE on (bus.bvalid && bus.bready)."
+        }
+      ]
+    }
+  ],
+  "datapath_and_logic": [
+    {
+      "section": "Register Map",
+      "description": "Word offset addr[15:2]: +0x00 CTRL (RW [3:0] wstrb[0]: [0]=en, [1]=auto_reload, [2]=irq_en, [3]=pwm_en, reset 0), +0x04 PRESCALER (RW 32-bit, byte-strobed, reset 0; writing clears internal presc_cnt_q=0), +0x08 COUNT (RW 32-bit, byte-strobed, reset 0), +0x0C COMPARE (RW 32-bit, byte-strobed, reset 0xFFFF_FFFF), +0x10 STATUS (R/W1C bit 0 = match_flag, reset 0), +0x14 PWM_DUTY (RW 32-bit, byte-strobed, reset 0). All other offsets RAZ/WI with OKAY."
+    },
+    {
+      "section": "Prescaler, Counting & Match Semantics",
+      "description": "When CTRL.en=0, presc_cnt_q is held at 0 and count_q holds its value. When CTRL.en=1, presc_cnt_q increments each cycle until presc_cnt_q >= prescaler_q, at which point presc_cnt_q resets to 0 and a timer_tick fires: if count_q >= compare_q, status_match_q is set (taking precedence over same-cycle W1C), and either count_q resets to 0 (if CTRL.auto_reload=1) or CTRL.en clears to 0 (one-shot); otherwise count_q increments by 1. Same-cycle AXI writes to CTRL or COUNT override the tick update."
+    },
+    {
+      "section": "Zero-Strobe Write Filtering",
+      "description": "Writes with bus.wstrb == 4'b0000 produce no register modification and no W1C clears."
+    }
+  ],
+  "documented_sha256": "ae4ef16286ca6d3cecef6ff70a6ccd33cb62b3951bf6e8fbb11c9608979976e8"
+}

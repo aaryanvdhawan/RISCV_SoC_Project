@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/RISCV_Core.sv",
-  "file_sha256": "786d03f1a25df58113538a43f77f1146cc5a3784aeb6622ddf40cead0b6b458c",
-  "module_sha256": "35e8859aa4feb759c59ac697be0ded8b1e4ec72c19faef8c8a80e20e31dc77f2",
-  "last_updated": "2026-12-05 00:17 UTC",
+  "file_sha256": "6d257548e55cd030a29c1726dd0678c9945e74ddfb0b765e1e079ae93c031559",
+  "module_sha256": "b380c1e152411b747da0cc34a3f29b5bc7e808968dda04dd5adf870572e2a18e",
+  "last_updated": "2026-12-05 01:28 UTC",
   "overview": "Top-level 5-stage pipelined RISC-V processor core (IF, ID, EX, MEM, WB) implementing RV32IMFD instructions with integrated L1 Instruction Cache (`L1I_Cache`), 64-bit L1 Data Cache (`L1D_Cache_64`), on-chip AXI4 Boot ROM (`BootROM_AXI`), and an internal 2x2 AXI4 bus interconnect (`AXI_Interconnect`). Supports full integer and floating-point data forwarding from MEM and WB stages, hardware hazard detection with ripple stalls and pipeline flushes, and an external AXI4 master interface to main memory.",
   "hierarchy": {
     "instantiated_by": [
@@ -184,6 +184,34 @@
       "description": "AXI4 master bus exported from AXI_Interconnect to PLIC_AXI (0x0C00_0000 - 0x0CFF_FFFF)."
     },
     {
+      "name": "ext_uart_bus",
+      "direction": "interface",
+      "type": "axi4_if.master",
+      "width": "bus",
+      "description": "AXI4 master bus exported from AXI_Interconnect to UART_AXI (0x1000_0000 - 0x1000_FFFF)."
+    },
+    {
+      "name": "ext_gpio_bus",
+      "direction": "interface",
+      "type": "axi4_if.master",
+      "width": "bus",
+      "description": "AXI4 master bus exported from AXI_Interconnect to GPIO_AXI (0x1001_0000 - 0x1001_FFFF)."
+    },
+    {
+      "name": "ext_timer_bus",
+      "direction": "interface",
+      "type": "axi4_if.master",
+      "width": "bus",
+      "description": "AXI4 master bus exported from AXI_Interconnect to Timer_AXI (0x1002_0000 - 0x1002_FFFF)."
+    },
+    {
+      "name": "ext_spi_bus",
+      "direction": "interface",
+      "type": "axi4_if.master",
+      "width": "bus",
+      "description": "AXI4 master bus exported from AXI_Interconnect to SPI_AXI (0x1003_0000 - 0x1003_FFFF)."
+    },
+    {
       "name": "ext_mainmem_bus",
       "direction": "interface",
       "type": "axi4_if.master",
@@ -214,5 +242,5 @@
       "description": "Combines `l1i_stall` and `l1d_stall` into `l1_stall` to freeze pipeline stages during cache misses. Routes instruction fetches (`L1I_Cache`) and data accesses (`L1D_Cache_64`) through `AXI_Interconnect` to `BootROM_AXI` (`0x0000_0000`) or `ext_mainmem_bus` (`0x8000_0000`)."
     }
   ],
-  "documented_sha256": "35e8859aa4feb759c59ac697be0ded8b1e4ec72c19faef8c8a80e20e31dc77f2"
+  "documented_sha256": "b380c1e152411b747da0cc34a3f29b5bc7e808968dda04dd5adf870572e2a18e"
 }
