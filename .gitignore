@@ -9,6 +9,8 @@ LibreLane/**/test_run/
 OpenRAM/**/test_run/
 verif/**/build/
 verif/**/.archive/
+verif/formal/*/
+verif/formal/*.log
 obj_dir/
 scripts/__pycache__/
 setup.log

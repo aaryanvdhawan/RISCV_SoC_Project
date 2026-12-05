@@ -184,6 +184,78 @@
       },
       "stage": "Execute"
     },
+    "CLINT_AXI": {
+      "latest": {
+        "bins": {
+          "axi_read_beat": {
+            "goal": 1,
+            "hits": 1573
+          },
+          "axi_read_burst": {
+            "goal": 1,
+            "hits": 944
+          },
+          "axi_write_burst": {
+            "goal": 1,
+            "hits": 304
+          },
+          "axi_write_resp": {
+            "goal": 1,
+            "hits": 1081
+          },
+          "msip_irq_high": {
+            "goal": 1,
+            "hits": 1453
+          },
+          "mtip_irq_high": {
+            "goal": 1,
+            "hits": 2011
+          }
+        },
+        "bins_goal_met": 6,
+        "bins_hit": 6,
+        "bins_total": 6,
+        "cycles": 8270,
+        "seeds_passed": 10,
+        "seeds_run": 10,
+        "sequences": 3612,
+        "timestamp": "2026-12-05 00:18:42 UTC"
+      },
+      "lifetime": {
+        "bins": {
+          "axi_read_beat": {
+            "goal": 1,
+            "hits": 3281
+          },
+          "axi_read_burst": {
+            "goal": 1,
+            "hits": 1965
+          },
+          "axi_write_burst": {
+            "goal": 1,
+            "hits": 651
+          },
+          "axi_write_resp": {
+            "goal": 1,
+            "hits": 2264
+          },
+          "msip_irq_high": {
+            "goal": 1,
+            "hits": 3000
+          },
+          "mtip_irq_high": {
+            "goal": 1,
+            "hits": 4110
+          }
+        },
+        "cycles": 17427,
+        "runs": 3,
+        "seeds_passed": 10,
+        "seeds_run": 21,
+        "sequences": 10285
+      },
+      "stage": "Top_Level"
+    },
     "CSR_File": {
       "latest": {
         "bins": {
@@ -1184,6 +1256,158 @@
       },
       "stage": "Fetch"
     },
+    "PLIC_AXI": {
+      "latest": {
+        "bins": {
+          "axi/b_backpressure": {
+            "goal": 2,
+            "hits": 29
+          },
+          "axi/r_backpressure": {
+            "goal": 2,
+            "hits": 52
+          },
+          "axi/read_burst": {
+            "goal": 2,
+            "hits": 8
+          },
+          "axi/write_burst": {
+            "goal": 2,
+            "hits": 5
+          },
+          "irq/claim_ctx0": {
+            "goal": 2,
+            "hits": 6
+          },
+          "irq/claim_ctx1": {
+            "goal": 2,
+            "hits": 4
+          },
+          "irq/complete_ctx0": {
+            "goal": 2,
+            "hits": 15
+          },
+          "irq/complete_ctx1": {
+            "goal": 2,
+            "hits": 11
+          },
+          "irq/meip_asserted": {
+            "goal": 2,
+            "hits": 271
+          },
+          "irq/seip_asserted": {
+            "goal": 2,
+            "hits": 235
+          },
+          "reg/enable_ctx0_wr": {
+            "goal": 2,
+            "hits": 15
+          },
+          "reg/enable_ctx1_wr": {
+            "goal": 2,
+            "hits": 11
+          },
+          "reg/priority_wr": {
+            "goal": 8,
+            "hits": 52
+          },
+          "reg/threshold_ctx0_wr": {
+            "goal": 2,
+            "hits": 9
+          },
+          "reg/threshold_ctx1_wr": {
+            "goal": 2,
+            "hits": 9
+          },
+          "reset/mid_flight": {
+            "goal": 1,
+            "hits": 0
+          }
+        },
+        "bins_goal_met": 15,
+        "bins_hit": 15,
+        "bins_total": 16,
+        "cycles": 740,
+        "seeds_passed": 1,
+        "seeds_run": 1,
+        "sequences": 221,
+        "timestamp": "2026-12-05 00:19:57 UTC"
+      },
+      "lifetime": {
+        "bins": {
+          "axi/b_backpressure": {
+            "goal": 2,
+            "hits": 290
+          },
+          "axi/r_backpressure": {
+            "goal": 2,
+            "hits": 452
+          },
+          "axi/read_burst": {
+            "goal": 2,
+            "hits": 69
+          },
+          "axi/write_burst": {
+            "goal": 2,
+            "hits": 57
+          },
+          "irq/claim_ctx0": {
+            "goal": 2,
+            "hits": 83
+          },
+          "irq/claim_ctx1": {
+            "goal": 2,
+            "hits": 49
+          },
+          "irq/complete_ctx0": {
+            "goal": 2,
+            "hits": 137
+          },
+          "irq/complete_ctx1": {
+            "goal": 2,
+            "hits": 117
+          },
+          "irq/meip_asserted": {
+            "goal": 2,
+            "hits": 2693
+          },
+          "irq/seip_asserted": {
+            "goal": 2,
+            "hits": 2436
+          },
+          "reg/enable_ctx0_wr": {
+            "goal": 2,
+            "hits": 136
+          },
+          "reg/enable_ctx1_wr": {
+            "goal": 2,
+            "hits": 124
+          },
+          "reg/priority_wr": {
+            "goal": 8,
+            "hits": 609
+          },
+          "reg/threshold_ctx0_wr": {
+            "goal": 2,
+            "hits": 117
+          },
+          "reg/threshold_ctx1_wr": {
+            "goal": 2,
+            "hits": 110
+          },
+          "reset/mid_flight": {
+            "goal": 1,
+            "hits": 0
+          }
+        },
+        "cycles": 7876,
+        "runs": 2,
+        "seeds_passed": 11,
+        "seeds_run": 11,
+        "sequences": 2343
+      },
+      "stage": "Top_Level"
+    },
     "RV32M": {
       "latest": {
         "bins": {
@@ -1299,10 +1523,10 @@
   },
   "schema_version": 1,
   "totals": {
-    "lifetime_cycles": 733689,
-    "lifetime_runs": 24,
-    "lifetime_seeds": 266,
-    "lifetime_sequences": 119588
+    "lifetime_cycles": 758992,
+    "lifetime_runs": 29,
+    "lifetime_seeds": 298,
+    "lifetime_sequences": 132216
   },
-  "updated_at": "2026-12-04 03:28:44 UTC"
+  "updated_at": "2026-12-05 00:19:57 UTC"
 }

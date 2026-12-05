@@ -1,0 +1,154 @@
+{
+  "module_name": "CLINT_AXI",
+  "unit_kind": "module",
+  "category": "Top_Level",
+  "source_file": "rtl/Top_Level/CLINT_AXI.sv",
+  "file_sha256": "e5b75971909ec208c608b82c256d85174abe9179e0e4d5419d79cfce32e7624d",
+  "module_sha256": "a8e7ce05e85f7c8d727ed869dcf97b2523b597272e2db1eb408930f95b2b1b1f",
+  "last_updated": "2026-12-05 00:17 UTC",
+  "overview": "RISC-V Core-Local Interruptor (CLINT) mapped to a 64 KB AXI4 slave window (0x0200_0000 - 0x0200_FFFF). Implements msip (+0x0000, bit 0), 64-bit mtimecmp (+0x4000/+0x4004, reset 0xFFFF_FFFF_FFFF_FFFF), and free-running 64-bit mtime (+0xBFF8/+0xBFFC, reset 0, increments +1 per clk cycle with per-byte AXI write overrides). Drives msip_irq = msip_q, mtip_irq = (mtime_q >= mtimecmp_q), and mtime_out = mtime_q.",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_SoC_Top",
+        "instance_name": "u_clint"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [
+    {
+      "name": "ADDR_WIDTH",
+      "kind": "parameter",
+      "type": "int",
+      "default": "32",
+      "description": "AXI4 address bus width in bits (32)."
+    },
+    {
+      "name": "DATA_WIDTH",
+      "kind": "parameter",
+      "type": "int",
+      "default": "32",
+      "description": "AXI4 data bus width in bits (32)."
+    }
+  ],
+  "custom_types": [
+    {
+      "name": "r_state_t",
+      "kind": "enum",
+      "definition": "enum logic { R_IDLE, R_DATA }",
+      "description": "AXI4 read channel FSM state."
+    },
+    {
+      "name": "w_state_t",
+      "kind": "enum",
+      "definition": "enum logic [1:0] { W_IDLE, W_DATA, W_RESP }",
+      "description": "AXI4 write channel FSM state."
+    }
+  ],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock (active rising edge); increments mtime_q by 1 per cycle."
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Synchronous active-high reset; resets msip_q=0, mtime_q=0, mtimecmp_q=0xFFFF_FFFF_FFFF_FFFF."
+    },
+    {
+      "name": "bus",
+      "direction": "interface",
+      "type": "axi4_if.slave",
+      "width": "bus",
+      "description": "32-bit AXI4 slave interface supporting single-beat and INCR burst reads/writes with byte-level wstrb."
+    },
+    {
+      "name": "msip_irq",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Machine software interrupt pending output (equals msip_q)."
+    },
+    {
+      "name": "mtip_irq",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Machine timer interrupt pending output (high whenever mtime_q >= mtimecmp_q)."
+    },
+    {
+      "name": "mtime_out",
+      "direction": "output",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": "Current 64-bit mtime_q counter value exported to RISCV_Core time/timeh CSRs."
+    }
+  ],
+  "state_machines": [
+    {
+      "name": "r_state_t",
+      "state_enum": "enum logic { R_IDLE, R_DATA }",
+      "summary": "Independent AXI4 read channel FSM supporting single-beat and INCR multi-beat reads.",
+      "states": [
+        {
+          "name": "R_IDLE",
+          "encoding": "0",
+          "behavior": "Asserts bus.arready=1; waits for bus.arvalid to latch r_addr_q, r_len_q, and clear r_beat_q=0.",
+          "transitions": "R_IDLE -> R_DATA on (bus.arvalid && bus.arready)."
+        },
+        {
+          "name": "R_DATA",
+          "encoding": "1",
+          "behavior": "Asserts bus.rvalid=1, bus.rresp=2'b00, bus.rlast=(r_beat_q==r_len_q), and combinational rdata for r_addr_q[15:2].",
+          "transitions": "R_DATA -> R_IDLE on (bus.rvalid && bus.rready && bus.rlast); otherwise increments r_beat_q and r_addr_q+=4."
+        }
+      ]
+    },
+    {
+      "name": "w_state_t",
+      "state_enum": "enum logic [1:0] { W_IDLE, W_DATA, W_RESP }",
+      "summary": "Independent AXI4 write channel FSM supporting byte-strobed single-beat and INCR burst writes.",
+      "states": [
+        {
+          "name": "W_IDLE",
+          "encoding": "0",
+          "behavior": "Asserts bus.awready=1; latches w_addr_q on bus.awvalid.",
+          "transitions": "W_IDLE -> W_DATA on (bus.awvalid && bus.awready)."
+        },
+        {
+          "name": "W_DATA",
+          "encoding": "1",
+          "behavior": "Asserts bus.wready=1; applies byte-masked wstrb updates to msip, mtimecmp, or mtime when |bus.wstrb.",
+          "transitions": "W_DATA -> W_RESP on (bus.wvalid && bus.wready && bus.wlast); otherwise increments w_addr_q+=4."
+        },
+        {
+          "name": "W_RESP",
+          "encoding": "2",
+          "behavior": "Asserts bus.bvalid=1 and bus.bresp=2'b00 (OKAY).",
+          "transitions": "W_RESP -> W_IDLE on (bus.bvalid && bus.bready)."
+        }
+      ]
+    }
+  ],
+  "datapath_and_logic": [
+    {
+      "section": "Register Map",
+      "description": "Offset addr[15:2]: 0x0000 -> msip ({31'h0, msip_q}), 0x4000 -> mtimecmp[31:0], 0x4004 -> mtimecmp[63:32], 0xBFF8 -> mtime[31:0], 0xBFFC -> mtime[63:32]; all other offsets RAZ/WI with OKAY."
+    },
+    {
+      "section": "mtime Counter & Byte-Write Precedence",
+      "description": "mtime_q increments by +1 every non-reset clock cycle (next_mtime = mtime_q + 1); an AXI write to 0xBFF8/0xBFFC overrides only the bytes selected by bus.wstrb while unwritten bytes receive next_mtime."
+    },
+    {
+      "section": "Zero-Strobe Write Filtering",
+      "description": "Writes with bus.wstrb == 4'b0000 are ignored without side effects (supports 64->32 AXI_Interconnect unpacking)."
+    }
+  ],
+  "documented_sha256": "a8e7ce05e85f7c8d727ed869dcf97b2523b597272e2db1eb408930f95b2b1b1f"
+}

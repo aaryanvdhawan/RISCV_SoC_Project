@@ -76,15 +76,53 @@ module RISCV_SoC_Top #(
     assign ext_mainmem_bus.bvalid  = m_axi_bvalid;
     assign ext_mainmem_bus.rresp   = m_axi_rresp;
 
+    axi4_if #(
+        .ADDR_WIDTH(ADDR_WIDTH),
+        .DATA_WIDTH(DATA_WIDTH)
+    ) ext_clint_bus();
+
+    axi4_if #(
+        .ADDR_WIDTH(ADDR_WIDTH),
+        .DATA_WIDTH(DATA_WIDTH)
+    ) ext_plic_bus();
+
+    logic        msip_irq;
+    logic        mtip_irq;
+    logic        meip_irq;
+    logic        seip_irq;
+    logic [63:0] mtime_val;
+
+    CLINT_AXI u_clint (
+        .clk       (clk),
+        .reset     (reset),
+        .bus       (ext_clint_bus.slave),
+        .msip_irq  (msip_irq),
+        .mtip_irq  (mtip_irq),
+        .mtime_out (mtime_val)
+    );
+
+    PLIC_AXI #(
+        .NUM_SOURCES(8)
+    ) u_plic (
+        .clk      (clk),
+        .reset    (reset),
+        .bus      (ext_plic_bus.slave),
+        .irq_src  (8'h0), // Peripheral IRQs wired in Stage 2.6
+        .meip_irq (meip_irq),
+        .seip_irq (seip_irq)
+    );
+
     RISCV_Core u_riscv_core (
         .clk             (clk),
         .reset           (reset),
         .start           (start),
-        .msip_irq        (1'b0),
-        .mtip_irq        (1'b0),
-        .meip_irq        (1'b0),
-        .seip_irq        (1'b0),
-        .mtime_in        (64'h0),
+        .msip_irq        (msip_irq),
+        .mtip_irq        (mtip_irq),
+        .meip_irq        (meip_irq),
+        .seip_irq        (seip_irq),
+        .mtime_in        (mtime_val),
+        .ext_clint_bus   (ext_clint_bus.master),
+        .ext_plic_bus    (ext_plic_bus.master),
         .ext_mainmem_bus (ext_mainmem_bus.master)
     );
 

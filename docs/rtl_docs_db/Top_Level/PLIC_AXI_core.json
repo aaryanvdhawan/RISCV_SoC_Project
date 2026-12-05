@@ -1,0 +1,295 @@
+{
+  "module_name": "PLIC_AXI_core",
+  "unit_kind": "module",
+  "category": "Top_Level",
+  "source_file": "rtl/Top_Level/PLIC_AXI.sv",
+  "file_sha256": "24a300a464b1d52490c5f9d07d503a9a06e958cf836c7aadaa12601f38151730",
+  "module_sha256": "8251cc36c5157eeb4d1cfe411f0e587257b2d7ede40d4a14e3329bbd1b44cbe9",
+  "last_updated": "2026-12-05 00:25 UTC",
+  "overview": "",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "PLIC_AXI",
+        "instance_name": "u_core"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [
+    {
+      "name": "NUM_SOURCES",
+      "kind": "parameter",
+      "type": "int",
+      "default": "8",
+      "description": ""
+    },
+    {
+      "name": "ADDR_WIDTH",
+      "kind": "parameter",
+      "type": "int",
+      "default": "32",
+      "description": ""
+    },
+    {
+      "name": "DATA_WIDTH",
+      "kind": "parameter",
+      "type": "int",
+      "default": "32",
+      "description": ""
+    },
+    {
+      "name": "ID_W",
+      "kind": "localparam",
+      "type": "int",
+      "default": "$clog2(NUM_SOURCES + 1)",
+      "description": ""
+    }
+  ],
+  "custom_types": [
+    {
+      "name": "r_state_t",
+      "kind": "enum",
+      "definition": "enum logic { R_IDLE, R_DATA }",
+      "description": ""
+    },
+    {
+      "name": "w_state_t",
+      "kind": "enum",
+      "definition": "enum logic [1:0] { W_IDLE, W_DATA, W_RESP }",
+      "description": ""
+    }
+  ],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_axi_araddr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[ADDR_WIDTH-1:0]",
+      "description": ""
+    },
+    {
+      "name": "s_axi_arlen",
+      "direction": "input",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": ""
+    },
+    {
+      "name": "s_axi_arvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_axi_arready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_axi_rdata",
+      "direction": "output",
+      "type": "logic",
+      "width": "[DATA_WIDTH-1:0]",
+      "description": ""
+    },
+    {
+      "name": "s_axi_rlast",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_axi_rvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_axi_rready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_axi_rresp",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
+    },
+    {
+      "name": "s_axi_awaddr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[ADDR_WIDTH-1:0]",
+      "description": ""
+    },
+    {
+      "name": "s_axi_awlen",
+      "direction": "input",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": ""
+    },
+    {
+      "name": "s_axi_awvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_axi_awready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_axi_wdata",
+      "direction": "input",
+      "type": "logic",
+      "width": "[DATA_WIDTH-1:0]",
+      "description": ""
+    },
+    {
+      "name": "s_axi_wlast",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_axi_wvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_axi_wready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_axi_wstrb",
+      "direction": "input",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": ""
+    },
+    {
+      "name": "s_axi_bresp",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
+    },
+    {
+      "name": "s_axi_bvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_axi_bready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "irq_src",
+      "direction": "input",
+      "type": "logic",
+      "width": "[NUM_SOURCES:1]",
+      "description": ""
+    },
+    {
+      "name": "meip_irq",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Context 0: Hart 0 M-mode"
+    },
+    {
+      "name": "seip_irq",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Context 1: Hart 0 S-mode"
+    }
+  ],
+  "state_machines": [
+    {
+      "name": "r_state_t",
+      "state_enum": "enum logic { R_IDLE, R_DATA }",
+      "summary": "",
+      "states": [
+        {
+          "name": "R_IDLE",
+          "encoding": "0",
+          "behavior": "",
+          "transitions": ""
+        },
+        {
+          "name": "R_DATA",
+          "encoding": "1",
+          "behavior": "",
+          "transitions": ""
+        }
+      ]
+    },
+    {
+      "name": "w_state_t",
+      "state_enum": "enum logic [1:0] { W_IDLE, W_DATA, W_RESP }",
+      "summary": "",
+      "states": [
+        {
+          "name": "W_IDLE",
+          "encoding": "0",
+          "behavior": "",
+          "transitions": ""
+        },
+        {
+          "name": "W_DATA",
+          "encoding": "1",
+          "behavior": "",
+          "transitions": ""
+        },
+        {
+          "name": "W_RESP",
+          "encoding": "2",
+          "behavior": "",
+          "transitions": ""
+        }
+      ]
+    }
+  ],
+  "datapath_and_logic": [],
+  "documented_sha256": ""
+}

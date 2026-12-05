@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/RISCV_SoC_Top.sv",
-  "file_sha256": "cfb9faa261425ecffc81816b0e89e2da840701d3a80629c2870d443a5389114a",
-  "module_sha256": "01b74fe9468062f865036759c5c89360386d95bd5ad4b1f07a9a36eb4e05efd6",
-  "last_updated": "2026-12-04 16:44 UTC",
+  "file_sha256": "724492971540351a1774ce1cfdb98e3a8d8abc9bfabfcc14a1da772dae7e5d5a",
+  "module_sha256": "3b2be0d764b617968caf0066b611178bf37e96122a518590371dfa8827b66261",
+  "last_updated": "2026-12-05 00:12 UTC",
   "overview": "Synthesizable flat-port top-level wrapper around `RISCV_Core` (`u_riscv_core`). Instantiates an internal `axi4_if` (`ext_mainmem_bus`) and flattens all five AXI4 master channels (AR, R, AW, W, B) to standard top-level Verilog ports so Yosys (`read_slang`) and ASIC synthesis flows (LibreLane) can elaborate `RISCV_Core` as a child scope without a top-level SystemVerilog interface port.",
   "hierarchy": {
     "instantiated_by": [],
@@ -14,6 +14,26 @@
         "module_type": "axi4_if",
         "instance_name": "ext_mainmem_bus",
         "description": "Internal AXI4 bus interface bridging the flattened top-level `m_axi_*` ports to `RISCV_Core.ext_mainmem_bus`."
+      },
+      {
+        "module_type": "axi4_if",
+        "instance_name": "ext_clint_bus",
+        "description": "Internal AXI4 bus connecting RISCV_Core.ext_clint_bus to CLINT_AXI."
+      },
+      {
+        "module_type": "axi4_if",
+        "instance_name": "ext_plic_bus",
+        "description": "Internal AXI4 bus connecting RISCV_Core.ext_plic_bus to PLIC_AXI."
+      },
+      {
+        "module_type": "CLINT_AXI",
+        "instance_name": "u_clint",
+        "description": "Core-Local Interruptor driving msip_irq, mtip_irq, and 64-bit mtime_val into RISCV_Core."
+      },
+      {
+        "module_type": "PLIC_AXI",
+        "instance_name": "u_plic",
+        "description": "Platform-Level Interrupt Controller driving meip_irq and seip_irq into RISCV_Core."
       },
       {
         "module_type": "RISCV_Core",
@@ -216,5 +236,5 @@
       "description": "Continuously maps all master-driven (`araddr`, `arlen`, `arvalid`, `rready`, `awaddr`, `awlen`, `awvalid`, `wdata`, `wlast`, `wvalid`, `wstrb`, `bready`) and slave-driven (`arready`, `rdata`, `rlast`, `rvalid`, `rresp`, `awready`, `wready`, `bresp`, `bvalid`) signals between `ext_mainmem_bus` and flat top-level pins with zero added latency."
     }
   ],
-  "documented_sha256": "01b74fe9468062f865036759c5c89360386d95bd5ad4b1f07a9a36eb4e05efd6"
+  "documented_sha256": "3b2be0d764b617968caf0066b611178bf37e96122a518590371dfa8827b66261"
 }

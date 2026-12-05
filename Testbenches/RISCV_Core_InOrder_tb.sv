@@ -6,19 +6,44 @@ module RISCV_Core_tb;
     logic reset;
     logic start;
 
-    // 2. AXI Bus Declaration (for External Main Memory)
+    // 2. AXI Bus Declarations
+    axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(32)) clint_bus();
+    axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(32)) plic_bus();
     axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(32)) mainmem_bus();
+
+    logic        msip_irq, mtip_irq, meip_irq, seip_irq;
+    logic [63:0] mtime_val;
+
+    CLINT_AXI u_clint (
+        .clk       (clk),
+        .reset     (reset),
+        .bus       (clint_bus.slave),
+        .msip_irq  (msip_irq),
+        .mtip_irq  (mtip_irq),
+        .mtime_out (mtime_val)
+    );
+
+    PLIC_AXI #(.NUM_SOURCES(8)) u_plic (
+        .clk      (clk),
+        .reset    (reset),
+        .bus      (plic_bus.slave),
+        .irq_src  (8'h0),
+        .meip_irq (meip_irq),
+        .seip_irq (seip_irq)
+    );
 
     // 3. Instantiations
     RISCV_Core dut (
         .clk(clk),
         .reset(reset),
         .start(start),
-        .msip_irq(1'b0),
-        .mtip_irq(1'b0),
-        .meip_irq(1'b0),
-        .seip_irq(1'b0),
-        .mtime_in(64'h0),
+        .msip_irq(msip_irq),
+        .mtip_irq(mtip_irq),
+        .meip_irq(meip_irq),
+        .seip_irq(seip_irq),
+        .mtime_in(mtime_val),
+        .ext_clint_bus(clint_bus.master),
+        .ext_plic_bus(plic_bus.master),
         .ext_mainmem_bus(mainmem_bus.master)
     );
 

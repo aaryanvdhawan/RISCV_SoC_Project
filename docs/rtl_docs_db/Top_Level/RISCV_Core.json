@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/RISCV_Core.sv",
-  "file_sha256": "b028031a27913f66fdbf1385b5fcc7f0e3fd7c0251303b2a6c56f1b0814e75da",
-  "module_sha256": "dea78637d29fb686687ac7250569a0f509bd78e30fdc2a970446f8150e64ab31",
-  "last_updated": "2026-12-04 16:45 UTC",
+  "file_sha256": "786d03f1a25df58113538a43f77f1146cc5a3784aeb6622ddf40cead0b6b458c",
+  "module_sha256": "35e8859aa4feb759c59ac697be0ded8b1e4ec72c19faef8c8a80e20e31dc77f2",
+  "last_updated": "2026-12-05 00:17 UTC",
   "overview": "Top-level 5-stage pipelined RISC-V processor core (IF, ID, EX, MEM, WB) implementing RV32IMFD instructions with integrated L1 Instruction Cache (`L1I_Cache`), 64-bit L1 Data Cache (`L1D_Cache_64`), on-chip AXI4 Boot ROM (`BootROM_AXI`), and an internal 2x2 AXI4 bus interconnect (`AXI_Interconnect`). Supports full integer and floating-point data forwarding from MEM and WB stages, hardware hazard detection with ripple stalls and pipeline flushes, and an external AXI4 master interface to main memory.",
   "hierarchy": {
     "instantiated_by": [
@@ -170,6 +170,20 @@
       "description": "64-bit CLINT mtime for RO time/timeh CSRs"
     },
     {
+      "name": "ext_clint_bus",
+      "direction": "interface",
+      "type": "axi4_if.master",
+      "width": "bus",
+      "description": "AXI4 master bus exported from AXI_Interconnect to CLINT_AXI (0x0200_0000 - 0x0200_FFFF)."
+    },
+    {
+      "name": "ext_plic_bus",
+      "direction": "interface",
+      "type": "axi4_if.master",
+      "width": "bus",
+      "description": "AXI4 master bus exported from AXI_Interconnect to PLIC_AXI (0x0C00_0000 - 0x0CFF_FFFF)."
+    },
+    {
       "name": "ext_mainmem_bus",
       "direction": "interface",
       "type": "axi4_if.master",
@@ -200,5 +214,5 @@
       "description": "Combines `l1i_stall` and `l1d_stall` into `l1_stall` to freeze pipeline stages during cache misses. Routes instruction fetches (`L1I_Cache`) and data accesses (`L1D_Cache_64`) through `AXI_Interconnect` to `BootROM_AXI` (`0x0000_0000`) or `ext_mainmem_bus` (`0x8000_0000`)."
     }
   ],
-  "documented_sha256": "dea78637d29fb686687ac7250569a0f509bd78e30fdc2a970446f8150e64ab31"
+  "documented_sha256": "35e8859aa4feb759c59ac697be0ded8b1e4ec72c19faef8c8a80e20e31dc77f2"
 }

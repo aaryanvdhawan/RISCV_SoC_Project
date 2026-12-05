@@ -1,0 +1,154 @@
+{
+  "module_name": "PLIC_AXI",
+  "unit_kind": "module",
+  "category": "Top_Level",
+  "source_file": "rtl/Top_Level/PLIC_AXI.sv",
+  "file_sha256": "24a300a464b1d52490c5f9d07d503a9a06e958cf836c7aadaa12601f38151730",
+  "module_sha256": "c9b72e539d64b1752690cf50451e895985e4274e9b5429ad8d888f0c30b5fb95",
+  "last_updated": "2026-12-05 00:25 UTC",
+  "overview": "RISC-V Platform-Level Interrupt Controller (PLIC) mapped to a 16 MB AXI4 slave window (0x0C00_0000 - 0x0CFF_FFFF). Supports NUM_SOURCES (default 8) level-sensitive external interrupt inputs and 2 contexts (Context 0 = Hart 0 M-mode meip_irq, Context 1 = Hart 0 S-mode seip_irq) with 3-bit priorities (0..7, 0=disabled), per-context enable bitmaps, 3-bit priority thresholds, and atomic claim/complete gateway tracking.",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_SoC_Top",
+        "instance_name": "u_plic"
+      }
+    ],
+    "submodules": [
+      {
+        "module_type": "PLIC_AXI_core",
+        "instance_name": "u_core",
+        "description": ""
+      }
+    ]
+  },
+  "parameters": [
+    {
+      "name": "NUM_SOURCES",
+      "kind": "parameter",
+      "type": "int",
+      "default": "8",
+      "description": "Number of external interrupt sources (IDs 1..NUM_SOURCES; ID 0 is reserved)."
+    },
+    {
+      "name": "ADDR_WIDTH",
+      "kind": "parameter",
+      "type": "int",
+      "default": "32",
+      "description": "AXI4 address bus width in bits (32)."
+    },
+    {
+      "name": "DATA_WIDTH",
+      "kind": "parameter",
+      "type": "int",
+      "default": "32",
+      "description": "AXI4 data bus width in bits (32)."
+    }
+  ],
+  "custom_types": [],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock (active rising edge)."
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Synchronous active-high reset; clears all priorities, enables, thresholds, pending_q, and in_flight_q."
+    },
+    {
+      "name": "bus",
+      "direction": "interface",
+      "type": "axi4_if.slave",
+      "width": "bus",
+      "description": "32-bit AXI4 slave interface supporting single-beat and INCR burst reads/writes with stable registered rdata."
+    },
+    {
+      "name": "irq_src",
+      "direction": "input",
+      "type": "logic",
+      "width": "[NUM_SOURCES:1]",
+      "description": "Active-high level-sensitive external interrupt request inputs for sources 1..NUM_SOURCES."
+    },
+    {
+      "name": "meip_irq",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Context 0 (Hart 0 M-mode) external interrupt pending output (best_id[0] != 0)."
+    },
+    {
+      "name": "seip_irq",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Context 1 (Hart 0 S-mode) external interrupt pending output (best_id[1] != 0)."
+    }
+  ],
+  "state_machines": [
+    {
+      "name": "r_state_t",
+      "state_enum": "enum logic { R_IDLE, R_DATA }",
+      "summary": "Independent AXI4 read channel FSM with registered r_rdata_q for AXI4 stability and atomic claim on rvalid && rready.",
+      "states": [
+        {
+          "name": "R_IDLE",
+          "encoding": "0",
+          "behavior": "Asserts bus.arready=1; latches r_addr_q, r_len_q, r_beat_q=0, and captures r_rdata_q on bus.arvalid.",
+          "transitions": "R_IDLE -> R_DATA on (bus.arvalid && bus.arready)."
+        },
+        {
+          "name": "R_DATA",
+          "encoding": "1",
+          "behavior": "Drives bus.rvalid=1, bus.rdata=r_rdata_q, bus.rresp=2'b00, bus.rlast=(r_beat_q==r_len_q). On claim (+0x200004/+0x201004) handshake with non-zero ID, clears pending_q[id] and sets in_flight_q[id].",
+          "transitions": "R_DATA -> R_IDLE on (bus.rvalid && bus.rready && bus.rlast); otherwise advances beat and latches next r_rdata_q."
+        }
+      ]
+    },
+    {
+      "name": "w_state_t",
+      "state_enum": "enum logic [1:0] { W_IDLE, W_DATA, W_RESP }",
+      "summary": "Independent AXI4 write channel FSM handling priority, enable, threshold, and complete writes.",
+      "states": [
+        {
+          "name": "W_IDLE",
+          "encoding": "0",
+          "behavior": "Asserts bus.awready=1; latches w_addr_q on bus.awvalid.",
+          "transitions": "W_IDLE -> W_DATA on (bus.awvalid && bus.awready)."
+        },
+        {
+          "name": "W_DATA",
+          "encoding": "1",
+          "behavior": "Asserts bus.wready=1; updates target register when |bus.wstrb (complete write clears in_flight_q[id] for 1..NUM_SOURCES).",
+          "transitions": "W_DATA -> W_RESP on (bus.wvalid && bus.wready && bus.wlast); otherwise increments w_addr_q+=4."
+        },
+        {
+          "name": "W_RESP",
+          "encoding": "2",
+          "behavior": "Asserts bus.bvalid=1 and bus.bresp=2'b00 (OKAY).",
+          "transitions": "W_RESP -> W_IDLE on (bus.bvalid && bus.bready)."
+        }
+      ]
+    }
+  ],
+  "datapath_and_logic": [
+    {
+      "section": "Register Map",
+      "description": "24-bit offset: +0x000004..+0x000020 priority_q[1..NUM_SOURCES] (3-bit), +0x001000 pending bitmap (RO), +0x002000 Context 0 enable bitmap, +0x002080 Context 1 enable bitmap, +0x200000/+0x201000 Context 0/1 threshold (3-bit), +0x200004/+0x201004 Context 0/1 claim(R)/complete(W)."
+    },
+    {
+      "section": "Interrupt Gateway",
+      "description": "irq_src[i] && !in_flight_q[i] latches pending_q[i]=1. Claim clears pending_q[id] and sets in_flight_q[id]=1 until complete is written with ID id."
+    },
+    {
+      "section": "Priority Arbitration",
+      "description": "For each context, selects pending_q[i] && enable_q[c][i] && (priority_q[i] > threshold_q[c]) with maximum priority_q[i], breaking ties in favor of the lowest source ID."
+    }
+  ],
+  "documented_sha256": "f3db15ca82a94aa2b9d731d4fc026c715f87c6392b6701102a5f8134230b2b1d"
+}

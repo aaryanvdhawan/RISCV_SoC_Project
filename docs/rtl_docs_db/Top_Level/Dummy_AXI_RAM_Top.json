@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/RISCV_SoC_Top.sv",
-  "file_sha256": "cfb9faa261425ecffc81816b0e89e2da840701d3a80629c2870d443a5389114a",
+  "file_sha256": "724492971540351a1774ce1cfdb98e3a8d8abc9bfabfcc14a1da772dae7e5d5a",
   "module_sha256": "ef88f01ab586b88ee9ac6b2637c5cad851688917b0e9355d687406f175a956b7",
-  "last_updated": "2026-12-04 16:44 UTC",
+  "last_updated": "2026-12-05 00:12 UTC",
   "overview": "Synthesizable flat-port AXI4 slave wrapper around `Dummy_AXI_RAM` (`u_dummy_axi_ram`). Instantiates an internal `axi4_if` (`s_axi_bus`) and connects its `.slave` modport so `Dummy_AXI_RAM` elaborates cleanly as a child scope in slang/Yosys without an unconnected top-level SystemVerilog interface port.",
   "hierarchy": {
     "instantiated_by": [],

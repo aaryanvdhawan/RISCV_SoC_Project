@@ -1,0 +1,970 @@
+{
+  "module_name": "AXI_Interconnect_core",
+  "unit_kind": "module",
+  "category": "Top_Level",
+  "source_file": "rtl/Top_Level/AXI_Interconnect.sv",
+  "file_sha256": "afdab8ff3203989fb4f4e81af5728f1408355dc5c70c602eb04706e8d1fa1769",
+  "module_sha256": "f2e9d71a0a4e2d74f6fff3d12fda57a2f84a8a15889e4db96413958241e7e5e8",
+  "last_updated": "2026-12-05 00:25 UTC",
+  "overview": "",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "AXI_Interconnect",
+        "instance_name": "u_core"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [],
+  "custom_types": [
+    {
+      "name": "target_t",
+      "kind": "enum",
+      "definition": "enum logic [2:0] { TGT_BOOTROM = 3'd0, TGT_CLINT  = 3'd1, TGT_PLIC  = 3'd2, TGT_MAINMEM = 3'd3, TGT_ERR   = 3'd4 }",
+      "description": ""
+    },
+    {
+      "name": "r_owner_t",
+      "kind": "enum",
+      "definition": "enum logic { MASTER_L1D = 1'b0, MASTER_L1I = 1'b1 }",
+      "description": ""
+    },
+    {
+      "name": "ar_state_t",
+      "kind": "enum",
+      "definition": "enum logic [1:0] { AR_IDLE, SERVE_L1D_AR, SERVE_L1I_AR }",
+      "description": ""
+    },
+    {
+      "name": "w_state_t",
+      "kind": "enum",
+      "definition": "enum logic [1:0] { W_IDLE, W_DATA, W_RESP }",
+      "description": ""
+    }
+  ],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_l1i_araddr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "m_l1i_arlen",
+      "direction": "input",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": ""
+    },
+    {
+      "name": "m_l1i_arvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_l1i_arready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_l1i_rdata",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "m_l1i_rlast",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_l1i_rvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_l1i_rready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_l1i_rresp",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
+    },
+    {
+      "name": "m_l1i_awready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_l1i_wready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_l1i_bresp",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
+    },
+    {
+      "name": "m_l1i_bvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_l1d_araddr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "m_l1d_arlen",
+      "direction": "input",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": ""
+    },
+    {
+      "name": "m_l1d_arvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_l1d_arready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_l1d_rdata",
+      "direction": "output",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": ""
+    },
+    {
+      "name": "m_l1d_rlast",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_l1d_rvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_l1d_rready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_l1d_rresp",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
+    },
+    {
+      "name": "m_l1d_awaddr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "m_l1d_awlen",
+      "direction": "input",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": ""
+    },
+    {
+      "name": "m_l1d_awvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_l1d_awready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_l1d_wdata",
+      "direction": "input",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": ""
+    },
+    {
+      "name": "m_l1d_wlast",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_l1d_wvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_l1d_wready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_l1d_wstrb",
+      "direction": "input",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": ""
+    },
+    {
+      "name": "m_l1d_bresp",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
+    },
+    {
+      "name": "m_l1d_bvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_l1d_bready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_bootrom_araddr",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "s_bootrom_arlen",
+      "direction": "output",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": ""
+    },
+    {
+      "name": "s_bootrom_arvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_bootrom_arready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_bootrom_rdata",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "s_bootrom_rlast",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_bootrom_rvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_bootrom_rready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_bootrom_rresp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
+    },
+    {
+      "name": "s_bootrom_awaddr",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "s_bootrom_awlen",
+      "direction": "output",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": ""
+    },
+    {
+      "name": "s_bootrom_awvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_bootrom_wdata",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "s_bootrom_wlast",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_bootrom_wvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_bootrom_wstrb",
+      "direction": "output",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": ""
+    },
+    {
+      "name": "s_bootrom_bready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_clint_araddr",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "s_clint_arlen",
+      "direction": "output",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": ""
+    },
+    {
+      "name": "s_clint_arvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_clint_arready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_clint_rdata",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "s_clint_rlast",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_clint_rvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_clint_rready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_clint_rresp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
+    },
+    {
+      "name": "s_clint_awaddr",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "s_clint_awlen",
+      "direction": "output",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": ""
+    },
+    {
+      "name": "s_clint_awvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_clint_awready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_clint_wdata",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "s_clint_wlast",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_clint_wvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_clint_wready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_clint_wstrb",
+      "direction": "output",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": ""
+    },
+    {
+      "name": "s_clint_bresp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
+    },
+    {
+      "name": "s_clint_bvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_clint_bready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_plic_araddr",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "s_plic_arlen",
+      "direction": "output",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": ""
+    },
+    {
+      "name": "s_plic_arvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_plic_arready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_plic_rdata",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "s_plic_rlast",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_plic_rvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_plic_rready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_plic_rresp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
+    },
+    {
+      "name": "s_plic_awaddr",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "s_plic_awlen",
+      "direction": "output",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": ""
+    },
+    {
+      "name": "s_plic_awvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_plic_awready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_plic_wdata",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "s_plic_wlast",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_plic_wvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_plic_wready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_plic_wstrb",
+      "direction": "output",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": ""
+    },
+    {
+      "name": "s_plic_bresp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
+    },
+    {
+      "name": "s_plic_bvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_plic_bready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_mainmem_araddr",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "s_mainmem_arlen",
+      "direction": "output",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": ""
+    },
+    {
+      "name": "s_mainmem_arvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_mainmem_arready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_mainmem_rdata",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "s_mainmem_rlast",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_mainmem_rvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_mainmem_rready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_mainmem_rresp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
+    },
+    {
+      "name": "s_mainmem_awaddr",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "s_mainmem_awlen",
+      "direction": "output",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": ""
+    },
+    {
+      "name": "s_mainmem_awvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_mainmem_awready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_mainmem_wdata",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "s_mainmem_wlast",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_mainmem_wvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_mainmem_wready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_mainmem_wstrb",
+      "direction": "output",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": ""
+    },
+    {
+      "name": "s_mainmem_bresp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
+    },
+    {
+      "name": "s_mainmem_bvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_mainmem_bready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    }
+  ],
+  "state_machines": [
+    {
+      "name": "target_t",
+      "state_enum": "enum logic [2:0] { TGT_BOOTROM = 3'd0, TGT_CLINT  = 3'd1, TGT_PLIC  = 3'd2, TGT_MAINMEM = 3'd3, TGT_ERR   = 3'd4 }",
+      "summary": "",
+      "states": [
+        {
+          "name": "TGT_BOOTROM",
+          "encoding": "3'd0",
+          "behavior": "",
+          "transitions": ""
+        },
+        {
+          "name": "TGT_CLINT",
+          "encoding": "3'd1",
+          "behavior": "",
+          "transitions": ""
+        },
+        {
+          "name": "TGT_PLIC",
+          "encoding": "3'd2",
+          "behavior": "",
+          "transitions": ""
+        },
+        {
+          "name": "TGT_MAINMEM",
+          "encoding": "3'd3",
+          "behavior": "",
+          "transitions": ""
+        },
+        {
+          "name": "TGT_ERR",
+          "encoding": "3'd4",
+          "behavior": "",
+          "transitions": ""
+        }
+      ]
+    },
+    {
+      "name": "r_owner_t",
+      "state_enum": "enum logic { MASTER_L1D = 1'b0, MASTER_L1I = 1'b1 }",
+      "summary": "",
+      "states": [
+        {
+          "name": "MASTER_L1D",
+          "encoding": "1'b0",
+          "behavior": "",
+          "transitions": ""
+        },
+        {
+          "name": "MASTER_L1I",
+          "encoding": "1'b1",
+          "behavior": "",
+          "transitions": ""
+        }
+      ]
+    },
+    {
+      "name": "ar_state_t",
+      "state_enum": "enum logic [1:0] { AR_IDLE, SERVE_L1D_AR, SERVE_L1I_AR }",
+      "summary": "",
+      "states": [
+        {
+          "name": "AR_IDLE",
+          "encoding": "0",
+          "behavior": "",
+          "transitions": ""
+        },
+        {
+          "name": "SERVE_L1D_AR",
+          "encoding": "1",
+          "behavior": "",
+          "transitions": ""
+        },
+        {
+          "name": "SERVE_L1I_AR",
+          "encoding": "2",
+          "behavior": "",
+          "transitions": ""
+        }
+      ]
+    },
+    {
+      "name": "w_state_t",
+      "state_enum": "enum logic [1:0] { W_IDLE, W_DATA, W_RESP }",
+      "summary": "",
+      "states": [
+        {
+          "name": "W_IDLE",
+          "encoding": "0",
+          "behavior": "",
+          "transitions": ""
+        },
+        {
+          "name": "W_DATA",
+          "encoding": "1",
+          "behavior": "",
+          "transitions": ""
+        },
+        {
+          "name": "W_RESP",
+          "encoding": "2",
+          "behavior": "",
+          "transitions": ""
+        }
+      ]
+    }
+  ],
+  "datapath_and_logic": [],
+  "documented_sha256": ""
+}

@@ -11,6 +11,8 @@ module RISCV_Core (
     input  logic         seip_irq,  // Supervisor external interrupt pending (PLIC)
     input  logic [63:0]  mtime_in,  // 64-bit CLINT mtime for RO time/timeh CSRs
     
+    axi4_if.master       ext_clint_bus,
+    axi4_if.master       ext_plic_bus,
     axi4_if.master       ext_mainmem_bus
 );
     localparam NOP = 32'h00000013; // ADDI x0, x0, 0
@@ -148,8 +150,10 @@ module RISCV_Core (
         .m_l1i      (l1i_axi),
         .m_l1d      (l1d_axi),
         
-        // Slaves (Memory targets)
+        // Slaves (Memory & Interrupt Controller targets)
         .s_bootrom  (bootrom_axi),     // Connect to your BootROM module
+        .s_clint    (ext_clint_bus),   // Exits Core to CLINT_AXI
+        .s_plic     (ext_plic_bus),    // Exits Core to PLIC_AXI
         .s_mainmem  (ext_mainmem_bus)  // Exits the Core to talk to RAM
     );
 
@@ -897,7 +901,8 @@ module RISCV_Core (
     end
 
     logic irq_take_MEM;
-    assign irq_take_MEM    = irq_pending_csr && instr_valid_MEM && !l1_stall;
+    // Do not interrupt a Load/Store that has already executed its memory/MMIO access in MEM
+    assign irq_take_MEM    = irq_pending_csr && instr_valid_MEM && !l1_stall && !sync_exc_MEM && !MemWrite_MEM && (ResultSrc_MEM != 3'b001);
     assign trap_taken_MEM  = !l1_stall && (irq_take_MEM || sync_exc_MEM);
     assign trap_is_irq_MEM = irq_take_MEM;
     assign trap_cause_MEM  = irq_take_MEM ? irq_cause_csr : sync_exc_cause_MEM;
