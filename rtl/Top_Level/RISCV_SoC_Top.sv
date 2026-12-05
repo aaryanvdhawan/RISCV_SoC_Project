@@ -43,7 +43,19 @@ module RISCV_SoC_Top #(
     // AXI4 Write Response Channel (B)
     input  logic [1:0]            m_axi_bresp,
     input  logic                  m_axi_bvalid,
-    output logic                  m_axi_bready
+    output logic                  m_axi_bready,
+
+    // External Peripheral I/O Pins
+    output logic                  uart_tx,
+    input  logic                  uart_rx,
+    input  logic [31:0]           gpio_in,
+    output logic [31:0]           gpio_out,
+    output logic [31:0]           gpio_oe,
+    output logic                  pwm_out,
+    output logic                  spi_sclk,
+    output logic                  spi_mosi,
+    input  logic                  spi_miso,
+    output logic                  spi_cs_n
 );
 
     axi4_if #(
@@ -76,10 +88,123 @@ module RISCV_SoC_Top #(
     assign ext_mainmem_bus.bvalid  = m_axi_bvalid;
     assign ext_mainmem_bus.rresp   = m_axi_rresp;
 
+    axi4_if #(
+        .ADDR_WIDTH(ADDR_WIDTH),
+        .DATA_WIDTH(DATA_WIDTH)
+    ) ext_clint_bus();
+
+    axi4_if #(
+        .ADDR_WIDTH(ADDR_WIDTH),
+        .DATA_WIDTH(DATA_WIDTH)
+    ) ext_plic_bus();
+
+    axi4_if #(
+        .ADDR_WIDTH(ADDR_WIDTH),
+        .DATA_WIDTH(DATA_WIDTH)
+    ) ext_uart_bus();
+
+    axi4_if #(
+        .ADDR_WIDTH(ADDR_WIDTH),
+        .DATA_WIDTH(DATA_WIDTH)
+    ) ext_gpio_bus();
+
+    axi4_if #(
+        .ADDR_WIDTH(ADDR_WIDTH),
+        .DATA_WIDTH(DATA_WIDTH)
+    ) ext_timer_bus();
+
+    axi4_if #(
+        .ADDR_WIDTH(ADDR_WIDTH),
+        .DATA_WIDTH(DATA_WIDTH)
+    ) ext_spi_bus();
+
+    logic        msip_irq;
+    logic        mtip_irq;
+    logic        meip_irq;
+    logic        seip_irq;
+    logic [63:0] mtime_val;
+
+    logic        uart_irq;
+    logic        gpio_irq;
+    logic        timer_irq;
+    logic        spi_irq;
+    logic [7:0]  plic_irq_src;
+
+    assign plic_irq_src = {4'b0000, spi_irq, timer_irq, gpio_irq, uart_irq};
+
+    CLINT_AXI u_clint (
+        .clk       (clk),
+        .reset     (reset),
+        .bus       (ext_clint_bus.slave),
+        .msip_irq  (msip_irq),
+        .mtip_irq  (mtip_irq),
+        .mtime_out (mtime_val)
+    );
+
+    PLIC_AXI #(
+        .NUM_SOURCES(8)
+    ) u_plic (
+        .clk      (clk),
+        .reset    (reset),
+        .bus      (ext_plic_bus.slave),
+        .irq_src  (plic_irq_src),
+        .meip_irq (meip_irq),
+        .seip_irq (seip_irq)
+    );
+
+    UART_AXI u_uart (
+        .clk      (clk),
+        .reset    (reset),
+        .bus      (ext_uart_bus.slave),
+        .uart_tx  (uart_tx),
+        .uart_rx  (uart_rx),
+        .uart_irq (uart_irq)
+    );
+
+    GPIO_AXI u_gpio (
+        .clk      (clk),
+        .reset    (reset),
+        .bus      (ext_gpio_bus.slave),
+        .gpio_in  (gpio_in),
+        .gpio_out (gpio_out),
+        .gpio_oe  (gpio_oe),
+        .gpio_irq (gpio_irq)
+    );
+
+    Timer_AXI u_timer (
+        .clk       (clk),
+        .reset     (reset),
+        .bus       (ext_timer_bus.slave),
+        .pwm_out   (pwm_out),
+        .timer_irq (timer_irq)
+    );
+
+    SPI_AXI u_spi (
+        .clk      (clk),
+        .reset    (reset),
+        .bus      (ext_spi_bus.slave),
+        .spi_sclk (spi_sclk),
+        .spi_mosi (spi_mosi),
+        .spi_miso (spi_miso),
+        .spi_cs_n (spi_cs_n),
+        .spi_irq  (spi_irq)
+    );
+
     RISCV_Core u_riscv_core (
         .clk             (clk),
         .reset           (reset),
         .start           (start),
+        .msip_irq        (msip_irq),
+        .mtip_irq        (mtip_irq),
+        .meip_irq        (meip_irq),
+        .seip_irq        (seip_irq),
+        .mtime_in        (mtime_val),
+        .ext_clint_bus   (ext_clint_bus.master),
+        .ext_plic_bus    (ext_plic_bus.master),
+        .ext_uart_bus    (ext_uart_bus.master),
+        .ext_gpio_bus    (ext_gpio_bus.master),
+        .ext_timer_bus   (ext_timer_bus.master),
+        .ext_spi_bus     (ext_spi_bus.master),
         .ext_mainmem_bus (ext_mainmem_bus.master)
     );
 

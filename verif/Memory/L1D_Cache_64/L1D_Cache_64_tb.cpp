@@ -22,37 +22,60 @@
 
 using namespace dv::axi4;
 
+enum AxiFaultKind : uint8_t {
+    FAULT_NONE   = 0,
+    FAULT_R_B0   = 1,  // Fault on read beat 0 (or single-beat UC read)
+    FAULT_R_B1   = 2,  // Fault on read beat 1 (cacheable 2-beat refill)
+    FAULT_R_BOTH = 3,  // Fault on both read beats
+    FAULT_B      = 4   // Fault on write B response (UC single-beat write)
+};
+
 struct L1D_InTx {
-    uint64_t    seq_id = 0, start_cycle = 0;
-    uint8_t     req_valid = 0, write_en = 0, write_strb = 0;
-    uint32_t    addr = 0;
-    uint64_t    write_data = 0;
-    AxiMode     axi_mode = AXI_FAST;
-    std::string tag;
+    uint64_t     seq_id = 0, start_cycle = 0;
+    uint8_t      req_valid = 0, uncacheable = 0, write_en = 0, write_strb = 0;
+    uint32_t     addr = 0;
+    uint64_t     write_data = 0;
+    AxiMode      axi_mode = AXI_FAST;
+    AxiFaultKind fault_kind = FAULT_NONE;
+    uint8_t      fault_resp = 0;  // 2 = SLVERR, 3 = DECERR
+    std::string  tag;
 };
 
 struct L1D_OutTx {
     uint64_t seq_id = 0, complete_cycle = 0, latency_cycles = 0;
     uint64_t read_data = 0;
-    uint8_t  stall = 0;
+    uint8_t  stall = 0, bus_fault = 0;
+    int      perf_miss_cnt = 0;
     bool     saw_axi_ar = false, saw_ar_wait = false, saw_r_wait = false;
+    bool     saw_axi_uc_aw = false, saw_aw_wait = false, saw_w_wait = false, saw_b_wait = false;
+    bool     saw_axi_err = false;
     bool     saw_vb_started = false, vb_busy_at_launch = false, completed_during_vb = false;
 };
 
 // ============================================================================
-// 1. GENERATOR: Directed, Victim Buffer, Coherency Hazards & Weighted Random
+// 1. GENERATOR: Directed, VB, Coherency, Uncacheable MMIO, Bus Faults & Random
 // ============================================================================
 class L1D_Cache_64_Generator {
 public:
     std::queue<L1D_InTx> q;
 
-    void push_load(uint32_t addr, const std::string& tag = "LOAD", AxiMode m = AXI_FAST) {
-        q.push({0, 0, 1, 0, 0, addr, 0, m, tag});
+    void push_load(uint32_t addr, const std::string& tag = "LOAD", AxiMode m = AXI_FAST,
+                   AxiFaultKind fk = FAULT_NONE, uint8_t fresp = 0) {
+        q.push({0, 0, 1, 0, 0, 0, addr, 0, m, fk, fresp, tag});
     }
-    void push_store(uint32_t addr, uint8_t strb, uint64_t data, const std::string& tag = "STORE", AxiMode m = AXI_FAST) {
-        q.push({0, 0, 1, 1, strb, addr, data, m, tag});
+    void push_store(uint32_t addr, uint8_t strb, uint64_t data, const std::string& tag = "STORE",
+                    AxiMode m = AXI_FAST, AxiFaultKind fk = FAULT_NONE, uint8_t fresp = 0) {
+        q.push({0, 0, 1, 0, 1, strb, addr, data, m, fk, fresp, tag});
     }
-    void push_idle(AxiMode m = AXI_FAST) { q.push({0, 0, 0, 0, 0, 0, 0, m, "Idle"}); }
+    void push_uc_load(uint32_t addr, const std::string& tag = "UC_LD", AxiMode m = AXI_FAST,
+                      AxiFaultKind fk = FAULT_NONE, uint8_t fresp = 0) {
+        q.push({0, 0, 1, 1, 0, 0, addr, 0, m, fk, fresp, tag});
+    }
+    void push_uc_store(uint32_t addr, uint8_t strb, uint64_t data, const std::string& tag = "UC_ST",
+                       AxiMode m = AXI_FAST, AxiFaultKind fk = FAULT_NONE, uint8_t fresp = 0) {
+        q.push({0, 0, 1, 1, 1, strb, addr, data, m, fk, fresp, tag});
+    }
+    void push_idle(AxiMode m = AXI_FAST) { q.push({0, 0, 0, 0, 0, 0, 0, 0, m, FAULT_NONE, 0, "Idle"}); }
 
     void generate_all(uint32_t seed, uint64_t len_override = 0) {
         // A. Cold read miss + warm/B2B hits
@@ -130,17 +153,126 @@ public:
         push_store(0x800003F8U, 0xFFU, 0x87654321CAFEBABEULL);
         push_load(0x800003F0U); push_load(0x800003F8U);
 
-        // I. Seeded random-length weighted stress bank (FAST + SLOW_WR + RAND_BP)
+        // I. Uncacheable MMIO Bypass (Reads, Writes, Byte Strobes, Non-Allocation & VB Serialization)
+        push_uc_load(0x10000000U, "UC_Read0");
+        push_uc_load(0x10000008U, "UC_Read1");
+        push_uc_load(0x10000004U, "UC_ReadUnalign");
+        push_uc_store(0x10000000U, 0xFFU, 0x123456789ABCDEF0ULL, "UC_WriteFull");
+        push_uc_load(0x10000000U, "UC_ReadBack0");
+        push_uc_store(0x10000000U, 0x0FU, 0xFFFFFFFFDEADFACEULL, "UC_WriteLo");
+        push_uc_store(0x10000000U, 0xF0U, 0xCAFEBABE00000000ULL, "UC_WriteHi");
+        push_uc_store(0x10000004U, 0x01U, 0x000000000000005AULL, "UC_WriteByteUnalign");
+        push_uc_store(0x10000000U, 0x00U, 0xFFFFFFFFFFFFFFFFULL, "UC_WriteZeroStrb");
+        push_uc_load(0x10000000U, "UC_ReadBack1");
+        push_uc_store(0x10000008U, 0x5AU, 0xA1B2C3D4E5F60718ULL, "UC_WriteMask5A");
+        push_uc_load(0x10000008U, "UC_ReadBack2");
+
+        // Non-allocation proof: UC store+load to 0x10000100, then cacheable load must MISS
+        push_uc_store(0x10000100U, 0xFFU, 0x0102030405060708ULL, "UC_NoAllocSt");
+        push_uc_load(0x10000100U, "UC_NoAllocLd");
+        push_load(0x10000100U, "VerifyMissAfterUC");  // Must be a cacheable miss (8c, perf_miss=1)
+
+        // UC Read and UC Write issued while Victim Buffer is draining (Set 11)
+        for (uint32_t w = 0; w < 4; ++w) {
+            uint32_t a = 0x800000B0U + w * 0x400U;
+            push_store(a, 0xFFU, 0x5B00000000000011ULL | (uint64_t(w) << 16));
+        }
+        push_load(0x800000B0U + 4 * 0x400U, "EvictForUCRead", AXI_SLOW_WR);
+        push_uc_load(0x10000000U, "UC_ReadDuringVB", AXI_SLOW_WR);
+        push_load(0x800000B0U + 5 * 0x400U, "EvictForUCWrite", AXI_SLOW_WR);
+        push_uc_store(0x10000010U, 0xFFU, 0xBEEFCAFE12344321ULL, "UC_WriteDuringVB", AXI_SLOW_WR);
+        push_uc_load(0x10000010U, "UC_ReadAfterVB");
+        // Deterministic UC_AW_START overlapping stalled VB_AW_START (AW backpressure >= 10c)
+        push_load(0x800000B0U + 6 * 0x400U, "EvictForUCAWOverlap", AXI_FIXED);
+        push_uc_store(0x10000018U, 0xFFU, 0xCAFEBABE56788765ULL, "UC_WriteDuringVBAW", AXI_FIXED);
+        push_uc_load(0x10000018U, "UC_ReadAfterVBAW");
+
+        // J. AXI4 Bus Fault Propagation (`cpu_bus_fault`) — UC & Cacheable Refill Suppression
+        // J1. Uncacheable Read SLVERR (2) & DECERR (3) + recovery
+        push_uc_load(0x10000020U, "UC_RdSLVERR", AXI_FAST, FAULT_R_B0, 2);
+        push_uc_load(0x10000020U, "UC_RdRecover1");
+        push_uc_load(0x10000028U, "UC_RdDECERR", AXI_FAST, FAULT_R_B0, 3);
+        push_uc_load(0x10000028U, "UC_RdRecover2");
+
+        // J2. Uncacheable Write SLVERR (2) & DECERR (3) + recovery & non-corruption check
+        push_uc_store(0x10000030U, 0xFFU, 0x1111111122222222ULL, "UC_WrInit");
+        push_uc_store(0x10000030U, 0xFFU, 0xBAD0BAD0BAD0BAD0ULL, "UC_WrSLVERR", AXI_FAST, FAULT_B, 2);
+        push_uc_load(0x10000030U, "UC_WrVerifyUnchanged1");
+        push_uc_store(0x10000030U, 0x0FU, 0xDEADDEADDEADDEADULL, "UC_WrDECERR", AXI_FAST, FAULT_B, 3);
+        push_uc_load(0x10000030U, "UC_WrVerifyUnchanged2");
+
+        // J3. Cacheable clean load miss faults (beat 0 SLVERR, beat 1 DECERR, both beats SLVERR)
+        //     + verify Tag/valid allocation was suppressed (subsequent load MUST MISS!)
+        push_load(0x80005000U, "RefillErrB0", AXI_FAST, FAULT_R_B0, 2);
+        push_load(0x80005000U, "RefillMissAfterErrB0");
+        push_load(0x80005010U, "RefillErrB1", AXI_FAST, FAULT_R_B1, 3);
+        push_load(0x80005010U, "RefillMissAfterErrB1");
+        push_load(0x80005020U, "RefillErrBoth", AXI_FAST, FAULT_R_BOTH, 2);
+        push_load(0x80005020U, "RefillMissAfterErrBoth");
+
+        // J4. Cacheable clean store miss fault -> no allocation, store not committed
+        push_store(0x80005030U, 0xFFU, 0xDEAD0000BEEF0000ULL, "StoreRefillErr", AXI_FAST, FAULT_R_B1, 2);
+        push_load(0x80005030U, "StoreMissAfterErr");
+
+        // J5. Cacheable dirty miss with refill fault (Set 12) -> dirty victim evicted, faulting line not allocated
+        for (uint32_t w = 0; w < 4; ++w) {
+            uint32_t a = 0x800000C0U + w * 0x400U;
+            push_store(a,     0xFFU, 0x5C00000000001000ULL | (uint64_t(w) << 16));
+            push_store(a + 8, 0xFFU, 0x5C00000000002000ULL | (uint64_t(w) << 16));
+        }
+        push_load(0x800000C0U + 4 * 0x400U, "DirtyRefillErr", AXI_FAST, FAULT_R_B1, 3);
+        // Verify faulting line was not allocated (must miss on retry) and all 4 dirty lines are intact
+        push_load(0x800000C0U + 4 * 0x400U, "DirtyRefillRetry");
+        for (uint32_t w = 0; w < 4; ++w) {
+            push_load(0x800000C0U + w * 0x400U);
+            push_load(0x800000C0U + w * 0x400U + 8);
+        }
+
+        // J6. Cacheable clean valid victim + refill fault (Set 13) -> victim must be invalidated, never return corrupted data
+        for (uint32_t w = 0; w < 4; ++w) {
+            push_load(0x800000D0U + w * 0x400U, "CleanVictimFill");
+        }
+        push_load(0x800000D0U + 4 * 0x400U, "CleanVictimRefillErr", AXI_FAST, FAULT_R_B1, 2);
+        for (uint32_t w = 0; w < 4; ++w) {
+            push_load(0x800000D0U + w * 0x400U, "CleanVictimVerify");
+            push_load(0x800000D0U + w * 0x400U + 8, "CleanVictimVerify");
+        }
+
+        // K. Seeded random-length weighted stress bank (Cacheable + Uncacheable + Faults + Backpressure)
         dv::DvRng rng(seed);
-        uint64_t rand_len = rng.pick_test_length(140, 280, len_override);
-        static constexpr uint32_t RSETS[4]  = {10, 20, 30, 40};
-        static constexpr uint8_t  STRBS[8]  = {0x01U, 0x02U, 0x03U, 0x0CU, 0x0FU, 0xF0U, 0xFFU, 0x5AU};
+        uint64_t rand_len = rng.pick_test_length(150, 280, len_override);
+        static constexpr uint32_t RSETS[4] = {10, 20, 30, 40};
+        static constexpr uint8_t  STRBS[8] = {0x01U, 0x02U, 0x03U, 0x0CU, 0x0FU, 0xF0U, 0xFFU, 0x5AU};
         for (uint64_t i = 0; i < rand_len; ++i) {
-            uint32_t addr = 0x80000000U + (rng.range_u32(0, 5) * 0x400U) +
-                            (RSETS[rng.range_u32(0, 3)] * 16U) + (rng.range_u32(0, 1) * 8U);
-            AxiMode mode = (i < 40) ? AXI_FAST : ((i < 80) ? AXI_SLOW_WR : AXI_RAND_BP);
-            if (rng.chance(50)) push_store(addr, STRBS[rng.range_u32(0, 7)], rng.u64(), "RandST", mode);
-            else                push_load(addr, "RandLD", mode);
+            AxiMode mode = (i < 40) ? AXI_FAST : ((i < 85) ? AXI_SLOW_WR : AXI_RAND_BP);
+            uint32_t roll = rng.range_u32(0, 99);
+            if (roll < 15) {
+                // Uncacheable MMIO access in 0x10000200..0x1000027F
+                uint32_t uaddr = 0x10000200U + (rng.range_u32(0, 15) * 8U) + rng.range_u32(0, 7);
+                bool inject_err = rng.chance(15);
+                uint8_t rcode = rng.chance(50) ? 2 : 3;
+                if (rng.chance(50)) {
+                    push_uc_store(uaddr, STRBS[rng.range_u32(0, 7)], rng.u64(), "RandUCST", mode,
+                                  inject_err ? FAULT_B : FAULT_NONE, inject_err ? rcode : 0);
+                } else {
+                    push_uc_load(uaddr, "RandUCLD", mode,
+                                 inject_err ? FAULT_R_B0 : FAULT_NONE, inject_err ? rcode : 0);
+                }
+            } else {
+                // Cacheable access across 4 sets x 6 competing tags
+                uint32_t addr = 0x80000000U + (rng.range_u32(0, 5) * 0x400U) +
+                                (RSETS[rng.range_u32(0, 3)] * 16U) + (rng.range_u32(0, 1) * 8U);
+                bool inject_err = rng.chance(4);
+                AxiFaultKind fk = FAULT_NONE;
+                uint8_t rcode = 0;
+                if (inject_err) {
+                    static constexpr AxiFaultKind FKS[3] = {FAULT_R_B0, FAULT_R_B1, FAULT_R_BOTH};
+                    fk = FKS[rng.range_u32(0, 2)];
+                    rcode = rng.chance(50) ? 2 : 3;
+                }
+                if (rng.chance(50)) push_store(addr, STRBS[rng.range_u32(0, 7)], rng.u64(), "RandST", mode, fk, rcode);
+                else                push_load(addr, "RandLD", mode, fk, rcode);
+            }
             if (i % 23 == 0) push_idle(mode);
         }
     }
@@ -150,7 +282,171 @@ public:
 };
 
 // ============================================================================
-// 2. CHECKER / SCOREBOARD (Byte-Accurate Golden Mem + AXI4 + VB Coherency)
+// 2. FAULT-CAPABLE 64-BIT AXI4 SLAVE RESPONDER (Independent AR/R & AW/W/B)
+// ============================================================================
+class L1D_AxiSlave64 {
+public:
+    Axi4SparseMemory mem{Axi4SparseMemory::hash_default_byte};
+    std::mt19937     rng;
+
+    enum RdState { RD_IDLE, RD_WAIT, RD_BURST };
+    enum WrState { WR_IDLE, WR_DATA, WR_BWAIT, WR_RESP };
+
+    RdState      rd_state = RD_IDLE;
+    uint32_t     rd_addr = 0;
+    uint8_t      rd_beat = 0, rd_len = 0, rd_fault_resp = 0;
+    AxiFaultKind rd_fault_kind = FAULT_NONE;
+    int          rd_delay = 0;
+
+    WrState      wr_state = WR_IDLE;
+    AxiMode      wr_latched_mode = AXI_FAST;
+    uint32_t     wr_addr = 0;
+    uint8_t      wr_beat = 0, wr_len = 0, wr_fault_resp = 0;
+    AxiFaultKind wr_fault_kind = FAULT_NONE;
+    int          wr_delay = 0, aw_wait_cnt = 0, w_wait_cnt = 0;
+
+    explicit L1D_AxiSlave64(uint32_t seed) : rng(seed ^ 0xA5A55A5AU) {}
+
+    bool busy() const { return (rd_state != RD_IDLE) || (wr_state != WR_IDLE); }
+
+    void reset() {
+        rd_state = RD_IDLE; wr_state = WR_IDLE; wr_latched_mode = AXI_FAST;
+        rd_delay = wr_delay = aw_wait_cnt = w_wait_cnt = 0;
+        rd_fault_kind = wr_fault_kind = FAULT_NONE;
+        rd_fault_resp = wr_fault_resp = 0;
+    }
+
+    void drive_reset_outputs(VL1D_Cache_64_dv* dut) {
+        dut->m_axi_awready = 0; dut->m_axi_wready = 0;
+        dut->m_axi_bresp   = 0; dut->m_axi_bvalid = 0;
+        dut->m_axi_arready = 0; dut->m_axi_rdata  = 0;
+        dut->m_axi_rresp   = 0; dut->m_axi_rlast  = 0; dut->m_axi_rvalid = 0;
+        reset();
+    }
+
+    uint8_t cur_rresp() const {
+        if (rd_fault_kind == FAULT_R_B0   && rd_beat == 0) return rd_fault_resp;
+        if (rd_fault_kind == FAULT_R_B1   && rd_beat == 1) return rd_fault_resp;
+        if (rd_fault_kind == FAULT_R_BOTH)                 return rd_fault_resp;
+        return 0;
+    }
+
+    void drive_outputs(VL1D_Cache_64_dv* dut, AxiMode mode) {
+        bool rd_bp = (mode == AXI_RAND_BP);
+        // Read channel
+        if (rd_state == RD_IDLE) {
+            dut->m_axi_arready = (!rd_bp || (rng() % 2 == 0)) ? 1 : 0;
+            dut->m_axi_rvalid  = 0; dut->m_axi_rdata = 0; dut->m_axi_rresp = 0; dut->m_axi_rlast = 0;
+        } else if (rd_state == RD_WAIT) {
+            dut->m_axi_arready = 0; dut->m_axi_rvalid = 0; dut->m_axi_rdata = 0; dut->m_axi_rresp = 0; dut->m_axi_rlast = 0;
+        } else {
+            dut->m_axi_arready = 0;
+            dut->m_axi_rvalid  = 1;
+            dut->m_axi_rdata   = mem.read_u64(rd_addr + static_cast<uint32_t>(rd_beat) * 8U);
+            dut->m_axi_rresp   = cur_rresp();
+            dut->m_axi_rlast   = (rd_beat == rd_len) ? 1 : 0;
+        }
+
+        // Write channel (independent of Read channel)
+        if (wr_state == WR_IDLE) {
+            if (mode == AXI_FAST)         dut->m_axi_awready = 1;
+            else if (mode == AXI_SLOW_WR) dut->m_axi_awready = (aw_wait_cnt >= 3) ? 1 : 0;
+            else if (mode == AXI_FIXED)   dut->m_axi_awready = (aw_wait_cnt >= 10) ? 1 : 0;
+            else                          dut->m_axi_awready = (rng() % 2 == 0) ? 1 : 0;
+            dut->m_axi_wready = 0; dut->m_axi_bvalid = 0; dut->m_axi_bresp = 0;
+        } else if (wr_state == WR_DATA) {
+            dut->m_axi_awready = 0;
+            if (wr_latched_mode == AXI_FAST)                                     dut->m_axi_wready = 1;
+            else if (wr_latched_mode == AXI_SLOW_WR || wr_latched_mode == AXI_FIXED) dut->m_axi_wready = (w_wait_cnt >= 2) ? 1 : 0;
+            else                                                                 dut->m_axi_wready = (rng() % 2 == 0) ? 1 : 0;
+            dut->m_axi_bvalid = 0; dut->m_axi_bresp = 0;
+        } else if (wr_state == WR_BWAIT) {
+            dut->m_axi_awready = 0; dut->m_axi_wready = 0; dut->m_axi_bvalid = 0; dut->m_axi_bresp = 0;
+        } else {
+            dut->m_axi_awready = 0; dut->m_axi_wready = 0; dut->m_axi_bvalid = 1;
+            dut->m_axi_bresp   = (wr_fault_kind == FAULT_B) ? wr_fault_resp : 0;
+        }
+    }
+
+    void step_before_posedge(const VL1D_Cache_64_dv* dut, const L1D_InTx& tx) {
+        bool rd_bp = (tx.axi_mode == AXI_RAND_BP);
+        // 1. Read channel
+        if (rd_state == RD_IDLE) {
+            if (dut->m_axi_arvalid && dut->m_axi_arready) {
+                rd_addr       = dut->m_axi_araddr;
+                rd_len        = dut->m_axi_arlen;
+                rd_beat       = 0;
+                rd_fault_kind = tx.fault_kind;
+                rd_fault_resp = tx.fault_resp;
+                rd_delay      = rd_bp ? static_cast<int>(rng() % 2) : 0;
+                rd_state      = (rd_delay > 0) ? RD_WAIT : RD_BURST;
+            }
+        } else if (rd_state == RD_WAIT) {
+            if (--rd_delay <= 0) rd_state = RD_BURST;
+        } else if (rd_state == RD_BURST) {
+            if (dut->m_axi_rvalid && dut->m_axi_rready) {
+                if (rd_beat >= rd_len) {
+                    rd_state = RD_IDLE;
+                    rd_fault_kind = FAULT_NONE; rd_fault_resp = 0;
+                } else {
+                    rd_beat++;
+                    rd_delay = rd_bp ? static_cast<int>(rng() % 2) : 0;
+                    if (rd_delay > 0) rd_state = RD_WAIT;
+                }
+            }
+        }
+
+        // 2. Write channel
+        if (wr_state == WR_IDLE) {
+            if (dut->m_axi_awvalid && dut->m_axi_awready) {
+                wr_addr = dut->m_axi_awaddr; wr_len = dut->m_axi_awlen; wr_beat = 0;
+                aw_wait_cnt = 0; w_wait_cnt = 0;
+                wr_latched_mode = tx.axi_mode;
+                // Only inject B-response fault on single-beat UC writes (never corrupt VB dirty evictions)
+                if (wr_len == 0 && tx.fault_kind == FAULT_B) {
+                    wr_fault_kind = FAULT_B;
+                    wr_fault_resp = tx.fault_resp;
+                } else {
+                    wr_fault_kind = FAULT_NONE;
+                    wr_fault_resp = 0;
+                }
+                wr_state = WR_DATA;
+            } else if (dut->m_axi_awvalid && !dut->m_axi_awready) {
+                aw_wait_cnt++;
+            } else {
+                aw_wait_cnt = 0;
+            }
+        } else if (wr_state == WR_DATA) {
+            if (dut->m_axi_wvalid && dut->m_axi_wready) {
+                if (wr_fault_kind != FAULT_B) {
+                    mem.write_u64(wr_addr + static_cast<uint32_t>(wr_beat) * 8U,
+                                  dut->m_axi_wstrb, dut->m_axi_wdata);
+                }
+                w_wait_cnt = 0;
+                if (dut->m_axi_wlast || wr_beat >= wr_len) {
+                    if (wr_latched_mode == AXI_SLOW_WR || wr_latched_mode == AXI_FIXED) wr_delay = 4;
+                    else if (wr_latched_mode == AXI_RAND_BP)                            wr_delay = static_cast<int>(rng() % 3);
+                    else                                                                wr_delay = 0;
+                    wr_state = (wr_delay > 0) ? WR_BWAIT : WR_RESP;
+                } else {
+                    wr_beat++;
+                }
+            } else if (dut->m_axi_wvalid && !dut->m_axi_wready) {
+                w_wait_cnt++;
+            }
+        } else if (wr_state == WR_BWAIT) {
+            if (--wr_delay <= 0) wr_state = WR_RESP;
+        } else if (wr_state == WR_RESP) {
+            if (dut->m_axi_bvalid && dut->m_axi_bready) {
+                wr_state = WR_IDLE;
+                wr_fault_kind = FAULT_NONE; wr_fault_resp = 0;
+            }
+        }
+    }
+};
+
+// ============================================================================
+// 3. CHECKER / SCOREBOARD (Golden Mem + AXI4 + VB Coherency + UC + Bus Faults)
 // ============================================================================
 class L1D_Cache_64_Checker {
 public:
@@ -160,31 +456,45 @@ public:
     dv::CoverageCollector        cov;
 
     int total_checked = 0, load_checked = 0, store_checked = 0, load_hits = 0, store_hits = 0;
+    int uc_loads = 0, uc_stores = 0, bus_faults = 0, perf_misses = 0;
     int pass_count = 0, fail_count = 0, axi_ar = 0, axi_aw = 0, axi_b = 0;
     int axi_overlap = 0, hits_during_vb = 0, vb_full_stalls = 0, vb_conflicts = 0;
 
     L1D_Cache_64_Checker() {
         for (const char* b : {"cpu/load_hit", "cpu/load_miss", "cpu/store_hit", "cpu/store_miss",
+                              "uc/read_ok", "uc/write_ok", "uc/read_fault", "uc/write_fault",
+                              "uc/wait_vb_drain", "fault/refill_load", "fault/refill_store",
                               "vb/dirty_evict", "vb/hit_during_drain", "vb/full_stall", "vb/addr_conflict",
                               "axi/ar_burst", "axi/aw_burst", "axi/overlap_cycle"})
             cov.define(b, 2);
     }
 
     int      axi_w_beat = 0;
-    bool     vb_in_flight = false, vb_aw_done = false;
+    bool     vb_in_flight = false, vb_aw_done = false, uc_wr_in_flight = false, uc_wr_aw_done = false;
     uint32_t vb_addr = 0, conflict_addr = 0;
     uint64_t conflict_seq = 0;
+    bool     expect_next_cacheable_miss = false;
+    uint32_t expect_miss_line_addr = 0;
 
     void write_input(const L1D_InTx& tx) { active_tx[tx.seq_id] = tx; }
     void on_reset() { active_tx.clear(); }
 
-    bool check_cycle_invariants(const VL1D_Cache_64_dv* d, const L1D_InTx& in_s, uint64_t cyc) {
+    struct CycleObs {
+        bool vb_started = false;
+        bool axi_err_this_cycle = false;
+        bool uc_aw_this_cycle = false;
+    };
+
+    CycleObs check_cycle_invariants(const VL1D_Cache_64_dv* d, const L1D_InTx& in_s, uint64_t cyc) {
+        CycleObs obs{};
         if (d->reset) {
             axi_stab.reset();
-            axi_w_beat = 0; vb_in_flight = vb_aw_done = false; vb_addr = 0; conflict_seq = 0;
-            return false;
+            axi_w_beat = 0;
+            vb_in_flight = vb_aw_done = uc_wr_in_flight = uc_wr_aw_done = false;
+            vb_addr = 0; conflict_seq = 0;
+            expect_next_cacheable_miss = false;
+            return obs;
         }
-        bool vb_started = false;
 
         // 1. AXI4 AW / AR / W stability via shared Axi4StabilityMonitor
         auto e_aw = axi_stab.check_aw(d->m_axi_awvalid, d->m_axi_awready, d->m_axi_awaddr);
@@ -195,52 +505,126 @@ public:
             if (!e.empty()) { fail_count++; std::cerr << "[AXI-PROTOCOL-FAIL] Cycle " << cyc << ": " << e << "\n"; }
         }
 
-        // 2. Victim buffer AW lifecycle & burst params
+        // 2. AW channel: either 2-beat Victim Buffer (awlen=1) or 1-beat Uncacheable MMIO store (awlen=0)
         if (d->m_axi_awvalid) {
-            if ((d->m_axi_awaddr & 0xFU) || d->m_axi_awlen != 1 || d->m_axi_awsize != 3 || d->m_axi_awburst != 1) {
-                fail_count++; std::cerr << "[AXI-PROTOCOL-FAIL] Cycle " << cyc << ": Bad AW params\n";
+            if (d->m_axi_awlen == 1) {
+                if ((d->m_axi_awaddr & 0xFU) || d->m_axi_awsize != 3 || d->m_axi_awburst != 1) {
+                    fail_count++; std::cerr << "[AXI-PROTOCOL-FAIL] Cycle " << cyc << ": Bad VB AW params\n";
+                }
+                if (vb_aw_done || uc_wr_in_flight) {
+                    fail_count++; std::cerr << "[VB-FAIL] Cycle " << cyc << ": VB AW collision\n";
+                }
+                if (!vb_in_flight) { vb_in_flight = true; vb_addr = d->m_axi_awaddr; obs.vb_started = true; }
+            } else if (d->m_axi_awlen == 0) {
+                obs.uc_aw_this_cycle = true;
+                if (!in_s.req_valid || !in_s.uncacheable || !in_s.write_en) {
+                    fail_count++; std::cerr << "[UC-FAIL] Cycle " << cyc << ": UC AW without UC store request\n";
+                }
+                if (d->m_axi_awaddr != (in_s.addr & ~0x7U) || d->m_axi_awsize != 3 || d->m_axi_awburst != 1) {
+                    fail_count++; std::cerr << "[UC-FAIL] Cycle " << cyc << ": Bad UC AW addr/params\n";
+                }
+                if (vb_in_flight || uc_wr_aw_done) {
+                    fail_count++; std::cerr << "[UC-FAIL] Cycle " << cyc << ": UC AW while VB busy!\n";
+                }
+                if (!d->dcache_stall) {
+                    fail_count++; std::cerr << "[UC-FAIL] Cycle " << cyc << ": dcache_stall=0 during UC AW\n";
+                }
+                uc_wr_in_flight = true;
+            } else {
+                fail_count++; std::cerr << "[AXI-PROTOCOL-FAIL] Cycle " << cyc << ": Invalid AWLEN=" << int(d->m_axi_awlen) << "\n";
             }
-            if (vb_aw_done) { fail_count++; std::cerr << "[VB-FAIL] Cycle " << cyc << ": AW before prev B\n"; }
-            if (!vb_in_flight) { vb_in_flight = true; vb_addr = d->m_axi_awaddr; vb_started = true; }
         }
-        // 3. CPU read data zero outside READ_RESP & demand refill stall invariant
-        if ((d->dcache_stall || !d->cpu_req_valid || d->cpu_write_en) && d->cpu_read_data != 0) {
-            fail_count++; std::cerr << "[CPU-FAIL] Cycle " << cyc << ": cpu_read_data non-zero outside READ_RESP\n";
+
+        // 3. CPU read data zero outside valid non-faulting load completion; bus_fault & perf_miss invariants
+        if ((d->dcache_stall || !d->cpu_req_valid || d->cpu_write_en || d->cpu_bus_fault) && d->cpu_read_data != 0) {
+            fail_count++; std::cerr << "[CPU-FAIL] Cycle " << cyc << ": cpu_read_data non-zero outside valid load resp\n";
+        }
+        if (d->cpu_bus_fault && (d->dcache_stall || !d->cpu_req_valid)) {
+            fail_count++; std::cerr << "[FAULT-FAIL] Cycle " << cyc << ": cpu_bus_fault asserted while stalled/idle\n";
+        }
+        if (d->perf_miss_pulse && (!in_s.req_valid || in_s.uncacheable || !d->dcache_stall)) {
+            fail_count++; std::cerr << "[PERF-FAIL] Cycle " << cyc << ": perf_miss_pulse illegal assertion\n";
         }
         if ((d->m_axi_arvalid || d->m_axi_rready) && !d->dcache_stall) {
             fail_count++; std::cerr << "[AXI-FAIL] Cycle " << cyc << ": dcache_stall=0 during AR/R\n";
         }
-        // 4. AR params & vb_addr_conflict coherency guard
+        if (uc_wr_in_flight && (d->m_axi_wvalid || d->m_axi_bready) && !d->dcache_stall) {
+            fail_count++; std::cerr << "[UC-FAIL] Cycle " << cyc << ": dcache_stall=0 during UC W/B\n";
+        }
+
+        // 4. AR channel: either 2-beat Cacheable Refill (arlen=1) or 1-beat Uncacheable MMIO read (arlen=0)
         if (d->m_axi_arvalid) {
-            if ((d->m_axi_araddr & 0xFU) || d->m_axi_arlen != 1 || d->m_axi_arsize != 3 || d->m_axi_arburst != 1) {
-                fail_count++; std::cerr << "[AXI-FAIL] Cycle " << cyc << ": Bad AR params\n";
-            }
-            if (vb_in_flight && d->m_axi_araddr == vb_addr) {
-                fail_count++; std::cerr << "[COHERENCY-FAIL] Cycle " << cyc << ": AR while VB draining same line!\n";
+            if (d->m_axi_arlen == 1) {
+                if (!in_s.req_valid || in_s.uncacheable) {
+                    fail_count++; std::cerr << "[AXI-FAIL] Cycle " << cyc << ": 2-beat AR during non-cacheable req\n";
+                }
+                if ((d->m_axi_araddr & 0xFU) || d->m_axi_araddr != (in_s.addr & ~0xFU) ||
+                    d->m_axi_arsize != 3 || d->m_axi_arburst != 1) {
+                    fail_count++; std::cerr << "[AXI-FAIL] Cycle " << cyc << ": Bad Refill AR params\n";
+                }
+                if (vb_in_flight && d->m_axi_araddr == vb_addr) {
+                    fail_count++; std::cerr << "[COHERENCY-FAIL] Cycle " << cyc << ": AR while VB draining same line!\n";
+                }
+            } else if (d->m_axi_arlen == 0) {
+                if (!in_s.req_valid || !in_s.uncacheable || in_s.write_en) {
+                    fail_count++; std::cerr << "[UC-FAIL] Cycle " << cyc << ": 1-beat AR without UC load req\n";
+                }
+                if (d->m_axi_araddr != (in_s.addr & ~0x7U) || d->m_axi_arsize != 3 || d->m_axi_arburst != 1) {
+                    fail_count++; std::cerr << "[UC-FAIL] Cycle " << cyc << ": Bad UC AR addr/params\n";
+                }
+                if (vb_in_flight) {
+                    fail_count++; std::cerr << "[UC-FAIL] Cycle " << cyc << ": UC AR issued while VB busy!\n";
+                }
+            } else {
+                fail_count++; std::cerr << "[AXI-FAIL] Cycle " << cyc << ": Invalid ARLEN=" << int(d->m_axi_arlen) << "\n";
             }
         }
-        if (vb_in_flight && in_s.req_valid && d->dcache_stall && ((in_s.addr & ~0xFU) == vb_addr) &&
-            !d->m_axi_arvalid && !d->m_axi_rready) {
+        if (vb_in_flight && in_s.req_valid && !in_s.uncacheable && d->dcache_stall &&
+            ((in_s.addr & ~0xFU) == vb_addr) && !d->m_axi_arvalid && !d->m_axi_rready) {
             conflict_seq = in_s.seq_id; conflict_addr = vb_addr;
         }
         if (!vb_in_flight && d->m_axi_arvalid && d->m_axi_arready &&
             conflict_seq != 0 && in_s.seq_id == conflict_seq && d->m_axi_araddr == conflict_addr) {
             vb_conflicts++; cov.hit("vb/addr_conflict"); conflict_seq = 0;
         }
+
         // 5. W params & overlap tracking
-        if (d->m_axi_wvalid && (d->m_axi_wstrb != 0xFFU || d->m_axi_wlast != (axi_w_beat == 1 ? 1 : 0))) {
-            fail_count++; std::cerr << "[AXI-FAIL] Cycle " << cyc << ": Bad W strb/last\n";
+        if (d->m_axi_wvalid) {
+            if (vb_in_flight) {
+                if (d->m_axi_wstrb != 0xFFU || d->m_axi_wlast != (axi_w_beat == 1 ? 1 : 0)) {
+                    fail_count++; std::cerr << "[AXI-FAIL] Cycle " << cyc << ": Bad VB W strb/last\n";
+                }
+            } else if (uc_wr_in_flight) {
+                if (d->m_axi_wstrb != in_s.write_strb || d->m_axi_wdata != in_s.write_data || d->m_axi_wlast != 1) {
+                    fail_count++; std::cerr << "[UC-FAIL] Cycle " << cyc << ": Bad UC W data/strb/last\n";
+                }
+            } else {
+                fail_count++; std::cerr << "[AXI-FAIL] Cycle " << cyc << ": WVALID without active AW\n";
+            }
         }
-        if ((d->m_axi_awvalid || d->m_axi_wvalid || d->m_axi_bready) && (d->m_axi_arvalid || d->m_axi_rready)) {
+        if (vb_in_flight && (d->m_axi_awvalid || d->m_axi_wvalid || d->m_axi_bready) &&
+            (d->m_axi_arvalid || d->m_axi_rready)) {
             axi_overlap++; cov.hit("axi/overlap_cycle");
         }
 
+        // 6. Observe AXI4 R/B error responses passively from pins
+        if (d->m_axi_rvalid && d->m_axi_rready && d->m_axi_rresp != 0) obs.axi_err_this_cycle = true;
+        if (uc_wr_in_flight && d->m_axi_bvalid && d->m_axi_bready && d->m_axi_bresp != 0) obs.axi_err_this_cycle = true;
+
         // Advance pin-level AXI state
-        if (d->m_axi_awvalid && d->m_axi_awready) { axi_w_beat = 0; vb_aw_done = true; axi_aw++; cov.hit("axi/aw_burst"); }
+        if (d->m_axi_awvalid && d->m_axi_awready) {
+            axi_w_beat = 0; axi_aw++; cov.hit("axi/aw_burst");
+            if (vb_in_flight) vb_aw_done = true;
+            if (uc_wr_in_flight) uc_wr_aw_done = true;
+        }
         if (d->m_axi_arvalid && d->m_axi_arready) { axi_ar++; cov.hit("axi/ar_burst"); }
         if (d->m_axi_wvalid && d->m_axi_wready)   axi_w_beat = (axi_w_beat == 1) ? 0 : 1;
-        if (d->m_axi_bvalid && d->m_axi_bready)   { vb_in_flight = vb_aw_done = false; vb_addr = 0; axi_b++; }
-        return vb_started;
+        if (d->m_axi_bvalid && d->m_axi_bready) {
+            axi_b++;
+            if (vb_in_flight) { vb_in_flight = vb_aw_done = false; vb_addr = 0; }
+            else if (uc_wr_in_flight) { uc_wr_in_flight = uc_wr_aw_done = false; }
+        }
+        return obs;
     }
 
     std::string write_output(const L1D_OutTx& out) {
@@ -249,55 +633,145 @@ public:
         const auto in_tx = it->second;
         active_tx.erase(it);
         total_checked++;
+        perf_misses += out.perf_miss_cnt;
 
+        bool exp_fault = out.saw_axi_err;
+        if (out.bus_fault) bus_faults++;
+
+        // --- Branch 1: Uncacheable MMIO Bypass ---
+        if (in_tx.uncacheable) {
+            if (out.vb_busy_at_launch) cov.hit("uc/wait_vb_drain");
+            bool ok = true;
+            std::ostringstream err;
+            if (out.perf_miss_cnt != 0) { ok = false; err << "perf_miss=" << out.perf_miss_cnt << " "; }
+            if (out.bus_fault != (exp_fault ? 1 : 0)) {
+                ok = false; err << "fault exp=" << int(exp_fault) << " got=" << int(out.bus_fault) << " ";
+            }
+            if (in_tx.write_en) {
+                uc_stores++;
+                if (!out.saw_axi_uc_aw) { ok = false; err << "no_uc_aw "; }
+                bool zero_wr = !out.saw_aw_wait && !out.saw_w_wait && !out.saw_b_wait;
+                if (!out.vb_busy_at_launch && zero_wr && out.latency_cycles != 5) {
+                    ok = false; err << "lat exp=5 got=" << out.latency_cycles << " ";
+                }
+                if (out.read_data != 0) { ok = false; err << "rdata!=0 "; }
+                if (!exp_fault) {
+                    golden_mem.write_u64(in_tx.addr, in_tx.write_strb, in_tx.write_data);
+                    cov.hit("uc/write_ok");
+                } else {
+                    cov.hit("uc/write_fault");
+                }
+                if (ok) {
+                    pass_count++;
+                    return std::string(exp_fault ? "UC_ST FAULT (" : "UC_ST (") + std::to_string(out.latency_cycles) + "c) -> PASS";
+                }
+                fail_count++;
+                std::cerr << "[FAIL] SEQ#" << in_tx.seq_id << " UC_ST: " << err.str() << "\n";
+                return "FAIL [UC_ST " + err.str() + "]";
+            } else {
+                uc_loads++;
+                if (!out.saw_axi_ar) { ok = false; err << "no_uc_ar "; }
+                bool zero_rd = !out.saw_ar_wait && !out.saw_r_wait;
+                if (!out.vb_busy_at_launch && zero_rd && out.latency_cycles != 4) {
+                    ok = false; err << "lat exp=4 got=" << out.latency_cycles << " ";
+                }
+                uint64_t exp_rd = exp_fault ? 0ULL : golden_mem.read_u64(in_tx.addr);
+                if (out.read_data != exp_rd) {
+                    ok = false; err << "rdata exp=" << dv::fmt_hex64(exp_rd) << " got=" << dv::fmt_hex64(out.read_data) << " ";
+                }
+                cov.hit(exp_fault ? "uc/read_fault" : "uc/read_ok");
+                if (ok) {
+                    pass_count++;
+                    return std::string(exp_fault ? "UC_LD FAULT (" : "UC_LD (") + std::to_string(out.latency_cycles) + "c) -> PASS";
+                }
+                fail_count++;
+                std::cerr << "[FAIL] SEQ#" << in_tx.seq_id << " UC_LD: " << err.str() << "\n";
+                return "FAIL [UC_LD " + err.str() + "]";
+            }
+        }
+
+        // --- Branch 2: Cacheable Access ---
         bool is_hit   = !out.saw_axi_ar;
         bool is_dirty = out.saw_axi_ar && out.saw_vb_started;
         bool zero_rd  = !out.saw_ar_wait && !out.saw_r_wait;
         if (is_dirty) cov.hit("vb/dirty_evict");
         if (is_hit && out.completed_during_vb) { hits_during_vb++; cov.hit("vb/hit_during_drain"); }
         if (is_dirty && out.vb_busy_at_launch) { vb_full_stalls++; cov.hit("vb/full_stall"); }
-        cov.hit(in_tx.write_en ? (is_hit ? "cpu/store_hit" : "cpu/store_miss")
-                               : (is_hit ? "cpu/load_hit"  : "cpu/load_miss"));
+        if (exp_fault) cov.hit(in_tx.write_en ? "fault/refill_store" : "fault/refill_load");
+        else cov.hit(in_tx.write_en ? (is_hit ? "cpu/store_hit" : "cpu/store_miss")
+                                    : (is_hit ? "cpu/load_hit"  : "cpu/load_miss"));
+
+        // Verify allocation suppression if previous tx faulted on this exact line
+        bool alloc_supp_ok = true;
+        if (expect_next_cacheable_miss && ((in_tx.addr & ~0xFU) == expect_miss_line_addr)) {
+            if (is_hit) alloc_supp_ok = false;
+            expect_next_cacheable_miss = false;
+        } else {
+            expect_next_cacheable_miss = false;
+        }
+        if (exp_fault) {
+            expect_next_cacheable_miss = true;
+            expect_miss_line_addr = (in_tx.addr & ~0xFU);
+        }
+
+        int exp_perf = is_hit ? 0 : 1;
+        bool perf_ok  = (out.perf_miss_cnt == exp_perf);
+        bool fault_ok = (out.bus_fault == (exp_fault ? 1 : 0));
 
         bool lat_ok = true;
         uint64_t exp_lat = 0;
-        if (is_hit) { exp_lat = 2; lat_ok = (out.latency_cycles == 2); }
-        else if (!out.vb_busy_at_launch && zero_rd) {
-            exp_lat = is_dirty ? 11 : 8;
+        if (is_hit) {
+            exp_lat = 2;
+            lat_ok = (out.latency_cycles == 2);
+        } else if (!out.vb_busy_at_launch && zero_rd) {
+            if (exp_fault) exp_lat = is_dirty ? 9 : 6;
+            else           exp_lat = is_dirty ? 11 : 8;
             lat_ok = (out.latency_cycles == exp_lat);
         }
 
         if (in_tx.write_en) {
             store_checked++; if (is_hit) store_hits++;
-            golden_mem.write_u64(in_tx.addr, in_tx.write_strb, in_tx.write_data);
-            if (lat_ok) { pass_count++; return "STORE (" + std::to_string(out.latency_cycles) + "c) -> PASS"; }
+            if (!exp_fault) golden_mem.write_u64(in_tx.addr, in_tx.write_strb, in_tx.write_data);
+            bool rd_ok = (out.read_data == 0);
+            if (lat_ok && perf_ok && fault_ok && rd_ok && alloc_supp_ok) {
+                pass_count++;
+                return std::string(exp_fault ? "STORE FAULT (" : "STORE (") + std::to_string(out.latency_cycles) + "c) -> PASS";
+            }
             fail_count++;
-            std::string msg = "FAIL [STORE lat exp=" + std::to_string(exp_lat) + " got=" + std::to_string(out.latency_cycles) + "]";
-            std::cerr << "[FAIL] SEQ#" << in_tx.seq_id << " " << msg << "\n";
-            return msg;
+            std::ostringstream oss;
+            oss << "FAIL [STORE lat=" << out.latency_cycles << "c(exp=" << exp_lat << ")"
+                << " perf=" << out.perf_miss_cnt << "(exp=" << exp_perf << ")"
+                << " flt=" << int(out.bus_fault) << "(exp=" << int(exp_fault) << ")"
+                << (alloc_supp_ok ? "" : " ALLOC_NOT_SUPPRESSED") << "]";
+            std::cerr << "[FAIL] SEQ#" << in_tx.seq_id << " " << oss.str() << "\n";
+            return oss.str();
         }
+
         load_checked++; if (is_hit) load_hits++;
-        uint64_t exp = golden_mem.read_u64(in_tx.addr);
-        if (out.read_data == exp && lat_ok) {
+        uint64_t exp = exp_fault ? 0ULL : golden_mem.read_u64(in_tx.addr);
+        if (out.read_data == exp && lat_ok && perf_ok && fault_ok && alloc_supp_ok) {
             pass_count++;
-            return "LOAD (" + std::to_string(out.latency_cycles) + "c) -> PASS";
+            return std::string(exp_fault ? "LOAD FAULT (" : "LOAD (") + std::to_string(out.latency_cycles) + "c) -> PASS";
         }
         fail_count++;
         std::ostringstream oss;
         oss << "FAIL [LOAD exp=" << dv::fmt_hex64(exp) << " got=" << dv::fmt_hex64(out.read_data)
-            << " lat=" << out.latency_cycles << "c]";
+            << " lat=" << out.latency_cycles << "c(exp=" << exp_lat << ")"
+            << " perf=" << out.perf_miss_cnt << "(exp=" << exp_perf << ")"
+            << " flt=" << int(out.bus_fault) << "(exp=" << int(exp_fault) << ")"
+            << (alloc_supp_ok ? "" : " ALLOC_NOT_SUPPRESSED") << "]";
         std::cerr << "[FAIL] SEQ#" << in_tx.seq_id << " " << oss.str() << "\n";
         return oss.str();
     }
 };
 
 // ============================================================================
-// 3. DRIVER (CPU + Shared Axi4Slave64) & PASSIVE MONITOR
+// 4. DRIVER (CPU + Fault-Capable L1D_AxiSlave64) & PASSIVE PIN ADAPTER
 // ============================================================================
 class L1D_Cache_64_Driver {
 public:
     VL1D_Cache_64_dv* dut;
-    Axi4Slave64       axi;
+    L1D_AxiSlave64    axi;
     bool              tx_in_flight = false;
     L1D_InTx          cur_tx{};
 
@@ -305,8 +779,8 @@ public:
 
     void drive_reset() {
         dut->reset = 1;
-        dut->cpu_req_addr = 0; dut->cpu_req_valid = 0; dut->cpu_write_en = 0;
-        dut->cpu_write_strb = 0; dut->cpu_write_data = 0;
+        dut->cpu_req_addr = 0; dut->cpu_req_valid = 0; dut->cpu_uncacheable = 0;
+        dut->cpu_write_en = 0; dut->cpu_write_strb = 0; dut->cpu_write_data = 0;
         axi.drive_reset_outputs(dut);
         tx_in_flight = false; cur_tx = {};
     }
@@ -320,17 +794,18 @@ public:
                 tx_in_flight = (cur_tx.req_valid != 0);
             }
         }
-        dut->cpu_req_addr   = cur_tx.addr;
-        dut->cpu_req_valid  = cur_tx.req_valid;
-        dut->cpu_write_en   = cur_tx.write_en;
-        dut->cpu_write_strb = cur_tx.write_strb;
-        dut->cpu_write_data = cur_tx.write_data;
+        dut->cpu_req_addr    = cur_tx.addr;
+        dut->cpu_req_valid   = cur_tx.req_valid;
+        dut->cpu_uncacheable = cur_tx.uncacheable;
+        dut->cpu_write_en    = cur_tx.write_en;
+        dut->cpu_write_strb  = cur_tx.write_strb;
+        dut->cpu_write_data  = cur_tx.write_data;
         axi.drive_outputs(dut, cur_tx.axi_mode);
     }
 
     void update_before_posedge() {
         if (dut->reset) return;
-        axi.step_before_posedge(dut, cur_tx.axi_mode);
+        axi.step_before_posedge(dut, cur_tx);
         if (tx_in_flight && dut->cpu_req_valid && !dut->dcache_stall) tx_in_flight = false;
     }
 };
@@ -341,15 +816,21 @@ struct L1D_PinAdapter {
     static bool is_complete(const VL1D_Cache_64_dv* d)   { return d->cpu_req_valid != 0 && !d->dcache_stall; }
 
     static L1D_InTx sample_in(const VL1D_Cache_64_dv* d) {
-        return {0, 0, d->cpu_req_valid, d->cpu_write_en, d->cpu_write_strb, d->cpu_req_addr, d->cpu_write_data, AXI_FAST, ""};
+        return {0, 0, d->cpu_req_valid, d->cpu_uncacheable, d->cpu_write_en, d->cpu_write_strb,
+                d->cpu_req_addr, d->cpu_write_data, AXI_FAST, FAULT_NONE, 0, ""};
     }
 
     static L1D_OutTx sample_out(const VL1D_Cache_64_dv* d) {
-        L1D_OutTx o; o.read_data = d->cpu_read_data; o.stall = d->dcache_stall; return o;
+        L1D_OutTx o;
+        o.read_data = d->cpu_read_data;
+        o.stall     = d->dcache_stall;
+        o.bus_fault = d->cpu_bus_fault;
+        return o;
     }
 
     static bool inputs_equal(const L1D_InTx& a, const L1D_InTx& b) {
-        return a.req_valid == b.req_valid && a.write_en == b.write_en && a.addr == b.addr &&
+        return a.req_valid == b.req_valid && a.uncacheable == b.uncacheable &&
+               a.write_en == b.write_en && a.addr == b.addr &&
                a.write_strb == b.write_strb && a.write_data == b.write_data;
     }
 };
@@ -365,34 +846,49 @@ int main(int argc, char** argv) {
     L1D_Cache_64_Checker   chk;
     dv::CycleTraceLogger   log;
 
-    const std::string hdr = "   Cycle    |  SeqID   |  Op   |  CPU Addr  | Strb |     CPU WData      ||     CPU RData      | Event & Verdict";
-    const std::string sep = "------------+----------+-------+------------+------+--------------------++--------------------+-------------------------";
-    if (!log.open(opt.trace_file_path, "L1D_Cache_64", opt.seed, hdr, sep, 128)) return 1;
+    const std::string hdr = "   Cycle    |  SeqID   |  Op   |  CPU Addr  | Strb |     CPU WData      ||     CPU RData      | Flt | Event & Verdict";
+    const std::string sep = "------------+----------+-------+------------+------+--------------------++--------------------+-----+-------------------------";
+    if (!log.open(opt.trace_file_path, "L1D_Cache_64", opt.seed, hdr, sep, 134)) return 1;
 
-    // Per-transaction AXI/VB flags tracked passively
-    bool tx_ar = false, tx_ar_w = false, tx_r_w = false, tx_vb_st = false, tx_vb_launch = false;
+    // Per-transaction AXI/VB/perf flags tracked passively
+    bool tx_ar = false, tx_ar_w = false, tx_r_w = false;
+    bool tx_uc_aw = false, tx_aw_w = false, tx_w_w = false, tx_b_w = false;
+    bool tx_axi_err = false, tx_vb_st = false, tx_vb_launch = false;
+    int  tx_perf_miss = 0;
 
     auto step = [&](bool is_rst) {
         sim.eval();
         auto in_s = in_mon.sample_input(sim.cycle, chk);
         if (is_rst) {
-            tx_ar = tx_ar_w = tx_r_w = tx_vb_st = tx_vb_launch = false;
+            tx_ar = tx_ar_w = tx_r_w = tx_uc_aw = tx_aw_w = tx_w_w = tx_b_w = false;
+            tx_axi_err = tx_vb_st = tx_vb_launch = false;
+            tx_perf_miss = 0;
         } else if (in_mon.new_launch_this_cycle) {
-            tx_ar = tx_ar_w = tx_r_w = tx_vb_st = false;
+            tx_ar = tx_ar_w = tx_r_w = tx_uc_aw = tx_aw_w = tx_w_w = tx_b_w = false;
+            tx_axi_err = tx_vb_st = false;
             tx_vb_launch = chk.vb_in_flight;
+            tx_perf_miss = 0;
         }
-        bool vb_now = chk.check_cycle_invariants(sim.dut.get(), in_s, sim.cycle);
+        auto obs = chk.check_cycle_invariants(sim.dut.get(), in_s, sim.cycle);
         if (!is_rst && in_s.req_valid) {
             if (sim.dut->m_axi_arvalid) { tx_ar = true; if (!sim.dut->m_axi_arready) tx_ar_w = true; }
             if (sim.dut->m_axi_rready && !sim.dut->m_axi_rvalid) tx_r_w = true;
-            if (vb_now) tx_vb_st = true;
+            if (obs.uc_aw_this_cycle) { tx_uc_aw = true; if (!sim.dut->m_axi_awready) tx_aw_w = true; }
+            if (chk.uc_wr_in_flight && sim.dut->m_axi_wvalid && !sim.dut->m_axi_wready) tx_w_w = true;
+            if (chk.uc_wr_in_flight && sim.dut->m_axi_bready && !sim.dut->m_axi_bvalid) tx_b_w = true;
+            if (obs.axi_err_this_cycle) tx_axi_err = true;
+            if (obs.vb_started) tx_vb_st = true;
+            if (sim.dut->perf_miss_pulse) tx_perf_miss++;
         }
 
         std::string v;
         L1D_OutTx out_s = L1D_PinAdapter::sample_out(sim.dut.get());
         out_s.seq_id = in_s.seq_id; out_s.complete_cycle = sim.cycle;
         out_s.latency_cycles = (in_s.seq_id > 0) ? (sim.cycle - in_s.start_cycle + 1) : 0;
+        out_s.perf_miss_cnt = tx_perf_miss;
         out_s.saw_axi_ar = tx_ar; out_s.saw_ar_wait = tx_ar_w; out_s.saw_r_wait = tx_r_w;
+        out_s.saw_axi_uc_aw = tx_uc_aw; out_s.saw_aw_wait = tx_aw_w; out_s.saw_w_wait = tx_w_w; out_s.saw_b_wait = tx_b_w;
+        out_s.saw_axi_err = tx_axi_err;
         out_s.saw_vb_started = tx_vb_st; out_s.vb_busy_at_launch = tx_vb_launch;
         out_s.completed_during_vb = chk.vb_in_flight;
         if (!is_rst && in_mon.in_flight && L1D_PinAdapter::is_complete(sim.dut.get())) {
@@ -402,14 +898,19 @@ int main(int argc, char** argv) {
         if (log.is_open()) {
             bool active = (!is_rst && in_s.req_valid);
             const std::string dash18 = "        -         ";
+            std::string op_str = "IDLE ";
+            if (active) {
+                if (in_s.uncacheable) op_str = in_s.write_en ? "UC_ST" : "UC_LD";
+                else                  op_str = in_s.write_en ? "STORE" : "LOAD ";
+            }
             std::ostringstream cols;
             cols << dv::fmt_seq_id(in_s.seq_id, is_rst)
-                 << "| " << (active ? (in_s.write_en ? "STORE" : "LOAD ") : "IDLE ")
+                 << "| " << op_str
                  << " | " << (active ? dv::fmt_hex32(in_s.addr) : "    -     ")
                  << " | " << ((active && in_s.write_en) ? dv::fmt_hex8(in_s.write_strb) : " -  ")
                  << " | " << ((active && in_s.write_en) ? dv::fmt_hex64(in_s.write_data) : dash18)
-                 << " || " << ((active && !in_s.write_en && !out_s.stall) ? dv::fmt_hex64(out_s.read_data) : dash18)
-                 << " |";
+                 << " || " << ((active && !in_s.write_en && !out_s.stall && !out_s.bus_fault) ? dv::fmt_hex64(out_s.read_data) : dash18)
+                 << " |  " << (active && !out_s.stall ? std::to_string(int(out_s.bus_fault)) : "-") << "  |";
             bool is_fail = dv::CycleTraceLogger::is_fail_verdict(v);
             if (is_rst && !is_fail) log.log_row(sim.cycle, true, "RESET", cols.str(), "DUT Reset");
             else if (!active && !is_fail) log.log_row(sim.cycle, true, "IDLE", cols.str(), "Idle");
@@ -428,7 +929,7 @@ int main(int argc, char** argv) {
 
     for (int r = 0; r < 3; ++r) { drv.drive_reset(); step(true); }
 
-    constexpr uint64_t MAX_CYCLES = 50000;
+    constexpr uint64_t MAX_CYCLES = 60000;
     while ((gen.has_next() || drv.tx_in_flight || drv.axi.busy() || chk.vb_in_flight) && sim.cycle < MAX_CYCLES) {
         drv.drive_cycle(gen, sim.cycle);
         step(false);
@@ -440,6 +941,8 @@ int main(int argc, char** argv) {
     dv::print_dv_summary("L1D_Cache_64", opt.seed, sim.cycle, chk.total_checked, chk.pass_count, chk.fail_count,
                          "verif/Memory/L1D_Cache_64/L1D_Cache_64.trace", {
                              {"Loads / Stores",   std::to_string(chk.load_checked) + " / " + std::to_string(chk.store_checked)},
+                             {"UC Ld / St",       std::to_string(chk.uc_loads) + " / " + std::to_string(chk.uc_stores)},
+                             {"Faults / Misses",  std::to_string(chk.bus_faults) + " / " + std::to_string(chk.perf_misses)},
                              {"AXI AR / AW / B",  std::to_string(chk.axi_ar) + " / " + std::to_string(chk.axi_aw) + " / " + std::to_string(chk.axi_b)},
                              {"Hits During VB",   std::to_string(chk.hits_during_vb)},
                              {"VB Full / Confl",  std::to_string(chk.vb_full_stalls) + " / " + std::to_string(chk.vb_conflicts)},

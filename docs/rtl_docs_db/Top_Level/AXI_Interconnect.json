@@ -3,10 +3,10 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/AXI_Interconnect.sv",
-  "file_sha256": "51ad209a0c541be15b9d9b73644011ba978ca78e5a5420f71195f0aa6a63ddba",
-  "module_sha256": "a9cd0aa8b757a478ca78f0e44f3a8d17354c72b5836993d4ae8bbe42b3a33299",
-  "last_updated": "2026-11-27 19:50 UTC",
-  "overview": "2-Master (`m_l1i`, `m_l1d`) by 2-Slave (`s_bootrom`, `s_mainmem`) AXI4 bus interconnect and arbiter. Implements strict-priority read address (`AR`) arbitration favoring the L1 Data Cache (`m_l1d`) over the L1 Instruction Cache (`m_l1i`), single-transaction-in-flight lockout (`read_in_flight`) until `rlast`, high-nibble address decoding (`0x0000_0000` for BootROM, `0x8000_0000` for Main Memory), Read Data (`R`) channel demultiplexing by `r_owner`, and direct Combinational routing of Write channels (`AW`, `W`, `B`) from `m_l1d` to `s_mainmem`.",
+  "file_sha256": "44b5a37400735fa7ed8f9727eb25e22827e2ddbd222c7d1d44d7e5e747929bda",
+  "module_sha256": "eb18ed4cebebe1c21cda506e3b4dc4678c490dbeaa26eb83185042f23d648816",
+  "last_updated": "2026-12-05 03:08 UTC",
+  "overview": "2-Master (`m_l1i`, `m_l1d`) by 8-Slave (`s_bootrom`, `s_clint`, `s_plic`, `s_uart`, `s_gpio`, `s_timer`, `s_spi`, `s_mainmem`) AXI4 crossbar with 64<->32 width conversion for `m_l1d` and an internal `DECERR` (`2'b11`) error responder for unmapped addresses and writes to read-only `s_bootrom`.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -14,23 +14,16 @@
         "instance_name": "bus_matrix_inst"
       }
     ],
-    "submodules": []
+    "submodules": [
+      {
+        "module_type": "AXI_Interconnect_core",
+        "instance_name": "u_core",
+        "description": "Flat-port 2-master by 8-slave AXI4 crossbar core implementing address decoding, arbitration, 64<->32 width conversion, and internal DECERR responder."
+      }
+    ]
   },
   "parameters": [],
-  "custom_types": [
-    {
-      "name": "r_owner_t",
-      "kind": "enum",
-      "definition": "enum logic { MASTER_L1D = 1'b0, MASTER_L1I = 1'b1 }",
-      "description": "1-bit enumeration tracking which cache master (`MASTER_L1D = 1'b0` or `MASTER_L1I = 1'b1`) owns the active in-flight AXI read burst."
-    },
-    {
-      "name": "ar_state_t",
-      "kind": "enum",
-      "definition": "enum logic [1:0] { IDLE, SERVE_L1D_AR, SERVE_L1I_AR }",
-      "description": "2-bit FSM state enumeration (`IDLE`, `SERVE_L1D_AR`, `SERVE_L1I_AR`) governing Read Address (`AR`) channel arbitration and slave handshake completion."
-    }
-  ],
+  "custom_types": [],
   "ports": [
     {
       "name": "clk",
@@ -68,6 +61,48 @@
       "description": "AXI4 master modport driving the on-chip Boot ROM slave mapped at `0x0000_0000` (`active_araddr[31:28] == 4'h0`)."
     },
     {
+      "name": "s_clint",
+      "direction": "interface",
+      "type": "axi4_if.master",
+      "width": "bus",
+      "description": "AXI4 master modport driving CLINT_AXI mapped at 0x0200_0000 - 0x0200_FFFF."
+    },
+    {
+      "name": "s_plic",
+      "direction": "interface",
+      "type": "axi4_if.master",
+      "width": "bus",
+      "description": "AXI4 master modport driving PLIC_AXI mapped at 0x0C00_0000 - 0x0CFF_FFFF."
+    },
+    {
+      "name": "s_uart",
+      "direction": "interface",
+      "type": "axi4_if.master",
+      "width": "bus",
+      "description": "AXI4 master modport driving UART_AXI mapped at 0x1000_0000 - 0x1000_FFFF."
+    },
+    {
+      "name": "s_gpio",
+      "direction": "interface",
+      "type": "axi4_if.master",
+      "width": "bus",
+      "description": "AXI4 master modport driving GPIO_AXI mapped at 0x1001_0000 - 0x1001_FFFF."
+    },
+    {
+      "name": "s_timer",
+      "direction": "interface",
+      "type": "axi4_if.master",
+      "width": "bus",
+      "description": "AXI4 master modport driving Timer_AXI mapped at 0x1002_0000 - 0x1002_FFFF."
+    },
+    {
+      "name": "s_spi",
+      "direction": "interface",
+      "type": "axi4_if.master",
+      "width": "bus",
+      "description": "AXI4 master modport driving SPI_AXI mapped at 0x1003_0000 - 0x1003_FFFF."
+    },
+    {
       "name": "s_mainmem",
       "direction": "interface",
       "type": "axi4_if.master",
@@ -76,6 +111,43 @@
     }
   ],
   "state_machines": [
+    {
+      "name": "target_t",
+      "state_enum": "enum logic [2:0] { TGT_BOOTROM = 3'd0, TGT_CLINT  = 3'd1, TGT_PLIC  = 3'd2, TGT_MAINMEM = 3'd3, TGT_ERR   = 3'd4 }",
+      "summary": "Target slave selection decoded from transaction address.",
+      "states": [
+        {
+          "name": "TGT_BOOTROM",
+          "encoding": "3'd0",
+          "behavior": "Selects s_bootrom for reads in 0x0000_0000 - 0x01FF_FFFF; writes remap to TGT_ERR.",
+          "transitions": "Combinational decode via decode_addr()."
+        },
+        {
+          "name": "TGT_CLINT",
+          "encoding": "3'd1",
+          "behavior": "Selects s_clint for 0x0200_0000 - 0x0200_FFFF.",
+          "transitions": "Combinational decode via decode_addr()."
+        },
+        {
+          "name": "TGT_PLIC",
+          "encoding": "3'd2",
+          "behavior": "Selects s_plic for 0x0C00_0000 - 0x0CFF_FFFF.",
+          "transitions": "Combinational decode via decode_addr()."
+        },
+        {
+          "name": "TGT_MAINMEM",
+          "encoding": "3'd3",
+          "behavior": "Selects s_mainmem for 0x8000_0000 - 0xFFFF_FFFF.",
+          "transitions": "Combinational decode via decode_addr()."
+        },
+        {
+          "name": "TGT_ERR",
+          "encoding": "3'd4",
+          "behavior": "Selects internal DECERR (2'b11) error responder for unmapped addresses and BootROM writes.",
+          "transitions": "Combinational decode via decode_addr()."
+        }
+      ]
+    },
     {
       "name": "r_owner_t",
       "state_enum": "enum logic { MASTER_L1D = 1'b0, MASTER_L1I = 1'b1 }",
@@ -97,14 +169,14 @@
     },
     {
       "name": "ar_state_t",
-      "state_enum": "enum logic [1:0] { IDLE, SERVE_L1D_AR, SERVE_L1I_AR }",
+      "state_enum": "enum logic [1:0] { AR_IDLE, SERVE_L1D_AR, SERVE_L1I_AR }",
       "summary": "Strict-priority Read Address (`AR`) channel arbiter FSM with single-outstanding-read lockout (`read_in_flight`).",
       "states": [
         {
-          "name": "IDLE",
+          "name": "AR_IDLE",
           "encoding": "0",
-          "behavior": "Deasserts `arready` to both masters and `arvalid` to both slaves while monitoring incoming read requests when `!read_in_flight`.",
-          "transitions": "If `m_l1d.arvalid && !read_in_flight`, transitions to `SERVE_L1D_AR` (L1D priority). Else if `m_l1i.arvalid && !read_in_flight`, transitions to `SERVE_L1I_AR`."
+          "behavior": "Waits for m_l1d.arvalid or m_l1i.arvalid while !read_in_flight (strict priority to m_l1d).",
+          "transitions": "AR_IDLE -> SERVE_L1D_AR or SERVE_L1I_AR when !read_in_flight."
         },
         {
           "name": "SERVE_L1D_AR",
@@ -117,6 +189,31 @@
           "encoding": "2",
           "behavior": "Routes `m_l1i.araddr` and `m_l1i.arlen` to the decoded slave (`s_bootrom` or `s_mainmem`) and asserts the target slave's `arvalid`.",
           "transitions": "When the targeted slave asserts `arready`, asserts `m_l1i.arready`, sets `read_in_flight <= 1'b1`, latches `r_owner <= MASTER_L1I`, and returns to `IDLE`."
+        }
+      ]
+    },
+    {
+      "name": "w_state_t",
+      "state_enum": "enum logic [1:0] { W_IDLE, W_DATA, W_RESP }",
+      "summary": "Write channel FSM routing m_l1d AW/W/B transactions to s_clint, s_plic, s_mainmem, or internal DECERR responder.",
+      "states": [
+        {
+          "name": "W_IDLE",
+          "encoding": "0",
+          "behavior": "Decodes m_l1d.awaddr and forwards AW to target slave (or accepts immediately for TGT_ERR).",
+          "transitions": "W_IDLE -> W_DATA on (m_l1d.awvalid && m_l1d.awready), latching w_target_q and clearing w_unpack_phase."
+        },
+        {
+          "name": "W_DATA",
+          "encoding": "1",
+          "behavior": "Unpacks each 64-bit m_l1d write beat into two 32-bit slave beats (lower then upper 32b).",
+          "transitions": "W_DATA -> W_RESP on (m_l1d.wvalid && w_slave_ready && m_l1d.wlast && w_unpack_phase)."
+        },
+        {
+          "name": "W_RESP",
+          "encoding": "2",
+          "behavior": "Routes target slave bvalid/bresp (or DECERR 2'b11 for TGT_ERR) back to m_l1d.",
+          "transitions": "W_RESP -> W_IDLE on (m_l1d.bvalid && m_l1d.bready)."
         }
       ]
     }
@@ -135,5 +232,5 @@
       "description": "Since `L1I_Cache` and `BootROM_AXI` are read-only, all AXI write channels (`AW`, `W`, `B`) are wired directly between `m_l1d` and `s_mainmem`, while `s_bootrom` write inputs (`awvalid`, `wvalid`) are tied off to zero."
     }
   ],
-  "documented_sha256": "a9cd0aa8b757a478ca78f0e44f3a8d17354c72b5836993d4ae8bbe42b3a33299"
+  "documented_sha256": "eb18ed4cebebe1c21cda506e3b4dc4678c490dbeaa26eb83185042f23d648816"
 }

@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/RISCV_Core.sv",
-  "file_sha256": "040f7913353c8b0d311ba7b35b692feeaf9a3d8d18fee4bb69e10fd46fa906f8",
-  "module_sha256": "f2f32bbbb4f14d76c0ecf4139ffbef5675ada3d0874124591b093ad0ac27cdde",
-  "last_updated": "2026-11-27 18:25 UTC",
+  "file_sha256": "6d257548e55cd030a29c1726dd0678c9945e74ddfb0b765e1e079ae93c031559",
+  "module_sha256": "b380c1e152411b747da0cc34a3f29b5bc7e808968dda04dd5adf870572e2a18e",
+  "last_updated": "2026-12-05 01:28 UTC",
   "overview": "Top-level 5-stage pipelined RISC-V processor core (IF, ID, EX, MEM, WB) implementing RV32IMFD instructions with integrated L1 Instruction Cache (`L1I_Cache`), 64-bit L1 Data Cache (`L1D_Cache_64`), on-chip AXI4 Boot ROM (`BootROM_AXI`), and an internal 2x2 AXI4 bus interconnect (`AXI_Interconnect`). Supports full integer and floating-point data forwarding from MEM and WB stages, hardware hazard detection with ripple stalls and pipeline flushes, and an external AXI4 master interface to main memory.",
   "hierarchy": {
     "instantiated_by": [
@@ -86,6 +86,11 @@
         "description": "Top-level RV32F/RV32D IEEE-754 Floating-Point Unit dispatching to `ACU_Core`, `FMA_Core`, and `DIV_SQRT_Core` with boundary operand latching and `fcsr` flag accumulation."
       },
       {
+        "module_type": "CSR_File",
+        "instance_name": "csr_file",
+        "description": "RISC-V Privileged v1.12 CSR bank at the MEM single commit point managing M/S/U privilege modes, trap delegation/vectoring, MRET/SRET, real IEEE-754 fcsr/frm/fflags, Sv32 satp, interrupt priority, and 64-bit mcycle/minstret/HPM counters."
+      },
+      {
         "module_type": "L1D_Cache_64",
         "instance_name": "l1_dcache_inst",
         "description": "4KB 4-way set-associative write-back L1 Data Cache with 64-bit datapath and AXI4 burst interface."
@@ -130,6 +135,83 @@
       "description": "Active-high core enable gating Program Counter (`pc_IF`) updates during normal instruction fetch."
     },
     {
+      "name": "msip_irq",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Machine software interrupt pending (CLINT)"
+    },
+    {
+      "name": "mtip_irq",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Machine timer interrupt pending (CLINT)"
+    },
+    {
+      "name": "meip_irq",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Machine external interrupt pending (PLIC)"
+    },
+    {
+      "name": "seip_irq",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Supervisor external interrupt pending (PLIC)"
+    },
+    {
+      "name": "mtime_in",
+      "direction": "input",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": "64-bit CLINT mtime for RO time/timeh CSRs"
+    },
+    {
+      "name": "ext_clint_bus",
+      "direction": "interface",
+      "type": "axi4_if.master",
+      "width": "bus",
+      "description": "AXI4 master bus exported from AXI_Interconnect to CLINT_AXI (0x0200_0000 - 0x0200_FFFF)."
+    },
+    {
+      "name": "ext_plic_bus",
+      "direction": "interface",
+      "type": "axi4_if.master",
+      "width": "bus",
+      "description": "AXI4 master bus exported from AXI_Interconnect to PLIC_AXI (0x0C00_0000 - 0x0CFF_FFFF)."
+    },
+    {
+      "name": "ext_uart_bus",
+      "direction": "interface",
+      "type": "axi4_if.master",
+      "width": "bus",
+      "description": "AXI4 master bus exported from AXI_Interconnect to UART_AXI (0x1000_0000 - 0x1000_FFFF)."
+    },
+    {
+      "name": "ext_gpio_bus",
+      "direction": "interface",
+      "type": "axi4_if.master",
+      "width": "bus",
+      "description": "AXI4 master bus exported from AXI_Interconnect to GPIO_AXI (0x1001_0000 - 0x1001_FFFF)."
+    },
+    {
+      "name": "ext_timer_bus",
+      "direction": "interface",
+      "type": "axi4_if.master",
+      "width": "bus",
+      "description": "AXI4 master bus exported from AXI_Interconnect to Timer_AXI (0x1002_0000 - 0x1002_FFFF)."
+    },
+    {
+      "name": "ext_spi_bus",
+      "direction": "interface",
+      "type": "axi4_if.master",
+      "width": "bus",
+      "description": "AXI4 master bus exported from AXI_Interconnect to SPI_AXI (0x1003_0000 - 0x1003_FFFF)."
+    },
+    {
       "name": "ext_mainmem_bus",
       "direction": "interface",
       "type": "axi4_if.master",
@@ -160,5 +242,5 @@
       "description": "Combines `l1i_stall` and `l1d_stall` into `l1_stall` to freeze pipeline stages during cache misses. Routes instruction fetches (`L1I_Cache`) and data accesses (`L1D_Cache_64`) through `AXI_Interconnect` to `BootROM_AXI` (`0x0000_0000`) or `ext_mainmem_bus` (`0x8000_0000`)."
     }
   ],
-  "documented_sha256": "f2f32bbbb4f14d76c0ecf4139ffbef5675ada3d0874124591b093ad0ac27cdde"
+  "documented_sha256": "b380c1e152411b747da0cc34a3f29b5bc7e808968dda04dd5adf870572e2a18e"
 }

@@ -15,6 +15,8 @@ Subcommands:
                                black-box DV flows, or RTL lint (scripts/run_verilator.py).
   sys-sim [opts]               Run scalable C++ system simulation suite on RISCV_SoC_Top
                                (scripts/run_sys_sim.py).
+  sby | formal [suites...]     Run SymbiYosys (sby) formal verification suites with
+                               compact live progress & mid-run failure alerts (scripts/run_sby.py).
   openram [opts]               Compile Sky130 SRAM macros via OpenRAM (scripts/run_openram.py).
   pathfinder [opts]            Generate .vscode/rtl.f, .slang/server.json, and
                                sv-pathfinder VS Code settings (alias: ide).
@@ -82,6 +84,7 @@ Usage:
   ./flow.py <verilog_file> [options]                (shorthand for librelane)
   ./flow.py verilator <module|tb.sv> [options]      (simulate with VCD waveform dump, DV, or lint)
   ./flow.py sys-sim [tests...] [options]            (run .S/.hex system simulation via tohost)
+  ./flow.py sby [suites...] [options]               (run SymbiYosys formal verification; alias: formal)
   ./flow.py openram <config.py> [options]           (compile Sky130 OpenRAM SRAM macro)
   ./flow.py pathfinder [options]                    (generate .vscode/rtl.f & sv-pathfinder config)
 
@@ -115,7 +118,7 @@ LibreLane Examples:
 
 
 def main():
-    setup_environment(PROJECT_ROOT)
+    env = setup_environment(PROJECT_ROOT)
 
     if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
         print_help()
@@ -128,26 +131,30 @@ def main():
     pathfinder_script = SCRIPTS_DIR / "setup_sv_pathfinder.py"
     verilator_script = SCRIPTS_DIR / "run_verilator.py"
     sys_sim_script = SCRIPTS_DIR / "run_sys_sim.py"
+    sby_script = SCRIPTS_DIR / "run_sby.py"
     openram_script = SCRIPTS_DIR / "run_openram.py"
 
     if cmd == "librelane":
-        proc = subprocess.run([sys.executable, str(librelane_script)] + args)
+        proc = subprocess.run([sys.executable, str(librelane_script)] + args, env=env)
         sys.exit(proc.returncode)
     elif cmd in ("pathfinder", "ide"):
-        proc = subprocess.run([sys.executable, str(pathfinder_script)] + args)
+        proc = subprocess.run([sys.executable, str(pathfinder_script)] + args, env=env)
         sys.exit(proc.returncode)
     elif cmd == "verilator":
-        proc = subprocess.run([sys.executable, str(verilator_script)] + args)
+        proc = subprocess.run([sys.executable, str(verilator_script)] + args, env=env)
         sys.exit(proc.returncode)
     elif cmd == "sys-sim":
-        proc = subprocess.run([sys.executable, str(sys_sim_script)] + args)
+        proc = subprocess.run([sys.executable, str(sys_sim_script)] + args, env=env)
+        sys.exit(proc.returncode)
+    elif cmd in ("sby", "formal"):
+        proc = subprocess.run([sys.executable, str(sby_script)] + args, env=env)
         sys.exit(proc.returncode)
     elif cmd == "openram":
-        proc = subprocess.run([sys.executable, str(openram_script)] + args)
+        proc = subprocess.run([sys.executable, str(openram_script)] + args, env=env)
         sys.exit(proc.returncode)
     elif cmd.endswith(".sv") or cmd.endswith(".v") or "/" in cmd or "\\" in cmd:
         # Shorthand: ./flow.py rtl/Execute/ALU.sv -> forwards directly to librelane
-        proc = subprocess.run([sys.executable, str(librelane_script), cmd] + args)
+        proc = subprocess.run([sys.executable, str(librelane_script), cmd] + args, env=env)
         sys.exit(proc.returncode)
     else:
         print(f"Unknown subcommand or file: '{cmd}'")

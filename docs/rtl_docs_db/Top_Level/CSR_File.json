@@ -1,0 +1,776 @@
+{
+  "module_name": "CSR_File",
+  "unit_kind": "module",
+  "category": "Top_Level",
+  "source_file": "rtl/Top_Level/CSR_File.sv",
+  "file_sha256": "7ea4aeb2109f3c40b4f8a0730a912e1bb37d4968dd22328c9454db45cc16220e",
+  "module_sha256": "2756eb06cf9427375e43a1b375f9b8aaa203f27b4d27681898d8bb9f1d859ab9",
+  "last_updated": "2026-12-04 03:05 UTC",
+  "overview": "RISC-V Privileged Specification v1.12 Control and Status Register (CSR) file for an RV32IMFD processor implementing Machine (M), Supervisor (S), and User (U) privilege modes. It provides combinational CSR reads and illegal-access checking (unimplemented address, privilege level, read-only write, TVM satp trap, and mcounteren/scounteren counter gating), synchronous Zicsr read-modify-write commits (RW/RS/RC), M/S trap delegation and Direct/Vectored trap target calculation, MRET/SRET privilege stack restoration, IEEE-754 floating-point fcsr/frm/fflags management, Sv32 satp storage, combinational interrupt priority resolution (M-mode over S-mode, External > Software > Timer), and 64-bit Zicntr/HPM performance counters (mcycle, minstret, mhpmcounter3/4) with unprivileged read-only shadows.",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_Core",
+        "instance_name": "csr_file"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [
+    {
+      "name": "HART_ID",
+      "kind": "parameter",
+      "type": "logic [31:0]",
+      "default": "32'd0",
+      "description": "Hardware thread ID exposed in read-only CSR mhartid (0xF14)."
+    },
+    {
+      "name": "PRIV_U",
+      "kind": "localparam",
+      "type": "logic [1:0]",
+      "default": "2'b00",
+      "description": "User privilege mode encoding (2'b00)."
+    },
+    {
+      "name": "PRIV_S",
+      "kind": "localparam",
+      "type": "logic [1:0]",
+      "default": "2'b01",
+      "description": "Supervisor privilege mode encoding (2'b01)."
+    },
+    {
+      "name": "PRIV_M",
+      "kind": "localparam",
+      "type": "logic [1:0]",
+      "default": "2'b11",
+      "description": "Machine privilege mode encoding (2'b11); reset default."
+    },
+    {
+      "name": "CSR_CMD_RW",
+      "kind": "localparam",
+      "type": "logic [1:0]",
+      "default": "2'b01",
+      "description": "CSRRW / CSRRWI write command: new_val = csr_wdata."
+    },
+    {
+      "name": "CSR_CMD_RS",
+      "kind": "localparam",
+      "type": "logic [1:0]",
+      "default": "2'b10",
+      "description": "CSRRS / CSRRSI set-bits command: new_val = csr_rdata | csr_wdata."
+    },
+    {
+      "name": "CSR_CMD_RC",
+      "kind": "localparam",
+      "type": "logic [1:0]",
+      "default": "2'b11",
+      "description": "CSRRC / CSRRCI clear-bits command: new_val = csr_rdata & ~csr_wdata."
+    },
+    {
+      "name": "MISA_VAL",
+      "kind": "localparam",
+      "type": "logic [31:0]",
+      "default": "32'h4014_1128",
+      "description": "Fixed misa value: MXL=1 (RV32, bits [31:30]=01) with extensions U(20), S(18), M(12), I(8), F(5), and D(3)."
+    },
+    {
+      "name": "MEDELEG_MASK",
+      "kind": "localparam",
+      "type": "logic [31:0]",
+      "default": "32'h0000_B3FF",
+      "description": "WARL writable mask for medeleg: delegatable exception causes 0..9, 12, 13, 15 (bit 11 M-mode ECALL hardwired 0)."
+    },
+    {
+      "name": "MIDELEG_MASK",
+      "kind": "localparam",
+      "type": "logic [31:0]",
+      "default": "32'h0000_0222",
+      "description": "WARL writable mask for mideleg: supervisor interrupts only \u2014 SSIP (bit 1), STIP (bit 5), SEIP (bit 9)."
+    },
+    {
+      "name": "MIE_MASK",
+      "kind": "localparam",
+      "type": "logic [31:0]",
+      "default": "32'h0000_0AAA",
+      "description": "WARL writable mask for mie: SSIE (1), MSIE (3), STIE (5), MTIE (7), SEIE (9), MEIE (11)."
+    },
+    {
+      "name": "COUNTEREN_MASK",
+      "kind": "localparam",
+      "type": "logic [31:0]",
+      "default": "32'h0000_001F",
+      "description": "WARL writable mask for mcounteren and scounteren: CY (0), TM (1), IR (2), HPM3 (3), HPM4 (4)."
+    },
+    {
+      "name": "CSR_FFLAGS",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'h001",
+      "description": "URW floating-point accrued exception flags CSR (bits [4:0]: NV, DZ, OF, UF, NX)."
+    },
+    {
+      "name": "CSR_FRM",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'h002",
+      "description": "URW floating-point dynamic rounding mode CSR (bits [2:0])."
+    },
+    {
+      "name": "CSR_FCSR",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'h003",
+      "description": "URW floating-point control and status CSR ({24'b0, frm[2:0], fflags[4:0]})."
+    },
+    {
+      "name": "CSR_SSTATUS",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'h100",
+      "description": "SRW supervisor status CSR (masked alias of mstatus: SD[31], MXR[19], SUM[18], FS[14:13], SPP[8], SPIE[5], SIE[1])."
+    },
+    {
+      "name": "CSR_SIE",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'h104",
+      "description": "SRW supervisor interrupt-enable CSR (masked view of mie & mideleg)."
+    },
+    {
+      "name": "CSR_STVEC",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'h105",
+      "description": "SRW supervisor trap handler base address and mode (Direct 2'b00 or Vectored 2'b01)."
+    },
+    {
+      "name": "CSR_SCOUNTEREN",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'h106",
+      "description": "SRW supervisor counter-enable register gating U-mode access to cycle/time/instret/hpmcounter3-4."
+    },
+    {
+      "name": "CSR_SSCRATCH",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'h140",
+      "description": "SRW 32-bit scratch register for supervisor trap handlers."
+    },
+    {
+      "name": "CSR_SEPC",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'h141",
+      "description": "SRW supervisor exception program counter (bits [1:0] hardwired to 2'b00 for IALIGN=32)."
+    },
+    {
+      "name": "CSR_SCAUSE",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'h142",
+      "description": "SRW supervisor trap cause register ({is_irq, 27'b0, cause[3:0]} on trap entry)."
+    },
+    {
+      "name": "CSR_STVAL",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'h143",
+      "description": "SRW supervisor bad address or faulting instruction value."
+    },
+    {
+      "name": "CSR_SIP",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'h144",
+      "description": "SRW supervisor interrupt-pending register (reads mip & mideleg; writes update SSIP bit 1 iff mideleg[1]=1)."
+    },
+    {
+      "name": "CSR_SATP",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'h180",
+      "description": "SRW supervisor address translation and protection register ({MODE[31], ASID[30:22], PPN[21:0]}); trapped in S-mode when mstatus.TVM=1."
+    },
+    {
+      "name": "CSR_MSTATUS",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'h300",
+      "description": "MRW machine status register containing SD, TSR, TW, TVM, MXR, SUM, MPRV, FS, MPP, SPP, MPIE, SPIE, MIE, and SIE."
+    },
+    {
+      "name": "CSR_MISA",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'h301",
+      "description": "MRW ISA and extensions register (WARL: reads MISA_VAL, writes ignored)."
+    },
+    {
+      "name": "CSR_MEDELEG",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'h302",
+      "description": "MRW machine exception delegation register (masked by MEDELEG_MASK)."
+    },
+    {
+      "name": "CSR_MIDELEG",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'h303",
+      "description": "MRW machine interrupt delegation register (masked by MIDELEG_MASK)."
+    },
+    {
+      "name": "CSR_MIE",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'h304",
+      "description": "MRW machine interrupt-enable register (masked by MIE_MASK)."
+    },
+    {
+      "name": "CSR_MTVEC",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'h305",
+      "description": "MRW machine trap-handler base address and mode (Direct 2'b00 or Vectored 2'b01)."
+    },
+    {
+      "name": "CSR_MCOUNTEREN",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'h306",
+      "description": "MRW machine counter-enable register gating S/U-mode access to unprivileged counters."
+    },
+    {
+      "name": "CSR_MSTATUSH",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'h310",
+      "description": "MRW upper machine status register (hardwired 32'h0 for little-endian RV32; writes ignored)."
+    },
+    {
+      "name": "CSR_MSCRATCH",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'h340",
+      "description": "MRW 32-bit scratch register for machine trap handlers."
+    },
+    {
+      "name": "CSR_MEPC",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'h341",
+      "description": "MRW machine exception program counter (bits [1:0] hardwired to 2'b00 for IALIGN=32)."
+    },
+    {
+      "name": "CSR_MCAUSE",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'h342",
+      "description": "MRW machine trap cause register ({is_irq, 27'b0, cause[3:0]} on trap entry)."
+    },
+    {
+      "name": "CSR_MTVAL",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'h343",
+      "description": "MRW machine bad address or faulting instruction value."
+    },
+    {
+      "name": "CSR_MIP",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'h344",
+      "description": "MRW machine interrupt-pending register (HW-driven MEIP/MTIP/MSIP + SW-writable SEIP_sw/STIP/SSIP)."
+    },
+    {
+      "name": "CSR_MCYCLE",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'hB00",
+      "description": "MRW lower 32 bits of 64-bit cycle counter mcycle."
+    },
+    {
+      "name": "CSR_MINSTRET",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'hB02",
+      "description": "MRW lower 32 bits of 64-bit retired instruction counter minstret."
+    },
+    {
+      "name": "CSR_MHPMCOUNTER3",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'hB03",
+      "description": "MRW lower 32 bits of 64-bit L1I miss counter mhpmcounter3."
+    },
+    {
+      "name": "CSR_MHPMCOUNTER4",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'hB04",
+      "description": "MRW lower 32 bits of 64-bit L1D miss counter mhpmcounter4."
+    },
+    {
+      "name": "CSR_MCYCLEH",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'hB80",
+      "description": "MRW upper 32 bits of 64-bit cycle counter mcycle."
+    },
+    {
+      "name": "CSR_MINSTRETH",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'hB82",
+      "description": "MRW upper 32 bits of 64-bit retired instruction counter minstret."
+    },
+    {
+      "name": "CSR_MHPMCOUNTER3H",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'hB83",
+      "description": "MRW upper 32 bits of 64-bit L1I miss counter mhpmcounter3."
+    },
+    {
+      "name": "CSR_MHPMCOUNTER4H",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'hB84",
+      "description": "MRW upper 32 bits of 64-bit L1D miss counter mhpmcounter4."
+    },
+    {
+      "name": "CSR_CYCLE",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'hC00",
+      "description": "URO read-only shadow of mcycle[31:0] (gated by mcounteren[0]/scounteren[0])."
+    },
+    {
+      "name": "CSR_TIME",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'hC01",
+      "description": "URO read-only shadow of mtime_in[31:0] (gated by mcounteren[1]/scounteren[1])."
+    },
+    {
+      "name": "CSR_INSTRET",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'hC02",
+      "description": "URO read-only shadow of minstret[31:0] (gated by mcounteren[2]/scounteren[2])."
+    },
+    {
+      "name": "CSR_HPMCOUNTER3",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'hC03",
+      "description": "URO read-only shadow of mhpmcounter3[31:0] (gated by mcounteren[3]/scounteren[3])."
+    },
+    {
+      "name": "CSR_HPMCOUNTER4",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'hC04",
+      "description": "URO read-only shadow of mhpmcounter4[31:0] (gated by mcounteren[4]/scounteren[4])."
+    },
+    {
+      "name": "CSR_CYCLEH",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'hC80",
+      "description": "URO read-only shadow of mcycle[63:32] (gated by mcounteren[0]/scounteren[0])."
+    },
+    {
+      "name": "CSR_TIMEH",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'hC81",
+      "description": "URO read-only shadow of mtime_in[63:32] (gated by mcounteren[1]/scounteren[1])."
+    },
+    {
+      "name": "CSR_INSTRETH",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'hC82",
+      "description": "URO read-only shadow of minstret[63:32] (gated by mcounteren[2]/scounteren[2])."
+    },
+    {
+      "name": "CSR_HPMCOUNTER3H",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'hC83",
+      "description": "URO read-only shadow of mhpmcounter3[63:32] (gated by mcounteren[3]/scounteren[3])."
+    },
+    {
+      "name": "CSR_HPMCOUNTER4H",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'hC84",
+      "description": "URO read-only shadow of mhpmcounter4[63:32] (gated by mcounteren[4]/scounteren[4])."
+    },
+    {
+      "name": "CSR_MVENDORID",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'hF11",
+      "description": "MRO machine vendor ID register (hardwired 32'h0)."
+    },
+    {
+      "name": "CSR_MARCHID",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'hF12",
+      "description": "MRO machine architecture ID register (hardwired 32'h0)."
+    },
+    {
+      "name": "CSR_MIMPID",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'hF13",
+      "description": "MRO machine implementation ID register (hardwired 32'h0000_0001)."
+    },
+    {
+      "name": "CSR_MHARTID",
+      "kind": "localparam",
+      "type": "logic [11:0]",
+      "default": "12'hF14",
+      "description": "MRO hardware thread ID register (returns HART_ID parameter)."
+    }
+  ],
+  "custom_types": [],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock (rising-edge triggered)."
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high synchronous reset. Resets priv_mode_out to M-mode (2'b11), mstatus.FS to 2'b11 (Dirty/Enabled, so SD=1), and all other CSRs/counters to 0."
+    },
+    {
+      "name": "csr_addr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[11:0]",
+      "description": "12-bit CSR address (instr[31:20]). Bits [11:10]==2'b11 indicate read-only CSRs; bits [9:8] indicate minimum required privilege level."
+    },
+    {
+      "name": "csr_req",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Combinational CSR access request; enables csr_illegal evaluation."
+    },
+    {
+      "name": "csr_we",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Combinational CSR write intent (1 for CSRRW/I; 1 for CSRRS/C/SI/CI only when rs1/uimm != 0). Gates read-only write violation checks and synchronous CSR writes."
+    },
+    {
+      "name": "csr_cmd",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "CSR ALU operation: 2'b01=RW (write csr_wdata), 2'b10=RS (csr_rdata | csr_wdata), 2'b11=RC (csr_rdata & ~csr_wdata). Any other value leaves csr_rdata unchanged."
+    },
+    {
+      "name": "csr_wdata",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "32-bit CSR write operand (rs1 register value or zero-extended 5-bit uimm)."
+    },
+    {
+      "name": "csr_commit",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Synchronous commit strobe. Performs CSR register write on posedge clk when csr_commit && csr_we && !csr_illegal (and neither trap_valid, mret_valid, nor sret_valid is asserted)."
+    },
+    {
+      "name": "csr_rdata",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "Combinational current value of the CSR addressed by csr_addr (returns 32'h0 for unimplemented addresses)."
+    },
+    {
+      "name": "csr_illegal",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Combinational illegal CSR access indicator, asserted iff csr_req=1 and any legality check fails."
+    },
+    {
+      "name": "trap_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Synchronous trap entry strobe in MEM stage (highest priority over mret_valid, sret_valid, and csr_commit)."
+    },
+    {
+      "name": "trap_is_irq",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Trap type: 1 = asynchronous interrupt, 0 = synchronous exception. Sets MSB [31] of mcause/scause and selects mideleg vs. medeleg and vectored mode eligibility."
+    },
+    {
+      "name": "trap_cause",
+      "direction": "input",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "4-bit exception or interrupt cause code (0..15)."
+    },
+    {
+      "name": "trap_pc",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "PC of faulting or interrupted instruction, saved to mepc or sepc with bits [1:0] cleared to 2'b00."
+    },
+    {
+      "name": "trap_tval",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "Auxiliary trap value (faulting address or illegal instruction word) saved to mtval or stval."
+    },
+    {
+      "name": "mret_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Synchronous MRET commit strobe: restores priv_mode from MPP, MIE from MPIE, sets MPIE=1 and MPP=U, and clears MPRV if previous MPP != M."
+    },
+    {
+      "name": "sret_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Synchronous SRET commit strobe: restores priv_mode from {0, SPP}, SIE from SPIE, sets SPIE=1, SPP=0, and clears MPRV=0."
+    },
+    {
+      "name": "trap_target_pc",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "Combinational trap handler PC computed from active tvec (stvec if trap_to_smode else mtvec): BASE ({tvec[31:2], 2'b00}) for Direct mode or exceptions; BASE + 4*trap_cause for Vectored mode (tvec[1:0]==2'b01) interrupts."
+    },
+    {
+      "name": "trap_to_smode",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Combinational delegation indicator: 1 iff (priv_mode_out != PRIV_M) && (trap_is_irq ? mideleg[trap_cause] : medeleg[trap_cause])."
+    },
+    {
+      "name": "mepc_out",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "Current mepc register value (MRET return target PC, always 4-byte aligned)."
+    },
+    {
+      "name": "sepc_out",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "Current sepc register value (SRET return target PC, always 4-byte aligned)."
+    },
+    {
+      "name": "msip_irq",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Machine software interrupt pending input (from CLINT), reflected directly in mip[3]."
+    },
+    {
+      "name": "mtip_irq",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Machine timer interrupt pending input (from CLINT), reflected directly in mip[7]."
+    },
+    {
+      "name": "meip_irq",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Machine external interrupt pending input (from PLIC), reflected directly in mip[11]."
+    },
+    {
+      "name": "seip_irq",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Supervisor external interrupt pending input (from PLIC), ORed with software-writable mip_seip_sw in mip[9]."
+    },
+    {
+      "name": "irq_pending",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Combinational flag: 1 when at least one pending interrupt is enabled for the current privilege mode."
+    },
+    {
+      "name": "irq_cause",
+      "direction": "output",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "Combinational cause code of the highest-priority enabled pending interrupt (0 when irq_pending=0)."
+    },
+    {
+      "name": "irq_to_smode",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Combinational flag: 1 when the highest-priority enabled pending interrupt is delegated to S-mode."
+    },
+    {
+      "name": "fpu_fflags_we",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Synchronous strobe to OR fpu_fflags_in into fflags on posedge clk (overridden if an explicit CSR write to fflags/fcsr commits in the same cycle)."
+    },
+    {
+      "name": "fpu_fflags_in",
+      "direction": "input",
+      "type": "logic",
+      "width": "[4:0]",
+      "description": "5-bit IEEE-754 accrued exception flags {NV, DZ, OF, UF, NX} from a retiring FPU instruction."
+    },
+    {
+      "name": "frm_out",
+      "direction": "output",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "Current dynamic FP rounding mode (fcsr[7:5]), driven directly to the FPU."
+    },
+    {
+      "name": "instret_inc",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Synchronous pulse incrementing 64-bit minstret by 1 on posedge clk (unless overridden by a CSR write to minstret/minstreth in the same cycle)."
+    },
+    {
+      "name": "l1i_miss_inc",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Synchronous pulse incrementing 64-bit mhpmcounter3 (L1I cache misses) by 1 on posedge clk."
+    },
+    {
+      "name": "l1d_miss_inc",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Synchronous pulse incrementing 64-bit mhpmcounter4 (L1D cache misses) by 1 on posedge clk."
+    },
+    {
+      "name": "mtime_in",
+      "direction": "input",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": "Live 64-bit mtime value from CLINT, exposed combinatorially through URO CSRs time (0xC01) and timeh (0xC81)."
+    },
+    {
+      "name": "priv_mode_out",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Current architectural privilege mode (2'b00=U, 2'b01=S, 2'b11=M)."
+    },
+    {
+      "name": "satp_out",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "Current Sv32 satp register value ({MODE[31], ASID[30:22], PPN[21:0]})."
+    },
+    {
+      "name": "mstatus_sum_out",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Current mstatus.SUM bit (bit 18; Permit Supervisor User Memory access)."
+    },
+    {
+      "name": "mstatus_mxr_out",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Current mstatus.MXR bit (bit 19; Make eXecutable Readable)."
+    },
+    {
+      "name": "mstatus_tvm_out",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Current mstatus.TVM bit (bit 20; Trap Virtual Memory)."
+    },
+    {
+      "name": "mstatus_tw_out",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Current mstatus.TW bit (bit 21; Timeout Wait)."
+    },
+    {
+      "name": "mstatus_tsr_out",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Current mstatus.TSR bit (bit 22; Trap SRET)."
+    },
+    {
+      "name": "mstatus_mprv_out",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Current mstatus.MPRV bit (bit 17; Modify PRiVilege)."
+    },
+    {
+      "name": "mstatus_mpp_out",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Current mstatus.MPP field (bits [12:11]; Machine Previous Privilege)."
+    }
+  ],
+  "state_machines": [],
+  "datapath_and_logic": [
+    {
+      "title": "Reset State & WARL Register Semantics",
+      "description": "On synchronous active-high reset: priv_mode_out resets to PRIV_M (2'b11), mstatus.FS resets to 2'b11 (so mstatus.SD=1 and mstatus reads 32'h8000_6000, sstatus reads 32'h8000_6000), and all other writable CSRs and 64-bit counters reset to 0. WARL masking rules on write: (1) mstatus.MPP coerces reserved 2'b10 to PRIV_U (2'b00); (2) mstatus.SD is read-only (FS == 2'b11); (3) sstatus reads mstatus & 32'h800C_6122 and writes only bits {19,18,14,13,8,5,1}; (4) mtvec/stvec coerce MODE[1:0] != 2'b01 to 2'b00 (Direct); (5) mepc/sepc hardwire bits [1:0] to 2'b00; (6) medeleg masks with 32'h0000_B3FF, mideleg with 32'h0000_0222, mie with 32'h0000_0AAA, mcounteren/scounteren with 32'h0000_001F; (7) sie reads mie & mideleg and updates only bits in mideleg & 32'h0000_0AAA; (8) mip reads {20'b0, meip_irq, 1'b0, seip_irq | mip_seip_sw, 1'b0, mtip_irq, 1'b0, mip_stip, 1'b0, msip_irq, 1'b0, mip_ssip, 1'b0}, and M-mode writes update only SSIP(1), STIP(5), and SEIP_sw(9); (9) sip reads mip & mideleg and S-mode writes update only SSIP(1) iff mideleg[1]==1; (10) misa (32'h4014_1128) and mstatush (32'h0) ignore writes."
+    },
+    {
+      "title": "Combinational CSR Illegal Access Checking",
+      "description": "When csr_req=1, csr_illegal is asserted if any of five conditions holds: (1) csr_addr is not in the implemented CSR table; (2) priv_mode_out < csr_addr[9:8] (insufficient privilege); (3) csr_we==1 && csr_addr[11:10]==2'b11 (write attempt to read-only CSR \u2014 note CSRRS/CSRRC with rs1==0 or CSRRSI/CSRRCI with uimm==0 drive csr_we=0 and therefore do not trap on RO CSRs); (4) csr_addr==12'h180 (satp) && priv_mode_out==PRIV_S && mstatus.TVM==1; (5) csr_addr is an unprivileged counter shadow (0xC00..0xC04 or 0xC80..0xC84, index idx=csr_addr[2:0]) and either (priv_mode_out==PRIV_S && !mcounteren[idx]) or (priv_mode_out==PRIV_U && (!mcounteren[idx] || !scounteren[idx])). When csr_req=0, csr_illegal is 0."
+    },
+    {
+      "title": "Interrupt Priority Resolution",
+      "description": "Combinational interrupt arbitration follows RISC-V Priv v1.12 Section 3.1.9. M-mode global enable is m_global_ie = (priv_mode_out != PRIV_M) || mstatus.MIE; S-mode global enable is s_global_ie = (priv_mode_out == PRIV_U) || (priv_mode_out == PRIV_S && mstatus.SIE). Eligible M-mode interrupts are m_irqs = m_global_ie ? (mip & mie & ~mideleg) : 0; eligible S-mode interrupts are s_irqs = s_global_ie ? (mip & mie & mideleg) : 0. Any non-zero m_irqs takes strict priority over s_irqs (irq_to_smode=0) with descending priority MEI(11) > MSI(3) > MTI(7) > SEI(9) > SSI(1) > STI(5). Otherwise if s_irqs != 0, irq_to_smode=1 with descending priority SEI(9) > SSI(1) > STI(5)."
+    },
+    {
+      "title": "Trap Entry, Delegation, Vectoring & MRET/SRET",
+      "description": "Combinational trap_to_smode = (priv_mode_out != PRIV_M) && (trap_is_irq ? mideleg[trap_cause] : medeleg[trap_cause]). Active vector register is active_tvec = trap_to_smode ? stvec : mtvec; trap_target_pc = (trap_is_irq && active_tvec[1:0]==2'b01) ? ({active_tvec[31:2], 2'b00} + {26'b0, trap_cause, 2'b00}) : {active_tvec[31:2], 2'b00}. On posedge clk, state update priority is trap_valid > mret_valid > sret_valid > (csr_commit && csr_we && !csr_illegal). Trap entry to S-mode saves sepc={trap_pc[31:2],2'b00}, scause={trap_is_irq,27'b0,trap_cause}, stval=trap_tval, SPIE=SIE, SIE=0, SPP=priv_mode[0], priv_mode=PRIV_S; trap entry to M-mode saves mepc, mcause, mtval, MPIE=MIE, MIE=0, MPP=priv_mode, priv_mode=PRIV_M. MRET restores priv_mode=MPP, MIE=MPIE, MPIE=1, MPP=PRIV_U, and clears MPRV=0 if previous MPP != PRIV_M. SRET restores priv_mode={1'b0, SPP}, SIE=SPIE, SPIE=1, SPP=0, and clears MPRV=0."
+    },
+    {
+      "title": "64-Bit Performance Counters & FPU Flag Accumulation",
+      "description": "Every non-reset posedge clk increments mcycle by 1, and conditionally increments minstret (on instret_inc), mhpmcounter3 (on l1i_miss_inc), and mhpmcounter4 (on l1d_miss_inc) with full 64-bit carry across low/high halves. If software explicitly writes the low or high 32-bit half of a counter via a committing CSR write in the same cycle, the written 32-bit half takes the CSR write value while the unwritten half retains its incremented value (if a 32-bit rollover occurred on that edge, the high half reflects the carry unless explicitly written). Similarly, fpu_fflags_we ORs fpu_fflags_in into fflags on every non-reset clock, unless an explicit CSR write to fflags (0x001) or fcsr (0x003) commits in the same cycle, in which case the CSR write value wins."
+    }
+  ],
+  "documented_sha256": "2756eb06cf9427375e43a1b375f9b8aaa203f27b4d27681898d8bb9f1d859ab9"
+}

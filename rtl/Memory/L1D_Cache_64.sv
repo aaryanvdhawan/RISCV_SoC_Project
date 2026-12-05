@@ -8,14 +8,17 @@ module L1D_Cache_64 #(
     input  logic                  clk,
     input  logic                  reset,
 
-    // CPU Interface (100% unchanged port list for future LSQ)
+    // CPU Interface
     input  logic [ADDR_WIDTH-1:0] cpu_req_addr,
     input  logic                  cpu_req_valid,
+    input  logic                  cpu_uncacheable, // 1 = uncacheable MMIO bypass (non-allocating single-beat AXI4)
     input  logic                  cpu_write_en,
     input  logic [(DATA_WIDTH/8)-1:0] cpu_write_strb,
     input  logic [DATA_WIDTH-1:0] cpu_write_data,
     output logic [DATA_WIDTH-1:0] cpu_read_data,
     output logic                  dcache_stall,
+    output logic                  cpu_bus_fault,   // 1-cycle pulse on AXI RRESP/BRESP != OKAY (with dcache_stall=0)
+    output logic                  perf_miss_pulse, // 1-cycle pulse when a cacheable request misses in TAG_CHECK
 
     // AXI4 Manager Interface
     // Write Address Channel
@@ -89,12 +92,12 @@ module L1D_Cache_64 #(
         end
     endgenerate
 
-    // Unused tie-off for response / sub-word bits
+    // Unused tie-off for sub-word address bits
     logic _unused_l1d;
-    assign _unused_l1d = &{1'b0, m_axi_bresp, m_axi_rresp, cpu_req_addr[WORD_BITS-1:0]};
+    assign _unused_l1d = &{1'b0, cpu_req_addr[WORD_BITS-1:0]};
 
-    // Main Cache & Refill FSM States (Parallel Tag + Data SRAM lookup in IDLE -> TAG_CHECK)
-    typedef enum logic [2:0] {
+    // Main Cache, Refill & Uncacheable MMIO Bypass FSM States
+    typedef enum logic [3:0] {
         IDLE,
         TAG_CHECK,
         VB_CAP_0,
@@ -102,7 +105,13 @@ module L1D_Cache_64 #(
         VB_COMMIT,
         AXI_AR_START,
         AXI_R_WAIT,
-        ALLOCATE
+        ALLOCATE,
+        UC_AR_START,
+        UC_R_WAIT,
+        UC_AW_START,
+        UC_W_WAIT,
+        UC_B_WAIT,
+        UC_RESP
     } state_t;
 
     // Decoupled 1-Entry Writeback Victim Buffer FSM States
@@ -119,6 +128,11 @@ module L1D_Cache_64 #(
     vb_state_t                vb_state;
     beat_t                    beat_count;
     beat_t                    vb_beat_count;
+
+    // Bus-fault latches & uncacheable read buffer
+    logic                     refill_err_q;
+    logic                     uc_err_q;
+    logic [DATA_WIDTH-1:0]    uc_rdata_q;
 
     // Unreset request & datapath capture registers (strictly gated by FSM states)
     logic [TAG_BITS-1:0]      req_tag_reg;
@@ -141,7 +155,7 @@ module L1D_Cache_64 #(
     logic vb_busy;
     logic vb_addr_conflict;
     assign vb_busy          = (vb_state != VB_IDLE);
-    assign vb_addr_conflict = vb_busy && (vb_addr == m_axi_araddr);
+    assign vb_addr_conflict = vb_busy && (vb_addr == {req_tag_reg, req_index_reg, {OFFSET_BITS{1'b0}}});
 
     // --- Synchronous Tag SRAM (1 x 64 x 88b = 4 Ways x 22-bit Tags, per-way masked) ---
     logic        tag_cs_n;
@@ -229,7 +243,7 @@ module L1D_Cache_64 #(
 
         case (state)
             IDLE: begin
-                if (cpu_req_valid) begin
+                if (cpu_req_valid && !cpu_uncacheable) begin
                     // Parallel Tag SRAM + 4-way speculative Data SRAM read
                     tag_cs_n = 1'b0;
                     tag_we_n = 1'b1;
@@ -286,12 +300,14 @@ module L1D_Cache_64 #(
             end
 
             ALLOCATE: begin
-                // Write new 22-bit tag into victim_way_reg slice of Tag SRAM
-                tag_cs_n  = 1'b0;
-                tag_we_n  = 1'b0;
-                tag_wmask = 4'b0001 << victim_way_reg;
-                tag_addr  = req_index_reg;
-                tag_din   = {4{req_tag_reg}};
+                if (!refill_err_q) begin
+                    // Write new 22-bit tag into victim_way_reg slice of Tag SRAM
+                    tag_cs_n  = 1'b0;
+                    tag_we_n  = 1'b0;
+                    tag_wmask = 4'b0001 << victim_way_reg;
+                    tag_addr  = req_index_reg;
+                    tag_din   = {4{req_tag_reg}};
+                end
             end
 
             default: ;
@@ -320,6 +336,8 @@ module L1D_Cache_64 #(
             vb_state      <= VB_IDLE;
             beat_count    <= '0;
             vb_beat_count <= '0;
+            refill_err_q  <= 1'b0;
+            uc_err_q      <= 1'b0;
             for (int i = 0; i < WAYS; i++) begin
                 for (int j = 0; j < SETS; j++) begin
                     valid[i][j] <= 1'b0;
@@ -328,11 +346,16 @@ module L1D_Cache_64 #(
             end
             for (int j = 0; j < SETS; j++) plru[j] <= 3'b000;
         end else begin
-            // --- 1. Main Cache & Refill FSM ---
+            // --- 1. Main Cache, Refill & Uncacheable MMIO FSM ---
             case (state)
                 IDLE: begin
                     if (cpu_req_valid) begin
-                        state <= TAG_CHECK;
+                        if (cpu_uncacheable) begin
+                            uc_err_q <= 1'b0;
+                            state    <= cpu_write_en ? UC_AW_START : UC_AR_START;
+                        end else begin
+                            state <= TAG_CHECK;
+                        end
                     end
                 end
 
@@ -370,37 +393,89 @@ module L1D_Cache_64 #(
                 end
 
                 VB_COMMIT: begin
+                    // Evicted line now owned by victim buffer; clear cache metadata immediately
+                    valid[victim_way_reg][req_index_reg] <= 1'b0;
+                    dirty[victim_way_reg][req_index_reg] <= 1'b0;
                     state <= AXI_AR_START;
                 end
 
                 // REFILL SEQUENCE (Read Priority Over Writes, guarded by vb_addr_conflict)
                 AXI_AR_START: begin
                     if (!vb_addr_conflict && m_axi_arready) begin
-                        state      <= AXI_R_WAIT;
-                        beat_count <= '0;
+                        state        <= AXI_R_WAIT;
+                        beat_count   <= '0;
+                        refill_err_q <= 1'b0;
                     end
                 end
 
                 AXI_R_WAIT: begin
                     if (m_axi_rvalid) begin
+                        if (m_axi_rresp != 2'b00) begin
+                            refill_err_q <= 1'b1;
+                        end
                         if (m_axi_rlast) state <= ALLOCATE;
                         else beat_count <= beat_count + beat_t'(1);
                     end
                 end
 
                 ALLOCATE: begin
-                    valid[victim_way_reg][req_index_reg] <= 1'b1;
-                    dirty[victim_way_reg][req_index_reg] <= 1'b0;
+                    if (!refill_err_q) begin
+                        valid[victim_way_reg][req_index_reg] <= 1'b1;
+                        dirty[victim_way_reg][req_index_reg] <= 1'b0;
 
-                    case (victim_way_reg)
-                        2'd0: begin plru[req_index_reg][0] <= 1'b1; plru[req_index_reg][1] <= 1'b1; end
-                        2'd1: begin plru[req_index_reg][0] <= 1'b1; plru[req_index_reg][1] <= 1'b0; end
-                        2'd2: begin plru[req_index_reg][0] <= 1'b0; plru[req_index_reg][2] <= 1'b1; end
-                        2'd3: begin plru[req_index_reg][0] <= 1'b0; plru[req_index_reg][2] <= 1'b0; end
-                        default: ;
-                    endcase
+                        case (victim_way_reg)
+                            2'd0: begin plru[req_index_reg][0] <= 1'b1; plru[req_index_reg][1] <= 1'b1; end
+                            2'd1: begin plru[req_index_reg][0] <= 1'b1; plru[req_index_reg][1] <= 1'b0; end
+                            2'd2: begin plru[req_index_reg][0] <= 1'b0; plru[req_index_reg][2] <= 1'b1; end
+                            2'd3: begin plru[req_index_reg][0] <= 1'b0; plru[req_index_reg][2] <= 1'b0; end
+                            default: ;
+                        endcase
+                    end else begin
+                        // Invalidate victim way since AXI_R_WAIT overwrote its Data SRAM beats
+                        valid[victim_way_reg][req_index_reg] <= 1'b0;
+                        dirty[victim_way_reg][req_index_reg] <= 1'b0;
+                    end
+                    refill_err_q <= 1'b0;
+                    state        <= IDLE;
+                end
 
-                    state <= IDLE;
+                // UNCACHEABLE MMIO SINGLE-BEAT READ PATH (waits for victim buffer drain)
+                UC_AR_START: begin
+                    if (!vb_busy && m_axi_arready) begin
+                        state <= UC_R_WAIT;
+                    end
+                end
+
+                UC_R_WAIT: begin
+                    if (m_axi_rvalid) begin
+                        uc_err_q <= (m_axi_rresp != 2'b00);
+                        state    <= UC_RESP;
+                    end
+                end
+
+                // UNCACHEABLE MMIO SINGLE-BEAT WRITE PATH (waits for victim buffer drain)
+                UC_AW_START: begin
+                    if (!vb_busy && m_axi_awready) begin
+                        state <= UC_W_WAIT;
+                    end
+                end
+
+                UC_W_WAIT: begin
+                    if (m_axi_wready) begin
+                        state <= UC_B_WAIT;
+                    end
+                end
+
+                UC_B_WAIT: begin
+                    if (m_axi_bvalid) begin
+                        uc_err_q <= (m_axi_bresp != 2'b00);
+                        state    <= UC_RESP;
+                    end
+                end
+
+                UC_RESP: begin
+                    uc_err_q <= 1'b0;
+                    state    <= IDLE;
                 end
 
                 default: state <= IDLE;
@@ -466,9 +541,13 @@ module L1D_Cache_64 #(
             vb_data[127:64] <= sram_dout[victim_way_reg];
             vb_addr         <= {evict_tag_reg, req_index_reg, {OFFSET_BITS{1'b0}}};
         end
+
+        if (state == UC_R_WAIT && m_axi_rvalid) begin
+            uc_rdata_q <= m_axi_rdata;
+        end
     end
 
-    // Output Logic (1-hot way mux, fully decoupled from cpu_req_addr via Tag SRAM boundary)
+    // Output Logic (1-hot way mux or uncacheable read data)
     always_comb begin
         cpu_read_data = '0;
         if (state == TAG_CHECK && !req_write_en_reg) begin
@@ -479,36 +558,50 @@ module L1D_Cache_64 #(
                 hit_ways[3]: cpu_read_data = sram_dout[3];
                 default:     cpu_read_data = '0;
             endcase
+        end else if (state == UC_RESP && !req_write_en_reg && !uc_err_q) begin
+            cpu_read_data = uc_rdata_q;
         end
     end
 
+    assign cpu_bus_fault   = ((state == ALLOCATE) && refill_err_q) || ((state == UC_RESP) && uc_err_q);
+    assign perf_miss_pulse = (state == TAG_CHECK) && !hit;
+
     assign dcache_stall  = (state == IDLE)      ? cpu_req_valid :
                            (state == TAG_CHECK) ? !hit :
+                           (state == ALLOCATE)  ? !refill_err_q :
+                           (state == UC_RESP)   ? 1'b0 :
                                                   1'b1;
 
-    // AXI Master Static Routing
-    assign m_axi_araddr  = {req_tag_reg, req_index_reg, {OFFSET_BITS{1'b0}}};
-    assign m_axi_awaddr  = vb_addr;
+    // AXI Master Routing (Cacheable 2-beat bursts vs. Uncacheable 1-beat MMIO)
+    wire [ADDR_WIDTH-1:0] uc_word_addr = {req_tag_reg, req_index_reg, req_offset_reg, {WORD_BITS{1'b0}}};
+    wire                  uc_ar_active = (state == UC_AR_START) && !vb_busy;
+    wire                  uc_aw_active = (state == UC_AW_START) && !vb_busy;
 
-    // Control Handshakes
-    assign m_axi_awvalid = (vb_state == VB_AW_START);
-    assign m_axi_wvalid  = (vb_state == VB_W_WAIT);
-    assign m_axi_bready  = (vb_state == VB_B_WAIT);
-    assign m_axi_arvalid = (state == AXI_AR_START) && !vb_addr_conflict;
-    assign m_axi_rready  = (state == AXI_R_WAIT);
+    assign m_axi_araddr  = uc_ar_active ? uc_word_addr
+                                        : {req_tag_reg, req_index_reg, {OFFSET_BITS{1'b0}}};
+    assign m_axi_awaddr  = uc_aw_active ? uc_word_addr : vb_addr;
+
+    // Control Handshakes (VB and UC_AW/W/B are mutually exclusive via !vb_busy)
+    assign m_axi_awvalid = (vb_state == VB_AW_START) || uc_aw_active;
+    assign m_axi_wvalid  = (vb_state == VB_W_WAIT)   || (state == UC_W_WAIT);
+    assign m_axi_bready  = (vb_state == VB_B_WAIT)   || (state == UC_B_WAIT);
+    assign m_axi_arvalid = ((state == AXI_AR_START) && !vb_addr_conflict) || uc_ar_active;
+    assign m_axi_rready  = (state == AXI_R_WAIT) || (state == UC_R_WAIT);
 
     // Burst Configuration
-    assign m_axi_awlen   = 8'($unsigned(AXI_BEATS - 1));
+    assign m_axi_awlen   = uc_aw_active ? 8'd0 : 8'($unsigned(AXI_BEATS - 1));
     assign m_axi_awsize  = 3'($unsigned($clog2(DATA_BYTES)));
     assign m_axi_awburst = 2'b01; // INCR
 
-    assign m_axi_arlen   = 8'($unsigned(AXI_BEATS - 1));
+    assign m_axi_arlen   = uc_ar_active ? 8'd0 : 8'($unsigned(AXI_BEATS - 1));
     assign m_axi_arsize  = 3'($unsigned($clog2(DATA_BYTES)));
     assign m_axi_arburst = 2'b01; // INCR
 
-    // Write Data Multiplexer (from decoupled 128-bit victim buffer)
-    assign m_axi_wdata   = (vb_beat_count == 1'b0) ? vb_data[63:0] : vb_data[127:64];
-    assign m_axi_wstrb   = {DATA_BYTES{1'b1}};
-    assign m_axi_wlast   = (vb_state == VB_W_WAIT) && (vb_beat_count == beat_t'(AXI_BEATS - 1));
+    // Write Data Multiplexer (uncacheable single beat vs. decoupled 128-bit victim buffer)
+    assign m_axi_wdata   = (state == UC_W_WAIT) ? req_write_data_reg
+                                                : ((vb_beat_count == 1'b0) ? vb_data[63:0] : vb_data[127:64]);
+    assign m_axi_wstrb   = (state == UC_W_WAIT) ? req_write_strb_reg : {DATA_BYTES{1'b1}};
+    assign m_axi_wlast   = (state == UC_W_WAIT) ||
+                           ((vb_state == VB_W_WAIT) && (vb_beat_count == beat_t'(AXI_BEATS - 1)));
 
 endmodule

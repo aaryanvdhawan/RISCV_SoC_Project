@@ -3,10 +3,10 @@
   "unit_kind": "module",
   "category": "Decode",
   "source_file": "rtl/Decode/ControlUnit.sv",
-  "file_sha256": "3fdd0f5ddcbb5a2532055668e178a3ffe849c11dbb9bc9d21b295583e7461f6b",
-  "module_sha256": "f4c82d4f1e5910eab0fa5837d8810dd3175e3daba65d72dbbb2cc84da1496133",
-  "last_updated": "2026-11-26 05:30 UTC",
-  "overview": "Purely combinational primary instruction decoder in the ID stage. Decodes the 7-bit `opcode` and 7-bit `funct7` fields to generate integer and floating-point register write enables (`regWrite`, `FpRegWrite`), memory write enable (`memWrite`), branch/jump flags (`branch`, `jump`), operand/immediate mux selectors (`aluSrc`, `ImmSrc`, `ResultSrc`), `aluOp`, `fpuOp`, single/double precision select (`fpPrecision`), and exact source-register-file usage flags (`uses_int_rs1/2`, `uses_fp_rs1/2/3`) for `HazardUnit`.",
+  "file_sha256": "341de7373877687067618da6d20164091711b180d12904f635429e80483a155b",
+  "module_sha256": "16bb8d1fcd6f3922a5614fe8bca0ace73bc1296aa574075fb30308ceb9782c36",
+  "last_updated": "2026-12-04 03:05 UTC",
+  "overview": "Purely combinational primary instruction decoder in the ID stage for RV32IMFD + Zicsr + Zifencei + Privileged v1.12. Decodes `opcode`, `funct7`, `funct3`, `rs1`, `rs2`, `rd`, and `funct12` to generate integer and floating-point register write enables (`regWrite`, `FpRegWrite`), memory write enable (`memWrite`), branch/jump flags (`branch`, `jump`), operand/immediate mux selectors (`aluSrc`, `ImmSrc`, `ResultSrc`), `aluOp`, `fpuOp`, single/double precision select (`fpPrecision`), exact source-register-file usage flags (`uses_int_rs1/2`, `uses_fp_rs1/2/3`), `SYSTEM`/`MISC-MEM` control strobes (`csr_op_valid`, `csr_cmd`, `csr_use_imm`, `csr_we`, `sys_ecall`, `sys_ebreak`, `sys_mret`, `sys_sret`, `sys_wfi`, `sys_sfence_vma`, `sys_fence_i`), and full `illegal_instr` detection.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -32,6 +32,41 @@
       "type": "logic",
       "width": "[6:0]",
       "description": "7-bit instruction function field (`instr_ID[31:25]`) used to distinguish FP comparisons/conversions targeting integer `rd` and single vs. double FP precision (`funct7[1:0]`)."
+    },
+    {
+      "name": "funct3",
+      "direction": "input",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "3-bit instruction function field (`instr_ID[14:12]`) used to validate legal Load/Store/Branch/JALR/OP-FP/FMA/MISC-MEM/SYSTEM encodings and select CSR/rounding sub-operations."
+    },
+    {
+      "name": "rs1",
+      "direction": "input",
+      "type": "logic",
+      "width": "[4:0]",
+      "description": "5-bit source register 1 / CSR uimm field (`instr_ID[19:15]`) used to validate zero-field privileged instructions and determine `csr_we` for `CSRRS`/`CSRRC`/`CSRRSI`/`CSRRCI`."
+    },
+    {
+      "name": "rs2",
+      "direction": "input",
+      "type": "logic",
+      "width": "[4:0]",
+      "description": "5-bit source register 2 / FP sub-operation modifier (`instr_ID[24:20]`) used to validate legal `FCVT`, `FSQRT`, `FMV`, and `FCLASS` encodings."
+    },
+    {
+      "name": "rd",
+      "direction": "input",
+      "type": "logic",
+      "width": "[4:0]",
+      "description": "5-bit destination register field (`instr_ID[11:7]`) checked to be zero for `ECALL`, `EBREAK`, `MRET`, `SRET`, `WFI`, and `SFENCE.VMA`."
+    },
+    {
+      "name": "funct12",
+      "direction": "input",
+      "type": "logic",
+      "width": "[11:0]",
+      "description": "12-bit upper instruction field (`instr_ID[31:20]`) used to decode privileged `SYSTEM` instructions (`ECALL`, `EBREAK`, `MRET`, `SRET`, `WFI`)."
     },
     {
       "name": "regWrite",
@@ -80,7 +115,7 @@
       "direction": "output",
       "type": "logic",
       "width": "[2:0]",
-      "description": "3-bit write-back result multiplexer selector (`000`=ALU, `001`=Memory read data, `010`=`PC+4`, `011`=`imm` for LUI, `100`=FPU result)."
+      "description": "3-bit write-back result multiplexer selector (`000`=ALU, `001`=Memory read data, `010`=`PC+4`, `011`=`imm` for LUI, `100`=FPU result, `101`=CSR read data)."
     },
     {
       "name": "jump",
@@ -144,6 +179,90 @@
       "type": "logic",
       "width": "1",
       "description": "Asserted when the instruction reads floating-point source register `rs3` (R4-type `FMADD`/`FMSUB`/`FNMSUB`/`FNMADD`)."
+    },
+    {
+      "name": "csr_op_valid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Valid CSRRW/RS/RC/RWI/RSI/RCI instruction"
+    },
+    {
+      "name": "csr_cmd",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "2'b01=RW, 2'b10=RS, 2'b11=RC"
+    },
+    {
+      "name": "csr_use_imm",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "1 = immediate uimm[4:0] (rs1 field), 0 = rs1 register"
+    },
+    {
+      "name": "csr_we",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "1 = writes CSR (RW/RWI always; RS/RC/RSI/RCI iff rs1!=0)"
+    },
+    {
+      "name": "sys_ecall",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "ECALL instruction"
+    },
+    {
+      "name": "sys_ebreak",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "EBREAK instruction"
+    },
+    {
+      "name": "sys_mret",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "MRET instruction"
+    },
+    {
+      "name": "sys_sret",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "SRET instruction"
+    },
+    {
+      "name": "sys_wfi",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "WFI instruction"
+    },
+    {
+      "name": "sys_sfence_vma",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "SFENCE.VMA instruction"
+    },
+    {
+      "name": "sys_fence_i",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "FENCE.I instruction"
+    },
+    {
+      "name": "illegal_instr",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "1 = illegal/unrecognized RV32IMFD+Priv encoding"
     }
   ],
   "state_machines": [],
@@ -155,6 +274,11 @@
     {
       "section": "RV32FD Floating-Point Routing & Source-Usage Classification",
       "description": "Supports `LOAD-FP` (`0000111`), `STORE-FP` (`0100111`), `OP-FP` (`1010011`, requiring `funct7[1] == 1'b0`), and R4-type FMA instructions (`1000011`..`1001111`). Asserts integer `regWrite` (instead of `FpRegWrite`) for `FEQ`/`FLT`/`FLE` (`5'b10100`), `FCVT.W(U).*` (`5'b11000`), and `FMV.X.W`/`FCLASS` (`5'b11100`), restricts `FMV.W.X` (`5'b11110`) to Single precision (`funct7[1:0] == 2'b00`), and sets `uses_int_*`/`uses_fp_*` flags so `HazardUnit` avoids false cross-register-file load-use stalls."
+    },
+    {
+      "section": "SYSTEM, MISC-MEM & Illegal Instruction Decoding",
+      "description": "Decodes `MISC-MEM` (`7'b0001111`: `FENCE` as legal NOP, `FENCE.I` asserting `sys_fence_i`) and `SYSTEM` (`7'b1110011`: `funct3==000` for `ECALL`, `EBREAK`, `MRET`, `SRET`, `WFI`, and `SFENCE.VMA`; `funct3` in `{001,010,011,101,110,111}` for `CSRRW/RS/RC/RWI/RSI/RCI` driving `ResultSrc=3'b101`, `regWrite=1`, `csr_cmd=funct3[1:0]`, `csr_use_imm=funct3[2]`, `csr_we=(funct3[1:0]==01)||(rs1!=0)`). Asserts `illegal_instr=1` (while suppressing all architectural write enables) for any unrecognized opcode, invalid `funct3`/`funct7`/`rs2` sub-encoding, reserved rounding mode (`3'b101`/`3'b110`), or reserved `SYSTEM` encoding."
     }
-  ]
+  ],
+  "documented_sha256": "16bb8d1fcd6f3922a5614fe8bca0ace73bc1296aa574075fb30308ceb9782c36"
 }

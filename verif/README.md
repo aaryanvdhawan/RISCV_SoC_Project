@@ -35,10 +35,11 @@ Every unit testbench (`verif/<Stage>/<Module>/<Module>_tb.cpp`) follows a decoup
 
 ---
 
-## 2.5 Unit DV vs. System-Simulation Boundary
+## 2.5 Unit DV vs. Formal vs. System-Simulation Boundary
 
-- **Unit DV (`verif/<Stage>/<Module>/`)**: Reserved for complex datapath, stateful memory, and architectural privilege/bus blocks (`FPU`, `ACU_Core`, `FMA_Core`, `DIV_SQRT_Core`, `RV32M`, `L1I_Cache`, `L1D_Cache_64`, `CSR_File`, future `CLINT_AXI`/`PLIC_AXI`/`L2_Cache`/`TLB`/`PTW`).
-- **System Simulation (`verif/System/RISCV_SoC_sim.cpp` + `tests/isa/*.S`)**: Primary verification vehicle for control & pipeline glue (`ControlUnit`, `HazardUnit`, `SignExtend`, `RegFile`, `FP_RegFile`, forwarding/stall/branch-flush/trap-flush integration) via `./flow.py sys-sim --all-modes`, alongside legacy `Testbenches/RISCV_Core_InOrder_tb.sv`.
+- **Unit DV (`verif/<Stage>/<Module>/`)**: Reserved for datapath, stateful memory, and register-rich peripheral/privilege blocks (**13** verified units: `FPU`, `ACU_Core`, `FMA_Core`, `DIV_SQRT_Core`, `RV32M`, `L1I_Cache`, `L1D_Cache_64`, `CSR_File`, `CLINT_AXI`, `PLIC_AXI`, `UART_AXI`, `Timer_AXI`, `SPI_AXI`; future Step 3 targets: `L2_Cache`, `PTW`).
+- **Formal Verification (`verif/formal/<Module>/`)**: Approved substitute for exhaustive C++ DV on control-, arbiter-, and protocol-centric modules (`AXI_Interconnect`, `PLIC_AXI`, `GPIO_AXI`) via `./flow.py sby` (SymbiYosys `sby` + `z3`, run locally outside sandbox).
+- **System Simulation (`verif/System/RISCV_SoC_sim.cpp` + `tests/isa/*.S`)**: Primary verification vehicle for control & pipeline glue (`ControlUnit`, `HazardUnit`, `SignExtend`, `RegFile`, `FP_RegFile`, forwarding/stall/branch-flush/trap-flush integration, and SoC-level IRQ/MMIO routing) via `./flow.py sys-sim --all-modes` (**27/27 PASS** across `01`–`09_mmio_peripherals.S`), alongside legacy `Testbenches/RISCV_Core_InOrder_tb.sv`.
 
 ---
 
@@ -103,28 +104,38 @@ CCACHE_DISABLE=1 ./flow.py verilator Testbenches/RISCV_Core_InOrder_tb.sv --no-v
 Every `dv_manager.py run` and `regress` merges per-seed event counters into **`verif/coverage_db.json`** and automatically refreshes the tables below. Both **Latest Run** (for immediate coverage-hole detection) and **Lifetime Cumulative** counts (persistent across the project) are tracked.
 
 <!-- COVERAGE:START -->
-*Last Updated:* `2026-12-04 02:25:35 UTC` *(auto-updated by `dv_manager.py` from `verif/coverage_db.json`)*
+*Last Updated:* `2026-12-05 01:29:16 UTC` *(auto-updated by `dv_manager.py` from `verif/coverage_db.json`)*
 
 ### Project-Wide Lifetime Totals
 
 | Metric | Cumulative Lifetime Count |
 | :--- | ---: |
-| **Total Regression Runs** | `7` |
-| **Total Seeds Executed** | `70` |
-| **Total Sequences Verified** | `42,946` |
-| **Total Simulation Cycles** | `259,888` |
+| **Total Regression Runs** | `53` |
+| **Total Seeds Executed** | `502` |
+| **Total Sequences Verified** | `233,984` |
+| **Total Simulation Cycles** | `5,425,886` |
 
 ### Per-Module Coverage & Event Counters
 
 | Stage | Module | Latest Seeds | Latest Bins (Goal Met / Total) | Latest Seqs | Lifetime Seeds | Lifetime Seqs | Lifetime Cycles | Holes |
 | :--- | :--- | :---: | :---: | ---: | ---: | ---: | ---: | :---: |
-| `Execute` | **`ACU_Core`** | `10/10` | `20/20` (100%) | `14,899` | `10` | `14,899` | `39,239` | ✅ `0` |
-| `Execute` | **`DIV_SQRT_Core`** | `10/10` | `17/17` (100%) | `5,703` | `10` | `5,703` | `87,330` | ✅ `0` |
-| `Execute` | **`FMA_Core`** | `10/10` | `19/19` (100%) | `7,642` | `10` | `7,642` | `38,541` | ✅ `0` |
-| `Execute` | **`FPU`** | `10/10` | `12/12` (100%) | `2,812` | `10` | `2,812` | `24,513` | ✅ `0` |
-| `Execute` | **`RV32M`** | `10/10` | `11/11` (100%) | `5,794` | `10` | `5,794` | `38,690` | ✅ `0` |
-| `Fetch` | **`L1I_Cache`** | `10/10` | `6/6` (100%) | `2,950` | `10` | `2,950` | `14,152` | ✅ `0` |
-| `Memory` | **`L1D_Cache_64`** | `10/10` | `11/11` (100%) | `3,146` | `10` | `3,146` | `17,423` | ✅ `0` |
+| `Execute` | **`ACU_Core`** | `10/10` | `20/20` (100%) | `14,203` | `20` | `29,102` | `76,451` | ✅ `0` |
+| `Execute` | **`DIV_SQRT_Core`** | `10/10` | `17/17` (100%) | `5,540` | `20` | `11,243` | `171,054` | ✅ `0` |
+| `Execute` | **`FMA_Core`** | `10/10` | `19/19` (100%) | `8,381` | `20` | `16,023` | `81,898` | ✅ `0` |
+| `Execute` | **`FPU`** | `10/10` | `12/12` (100%) | `3,188` | `20` | `6,000` | `51,721` | ✅ `0` |
+| `Execute` | **`RV32M`** | `10/10` | `11/11` (100%) | `5,889` | `20` | `11,683` | `78,188` | ✅ `0` |
+| `Fetch` | **`L1I_Cache`** | `10/10` | `11/11` (100%) | `3,224` | `102` | `31,519` | `203,770` | ✅ `0` |
+| `Memory` | **`L1D_Cache_64`** | `10/10` | `18/18` (100%) | `4,288` | `123` | `48,719` | `337,185` | ✅ `0` |
+| `Top_Level` | **`CLINT_AXI`** | `10/10` | `6/6` (100%) | `3,160` | `31` | `13,445` | `24,795` | ✅ `0` |
+| `Top_Level` | **`CSR_File`** | `10/10` | `30/30` (100%) | `8,956` | `21` | `18,968` | `19,635` | ✅ `0` |
+| `Top_Level` | **`PLIC_AXI`** | `10/10` | `15/16` (94%) | `2,097` | `21` | `4,440` | `15,138` | ⚠️ `1` |
+| `Top_Level` | **`SPI_AXI`** | `10/10` | `39/39` (100%) | `4,644` | `30` | `13,585` | `4,218,388` | ✅ `0` |
+| `Top_Level` | **`Timer_AXI`** | `10/10` | `36/36` (100%) | `4,736` | `32` | `15,411` | `51,083` | ✅ `0` |
+| `Top_Level` | **`UART_AXI`** | `10/10` | `36/36` (100%) | `3,231` | `42` | `13,846` | `96,580` | ✅ `0` |
 
-> All defined event bins across all verified modules meet their target goals (`0` coverage holes).
+#### Active Coverage Holes (Latest Run Below Goal)
+
+| Module | Event Bin | Hits / Goal |
+| :--- | :--- | :---: |
+| `PLIC_AXI` | `reset/mid_flight` | `0 / 1` |
 <!-- COVERAGE:END -->

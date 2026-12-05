@@ -49,7 +49,8 @@
 #      - LibreLane      : github:librelane/librelane (latest GitHub release tag,
 #                         or --librelane-ref; fallback overlay disables iverilog
 #                         check suite if local sandbox/WSL tests fail)
-#      - Extra EDA tools: github:fossi-foundation/nix-eda#{yosys,magic,netgen}
+#      - Extra EDA tools: github:fossi-foundation/nix-eda#{yosys,yosys-sby,magic,netgen}
+#      - Formal Solvers : nixpkgs#{z3,bitwuzla} (for SymbiYosys / sby)
 #   4. OpenRAM & Sky130 PDK Collateral ($OPENRAM_DIR, $PDK_ROOT):
 #      - OpenRAM Source : https://github.com/VLSIDA/OpenRAM.git (depth=1)
 #                         (populates its Nix devShell venv at
@@ -644,16 +645,30 @@ EOF
     fi
 fi
 
-# Expose standalone Yosys, Magic, and Netgen directly on PATH via FOSSi's nix-eda
-# flake (LibreLane bundles its own copies, while env.sh and manual flows use these).
-info "Installing standalone Yosys, Magic, and Netgen into Nix profile for env.sh..."
-for eda_pkg in yosys magic netgen; do
-    if [[ "$SKIP_UNINSTALL" -eq 1 ]] && command -v "$eda_pkg" >/dev/null 2>&1; then
-        info "Existing '${eda_pkg}' found ($(command -v "$eda_pkg")); skipping Nix profile add (--skip-uninstall)."
+# Expose standalone Yosys, SymbiYosys (sby), Magic, and Netgen directly on PATH
+# via FOSSi's nix-eda flake (LibreLane bundles its own copies, while env.sh and
+# manual/formal flows use these).
+info "Installing standalone Yosys, SymbiYosys (sby), Magic, and Netgen into Nix profile..."
+for eda_pkg in yosys yosys-sby magic netgen; do
+    pkg_bin="$eda_pkg"
+    [[ "$eda_pkg" == "yosys-sby" ]] && pkg_bin="sby"
+    if [[ "$SKIP_UNINSTALL" -eq 1 ]] && command -v "$pkg_bin" >/dev/null 2>&1; then
+        info "Existing '${pkg_bin}' found ($(command -v "$pkg_bin")); skipping Nix profile add (--skip-uninstall)."
         continue
     fi
     nix profile add --accept-flake-config --cores "$JOBS" --max-jobs 1 "github:fossi-foundation/nix-eda#${eda_pkg}" || \
         warn "Optional nix-eda package '${eda_pkg}' failed to install; LibreLane still bundles its own tools."
+done
+
+# Expose SMT solvers (Z3, Bitwuzla) for SymbiYosys formal verification (verif/formal/).
+info "Installing formal SMT solvers (z3, bitwuzla) into Nix profile..."
+for solver_pkg in z3 bitwuzla; do
+    if [[ "$SKIP_UNINSTALL" -eq 1 ]] && command -v "$solver_pkg" >/dev/null 2>&1; then
+        info "Existing '${solver_pkg}' found ($(command -v "$solver_pkg")); skipping Nix profile add (--skip-uninstall)."
+        continue
+    fi
+    nix profile add --accept-flake-config --cores "$JOBS" --max-jobs 1 "nixpkgs#${solver_pkg}" || \
+        warn "Optional formal solver '${solver_pkg}' failed to install."
 done
 
 source_nix_env
@@ -754,6 +769,7 @@ echo "  PDK_ROOT     = \$PDK_ROOT"
 echo "  OPENRAM_HOME = \$OPENRAM_HOME"
 echo "  Verilator    = \$(command -v verilator 2>/dev/null || echo 'not found')"
 echo "  Yosys        = \$(command -v yosys 2>/dev/null || echo 'not found')"
+echo "  SymbiYosys   = \$(command -v sby 2>/dev/null || echo 'not found')"
 echo "  LibreLane    = \$(command -v librelane 2>/dev/null || echo 'not found')"
 EOF
 chmod +x "$REPO_ROOT/env.sh"

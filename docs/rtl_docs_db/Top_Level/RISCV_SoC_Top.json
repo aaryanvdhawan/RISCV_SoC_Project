@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/RISCV_SoC_Top.sv",
-  "file_sha256": "5d8a8274d06e7da5870f1855efee12b4a0f98fa8cebefcfba0a99f32e6ac72b0",
-  "module_sha256": "7e483c07b46c02eee0477db1941aaf97c2f93958fb66ab39c940536a88a1bf1d",
-  "last_updated": "2026-11-26 05:30 UTC",
+  "file_sha256": "79c156ca476feff4fe82133e371bcbc910a856a547514d2c17a2c7ccecf2e202",
+  "module_sha256": "45244a4534f454b3e085533707db434acc966b9e9eaeee828fe02eb39335e0b5",
+  "last_updated": "2026-12-05 01:15 UTC",
   "overview": "Synthesizable flat-port top-level wrapper around `RISCV_Core` (`u_riscv_core`). Instantiates an internal `axi4_if` (`ext_mainmem_bus`) and flattens all five AXI4 master channels (AR, R, AW, W, B) to standard top-level Verilog ports so Yosys (`read_slang`) and ASIC synthesis flows (LibreLane) can elaborate `RISCV_Core` as a child scope without a top-level SystemVerilog interface port.",
   "hierarchy": {
     "instantiated_by": [],
@@ -14,6 +14,66 @@
         "module_type": "axi4_if",
         "instance_name": "ext_mainmem_bus",
         "description": "Internal AXI4 bus interface bridging the flattened top-level `m_axi_*` ports to `RISCV_Core.ext_mainmem_bus`."
+      },
+      {
+        "module_type": "axi4_if",
+        "instance_name": "ext_clint_bus",
+        "description": "Internal AXI4 bus connecting RISCV_Core.ext_clint_bus to CLINT_AXI."
+      },
+      {
+        "module_type": "axi4_if",
+        "instance_name": "ext_plic_bus",
+        "description": "Internal AXI4 bus connecting RISCV_Core.ext_plic_bus to PLIC_AXI."
+      },
+      {
+        "module_type": "axi4_if",
+        "instance_name": "ext_uart_bus",
+        "description": "Internal AXI4 bus connecting RISCV_Core.ext_uart_bus to UART_AXI."
+      },
+      {
+        "module_type": "axi4_if",
+        "instance_name": "ext_gpio_bus",
+        "description": "Internal AXI4 bus connecting RISCV_Core.ext_gpio_bus to GPIO_AXI."
+      },
+      {
+        "module_type": "axi4_if",
+        "instance_name": "ext_timer_bus",
+        "description": "Internal AXI4 bus connecting RISCV_Core.ext_timer_bus to Timer_AXI."
+      },
+      {
+        "module_type": "axi4_if",
+        "instance_name": "ext_spi_bus",
+        "description": "Internal AXI4 bus connecting RISCV_Core.ext_spi_bus to SPI_AXI."
+      },
+      {
+        "module_type": "CLINT_AXI",
+        "instance_name": "u_clint",
+        "description": "Core-Local Interruptor driving msip_irq, mtip_irq, and 64-bit mtime_val into RISCV_Core."
+      },
+      {
+        "module_type": "PLIC_AXI",
+        "instance_name": "u_plic",
+        "description": "Platform-Level Interrupt Controller driving meip_irq and seip_irq into RISCV_Core."
+      },
+      {
+        "module_type": "UART_AXI",
+        "instance_name": "u_uart",
+        "description": "Full-duplex 8N1 UART peripheral mapped at 0x1000_0000 driving uart_tx and PLIC IRQ source 1."
+      },
+      {
+        "module_type": "GPIO_AXI",
+        "instance_name": "u_gpio",
+        "description": "32-bit GPIO controller mapped at 0x1001_0000 driving gpio_out/gpio_oe and PLIC IRQ source 2."
+      },
+      {
+        "module_type": "Timer_AXI",
+        "instance_name": "u_timer",
+        "description": "32-bit GP timer/PWM peripheral mapped at 0x1002_0000 driving pwm_out and PLIC IRQ source 3."
+      },
+      {
+        "module_type": "SPI_AXI",
+        "instance_name": "u_spi",
+        "description": "SPI Master peripheral mapped at 0x1003_0000 driving spi_sclk/mosi/cs_n and PLIC IRQ source 4."
       },
       {
         "module_type": "RISCV_Core",
@@ -207,6 +267,76 @@
       "type": "logic",
       "width": "1",
       "description": "AXI4 Write Response channel ready strobe from `ext_mainmem_bus.bready`."
+    },
+    {
+      "name": "uart_tx",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Serial UART transmit output from u_uart."
+    },
+    {
+      "name": "uart_rx",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Serial UART receive input to u_uart."
+    },
+    {
+      "name": "gpio_in",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "32-bit external GPIO input bus routed to u_gpio."
+    },
+    {
+      "name": "gpio_out",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "32-bit external GPIO output data bus driven by u_gpio."
+    },
+    {
+      "name": "gpio_oe",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "32-bit external GPIO output-enable bus driven by u_gpio."
+    },
+    {
+      "name": "pwm_out",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Timer PWM output pin driven by u_timer."
+    },
+    {
+      "name": "spi_sclk",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "SPI Master serial clock output driven by u_spi."
+    },
+    {
+      "name": "spi_mosi",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "SPI Master-Out Slave-In output driven by u_spi."
+    },
+    {
+      "name": "spi_miso",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "SPI Master-In Slave-Out input routed to u_spi."
+    },
+    {
+      "name": "spi_cs_n",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-low SPI chip select output driven by u_spi."
     }
   ],
   "state_machines": [],
@@ -215,5 +345,6 @@
       "section": "Pure Combinational AXI4 Interface Flattening",
       "description": "Continuously maps all master-driven (`araddr`, `arlen`, `arvalid`, `rready`, `awaddr`, `awlen`, `awvalid`, `wdata`, `wlast`, `wvalid`, `wstrb`, `bready`) and slave-driven (`arready`, `rdata`, `rlast`, `rvalid`, `rresp`, `awready`, `wready`, `bresp`, `bvalid`) signals between `ext_mainmem_bus` and flat top-level pins with zero added latency."
     }
-  ]
+  ],
+  "documented_sha256": "45244a4534f454b3e085533707db434acc966b9e9eaeee828fe02eb39335e0b5"
 }

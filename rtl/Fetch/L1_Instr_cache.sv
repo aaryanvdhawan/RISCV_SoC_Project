@@ -7,8 +7,11 @@ module L1I_Cache (
     input  logic [31:0]  cpu_pc,
     input  logic [31:0]  cpu_next_pc,     // Lookahead PC for synchronous SRAM & tag read (0-cycle hit)
     input  logic         cpu_req_valid,
+    input  logic         cache_inv_all,   // Synchronous full cache invalidation strobe (FENCE.I)
     output logic [31:0]  cpu_instr_out,
     output logic         cpu_stall,
+    output logic         cpu_bus_fault,   // 1-cycle pulse on AXI refill error (rresp != OKAY); suppresses allocation
+    output logic         perf_miss_pulse, // 1-cycle pulse when an instruction cache miss starts
 
     // --- AXI4 Manager Read Interface ---
     output logic [31:0]  m_axi_araddr,
@@ -58,10 +61,11 @@ module L1I_Cache (
     logic        target_way; // Toggle replacement way pointer
     logic [22:0] miss_tag;
     logic [4:0]  miss_index;
+    logic        refill_err_q; // Latched non-OKAY AXI RRESP across 4-beat refill
 
-    // Unused tie-off for m_axi_rresp (avoiding async-load FF bug)
+    // Unused tie-off for sub-word / upper lookahead address bits
     logic _unused_l1i;
-    assign _unused_l1i = &{1'b0, m_axi_rresp, cpu_pc[3:0], cpu_next_pc[31:9], cpu_next_pc[1:0]};
+    assign _unused_l1i = &{1'b0, cpu_pc[3:0], cpu_next_pc[31:9], cpu_next_pc[1:0]};
 
     // --- Hit/Miss Logic (compares cpu_pc tag against registered lookahead set tags) ---
     logic [WAYS-1:0] hit_ways;
@@ -126,22 +130,29 @@ module L1I_Cache (
 
     // --- Output Data Path ---
     always_comb begin
-        case (1'b1)
-            hit_ways[0]: cpu_instr_out = sram_dout[0];
-            hit_ways[1]: cpu_instr_out = sram_dout[1];
-            default:     cpu_instr_out = 32'b0;
-        endcase
+        if (cpu_bus_fault) begin
+            cpu_instr_out = 32'b0;
+        end else begin
+            case (1'b1)
+                hit_ways[0]: cpu_instr_out = sram_dout[0];
+                hit_ways[1]: cpu_instr_out = sram_dout[1];
+                default:     cpu_instr_out = 32'b0;
+            endcase
+        end
     end
 
-    // Stall CPU if there is a miss or refill in progress
-    assign cpu_stall = cpu_req_valid && (!cache_hit || state != COMPARE);
+    // Bus fault pulse on ALLOCATE when refill encountered non-OKAY RRESP; releases stall for 1 cycle
+    assign cpu_bus_fault   = (state == ALLOCATE) && refill_err_q;
+    assign cpu_stall       = cpu_req_valid && (!cache_hit || state != COMPARE) && !cpu_bus_fault;
+    assign perf_miss_pulse = (state == COMPARE) && cache_miss && !cache_inv_all;
 
     // --- Control & Valid FSM (Minimal Synchronous Reset Fanout) ---
     always_ff @(posedge clk) begin
         if (reset) begin
-            state      <= COMPARE;
-            beat_count <= 2'b00;
-            target_way <= 1'b0;
+            state        <= COMPARE;
+            beat_count   <= 2'b00;
+            target_way   <= 1'b0;
+            refill_err_q <= 1'b0;
 
             for (int w = 0; w < WAYS; w++) begin
                 way_valid_q[w] <= 1'b0;
@@ -151,10 +162,17 @@ module L1I_Cache (
             end
         end else begin
             // Lookahead valid shadow tracks cpu_next_pc in COMPARE and ALLOCATE
-            if (state == COMPARE || state == ALLOCATE) begin
+            if (cache_inv_all) begin
+                for (int w = 0; w < WAYS; w++) begin
+                    way_valid_q[w] <= 1'b0;
+                    for (int i = 0; i < SETS; i++) begin
+                        valid[w][i] <= 1'b0;
+                    end
+                end
+            end else if (state == COMPARE || state == ALLOCATE) begin
                 for (int w = 0; w < WAYS; w++) begin
                     if (state == ALLOCATE && (w[0] == target_way) && (next_index == miss_index)) begin
-                        way_valid_q[w] <= 1'b1;
+                        way_valid_q[w] <= !refill_err_q;
                     end else begin
                         way_valid_q[w] <= valid[w][next_index];
                     end
@@ -163,20 +181,24 @@ module L1I_Cache (
 
             case (state)
                 COMPARE: begin
-                    if (cache_miss) begin
+                    if (!cache_inv_all && cache_miss) begin
                         state <= AXI_AR_REQ;
                     end
                 end
 
                 AXI_AR_REQ: begin
                     if (m_axi_arready) begin
-                        state      <= AXI_R_WAIT;
-                        beat_count <= 2'b00;
+                        state        <= AXI_R_WAIT;
+                        beat_count   <= 2'b00;
+                        refill_err_q <= 1'b0;
                     end
                 end
 
                 AXI_R_WAIT: begin
                     if (m_axi_rvalid) begin
+                        if (m_axi_rresp != 2'b00) begin
+                            refill_err_q <= 1'b1;
+                        end
                         beat_count <= beat_count + 2'd1;
                         if (m_axi_rlast) begin
                             state <= ALLOCATE;
@@ -185,9 +207,15 @@ module L1I_Cache (
                 end
 
                 ALLOCATE: begin
-                    valid[target_way][miss_index] <= 1'b1;
-                    target_way                    <= ~target_way;
-                    state                         <= COMPARE;
+                    if (!refill_err_q && !cache_inv_all) begin
+                        valid[target_way][miss_index] <= 1'b1;
+                        target_way                    <= ~target_way;
+                    end else if (refill_err_q) begin
+                        // Invalidate victim way since AXI_R_WAIT overwrote its SRAM beats
+                        valid[target_way][miss_index] <= 1'b0;
+                    end
+                    refill_err_q <= 1'b0;
+                    state        <= COMPARE;
                 end
 
                 default: state <= COMPARE;
@@ -199,7 +227,7 @@ module L1I_Cache (
     always_ff @(posedge clk) begin
         if (state == COMPARE || state == ALLOCATE) begin
             for (int w = 0; w < WAYS; w++) begin
-                if (state == ALLOCATE && (w[0] == target_way) && (next_index == miss_index)) begin
+                if (state == ALLOCATE && !refill_err_q && !cache_inv_all && (w[0] == target_way) && (next_index == miss_index)) begin
                     way_tag_q[w] <= miss_tag;
                 end else begin
                     way_tag_q[w] <= tags[w][next_index];
@@ -207,10 +235,10 @@ module L1I_Cache (
             end
         end
 
-        if (state == COMPARE && cache_miss) begin
+        if (state == COMPARE && !cache_inv_all && cache_miss) begin
             miss_tag   <= tag;
             miss_index <= index;
-        end else if (state == ALLOCATE) begin
+        end else if (state == ALLOCATE && !refill_err_q && !cache_inv_all) begin
             tags[target_way][miss_index] <= miss_tag;
         end
     end

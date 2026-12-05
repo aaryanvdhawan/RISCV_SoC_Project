@@ -131,8 +131,11 @@ int main(int argc, char** argv) {
     dv::axi4::Axi4StabilityMonitor axi_mon;
 
     // Reset sequence
-    dut->reset = 1;
-    dut->start = 0;
+    dut->reset    = 1;
+    dut->start    = 0;
+    dut->uart_rx  = 1;
+    dut->gpio_in  = 0;
+    dut->spi_miso = 0;
     ram.drive_reset_outputs(dut);
     for (int c = 0; c < 4; ++c) {
         sim.tick();
@@ -147,6 +150,10 @@ int main(int argc, char** argv) {
 
     while (sim.cycle < max_cycles) {
         dut->clk = 0;
+        // External pin-level loopbacks for full-SoC peripheral testing
+        dut->uart_rx  = dut->uart_tx;
+        dut->gpio_in  = dut->gpio_out & dut->gpio_oe;
+        dut->spi_miso = dut->spi_mosi;
         ram.drive_outputs(dut, axi_mode);
         dut->eval();
         if (sim.tfp) sim.tfp->dump(sim.sim_time++);

@@ -6,14 +6,93 @@ module RISCV_Core_tb;
     logic reset;
     logic start;
 
-    // 2. AXI Bus Declaration (for External Main Memory)
+    // 2. AXI Bus Declarations
+    axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(32)) clint_bus();
+    axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(32)) plic_bus();
+    axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(32)) uart_bus();
+    axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(32)) gpio_bus();
+    axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(32)) timer_bus();
+    axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(32)) spi_bus();
     axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(32)) mainmem_bus();
+
+    logic        msip_irq, mtip_irq, meip_irq, seip_irq;
+    logic [63:0] mtime_val;
+    logic        uart_tx, uart_irq, gpio_irq, pwm_out, timer_irq;
+    logic [31:0] gpio_out, gpio_oe;
+    logic        spi_sclk, spi_mosi, spi_cs_n, spi_irq;
+
+    CLINT_AXI u_clint (
+        .clk       (clk),
+        .reset     (reset),
+        .bus       (clint_bus.slave),
+        .msip_irq  (msip_irq),
+        .mtip_irq  (mtip_irq),
+        .mtime_out (mtime_val)
+    );
+
+    PLIC_AXI #(.NUM_SOURCES(8)) u_plic (
+        .clk      (clk),
+        .reset    (reset),
+        .bus      (plic_bus.slave),
+        .irq_src  ({4'b0, spi_irq, timer_irq, gpio_irq, uart_irq}),
+        .meip_irq (meip_irq),
+        .seip_irq (seip_irq)
+    );
+
+    UART_AXI u_uart (
+        .clk      (clk),
+        .reset    (reset),
+        .bus      (uart_bus.slave),
+        .uart_tx  (uart_tx),
+        .uart_rx  (uart_tx),
+        .uart_irq (uart_irq)
+    );
+
+    GPIO_AXI u_gpio (
+        .clk      (clk),
+        .reset    (reset),
+        .bus      (gpio_bus.slave),
+        .gpio_in  (gpio_out & gpio_oe),
+        .gpio_out (gpio_out),
+        .gpio_oe  (gpio_oe),
+        .gpio_irq (gpio_irq)
+    );
+
+    Timer_AXI u_timer (
+        .clk       (clk),
+        .reset     (reset),
+        .bus       (timer_bus.slave),
+        .pwm_out   (pwm_out),
+        .timer_irq (timer_irq)
+    );
+
+    SPI_AXI u_spi (
+        .clk      (clk),
+        .reset    (reset),
+        .bus      (spi_bus.slave),
+        .spi_sclk (spi_sclk),
+        .spi_mosi (spi_mosi),
+        .spi_miso (spi_mosi),
+        .spi_cs_n (spi_cs_n),
+        .spi_irq  (spi_irq)
+    );
 
     // 3. Instantiations
     RISCV_Core dut (
         .clk(clk),
         .reset(reset),
         .start(start),
+        .msip_irq(msip_irq),
+        .mtip_irq(mtip_irq),
+        .meip_irq(meip_irq),
+        .seip_irq(seip_irq),
+        .mtime_in(mtime_val),
+        .ext_clint_bus(clint_bus.master),
+        .ext_plic_bus(plic_bus.master),
+        .ext_uart_bus(uart_bus.master),
+        .ext_gpio_bus(gpio_bus.master),
+        .ext_timer_bus(timer_bus.master),
+        .ext_spi_bus(spi_bus.master),
         .ext_mainmem_bus(mainmem_bus.master)
     );
 
@@ -218,14 +297,14 @@ module RISCV_Core_tb;
             dut.fp_reg_file.f_regs[30] === 64'hFFFFFFFF_40900000 && // FLW load-use -> FADD.S = 4.5f
             dut.fp_reg_file.f_regs[31] === 64'h40596000_00000000 && // FLD 101.5 (reloaded post-eviction)
             dut.fp_reg_file.f_regs[28] === 64'h4056E000_00000000 && // FLD load-use -> FSUB.D = 91.5
-            dut.fflags_csr             === 5'b11001 &&              // NV=1, DZ=1, NX=1 accumulated
+            dut.csr_file.fflags_q      === 5'b11001 &&              // NV=1, DZ=1, NX=1 accumulated
             (dut.pc_IF >= 32'h000001D4 && dut.pc_IF <= 32'h000001DC)) begin // Spinning in hang loop (rom[117] = 0x1D4)
             $display("PASS: FP Memory (FSW/FLW/FSD/FLD), Load-Use Hazards & fflags_csr (NV|DZ|NX) Verified!");
         end else begin
             $error("FAIL: FP Memory/Hazard/Flags mismatch. f28=%h f29=%h f30=%h f31=%h fflags=%b pc_IF=%h",
                     dut.fp_reg_file.f_regs[28], dut.fp_reg_file.f_regs[29],
                     dut.fp_reg_file.f_regs[30], dut.fp_reg_file.f_regs[31],
-                    dut.fflags_csr, dut.pc_IF);
+                    dut.csr_file.fflags_q, dut.pc_IF);
         end
 
         // --- 12B. Verify Full 16-Byte (64b<->32b AXI) Eviction & Refill in MainMem (0x8000_0040..4F) ---

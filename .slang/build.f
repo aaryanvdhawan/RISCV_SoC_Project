@@ -23,6 +23,13 @@ rtl/Memory/L1D_Cache_64.sv
 rtl/Other/Dummy_AXI_RAM.sv
 rtl/Top_Level/AXI_Interconnect.sv
 rtl/Top_Level/BootROM.sv
+rtl/Top_Level/CLINT_AXI.sv
+rtl/Top_Level/CSR_File.sv
+rtl/Top_Level/GPIO_AXI.sv
 rtl/Top_Level/HazardUnit.sv
+rtl/Top_Level/PLIC_AXI.sv
 rtl/Top_Level/RISCV_Core.sv
+rtl/Top_Level/SPI_AXI.sv
+rtl/Top_Level/Timer_AXI.sv
+rtl/Top_Level/UART_AXI.sv
 rtl/Top_Level/RISCV_SoC_Top.sv
