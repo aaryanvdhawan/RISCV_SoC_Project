@@ -719,6 +719,9 @@ OPENRAM_HOME="$OPENRAM_DIR/compiler" \
 OPENRAM_TECH="$OPENRAM_DIR/technology" \
 nix --extra-experimental-features 'nix-command flakes' develop "$OPENRAM_DIR" --command bash -c '
     set -euo pipefail
+    # Ignore any user pip.conf (e.g. user = true) or PIP_USER so pip installs into .venv.
+    export PIP_USER=0
+    export PIP_CONFIG_FILE=/dev/null
     python3 -m pip install --upgrade pip
     python3 -m pip install -r "$1/requirements.txt"
     python3 -m pip uninstall -y argparse >/dev/null 2>&1 || true

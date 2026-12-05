@@ -1413,110 +1413,110 @@
         "bins": {
           "corner/div_by_zero": {
             "goal": 5,
-            "hits": 207
+            "hits": 19
           },
           "corner/mid_op_reset": {
             "goal": 2,
-            "hits": 20
+            "hits": 2
           },
           "corner/signed_overflow": {
             "goal": 2,
-            "hits": 42
+            "hits": 4
           },
           "op/DIV": {
             "goal": 10,
-            "hits": 494
+            "hits": 48
           },
           "op/DIVU": {
             "goal": 10,
-            "hits": 397
+            "hits": 48
           },
           "op/MUL": {
             "goal": 10,
-            "hits": 1047
+            "hits": 102
           },
           "op/MULH": {
             "goal": 10,
-            "hits": 1030
+            "hits": 97
           },
           "op/MULHSU": {
             "goal": 10,
-            "hits": 1000
+            "hits": 101
           },
           "op/MULHU": {
             "goal": 10,
-            "hits": 989
+            "hits": 102
           },
           "op/REM": {
             "goal": 10,
-            "hits": 490
+            "hits": 44
           },
           "op/REMU": {
             "goal": 10,
-            "hits": 442
+            "hits": 44
           }
         },
         "bins_goal_met": 11,
         "bins_hit": 11,
         "bins_total": 11,
-        "cycles": 39498,
-        "seeds_passed": 10,
-        "seeds_run": 10,
-        "sequences": 5889,
-        "timestamp": "2026-12-05 01:28:46 UTC"
+        "cycles": 4004,
+        "seeds_passed": 1,
+        "seeds_run": 1,
+        "sequences": 586,
+        "timestamp": "2026-12-05 05:34:01 UTC"
       },
       "lifetime": {
         "bins": {
           "corner/div_by_zero": {
             "goal": 5,
-            "hits": 407
+            "hits": 426
           },
           "corner/mid_op_reset": {
             "goal": 2,
-            "hits": 40
+            "hits": 42
           },
           "corner/signed_overflow": {
             "goal": 2,
-            "hits": 82
+            "hits": 86
           },
           "op/DIV": {
             "goal": 10,
-            "hits": 958
+            "hits": 1006
           },
           "op/DIVU": {
             "goal": 10,
-            "hits": 827
+            "hits": 875
           },
           "op/MUL": {
             "goal": 10,
-            "hits": 2066
+            "hits": 2168
           },
           "op/MULH": {
             "goal": 10,
-            "hits": 2038
+            "hits": 2135
           },
           "op/MULHSU": {
             "goal": 10,
-            "hits": 1996
+            "hits": 2097
           },
           "op/MULHU": {
             "goal": 10,
-            "hits": 1981
+            "hits": 2083
           },
           "op/REM": {
             "goal": 10,
-            "hits": 946
+            "hits": 990
           },
           "op/REMU": {
             "goal": 10,
-            "hits": 871
+            "hits": 915
           }
         },
-        "cycles": 78188,
-        "runs": 2,
-        "seeds_passed": 20,
-        "seeds_run": 20,
-        "sequences": 11683
+        "cycles": 82192,
+        "runs": 3,
+        "seeds_passed": 21,
+        "seeds_run": 21,
+        "sequences": 12269
       },
       "stage": "Execute"
     },
@@ -2483,10 +2483,10 @@
   },
   "schema_version": 1,
   "totals": {
-    "lifetime_cycles": 5425886,
-    "lifetime_runs": 53,
-    "lifetime_seeds": 502,
-    "lifetime_sequences": 233984
+    "lifetime_cycles": 5429890,
+    "lifetime_runs": 54,
+    "lifetime_seeds": 503,
+    "lifetime_sequences": 234570
   },
-  "updated_at": "2026-12-05 01:29:16 UTC"
+  "updated_at": "2026-12-05 05:34:01 UTC"
 }

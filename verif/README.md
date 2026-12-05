@@ -104,16 +104,16 @@ CCACHE_DISABLE=1 ./flow.py verilator Testbenches/RISCV_Core_InOrder_tb.sv --no-v
 Every `dv_manager.py run` and `regress` merges per-seed event counters into **`verif/coverage_db.json`** and automatically refreshes the tables below. Both **Latest Run** (for immediate coverage-hole detection) and **Lifetime Cumulative** counts (persistent across the project) are tracked.
 
 <!-- COVERAGE:START -->
-*Last Updated:* `2026-12-05 01:29:16 UTC` *(auto-updated by `dv_manager.py` from `verif/coverage_db.json`)*
+*Last Updated:* `2026-12-05 05:34:01 UTC` *(auto-updated by `dv_manager.py` from `verif/coverage_db.json`)*
 
 ### Project-Wide Lifetime Totals
 
 | Metric | Cumulative Lifetime Count |
 | :--- | ---: |
-| **Total Regression Runs** | `53` |
-| **Total Seeds Executed** | `502` |
-| **Total Sequences Verified** | `233,984` |
-| **Total Simulation Cycles** | `5,425,886` |
+| **Total Regression Runs** | `54` |
+| **Total Seeds Executed** | `503` |
+| **Total Sequences Verified** | `234,570` |
+| **Total Simulation Cycles** | `5,429,890` |
 
 ### Per-Module Coverage & Event Counters
 
@@ -123,7 +123,7 @@ Every `dv_manager.py run` and `regress` merges per-seed event counters into **`v
 | `Execute` | **`DIV_SQRT_Core`** | `10/10` | `17/17` (100%) | `5,540` | `20` | `11,243` | `171,054` | ✅ `0` |
 | `Execute` | **`FMA_Core`** | `10/10` | `19/19` (100%) | `8,381` | `20` | `16,023` | `81,898` | ✅ `0` |
 | `Execute` | **`FPU`** | `10/10` | `12/12` (100%) | `3,188` | `20` | `6,000` | `51,721` | ✅ `0` |
-| `Execute` | **`RV32M`** | `10/10` | `11/11` (100%) | `5,889` | `20` | `11,683` | `78,188` | ✅ `0` |
+| `Execute` | **`RV32M`** | `1/1` | `11/11` (100%) | `586` | `21` | `12,269` | `82,192` | ✅ `0` |
 | `Fetch` | **`L1I_Cache`** | `10/10` | `11/11` (100%) | `3,224` | `102` | `31,519` | `203,770` | ✅ `0` |
 | `Memory` | **`L1D_Cache_64`** | `10/10` | `18/18` (100%) | `4,288` | `123` | `48,719` | `337,185` | ✅ `0` |
 | `Top_Level` | **`CLINT_AXI`** | `10/10` | `6/6` (100%) | `3,160` | `31` | `13,445` | `24,795` | ✅ `0` |
