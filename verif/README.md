@@ -35,10 +35,11 @@ Every unit testbench (`verif/<Stage>/<Module>/<Module>_tb.cpp`) follows a decoup
 
 ---
 
-## 2.5 Unit DV vs. System-Simulation Boundary
+## 2.5 Unit DV vs. Formal vs. System-Simulation Boundary
 
-- **Unit DV (`verif/<Stage>/<Module>/`)**: Reserved for complex datapath, stateful memory, and architectural privilege/bus blocks (`FPU`, `ACU_Core`, `FMA_Core`, `DIV_SQRT_Core`, `RV32M`, `L1I_Cache`, `L1D_Cache_64`, `CSR_File`, future `CLINT_AXI`/`PLIC_AXI`/`L2_Cache`/`TLB`/`PTW`).
-- **System Simulation (`verif/System/RISCV_SoC_sim.cpp` + `tests/isa/*.S`)**: Primary verification vehicle for control & pipeline glue (`ControlUnit`, `HazardUnit`, `SignExtend`, `RegFile`, `FP_RegFile`, forwarding/stall/branch-flush/trap-flush integration) via `./flow.py sys-sim --all-modes`, alongside legacy `Testbenches/RISCV_Core_InOrder_tb.sv`.
+- **Unit DV (`verif/<Stage>/<Module>/`)**: Reserved for datapath, stateful memory, and register-rich peripheral/privilege blocks (**13** verified units: `FPU`, `ACU_Core`, `FMA_Core`, `DIV_SQRT_Core`, `RV32M`, `L1I_Cache`, `L1D_Cache_64`, `CSR_File`, `CLINT_AXI`, `PLIC_AXI`, `UART_AXI`, `Timer_AXI`, `SPI_AXI`; future Step 3 targets: `L2_Cache`, `PTW`).
+- **Formal Verification (`verif/formal/<Module>/`)**: Approved substitute for exhaustive C++ DV on control-, arbiter-, and protocol-centric modules (`AXI_Interconnect`, `PLIC_AXI`, `GPIO_AXI`) via `./flow.py sby` (SymbiYosys `sby` + `z3`, run locally outside sandbox).
+- **System Simulation (`verif/System/RISCV_SoC_sim.cpp` + `tests/isa/*.S`)**: Primary verification vehicle for control & pipeline glue (`ControlUnit`, `HazardUnit`, `SignExtend`, `RegFile`, `FP_RegFile`, forwarding/stall/branch-flush/trap-flush integration, and SoC-level IRQ/MMIO routing) via `./flow.py sys-sim --all-modes` (**27/27 PASS** across `01`–`09_mmio_peripherals.S`), alongside legacy `Testbenches/RISCV_Core_InOrder_tb.sv`.
 
 ---
 

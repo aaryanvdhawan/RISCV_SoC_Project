@@ -5,8 +5,8 @@
   "source_file": "rtl/Top_Level/PLIC_AXI.sv",
   "file_sha256": "7768347ba4103b274fab3f8d98ed6cbbd4601d6f00e70f1d6b7ecc71200f08cc",
   "module_sha256": "b82ac12c53cb774d756d8f9f0768328f863e32f57417e77801d2bec090efa9c0",
-  "last_updated": "2026-12-05 01:13 UTC",
-  "overview": "",
+  "last_updated": "2026-12-05 03:21 UTC",
+  "overview": "Flat-port formal-friendly core for PLIC_AXI. RISC-V Platform-Level Interrupt Controller (PLIC) mapped to a 16 MB AXI4 slave window (0x0C00_0000 - 0x0CFF_FFFF). Supports NUM_SOURCES (default 8) level-sensitive external interrupt inputs and 2 contexts (Context 0 = Hart 0 M-mode meip_irq, Context 1 = Hart 0 S-mode seip_irq) with 3-bit priorities (0..7, 0=disabled), per-context enable bitmaps, 3-bit priority thresholds, and atomic claim/complete gateway tracking.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -22,28 +22,28 @@
       "kind": "parameter",
       "type": "int",
       "default": "8",
-      "description": ""
+      "description": "Number of external interrupt sources (IDs 1..NUM_SOURCES; ID 0 is reserved)."
     },
     {
       "name": "ADDR_WIDTH",
       "kind": "parameter",
       "type": "int",
       "default": "32",
-      "description": ""
+      "description": "AXI4 address bus width in bits (32)."
     },
     {
       "name": "DATA_WIDTH",
       "kind": "parameter",
       "type": "int",
       "default": "32",
-      "description": ""
+      "description": "AXI4 data bus width in bits (32)."
     },
     {
       "name": "ID_W",
       "kind": "localparam",
       "type": "int",
       "default": "$clog2(NUM_SOURCES + 1)",
-      "description": ""
+      "description": "Parameter ID_W."
     }
   ],
   "custom_types": [
@@ -51,13 +51,13 @@
       "name": "r_state_t",
       "kind": "enum",
       "definition": "enum logic { R_IDLE, R_DATA }",
-      "description": ""
+      "description": "AXI4 read channel FSM state."
     },
     {
       "name": "w_state_t",
       "kind": "enum",
       "definition": "enum logic [1:0] { W_IDLE, W_DATA, W_RESP }",
-      "description": ""
+      "description": "AXI4 write channel FSM state."
     }
   ],
   "ports": [
@@ -66,168 +66,168 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": ""
+      "description": "System clock (active rising edge)."
     },
     {
       "name": "reset",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": ""
+      "description": "Synchronous active-high reset; clears all priorities, enables, thresholds, pending_q, and in_flight_q."
     },
     {
       "name": "s_axi_araddr",
       "direction": "input",
       "type": "logic",
       "width": "[ADDR_WIDTH-1:0]",
-      "description": ""
+      "description": "Slave AXI4 bus: AXI4 read address."
     },
     {
       "name": "s_axi_arlen",
       "direction": "input",
       "type": "logic",
       "width": "[7:0]",
-      "description": ""
+      "description": "Slave AXI4 bus: AXI4 read burst length (number of beats minus 1)."
     },
     {
       "name": "s_axi_arvalid",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": ""
+      "description": "Slave AXI4 bus: AXI4 read address valid."
     },
     {
       "name": "s_axi_arready",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": ""
+      "description": "Slave AXI4 bus: AXI4 read address ready."
     },
     {
       "name": "s_axi_rdata",
       "direction": "output",
       "type": "logic",
       "width": "[DATA_WIDTH-1:0]",
-      "description": ""
+      "description": "Slave AXI4 bus: AXI4 read data."
     },
     {
       "name": "s_axi_rlast",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": ""
+      "description": "Slave AXI4 bus: AXI4 read last beat indicator."
     },
     {
       "name": "s_axi_rvalid",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": ""
+      "description": "Slave AXI4 bus: AXI4 read data valid."
     },
     {
       "name": "s_axi_rready",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": ""
+      "description": "Slave AXI4 bus: AXI4 read data ready."
     },
     {
       "name": "s_axi_rresp",
       "direction": "output",
       "type": "logic",
       "width": "[1:0]",
-      "description": ""
+      "description": "Slave AXI4 bus: AXI4 read response (00=OKAY, 11=DECERR)."
     },
     {
       "name": "s_axi_awaddr",
       "direction": "input",
       "type": "logic",
       "width": "[ADDR_WIDTH-1:0]",
-      "description": ""
+      "description": "Slave AXI4 bus: AXI4 write address."
     },
     {
       "name": "s_axi_awlen",
       "direction": "input",
       "type": "logic",
       "width": "[7:0]",
-      "description": ""
+      "description": "Slave AXI4 bus: AXI4 write burst length (number of beats minus 1)."
     },
     {
       "name": "s_axi_awvalid",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": ""
+      "description": "Slave AXI4 bus: AXI4 write address valid."
     },
     {
       "name": "s_axi_awready",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": ""
+      "description": "Slave AXI4 bus: AXI4 write address ready."
     },
     {
       "name": "s_axi_wdata",
       "direction": "input",
       "type": "logic",
       "width": "[DATA_WIDTH-1:0]",
-      "description": ""
+      "description": "Slave AXI4 bus: AXI4 write data."
     },
     {
       "name": "s_axi_wlast",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": ""
+      "description": "Slave AXI4 bus: AXI4 write last beat indicator."
     },
     {
       "name": "s_axi_wvalid",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": ""
+      "description": "Slave AXI4 bus: AXI4 write data valid."
     },
     {
       "name": "s_axi_wready",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": ""
+      "description": "Slave AXI4 bus: AXI4 write data ready."
     },
     {
       "name": "s_axi_wstrb",
       "direction": "input",
       "type": "logic",
       "width": "[3:0]",
-      "description": ""
+      "description": "Slave AXI4 bus: AXI4 write byte-enable strobes."
     },
     {
       "name": "s_axi_bresp",
       "direction": "output",
       "type": "logic",
       "width": "[1:0]",
-      "description": ""
+      "description": "Slave AXI4 bus: AXI4 write response (00=OKAY, 10=SLVERR, 11=DECERR)."
     },
     {
       "name": "s_axi_bvalid",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": ""
+      "description": "Slave AXI4 bus: AXI4 write response valid."
     },
     {
       "name": "s_axi_bready",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": ""
+      "description": "Slave AXI4 bus: AXI4 write response ready."
     },
     {
       "name": "irq_src",
       "direction": "input",
       "type": "logic",
       "width": "[NUM_SOURCES:1]",
-      "description": ""
+      "description": "Active-high level-sensitive external interrupt request inputs for sources 1..NUM_SOURCES."
     },
     {
       "name": "meip_irq",
@@ -248,48 +248,61 @@
     {
       "name": "r_state_t",
       "state_enum": "enum logic { R_IDLE, R_DATA }",
-      "summary": "",
+      "summary": "Independent AXI4 read channel FSM with registered r_rdata_q for AXI4 stability and atomic claim on rvalid && rready.",
       "states": [
         {
           "name": "R_IDLE",
           "encoding": "0",
-          "behavior": "",
-          "transitions": ""
+          "behavior": "Asserts bus.arready=1; latches r_addr_q, r_len_q, r_beat_q=0, and captures r_rdata_q on bus.arvalid.",
+          "transitions": "R_IDLE -> R_DATA on (bus.arvalid && bus.arready)."
         },
         {
           "name": "R_DATA",
           "encoding": "1",
-          "behavior": "",
-          "transitions": ""
+          "behavior": "Drives bus.rvalid=1, bus.rdata=r_rdata_q, bus.rresp=2'b00, bus.rlast=(r_beat_q==r_len_q). On claim (+0x200004/+0x201004) handshake with non-zero ID, clears pending_q[id] and sets in_flight_q[id].",
+          "transitions": "R_DATA -> R_IDLE on (bus.rvalid && bus.rready && bus.rlast); otherwise advances beat and latches next r_rdata_q."
         }
       ]
     },
     {
       "name": "w_state_t",
       "state_enum": "enum logic [1:0] { W_IDLE, W_DATA, W_RESP }",
-      "summary": "",
+      "summary": "Independent AXI4 write channel FSM handling priority, enable, threshold, and complete writes.",
       "states": [
         {
           "name": "W_IDLE",
           "encoding": "0",
-          "behavior": "",
-          "transitions": ""
+          "behavior": "Asserts bus.awready=1; latches w_addr_q on bus.awvalid.",
+          "transitions": "W_IDLE -> W_DATA on (bus.awvalid && bus.awready)."
         },
         {
           "name": "W_DATA",
           "encoding": "1",
-          "behavior": "",
-          "transitions": ""
+          "behavior": "Asserts bus.wready=1; updates target register when |bus.wstrb (complete write clears in_flight_q[id] for 1..NUM_SOURCES).",
+          "transitions": "W_DATA -> W_RESP on (bus.wvalid && bus.wready && bus.wlast); otherwise increments w_addr_q+=4."
         },
         {
           "name": "W_RESP",
           "encoding": "2",
-          "behavior": "",
-          "transitions": ""
+          "behavior": "Asserts bus.bvalid=1 and bus.bresp=2'b00 (OKAY).",
+          "transitions": "W_RESP -> W_IDLE on (bus.bvalid && bus.bready)."
         }
       ]
     }
   ],
-  "datapath_and_logic": [],
-  "documented_sha256": ""
+  "datapath_and_logic": [
+    {
+      "section": "Register Map",
+      "description": "24-bit offset: +0x000004..+0x000020 priority_q[1..NUM_SOURCES] (3-bit), +0x001000 pending bitmap (RO), +0x002000 Context 0 enable bitmap, +0x002080 Context 1 enable bitmap, +0x200000/+0x201000 Context 0/1 threshold (3-bit), +0x200004/+0x201004 Context 0/1 claim(R)/complete(W)."
+    },
+    {
+      "section": "Interrupt Gateway",
+      "description": "irq_src[i] && !in_flight_q[i] latches pending_q[i]=1. Claim clears pending_q[id] and sets in_flight_q[id]=1 until complete is written with ID id."
+    },
+    {
+      "section": "Priority Arbitration",
+      "description": "For each context, selects pending_q[i] && enable_q[c][i] && (priority_q[i] > threshold_q[c]) with maximum priority_q[i], breaking ties in favor of the lowest source ID."
+    }
+  ],
+  "documented_sha256": "b82ac12c53cb774d756d8f9f0768328f863e32f57417e77801d2bec090efa9c0"
 }

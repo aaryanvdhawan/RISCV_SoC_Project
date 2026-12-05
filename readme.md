@@ -17,30 +17,30 @@ This project is/was being developed using Google Gemini IE Generative AI. I am u
 
 ## Project Progress Status
 
-*Checkpoint Date: December 2, 2026*
+*Checkpoint Date: December 5, 2026*
 
 ### 1. RTL Implementation (`rtl/`)
 
-- **Single-Core `RV32IMFD` 5-Stage Pipelined SoC (`RISCV_SoC_Top` / `RISCV_Core`) — Implemented**:
-  - **Top-Level & Bus**: `RISCV_SoC_Top`, `RISCV_Core`, `HazardUnit`, `AXI_Interconnect`, `axi4_if`, `BootROM_AXI` (with built-in RV32IMFD, forwarding/hazard, and IEEE-754 special-value self-test), and `Dummy_AXI_RAM` / `Dummy_AXI_RAM_Top`.
-  - **Fetch & Memory**: `L1I_Cache` (2-way set-associative instruction cache) and `L1D_Cache_64` (4-way 64-bit write-back data cache).
-  - **Decode**: `ControlUnit`, `ALUControl`, `RegFile`, `FP_RegFile`, and `SignExtend`.
+- **Single-Core Privileged `RV32IMFD` 5-Stage Pipelined SoC (`RISCV_SoC_Top` / `RISCV_Core`) — Implemented**:
+  - **Top-Level, Privilege & Bus**: `RISCV_SoC_Top`, `RISCV_Core` (`M`/`S`/`U` privilege modes, single-commit-point precise traps, `FENCE.I`, uncacheable MMIO bypass), `CSR_File`, `HazardUnit`, `AXI_Interconnect` (2-master × 8-slave crossbar with `DECERR` unmapped responder), `axi4_if`, `BootROM_AXI` (with built-in RV32IMFD, forwarding/hazard, and IEEE-754 special-value self-test), `CLINT_AXI`, `PLIC_AXI`, `UART_AXI`, `GPIO_AXI`, `Timer_AXI`, `SPI_AXI`, and `Dummy_AXI_RAM` / `Dummy_AXI_RAM_Top`.
+  - **Fetch & Memory**: `L1I_Cache` (2-way set-associative instruction cache with `FENCE.I` invalidation and bus-fault propagation) and `L1D_Cache_64` (4-way 64-bit write-back data cache with victim buffer, uncacheable MMIO bypass, and bus-fault propagation).
+  - **Decode**: `ControlUnit` (with `SYSTEM`/`MISC-MEM` and full `illegal_instr` decode), `ALUControl`, `RegFile`, `FP_RegFile`, and `SignExtend`.
   - **Execute**: `ALU`, `RV32M` (with `SRT_Radix4_Divider`), and IEEE-754 single/double-precision `FPU` (`ACU_Core`, `FMA_Core`, `DIV_SQRT_Core`, `FPU_Rounding_Unit`, `LZC_64`).
 - **Remaining SoC Subsystems — Planned / Not Started**:
-  - Dual-core CPU integration & shared L2 cache.
-  - USB Controller.
-  - Small GPU.
+  - `L2_Cache` & `Sv32` Virtual Memory (Phase 3).
+  - Out-of-Order Execution & Superscalar scaling (Phase 4).
+  - Dual-core CPU integration, USB Controller, and Small GPU (Phase 5).
 
 ### 2. Documentation (`docs/`)
 
-- **RTL Documentation Database & PDF**: **27 / 27** RTL modules and interfaces are documented and up-to-date in `docs/rtl_docs_db/` and compiled into [`docs/RTL_Documentation.pdf`](docs/RTL_Documentation.pdf).
+- **RTL Documentation Database & PDF**: **37 / 37** RTL units (modules, formal `*_core` wrappers, and `axi4_if`) are documented and up-to-date in `docs/rtl_docs_db/` and compiled into [`docs/RTL_Documentation.pdf`](docs/RTL_Documentation.pdf).
 
 ### 3. Verification (`verif/` & `Testbenches/`)
 
-- **Black-Box Verilator C++ DV (`verif/`, 10-seed PASS)**: **10** units (`ACU_Core`, `DIV_SQRT_Core`, `FMA_Core`, `FPU`, `RV32M`, `L1I_Cache`, `L1D_Cache_64`, `CSR_File`, `CLINT_AXI`, `PLIC_AXI`).
-- **Formal Verification (`verif/formal/<Module>/`, SymbiYosys `sby` + `z3`)**: **2** units proven (`AXI_Interconnect`, `PLIC_AXI` — `bmc`, `prove`, `cover` **PASS**). Formal verification is an approved substitute for exhaustive C++ DV on control-, CSR-, arbiter-, and protocol-centric modules (see `.agents/CONTEXT.md` for the Formal vs. C++ DV vs. Hybrid cost/benefit guide).
+- **Black-Box Verilator C++ DV (`verif/`, 10-seed PASS)**: **13** units (`ACU_Core`, `DIV_SQRT_Core`, `FMA_Core`, `FPU`, `RV32M`, `L1I_Cache`, `L1D_Cache_64`, `CSR_File`, `CLINT_AXI`, `PLIC_AXI`, `UART_AXI`, `Timer_AXI`, `SPI_AXI`).
+- **Formal Verification (`verif/formal/<Module>/`, SymbiYosys `sby` + `z3`)**: **3** units proven (`AXI_Interconnect`, `PLIC_AXI`, `GPIO_AXI` — `bmc`, `prove`, `cover` **PASS**). Formal verification is an approved substitute for exhaustive C++ DV on control-, CSR-, arbiter-, and protocol-centric modules (see `.agents/CONTEXT.md` for the Formal vs. C++ DV vs. Hybrid cost/benefit guide).
 - **System-Level Simulation (`verif/System/` & `Testbenches/`)**:
-  - Scalable C++ System-Sim (`./flow.py sys-sim --all-modes`): **24/24 PASS** (`01`–`08_clint_plic_irqs.S` across `fast`, `slow_wr`, and `rand_bp` AXI4 profiles).
+  - Scalable C++ System-Sim (`./flow.py sys-sim --all-modes`): **27/27 PASS** (`01`–`09_mmio_peripherals.S` across `fast`, `slow_wr`, and `rand_bp` AXI4 profiles).
   - Standalone SystemVerilog BIST [`Testbenches/RISCV_Core_InOrder_tb.sv`](Testbenches/RISCV_Core_InOrder_tb.sv) exercising the `BootROM_AXI` suite.
 
 ### 4. ASIC & SRAM Flow (`LibreLane/`, `OpenRAM/`)
@@ -66,13 +66,13 @@ The project follows a staged progression: solidify and physically characterize t
 - [x] Obtain **LibreLane area & timing baseline** (`100 MHz @ nom_tt` target) for `FPU`, `ALU`, `RV32M`, `L1I_Cache`, `L1D_Cache_64`, and `RISCV_SoC_Top`
 - [x] Expand black-box Verilator C++ DV coverage (`7/27` units passing 10-seed regression)
 
-### Phase 2 (Step 2): Privileged Architecture, Interrupts, Error Handling & System I/O *(In Progress — Stage 2.6 Next)*
+### Phase 2 (Step 2): Privileged Architecture, Interrupts, Error Handling & System I/O *(Complete)*
 
 - [x] Full **`CSR_File`** (`fcsr`/`frm`/`fflags`, `mcycle`/`minstret`, M/S trap CSRs, `satp`) and `SYSTEM` instructions (`CSRRW`/`CSRRS`/`CSRRC`, `ECALL`, `EBREAK`, `MRET`/`SRET`)
 - [x] **Privilege modes** (`M-mode` → `S-mode` → `U-mode`)
 - [x] **Single-commit-point precise exception & error handling** across the pipeline (illegal instruction, misaligned address, AXI bus access faults via `rresp`/`bresp`, `DECERR` unmapped responder)
 - [x] **Interrupt controllers**: `CLINT_AXI` (`msip`, `mtime`, `mtimecmp`) and `PLIC_AXI` (priorities, enables, thresholds, claim/complete) wired into `RISCV_SoC_Top`
-- [ ] **Baseline MMIO peripherals** (`UART_AXI`, `GPIO_AXI`, `Timer_AXI`, `SPI_AXI`) & Phase 2 closeout (`docs/RTL_Documentation.pdf` rebuild)
+- [x] **Baseline MMIO peripherals** (`UART_AXI`, `GPIO_AXI`, `Timer_AXI`, `SPI_AXI`) & Phase 2 closeout (`docs/RTL_Documentation.pdf` rebuild)
 
 ### Phase 3 (Step 3): Single-Core Memory Hierarchy & Virtual Memory (`Sv32`) *(Planned)*
 
@@ -149,7 +149,9 @@ source ./env.sh             # Load PATH, PDK_ROOT, OPENRAM_HOME, and PYTHONPATH 
 | `librelane <files...>` *(or `./flow.py <file.sv>` shorthand)* | `scripts/run_librelane.py` | Generates `config.yaml` and run directories (`LibreLane/<module>/test_run/` for `--test` or `LibreLane/<module>/run/` for `--prod`), configures clocks (`--clock`, `--no-clock`, `--clock-period`) and floorplan density/utilization (`--core-util`, `--density`), supports multi-file tops (`-m`) and `--dry-run`, and runs Yosys synthesis (`--synth`) or full RTL-to-GDSII (`--full`). |
 | `pathfinder` *(alias: `ide`)* | `scripts/setup_sv_pathfinder.py` | Scans `rtl/**/*.sv`, topologically sorts dependencies, writes `.vscode/rtl.f` (leaving `--top` unset so every independent RTL root elaborates together), configures `.slang/server.json`, `.vscode/extensions.json`, and `.vscode/settings.json`, and auto-detects `Yosys` (`read_slang`) for `sv-pathfinder.schematicRuntimePath` (with optional `--install-oss-cad`, `--include-tb`, `--top`, and `--compiler`). |
 | `verilator` | `scripts/run_verilator.py` | Runs documented C++ DV testbenches (via `dv_manager.py`), standalone `.sv` testbenches (`verilator --binary --trace`), or RTL lint (`lint`) with **VCD waveform generation enabled by default** (`verif/<Stage>/<Module>/build/<Module>_waveform.vcd` or `obj_dir/<tb>/<name>.vcd`; disable with `--no-vcd` or copy via `--vcd-out`). |
-| `openram` | *(planned in `flow.py`)* | Reserved unified entry point in `flow.py` for OpenRAM SRAM macro generation. |
+| `sys-sim` | `scripts/run_sys_sim.py` | Runs scalable C++ system simulation (`RISCV_SoC_sim`) on `tests/isa/*.S` (`.hex`/`.bin`) across `fast`, `slow_wr`, and `rand_bp` AXI4 profiles (`--all-modes`). |
+| `sby` *(alias: `formal`)* | `scripts/run_sby.py` | Runs SymbiYosys (`sby` + `z3`) formal verification suites (`verif/formal/<Module>/`) with compact live progress & mid-run failure alerts. |
+| `openram` | `scripts/run_openram.py` | Compiles Sky130 SRAM macros via OpenRAM. |
 
 ```bash
 # LibreLane: interactive prompt, synthesis-only test run, or full production RTL-to-GDSII
@@ -177,20 +179,23 @@ RISCV_SoC_Project/
 ├── .slang/                     # slang-server configuration (server.json pointing to .vscode/rtl.f)
 ├── .vscode/                    # Auto-generated IDE config (rtl.f, settings.json, extensions.json)
 ├── rtl/                        # SystemVerilog (.sv) RTL source modules grouped by pipeline stage
-│   ├── Top_Level/              # RISCV_SoC_Top, RISCV_Core, AXI_Interconnect, HazardUnit, BootROM_AXI, axi4_if
+│   ├── Top_Level/              # RISCV_SoC_Top, RISCV_Core, CSR_File, AXI_Interconnect, CLINT_AXI, PLIC_AXI, UART_AXI, GPIO_AXI, Timer_AXI, SPI_AXI, HazardUnit, BootROM_AXI, axi4_if
 │   ├── Fetch/                  # L1I_Cache (2-way set-associative instruction cache)
 │   ├── Decode/                 # ControlUnit, ALUControl, RegFile, FP_RegFile, SignExtend
 │   ├── Execute/                # ALU, RV32M, SRT_Radix4_Divider, FPU, ACU_Core, LZC_64, FPU_Rounding_Unit
 │   ├── Memory/                 # L1D_Cache_64 (4-way 64-bit write-back data cache)
 │   └── Other/                  # Dummy_AXI_RAM behavioral AXI4 slave memory model
-├── verif/                      # Hybrid Stage -> Module Black-Box Verilator C++ Verification Suite
+├── verif/                      # Hybrid Stage -> Module Black-Box Verilator C++ Verification & Formal Suite
 │   ├── common/                 # Shared C++ DV utility headers
+│   ├── formal/                 # SymbiYosys (sby + z3) formal verification suites (AXI_Interconnect, PLIC_AXI, GPIO_AXI)
+│   ├── System/                 # Scalable C++ SoC system simulator (RISCV_SoC_sim.cpp)
 │   └── <Stage>/                # Fetch | Decode | Execute | Memory | Top_Level | Other
 │       └── <ModuleName>/       # Per-module isolated verification environment
 │           ├── <ModuleName>_tb.cpp         # [Tracked] Layered C++ Verilator testbench
 │           ├── <ModuleName>.trace          # [Tracked] Cycle-by-cycle I/O & Sequence ID trace log
 │           ├── <ModuleName>_dv_report.md   # [Tracked] Black-box DV test plan & coverage report
 │           └── build/                      # [Git-Ignored] Compiled Verilator binary, sim.log, .vcd
+├── tests/                      # Modular RV32IMFD assembly system tests (tests/isa/*.S, tests/asm_rv32.py)
 ├── docs/                       # Project specifications, reference manuals, and generated RTL docs
 │   ├── RTL_Documentation.pdf   # Unified, bookmarked hardware documentation PDF (auto-generated)
 │   └── rtl_docs_db/            # Per-module structured JSON documentation database (<Stage>/<Module>.json)
