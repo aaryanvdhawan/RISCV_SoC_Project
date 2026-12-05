@@ -15,9 +15,10 @@
 - `docs/` — Hardware specification & documentation database:
   - `docs/rtl_docs_db/<Stage>/<ModuleName>.json` — Per-module structured specification JSON
   - `docs/RTL_Documentation.pdf` — Compiled, bookmarked single-PDF hardware reference
-- `verif/` — Layered C++ Verilator Black-Box Design Verification (DV) testbenches:
+- `verif/` — Layered C++ Verilator Black-Box Design Verification (DV) testbenches & Formal Verification:
   - `verif/common/` — Shared C++ DV helpers
   - `verif/<Stage>/<ModuleName>/` — Per-module `<ModuleName>_tb.cpp`, `<ModuleName>.trace`, and `<ModuleName>_dv_report.md`
+  - `verif/formal/<ModuleName>/` — Per-module SymbiYosys formal verification suites (`<ModuleName>.sby` + `<ModuleName>_formal.sv`)
 - `.agents/skills/` — Specialized agent skills and Python CLI automation scripts
 - `.agents/CONTEXT.md` — **Live Engineering Context & Routing Table** (active phase, verified Sky130 PPA baseline, memory/macro invariants, and EDA gotchas; designer sessions should read this first on workspace entry; Clean-Room DV sessions must ignore it)
 
@@ -41,7 +42,8 @@ Whenever a task matches one of the workflows below, **you MUST read the correspo
 - **Helper CLI**: `python3 .agents/skills/verilator-dv/scripts/dv_manager.py {list|spec|scaffold|run|regress}`
 - **Clean-Room DV Wrapper**: `run_workflow(ScriptPath=".agents/skills/verilator-dv/scripts/clean_dv_workflow.py", Args={"module": "<ModuleName>", "mode": "clean|update|regress", "num_seeds": 10})`
 - **Hard Isolation Hook**: `.agents/hooks.json` → `.agents/hooks/dv_blackbox_guard.py` (automatically enforces RTL/git path and command blocks for `[CLEAN-ROOM-DV-SESSION]` agents without affecting designer sessions)
-- **When to Use**: Activate whenever the user asks to verify a hardware module, create or run a C++ Verilator testbench in `verif/<Stage>/<ModuleName>/`, or perform black-box design verification. When invoking DV from a designer session, prefer the Clean-Room DV Wrapper so no designer prose leaks into the DV prompt.
+- **When to Use**: Activate whenever the user asks to verify a hardware module via simulation, create or run a C++ Verilator testbench in `verif/<Stage>/<ModuleName>/`, or perform black-box design verification. When invoking DV from a designer session, prefer the Clean-Room DV Wrapper so no designer prose leaks into the DV prompt.
+  - **Formal-First Exemption**: For control-, CSR-, arbiter-, or protocol-centric modules (such as `CSR_File`, `PLIC_AXI`, `AXI_Interconnect`, `ControlUnit`), **SymbiYosys formal verification (`verif/formal/<ModuleName>/`) is an approved substitute for `verilator-dv`** — an exhaustive C++ DV testbench is not required when formal proofs cover the module's specification (see `.agents/CONTEXT.md` for the Formal vs. DV vs. Hybrid cost/benefit guide).
 
 ---
 

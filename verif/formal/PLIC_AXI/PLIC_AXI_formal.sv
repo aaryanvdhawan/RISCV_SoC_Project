@@ -2,7 +2,7 @@
 
 // ============================================================================
 // PLIC_AXI_formal - SymbiYosys Formal Harness for PLIC_AXI_core
-// Proves:
+// Proves (together with `ifdef FORMAL invariants in PLIC_AXI_core):
 //   1. Gateway mutual exclusion: !(pending_q[i] && in_flight_q[i])
 //   2. Claim ID bounds (0..NUM_SOURCES)
 //   3. Enable & threshold masking (priority == 7 cannot exceed threshold == 7)

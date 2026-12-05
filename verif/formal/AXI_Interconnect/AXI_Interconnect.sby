@@ -21,4 +21,4 @@ prep -top AXI_Interconnect_formal
 
 [files]
 rtl/Top_Level/AXI_Interconnect.sv
-verif/formal/AXI_Interconnect_formal.sv
+verif/formal/AXI_Interconnect/AXI_Interconnect_formal.sv

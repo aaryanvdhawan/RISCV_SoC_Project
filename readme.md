@@ -37,10 +37,11 @@ This project is/was being developed using Google Gemini IE Generative AI. I am u
 
 ### 3. Verification (`verif/` & `Testbenches/`)
 
-- **Black-Box Verilator C++ DV (`verif/`)**: **7 / 27** units have layered C++ testbenches implemented (10-seed PASS):
-  - **Completed**: `ACU_Core`, `DIV_SQRT_Core`, `FMA_Core`, `FPU`, `RV32M`, `L1I_Cache`, `L1D_Cache_64`.
-  - **Pending**: `ALU`, `SRT_Radix4_Divider`, `FPU_Rounding_Unit`, `LZC_64`, all `Decode/` modules (`ALUControl`, `ControlUnit`, `FP_RegFile`, `RegFile`, `SignExtend`), all `Top_Level/` units (`AXI_Interconnect`, `BootROM_AXI`, `Dummy_AXI_RAM_Top`, `HazardUnit`, `RISCV_Core`, `RISCV_SoC_Top`, `axi4_if`), and `Dummy_AXI_RAM`.
-- **System-Level Simulation (`Testbenches/`)**: Standalone SystemVerilog testbench [`Testbenches/RISCV_Core_InOrder_tb.sv`](Testbenches/RISCV_Core_InOrder_tb.sv) exercising the `BootROM_AXI` BIST suite.
+- **Black-Box Verilator C++ DV (`verif/`, 10-seed PASS)**: **10** units (`ACU_Core`, `DIV_SQRT_Core`, `FMA_Core`, `FPU`, `RV32M`, `L1I_Cache`, `L1D_Cache_64`, `CSR_File`, `CLINT_AXI`, `PLIC_AXI`).
+- **Formal Verification (`verif/formal/<Module>/`, SymbiYosys `sby` + `z3`)**: **2** units proven (`AXI_Interconnect`, `PLIC_AXI` — `bmc`, `prove`, `cover` **PASS**). Formal verification is an approved substitute for exhaustive C++ DV on control-, CSR-, arbiter-, and protocol-centric modules (see `.agents/CONTEXT.md` for the Formal vs. C++ DV vs. Hybrid cost/benefit guide).
+- **System-Level Simulation (`verif/System/` & `Testbenches/`)**:
+  - Scalable C++ System-Sim (`./flow.py sys-sim --all-modes`): **24/24 PASS** (`01`–`08_clint_plic_irqs.S` across `fast`, `slow_wr`, and `rand_bp` AXI4 profiles).
+  - Standalone SystemVerilog BIST [`Testbenches/RISCV_Core_InOrder_tb.sv`](Testbenches/RISCV_Core_InOrder_tb.sv) exercising the `BootROM_AXI` suite.
 
 ### 4. ASIC & SRAM Flow (`LibreLane/`, `OpenRAM/`)
 
@@ -65,12 +66,13 @@ The project follows a staged progression: solidify and physically characterize t
 - [x] Obtain **LibreLane area & timing baseline** (`100 MHz @ nom_tt` target) for `FPU`, `ALU`, `RV32M`, `L1I_Cache`, `L1D_Cache_64`, and `RISCV_SoC_Top`
 - [x] Expand black-box Verilator C++ DV coverage (`7/27` units passing 10-seed regression)
 
-### Phase 2 (Step 2): Privileged Architecture, Interrupts, Error Handling & System I/O *(Next)*
+### Phase 2 (Step 2): Privileged Architecture, Interrupts, Error Handling & System I/O *(In Progress — Stage 2.6 Next)*
 
-- [ ] Full **`CSR_File`** (`fcsr`/`frm`/`fflags`, `mcycle`/`minstret`, M/S trap CSRs, `satp`) and `SYSTEM` instructions (`CSRRW`/`CSRRS`/`CSRRC`, `ECALL`, `EBREAK`, `MRET`/`SRET`)
-- [ ] **Privilege modes** (`M-mode` → `S-mode` → `U-mode`)
-- [ ] **Single-commit-point precise exception & error handling** across the pipeline (illegal instruction, misaligned address, AXI bus access faults via `rresp`/`bresp`, page faults)
-- [ ] **Interrupt controllers & MMIO**: minimal `CLINT_AXI` and `UART_AXI` first, followed by PLIC and additional peripherals (GPIO, Timer, SPI)
+- [x] Full **`CSR_File`** (`fcsr`/`frm`/`fflags`, `mcycle`/`minstret`, M/S trap CSRs, `satp`) and `SYSTEM` instructions (`CSRRW`/`CSRRS`/`CSRRC`, `ECALL`, `EBREAK`, `MRET`/`SRET`)
+- [x] **Privilege modes** (`M-mode` → `S-mode` → `U-mode`)
+- [x] **Single-commit-point precise exception & error handling** across the pipeline (illegal instruction, misaligned address, AXI bus access faults via `rresp`/`bresp`, `DECERR` unmapped responder)
+- [x] **Interrupt controllers**: `CLINT_AXI` (`msip`, `mtime`, `mtimecmp`) and `PLIC_AXI` (priorities, enables, thresholds, claim/complete) wired into `RISCV_SoC_Top`
+- [ ] **Baseline MMIO peripherals** (`UART_AXI`, `GPIO_AXI`, `Timer_AXI`, `SPI_AXI`) & Phase 2 closeout (`docs/RTL_Documentation.pdf` rebuild)
 
 ### Phase 3 (Step 3): Single-Core Memory Hierarchy & Virtual Memory (`Sv32`) *(Planned)*
 
@@ -100,6 +102,7 @@ The project follows a staged progression: solidify and physically characterize t
 ## Tools Used
 
 - **Verilator**: For linting, C++ cycle-accurate simulation, VCD waveform tracing, and black-box design verification of the RTL design.
+- **SymbiYosys (`sby` + `z3`/`bitwuzla`)**: For formal verification (`bmc`, `prove`, `cover`) of arbiters, interrupt controllers, and control/protocol invariants (`verif/formal/`).
 - **LibreLane (OpenLane 2 / Yosys / OpenROAD)**: For synthesis, floorplanning, placement, routing, DRC, and LVS targeting the Sky130 PDK.
 - **OpenRAM**: For compiling custom SRAM macros to be integrated into the SoC caches and register files.
 - **Google Gemini / Antigravity**: For assisting in RTL documentation, black-box C++ testbench generation, and toolchain automation via workspace skills.

@@ -21,4 +21,4 @@ prep -top PLIC_AXI_formal
 
 [files]
 rtl/Top_Level/PLIC_AXI.sv
-verif/formal/PLIC_AXI_formal.sv
+verif/formal/PLIC_AXI/PLIC_AXI_formal.sv
