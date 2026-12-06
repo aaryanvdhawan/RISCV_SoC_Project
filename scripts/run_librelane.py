@@ -427,6 +427,11 @@ def _default_sram_floorplan(
         )
     if design_name in ("RISCV_SoC_Top", "RISCV_SoC_Top_PD", "RISCV_Core", "RISCV_Core_PD"):
         prefix = "u_riscv_core." if design_name.startswith("RISCV_SoC_Top") else ""
+        # Grouped, inward-facing SRAM floorplan on 2100 x 2000 um die:
+        #   - South bay: All 5 L1D_Cache_64 macros clustered tightly around a 936 um central bay
+        #     (Bottom row uses FS so South signal pins face North into core; second row uses N
+        #     so South signal pins face South directly toward L1D Tag SRAM & Ways 0/1)
+        #   - North edge: Both L1I_Cache macros in N (South signal pins face South into core)
         return (
             [0.0, 0.0, 2100.0, 2000.0],
             {
@@ -442,26 +447,26 @@ def _default_sram_floorplan(
                 },
                 "sky130_sram_1kbyte_1rw_64x128": {
                     f"{prefix}l1_dcache_inst.gen_way[0].u_data_sram.u_sram_macro": {
-                        "location": [40.0, 1630.0],
-                        "orientation": "N",
+                        "location": [40.0, 40.0],
+                        "orientation": "FS",
                     },
                     f"{prefix}l1_dcache_inst.gen_way[1].u_data_sram.u_sram_macro": {
-                        "location": [1510.0, 1630.0],
-                        "orientation": "N",
+                        "location": [1510.0, 40.0],
+                        "orientation": "FS",
                     },
                     f"{prefix}l1_dcache_inst.gen_way[2].u_data_sram.u_sram_macro": {
-                        "location": [40.0, 40.0],
+                        "location": [40.0, 460.0],
                         "orientation": "N",
                     },
                     f"{prefix}l1_dcache_inst.gen_way[3].u_data_sram.u_sram_macro": {
-                        "location": [1510.0, 40.0],
+                        "location": [1510.0, 460.0],
                         "orientation": "N",
                     },
                 },
                 "sky130_sram_704b_1rw_88x64": {
                     f"{prefix}l1_dcache_inst.u_tag_sram.u_sram_macro": {
                         "location": [710.0, 40.0],
-                        "orientation": "N",
+                        "orientation": "FS",
                     },
                 },
             },
@@ -536,18 +541,47 @@ def resolve_sky130_sram_macros(
         if not lib_files:
             raise FileNotFoundError(f"No .lib timing file found for macro '{mname}' in {mdir}")
 
+        # Map per-corner Liberty files (*TT*, *FF*, *SS*) when available, else fallback to '*'
+        tt_libs = [_rel(f) for f in lib_files if "_TT_" in f.name or "_tt_" in f.name]
+        ff_libs = [_rel(f) for f in lib_files if "_FF_" in f.name or "_ff_" in f.name]
+        ss_libs = [_rel(f) for f in lib_files if "_SS_" in f.name or "_ss_" in f.name]
+        if tt_libs and ff_libs and ss_libs:
+            lib_map: Dict[str, List[str]] = {
+                "*tt*": [tt_libs[0]],
+                "*ff*": [ff_libs[0]],
+                "*ss*": [ss_libs[0]],
+            }
+        else:
+            lib_map = {"*": [_rel(lib_files[0])]}
+
         entry: Dict[str, Any] = {
             "gds": [_rel(mdir / f"{mname}.gds")],
             "lef": [_rel(lef_file)],
             "nl": [_rel(mdir / f"{mname}.v")],
             "pnl": [_rel(mdir / f"{mname}.v")],
-            "lib": {"*": [_rel(lib_files[0])]},
+            "lib": lib_map,
         }
         if mname in default_instances:
             entry["instances"] = default_instances[mname]
         macros_cfg[mname] = entry
 
     return updated_files, macros_cfg, die_area, all_have_pg_shapes
+
+
+def _detect_system_resources() -> Tuple[int, float]:
+    """Returns (cpu_count, total_ram_gb) for thread/memory-aware LibreLane configuration."""
+    n_cpus = os.cpu_count() or 8
+    ram_gb = 16.0
+    try:
+        with open("/proc/meminfo", "r", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("MemTotal:"):
+                    kb = int(line.split()[1])
+                    ram_gb = kb / (1024.0 * 1024.0)
+                    break
+    except OSError:
+        pass
+    return n_cpus, ram_gb
 
 
 def generate_config_yaml(
@@ -563,15 +597,22 @@ def generate_config_yaml(
     hierarchy_mode: str = "keep",
     synth_strategy: Optional[str] = None,
     synth_mul_booth: bool = False,
+    synth_abc_buffering: bool = False,
+    synth_sizing: bool = False,
     pl_timing_driven: bool = False,
+    post_cts_resizer: Optional[bool] = None,
+    post_grt_design_repair: Optional[bool] = None,
     post_grt_resizer: bool = False,
     max_fanout: Optional[int] = 16,
     exclude_delay_fanout: bool = True,
     tt_only: bool = False,
+    tier: Optional[str] = None,
     is_test: bool = True,
     macros: Optional[Dict[str, Any]] = None,
     die_area: Optional[List[float]] = None,
     pdn_connect_macros: Optional[bool] = None,
+    sdc_file: Optional[Path] = None,
+    pin_order_cfg: Optional[Path] = None,
     run_dir: Optional[Path] = None,
     project_root: Optional[Path] = None,
 ) -> dict:
@@ -588,6 +629,7 @@ def generate_config_yaml(
         verilog_entries.append(str(resolved))
 
     density_pct = int(round(density * 100)) if float(density) <= 1.0 else int(round(density))
+    n_cpus, ram_gb = _detect_system_resources()
 
     config: Dict[str, Any] = {
         "DESIGN_NAME": design_name,
@@ -604,8 +646,16 @@ def generate_config_yaml(
         config["SYNTH_STRATEGY"] = synth_strategy
     if synth_mul_booth:
         config["SYNTH_MUL_BOOTH"] = True
+    if synth_abc_buffering:
+        config["SYNTH_ABC_BUFFERING"] = True
+    if synth_sizing:
+        config["SYNTH_SIZING"] = True
     if pl_timing_driven:
         config["PL_TIMING_DRIVEN"] = True
+    if post_cts_resizer is not None:
+        config["RUN_POST_CTS_RESIZER_TIMING"] = bool(post_cts_resizer)
+    if post_grt_design_repair is not None:
+        config["RUN_POST_GRT_DESIGN_REPAIR"] = bool(post_grt_design_repair)
     if post_grt_resizer:
         config["RUN_POST_GRT_RESIZER_TIMING"] = True
     if max_fanout is not None:
@@ -615,16 +665,66 @@ def generate_config_yaml(
             "sky130_fd_sc_hd__clkdlybuf*",
             "sky130_fd_sc_hd__dlymetal6s4s_1",
         ]
-    if tt_only:
-        n_cpus = os.cpu_count() or 8
+
+    # Tier / threading presets
+    if tier == "tier1":
+        # Battery / Best Efficiency preset: fast 2-corner estimate, capped thread burst
+        t_cap = min(6, n_cpus)
+        config["STA_CORNERS"] = ["nom_tt_025C_1v80", "min_ff_n40C_1v95"]
+        config["RSZ_CORNERS"] = ["nom_tt_025C_1v80"]
+        config["PL_RESIZER_SETUP_REPAIR_TNS_PCT"] = 50
+        config["GRT_RESIZER_SETUP_REPAIR_TNS_PCT"] = 50
+        config["DRT_THREADS"] = t_cap
+        config["KLAYOUT_DRC_THREADS"] = t_cap
+        config["KLAYOUT_XOR_THREADS"] = t_cap
+        config["STA_THREADS"] = 2
+        config["DRT_OPT_ITERS"] = 20
+    elif tier == "tier2":
+        # Plugged-in 80W Full-Bore preset: all 9 PDK corners across all stages,
+        # full 16-core DRT/KLayout utilization, RAM-safe parallel multi-corner STA
+        ram_safe_sta = max(2, min(n_cpus, int(ram_gb // 5)))
+        config["PL_RESIZER_SETUP_REPAIR_TNS_PCT"] = 100
+        config["GRT_RESIZER_SETUP_REPAIR_TNS_PCT"] = 100
+        config["DRT_THREADS"] = n_cpus
+        config["KLAYOUT_DRC_THREADS"] = n_cpus
+        config["KLAYOUT_XOR_THREADS"] = n_cpus
+        config["STA_THREADS"] = ram_safe_sta
+        config["DRT_OPT_ITERS"] = 64
+    elif tt_only:
         config["STA_CORNERS"] = ["nom_tt_025C_1v80", "min_ff_n40C_1v95"]
         config["RSZ_CORNERS"] = ["nom_tt_025C_1v80"]
         config["PL_RESIZER_SETUP_REPAIR_TNS_PCT"] = 50
         config["GRT_RESIZER_SETUP_REPAIR_TNS_PCT"] = 50
         config["DRT_THREADS"] = n_cpus
-        config["STA_THREADS"] = max(1, n_cpus // 2)
+        config["KLAYOUT_DRC_THREADS"] = n_cpus
+        config["KLAYOUT_XOR_THREADS"] = n_cpus
+        config["STA_THREADS"] = max(2, min(n_cpus // 2, int(ram_gb // 5)))
         if is_test:
             config["DRT_OPT_ITERS"] = 20
+    else:
+        # Always enable multi-threaded DRT/KLayout and RAM-safe STA
+        config["DRT_THREADS"] = n_cpus
+        config["KLAYOUT_DRC_THREADS"] = n_cpus
+        config["KLAYOUT_XOR_THREADS"] = n_cpus
+        config["STA_THREADS"] = max(2, min(n_cpus // 2, int(ram_gb // 5)))
+
+    if sdc_file is not None and sdc_file.is_file():
+        sdc_resolved = sdc_file.resolve()
+        if run_dir is not None and (project_root is None or sdc_resolved.is_relative_to(project_root.resolve())):
+            sdc_rel = Path(os.path.relpath(sdc_resolved, start=run_dir.resolve())).as_posix()
+        else:
+            sdc_rel = str(sdc_resolved)
+        config["PNR_SDC_FILE"] = sdc_rel
+        config["SIGNOFF_SDC_FILE"] = sdc_rel
+
+    if pin_order_cfg is not None and pin_order_cfg.is_file():
+        pin_resolved = pin_order_cfg.resolve()
+        if run_dir is not None and (project_root is None or pin_resolved.is_relative_to(project_root.resolve())):
+            pin_rel = Path(os.path.relpath(pin_resolved, start=run_dir.resolve())).as_posix()
+        else:
+            pin_rel = str(pin_resolved)
+        config["FP_PIN_ORDER_CFG"] = pin_rel
+
     if macros:
         config["MACROS"] = macros
         if die_area:
@@ -661,11 +761,20 @@ def run_librelane(
     hierarchy_mode: str = "keep",
     synth_strategy: Optional[str] = None,
     synth_mul_booth: bool = False,
+    synth_abc_buffering: bool = False,
+    synth_sizing: bool = False,
     pl_timing_driven: bool = False,
+    post_cts_resizer: Optional[bool] = None,
+    post_grt_design_repair: Optional[bool] = None,
     post_grt_resizer: bool = False,
     max_fanout: Optional[int] = 16,
     exclude_delay_fanout: bool = True,
     tt_only: bool = False,
+    tier: Optional[str] = None,
+    sdc_path: Optional[str] = None,
+    use_custom_sdc: bool = True,
+    pin_order_path: Optional[str] = None,
+    use_custom_pin_order: bool = True,
     sky130_sram: Optional[bool] = None,
     pdk: str = "sky130A",
     scl: str = "sky130_fd_sc_hd",
@@ -809,6 +918,36 @@ def run_librelane(
             print_error(str(exc))
             return 1
 
+    # 5c. Resolve custom SDC file (explicit --sdc or auto LibreLane/constraints/<design_name>.sdc)
+    resolved_sdc: Optional[Path] = None
+    if sdc_path:
+        sp = Path(sdc_path)
+        if not sp.is_file():
+            sp = project_root / sdc_path
+        if not sp.is_file():
+            print_error(f"Custom SDC file not found: {sdc_path}")
+            return 1
+        resolved_sdc = sp.resolve()
+    elif use_custom_sdc:
+        default_sdc = project_root / "LibreLane" / "constraints" / f"{design_name}.sdc"
+        if default_sdc.is_file():
+            resolved_sdc = default_sdc.resolve()
+
+    # 5d. Resolve custom pin order config (explicit --pin-order or auto LibreLane/constraints/<design_name>_pins.cfg)
+    resolved_pin_cfg: Optional[Path] = None
+    if pin_order_path:
+        pp = Path(pin_order_path)
+        if not pp.is_file():
+            pp = project_root / pin_order_path
+        if not pp.is_file():
+            print_error(f"Custom pin order file not found: {pin_order_path}")
+            return 1
+        resolved_pin_cfg = pp.resolve()
+    elif use_custom_pin_order:
+        default_pin = project_root / "LibreLane" / "constraints" / f"{design_name}_pins.cfg"
+        if default_pin.is_file():
+            resolved_pin_cfg = default_pin.resolve()
+
     # 6. Write config.yaml
     config_dict = generate_config_yaml(
         design_name=design_name,
@@ -823,15 +962,22 @@ def run_librelane(
         hierarchy_mode=hierarchy_mode,
         synth_strategy=synth_strategy,
         synth_mul_booth=synth_mul_booth,
+        synth_abc_buffering=synth_abc_buffering,
+        synth_sizing=synth_sizing,
         pl_timing_driven=pl_timing_driven,
+        post_cts_resizer=post_cts_resizer,
+        post_grt_design_repair=post_grt_design_repair,
         post_grt_resizer=post_grt_resizer,
         max_fanout=max_fanout,
         exclude_delay_fanout=exclude_delay_fanout,
         tt_only=tt_only,
+        tier=tier,
         is_test=bool(is_test),
         macros=macros_cfg if macros_cfg else None,
         die_area=macro_die_area,
         pdn_connect_macros=pdn_connect_macros,
+        sdc_file=resolved_sdc,
+        pin_order_cfg=resolved_pin_cfg,
         run_dir=module_run_dir,
         project_root=project_root,
     )
@@ -849,19 +995,35 @@ def run_librelane(
         else f"{BOLD}{YELLOW}PRODUCTION RUN (Tracked by git){RESET}"
     )
     print_info("Flow Mode", f"{BOLD}{GREEN if mode in ('synthesis', 'sta', 'mid_pnr') else CYAN}{mode.upper()}{RESET}")
+    if tier == "tier1":
+        print_info("Workflow Preset", f"{BOLD}{GREEN}TIER 1 (Battery / Fast Estimate — 2 corners, capped threads){RESET}")
+    elif tier == "tier2":
+        print_info("Workflow Preset", f"{BOLD}{CYAN}TIER 2 (Plugged-In 80W Full Bore — all 9 corners, full optimization){RESET}")
     print_info("SystemVerilog Slang", f"{BOLD}{GREEN if effective_slang else DIM}{'ENABLED (USE_SLANG: true)' if effective_slang else 'disabled'}{RESET}")
     print_info("Hierarchy Mode", f"{hierarchy_mode}")
-    if synth_strategy or synth_mul_booth or pl_timing_driven or post_grt_resizer:
+    if synth_strategy or synth_mul_booth or synth_abc_buffering or synth_sizing or pl_timing_driven or post_grt_resizer:
         perf_bits = []
         if synth_strategy:
             perf_bits.append(f"SYNTH_STRATEGY={synth_strategy}")
         if synth_mul_booth:
             perf_bits.append("BOOTH=on")
+        if synth_abc_buffering:
+            perf_bits.append("ABC_BUF=on")
+        if synth_sizing:
+            perf_bits.append("SIZING=on")
         if pl_timing_driven:
             perf_bits.append("PL_TIMING_DRIVEN=on")
         if post_grt_resizer:
             perf_bits.append("POST_GRT_RESIZER=on")
         print_info("Timing Optimization", f"{BOLD}{CYAN}{', '.join(perf_bits)}{RESET}")
+    print_info(
+        "Parallelism",
+        f"DRT={config_dict.get('DRT_THREADS')} | KLayout={config_dict.get('KLAYOUT_DRC_THREADS')} | STA={config_dict.get('STA_THREADS')} | Corners={'2 (TT+FF)' if 'STA_CORNERS' in config_dict else 'All 9 PDK corners'}",
+    )
+    if resolved_sdc:
+        print_info("Custom SDC", f"{resolved_sdc.relative_to(project_root) if resolved_sdc.is_relative_to(project_root) else resolved_sdc}")
+    if resolved_pin_cfg:
+        print_info("Pin Order Config", f"{resolved_pin_cfg.relative_to(project_root) if resolved_pin_cfg.is_relative_to(project_root) else resolved_pin_cfg}")
     print_info("Fanout / Delay-Cell Guard", f"MAX_FANOUT={max_fanout} | exclude_dly_buf={'ON' if exclude_delay_fanout else 'off'}")
     print_info("RTL File Count", f"{len(resolved_files)} file(s)" + (" (auto-inherited hierarchy)" if auto_deps and not filelist and len(resolved_files) > len(seed_files) else ""))
     rel_list = [str(p.relative_to(project_root) if p.is_relative_to(project_root) else p) for p in resolved_files]
@@ -1144,12 +1306,65 @@ Examples:
         default=0.50,
         help="PL_TARGET_DENSITY_PCT target placement density (fraction 0.0-1.0 or percentage 1-100, default: 0.50 -> 50%%).",
     )
+    tier_group = parser.add_mutually_exclusive_group()
+    tier_group.add_argument(
+        "--tier1",
+        "--fast",
+        "--battery",
+        dest="tier1",
+        action="store_true",
+        help="Tier 1 (Battery / Best Efficiency): fast mid-PnR estimate, 2 corners (TT+FF), capped threads (DRT/KLayout=6, STA=2), DELAY 4 + Booth.",
+    )
+    tier_group.add_argument(
+        "--tier2",
+        "--full-opt",
+        "--signoff",
+        dest="tier2",
+        action="store_true",
+        help="Tier 2 (Plugged-In 80W Full Bore): full RTL-to-GDSII, all 9 PDK corners across all stages, ABC buffering/sizing, timing-driven GPL, 100%% TNS post-CTS & post-GRT resizer, full 16-core DRT/KLayout, RAM-safe STA.",
+    )
     parser.add_argument(
         "--perf",
         "--timing-opt",
         dest="perf_preset",
         action="store_true",
-        help="Enable high-Fmax preset: SYNTH_STRATEGY='DELAY 4', SYNTH_MUL_BOOTH=true, PL_TIMING_DRIVEN=true, RUN_POST_GRT_RESIZER_TIMING=true.",
+        help="Legacy high-Fmax preset: SYNTH_STRATEGY='DELAY 4', SYNTH_MUL_BOOTH=true, PL_TIMING_DRIVEN=true, RUN_POST_GRT_RESIZER_TIMING=true.",
+    )
+    parser.add_argument(
+        "--abc-buffering",
+        dest="synth_abc_buffering",
+        action="store_true",
+        help="Enable Yosys/ABC buffering during synthesis (SYNTH_ABC_BUFFERING: true).",
+    )
+    parser.add_argument(
+        "--synth-sizing",
+        dest="synth_sizing",
+        action="store_true",
+        help="Enable Yosys/ABC gate sizing during synthesis (SYNTH_SIZING: true).",
+    )
+    parser.add_argument(
+        "--sdc",
+        dest="sdc_path",
+        default=None,
+        help="Explicit custom SDC file for PNR_SDC_FILE & SIGNOFF_SDC_FILE (default: auto-loads LibreLane/constraints/<DesignName>.sdc if present).",
+    )
+    parser.add_argument(
+        "--no-custom-sdc",
+        dest="no_custom_sdc",
+        action="store_true",
+        help="Ignore LibreLane/constraints/<DesignName>.sdc and fall back to LibreLane base.sdc.",
+    )
+    parser.add_argument(
+        "--pin-order",
+        dest="pin_order_path",
+        default=None,
+        help="Explicit FP_PIN_ORDER_CFG file (default: auto-loads LibreLane/constraints/<DesignName>_pins.cfg if present).",
+    )
+    parser.add_argument(
+        "--no-pin-order",
+        dest="no_pin_order",
+        action="store_true",
+        help="Ignore LibreLane/constraints/<DesignName>_pins.cfg and use automatic I/O placement.",
     )
     parser.add_argument(
         "--hierarchy-mode",
@@ -1269,11 +1484,31 @@ Examples:
     elif args.no_slang:
         use_slang_opt = False
 
-    # Resolve --perf preset + explicit per-flag overrides
-    synth_strategy = args.synth_strategy or ("DELAY 4" if args.perf_preset else None)
-    synth_mul_booth = args.synth_mul_booth or args.perf_preset
-    pl_timing_driven = args.pl_timing_driven or args.perf_preset
-    post_grt_resizer = args.post_grt_resizer or args.perf_preset
+    # Resolve tier presets + explicit per-flag overrides
+    tier: Optional[str] = None
+    if args.tier1:
+        tier = "tier1"
+        if mode is None:
+            mode = "mid_pnr"
+    elif args.tier2:
+        tier = "tier2"
+        if mode is None:
+            mode = "entire"
+
+    synth_strategy = args.synth_strategy or ("DELAY 4" if (args.perf_preset or tier in ("tier1", "tier2")) else None)
+    synth_mul_booth = args.synth_mul_booth or args.perf_preset or (tier in ("tier1", "tier2"))
+    synth_abc_buffering = args.synth_abc_buffering or (tier == "tier2")
+    synth_sizing = args.synth_sizing or (tier == "tier2")
+    pl_timing_driven = args.pl_timing_driven or args.perf_preset or (tier == "tier2")
+    post_cts_resizer: Optional[bool] = None
+    post_grt_design_repair: Optional[bool] = None
+    if tier == "tier1":
+        post_cts_resizer = False
+        post_grt_design_repair = False
+    elif tier == "tier2":
+        post_cts_resizer = True
+        post_grt_design_repair = True
+    post_grt_resizer = args.post_grt_resizer or args.perf_preset or (tier == "tier2")
 
     ret = run_librelane(
         files=input_files,
@@ -1292,11 +1527,20 @@ Examples:
         hierarchy_mode=args.hierarchy_mode,
         synth_strategy=synth_strategy,
         synth_mul_booth=synth_mul_booth,
+        synth_abc_buffering=synth_abc_buffering,
+        synth_sizing=synth_sizing,
         pl_timing_driven=pl_timing_driven,
+        post_cts_resizer=post_cts_resizer,
+        post_grt_design_repair=post_grt_design_repair,
         post_grt_resizer=post_grt_resizer,
         max_fanout=args.max_fanout,
         exclude_delay_fanout=not args.allow_delay_fanout,
         tt_only=args.tt_only,
+        tier=tier,
+        sdc_path=args.sdc_path,
+        use_custom_sdc=not args.no_custom_sdc,
+        pin_order_path=args.pin_order_path,
+        use_custom_pin_order=not args.no_pin_order,
         sky130_sram=args.sky130_sram,
         run_dir=args.run_dir,
         run_tag=args.run_tag,

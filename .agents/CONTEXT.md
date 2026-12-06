@@ -14,6 +14,7 @@ We are executing a staged single-core progression before scaling to Out-of-Order
 | **Step 0_A *(Side-Step)*** | *Nice-to-Do (Active Pre-Step 2 on `main`):* **Part A:** `verif/common/` consolidation (`dv_harness`, `trace_logger`, generic `dv_monitor`, `dv_rand` weighted/GIGO policy, `fp_golden`, `axi4_dv`) + **Part B:** Scalable System-Sim RAM `.hex`/`.bin` loader (`verif/System/RISCV_SoC_sim.cpp`) & `tohost` BIST (`tests/isa/*.S`) | **Complete** | `plans/step0_A_verif_cpp_consolidation_plan.md` |
 | **Step 1 (Phase 0 Closeout)** | Reusable-block PPA (`RV32M`, `L1I`, `L1D` Tag-SRAM + Victim Buffer), Sky130 OpenRAM wrapper, `100 MHz @ nom_tt` SoC baseline | **Complete** | `plans/step1_phase0_ppa_optimizations_plan.md` |
 | **Step 2 (Phase 2 Privileged)** | `CSR_File` (`fcsr`, `mcycle`/`minstret`, M/S trap CSRs, `satp`), `M`/`S`/`U` modes, single-commit-point precise exceptions, `CLINT_AXI`/`PLIC_AXI` + `DECERR`, `UART_AXI`/`GPIO_AXI`/`Timer_AXI`/`SPI_AXI` | **Complete** | `plans/step2_phase2_privileged_csr_traps_plan.md` |
+| **Step 2.5 (Phase 2.5 Timing)** | `RISCV_SoC_Top` `100 MHz` timing closure (`L1D` registered `TAG_RESP`, CSR load-use stall, grouped SRAM floorplan + `pin_order.cfg` + custom SDC, Tier 2 9-corner signoff) | **Planned** | `plans/step2_5_phase2_5_100mhz_timing_closure_plan.md` |
 | **Step 3 (Phase 3 Memory)** | **3A:** Unified PIPT `L2_Cache` (OpenRAM, optional OBL prefetcher) → **3B:** `Sv32` split I/D-TLB, Hardware 2-level PTW, VIPT L1 tags | **Planned** | `plans/step3_phase3_l2_and_sv32_vm_plan.md` |
 
 * **Explicitly Deferred to Phase 4 (OoO):** Enhanced branch prediction (BTB/Gshare/RAS), non-blocking cache MSHRs, and deep tuning of `RegFile`/`FP_RegFile`/`HazardUnit` (all replaced by PRF/RAT/ROB/LSQ).
@@ -43,11 +44,13 @@ We are executing a staged single-core progression before scaling to Out-of-Order
 | **`RV32M`** | Mid-PnR + CTS | `2.8m` | `106.5k µm²` | — | **`+7.90 ns` (`475.6 MHz`)** | `-0.08 ns` (`99.2 MHz`, w/ 4 ns ext I/O) |
 | **`L1I_Cache`** | Mid-PnR + CTS | `2.3m` | `79.5k µm²` | `128.2k µm²` (2) | **`+6.68 ns` (`300.8 MHz`)** | **`+0.81 ns` (`108.8 MHz`)** |
 | **`L1D_Cache_64`** | Mid-PnR + CTS | `1.2m` | `87.9k µm²` | `869.3k µm²` (5) | **`+0.23 ns` (`102.3 MHz`)** | `-1.68 ns` (`85.6 MHz`; `9.43 ns` arrival w/ 2 ns ext out) |
-| **`RISCV_SoC_Top`** | Mid-PnR + CTS | `15.0m` | `1.118 mm²` (`141.6k`) | `0.997 mm²` (7) | **`-4.57 ns` (`68.6 MHz`)** | `-4.57 ns` (`4.20 mm²` die: `2.1×2.0 mm`) |
+| **`RISCV_SoC_Top`** | Mid-PnR + CTS *(Phase 2)* | `13.0m` | `1.283 mm²` (`156.6k`) | `0.997 mm²` (7) | **`-7.79 ns` (`66.3 MHz`)** | `-7.79 ns` (`4.20 mm²` die: `2.1×2.0 mm`) |
 
-* **Only 2 sub-100 MHz paths remain on `RISCV_SoC_Top` (pre-ResizerTiming):**
-  1. `l1_dcache_inst.u_tag_sram` (falling-edge `5.0 ns`) → `dcache_stall` → `stall_IF` → `next_pc_IF` → `l1_icache_inst.way_tag_q` (`-4.57 ns`; cross-die wire + 32:1 tag mux in series).
-  2. `fpu_unit.fma_inst.b_norm_q -> mul_row_c` (`-1.77 ns`, `85 MHz` pre-resizer; already closes `100+ MHz` post-`ResizerTimingPostCTS`).
+* **Sub-100 MHz paths on `RISCV_SoC_Top` (post-Phase-2, pre-ResizerTiming, `RUN_2026-12-05_23-49-23`):**
+  1. `l1_dcache_inst.u_tag_sram` (falling-edge `5.0 ns`) → `dcache_stall` → `stall_IF` → `next_pc_IF` → `l1_icache_inst.way_tag_q` / `u_data_sram/addr0` (`-7.79 ns`, 2,447 paths = 82% of setup violations).
+  2. `csr_addr_MEM` → `CSR_File` combinational read → `MEM→EX` forwarding → `rv32m_unit.p_ll_q` (`-3.81 ns`, ~246 paths, ~61 logic levels).
+  3. `fpu_unit.fma_inst.b_norm_q/a_norm_q -> mul_row_a/c` (`-3.12 ns`) & `acu_inst.i2f_abs -> shift_amt_q` (`-1.75 ns`) — pre-resizer; FPU already closes `100+ MHz` post-`ResizerTimingPostCTS`.
+  4. Async peripheral I/O under default `base.sdc` (`2.0 ns` I/O delay): `36` `in-reg` hold violations (`-0.33 ns`, `gpio_in`/`uart_rx`/`m_axi_*`) and `1` `reg-out` setup violation (`pwm_out`, `-1.29 ns`); `0` `reg-reg` hold violations at `nom_tt`.
 
 ---
 
@@ -60,7 +63,9 @@ We are executing a staged single-core progression before scaling to Out-of-Order
 * **Behavioral vs. Physical Swap:** `rtl/Memory/sram_macros_behav.sv` is used for Verilator/slang/docs; `OpenRAM/wrappers/sram_macros_sky130.sv` is swapped in automatically by `scripts/run_librelane.py --sky130-sram` (kept outside `rtl/` to avoid duplicate module defs in `.vscode/rtl.f`).
 * **PDK / Tooling Gotchas:**
   1. **OpenRAM Power Pins:** Current configs use `route_supplies = False` → empty `vccd1`/`vssd1` `PORT ... END` in LEF. `run_librelane.py` auto-detects this and sets `PDN_CONNECT_MACROS_TO_GRID: false` (auto-enabling `PDN_MACRO_CONNECTIONS` once rebuilt with power rings).
-  2. **LibreLane Runtime:** Use `--tt-only` (`STA_CORNERS: [nom_tt, min_ff]`, `RSZ_CORNERS: [nom_tt]`, `TNS_PCT: 50`, multi-threaded DRT/STA) for dev runs; avoid `--perf`'s `PL_TIMING_DRIVEN` on large blocks (`RISCV_SoC_Top` runs in `15 min` with `--synth-strategy "DELAY 4" --booth --tt-only`).
+  2. **LibreLane Two-Tier Workflow (`scripts/run_librelane.py`):**
+     - **Tier 1 (`--tier1` / `--fast` / `--battery`):** Battery/efficiency estimate (`--mid-pnr`, `DELAY 4` + Booth, `keep` hierarchy, `2` corners `[nom_tt, min_ff]`, capped threads `DRT/KLayout=6`, `STA=2`, ~10–13 min on `RISCV_SoC_Top`).
+     - **Tier 2 (`--tier2` / `--full-opt` / `--signoff`):** Plugged-in 80W full-bore signoff (`--full`, all **9** PDK corners across all stages, `keep` hierarchy for future floorplanning, `ABC_BUFFERING` + `SYNTH_SIZING`, `PL_TIMING_DRIVEN`, `100%` TNS post-CTS & post-GRT resizer, `DRT/KLayout=16`, RAM-safe `STA_THREADS`). Auto-loads `LibreLane/constraints/<DesignName>.sdc` when present.
   3. **Sandbox Verilator Builds:** `ccache` fails on read-only `~/.cache` inside the sandbox; prefix standalone SV testbenches with `CCACHE_DISABLE=1` (`dv_manager.py` auto-handles this).
   4. **LibreLane Execution:** `librelane` and `PDK_ROOT` live in Nix/`~/pdk` outside the sandbox; generate/verify configs with `--dry-run` and hand exact commands to the user to run locally.
 

@@ -19,10 +19,15 @@ num_spare_cols = 1
 num_spare_rows = 0
 
 tech_name = "sky130"
-nominal_corner_only = True
+nominal_corner_only = False
+process_corners = ["TT", "FF", "SS"]
+supply_voltages = [1.8]
+temperatures = [25]
 
-check_lvsdrc = False
-route_supplies = False  # Let LibreLane handle top-level PDN
+check_lvsdrc = False      # Set True + analytical_delay=False for overnight Magic PEX + Xyce signoff
+analytical_delay = True   # Fast analytical TT/FF/SS .lib (~2-3 min/macro)
+route_supplies = True     # Adds vccd1/vssd1 power rings for LibreLane PDN
+num_threads = 16
 
 output_name = "sky130_sram_1kbyte_1rw_64x128"
 output_path = "OpenRAM/sky130_sram_1kbyte_1rw_64x128/test_run"

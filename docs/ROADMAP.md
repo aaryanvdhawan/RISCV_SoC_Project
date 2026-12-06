@@ -26,6 +26,14 @@ The project follows a staged progression: solidify and physically characterize t
 - [x] **Interrupt controllers**: `CLINT_AXI` (`msip`, `mtime`, `mtimecmp`) and `PLIC_AXI` (priorities, enables, thresholds, claim/complete) wired into `RISCV_SoC_Top`
 - [x] **Baseline MMIO peripherals** (`UART_AXI`, `GPIO_AXI`, `Timer_AXI`, `SPI_AXI`) & Phase 2 closeout (`docs/RTL_Documentation.pdf` rebuild)
 
+### Phase 2.5: `RISCV_SoC_Top` 100 MHz Timing Closure *(Next / Pre-Phase 3)*
+
+Post-Phase-2 Mid-PnR + CTS characterization (`RUN_2026-12-05_23-49-23`, Sky130 `nom_tt_025C_1v80`, `10.0 ns` target, pre-`ResizerTimingPostCTS`) achieved **`15.07 ns` (`66.34 MHz`)** min clock period (`156.6k` stdcells = `1.283 mm²`, `7` SRAM macros = `0.997 mm²`, `4.20 mm²` die, `0` reg-reg hold violations at `nom_tt`). Reaching `100 MHz` across the full core requires:
+
+- [ ] **Break `L1D` Tag SRAM (`negedge`) → `L1I` Cache half-cycle path (`-7.788 ns`, 2,447 paths / 82% of setup violations)**: decouple `dcache_stall` from the combinational `next_pc_IF` / `L1I` SRAM address path or move `L1D` tag SRAM to `posedge`
+- [ ] **Break `csr_addr_MEM` → `CSR_File` → `EX` Forwarding → `RV32M` `p_ll_q` (`-3.811 ns`, ~246 paths)**: register `csr_rdata_MEM` (pipeline CSR read into `EX/MEM` or add 1-cycle hazard stall before `RV32M`)
+- [ ] **Run `ResizerTimingPostCTS` (+ `ResizerTimingPostGRT` for signoff) & add custom SDC**: closes FPU FMA (`-3.116 ns`) and ACU (`-1.745 ns`) paths to `100+ MHz`, clears `16` max-fanout / `5` max-cap DRVs, and false-paths async peripheral I/O (`gpio_in`, `uart_rx`, `pwm_out`) to eliminate the `36` `in-reg` hold violations (`-0.329 ns`) and `pwm_out` reg-out violation (`-1.290 ns`)
+
 ### Phase 3 (Step 3): Single-Core Memory Hierarchy & Virtual Memory (`Sv32`) *(Planned)*
 
 - [ ] **Step 3A — Unified PIPT `L2_Cache`**: write-back, PLRU, OpenRAM-backed, coherence-ready inclusive/NINE policy, optional hardware OBL tagged prefetcher
@@ -48,5 +56,20 @@ The project follows a staged progression: solidify and physically characterize t
 - [ ] **Hardware multithreading** (Fine/Coarse-Grained MT or 2-way SMT with `ICOUNT` fetch policy and context-tagged TLB/RAT)
 - [ ] Full SoC subsystem integration: **USB Controller** and **Small GPU** on the AXI4 fabric
 - [ ] Full-SoC physical implementation in LibreLane (floorplan, SRAM macro placement, CTS, routing, DRC/LVS signoff)
+
+---
+
+## Physical Implementation & Hybrid Floorplanning Strategy
+
+Because Phase 4 (Out-of-Order execution) will change the number of execution/issue stations and replace in-order structures (`RegFile`, `FP_RegFile`, `HazardUnit`), physical floorplanning follows a **phased hybrid manual/automatic strategy** — investing manual effort only in blocks and boundaries that remain stable across Phases 2.5–5:
+
+- **Stage 1 (Phase 2.5 — Active): Grouped Manual SRAM Floorplan + Pin Order, Automatic Stdcells**
+  - Group all 5 `L1D_Cache_64` SRAM macros together (South/West bay) and both `L1I_Cache` SRAM macros together (North), oriented so every macro's primary pin edge faces inward toward the central stdcell sea.
+  - Constrain top-level I/O via `FP_PIN_ORDER_CFG` (`LibreLane/constraints/RISCV_SoC_Top_pins.cfg`) to group `m_axi_*`, `gpio_*`, serial peripherals, and `clk`/`reset` cleanly while leaving all stdcells automatically placed by OpenROAD.
+- **Stage 2 (Phase 3 / Pre-Phase 4): Hybrid Hierarchical Hardening of Stable Compute & Cache Blocks**
+  - Harden heavy, interface-stable blocks (`FPU`, `RV32M`, and unified `L2_Cache`) as hard macros in parallel across the host's 16 cores, cutting flat top-level stdcells by ~45% and speeding up Tier 1/Tier 2 PnR by 2–3×.
+  - Keep volatile control/issue/decode/glue logic (`RISCV_Core` pipeline, future OoO reservation stations/ROB/RAT/LSQ, `AXI_Interconnect`, peripherals) as automatic flat stdcells so architectural iterations stay fast.
+- **Stage 3 (Phase 5 — Full Dual-Core SoC): Core-Tile Hierarchical Integration**
+  - Harden a finalized `RISCV_Core` tile (with its L1s and finalized OoO execution stations) as a reusable macro and stamp it 2× around the shared `L2_Cache`, `AXI_Interconnect`, `USB`, and `GPU` subsystems.
 
 ---

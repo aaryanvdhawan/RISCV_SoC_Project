@@ -347,6 +347,21 @@ module RISCV_Core (
     assign _unused_csr_hooks = &{1'b0, trap_to_smode_csr, irq_to_smode_csr, satp_csr,
                                  mstatus_sum_csr, mstatus_mxr_csr, mstatus_mprv_csr, mstatus_mpp_csr};
 
+    // ALU Control
+    ALUControl alu_control (
+        .funct7(funct7),
+        .funct3(funct3),
+        .ALUOp(aluOp_ID),
+        .opcode(opcode),
+        .fpuOp(fpuOp_ID),
+        .ALUCtrl(ALUCtrl_ID),
+        .FPUCtrl(FPUCtrl_ID)
+    );
+
+    // Suppress register writeback & execution if an OP-FP / FMA encoding is invalid
+    logic valid_fpu_op_ID;
+    assign valid_fpu_op_ID = fpuOp_ID && (FPUCtrl_ID != 5'b11111);
+
     // ID-stage exception aggregation (earliest exception wins)
     logic        id_exc_valid;
     logic [3:0]  id_exc_cause;
@@ -370,21 +385,6 @@ module RISCV_Core (
             id_exc_tval  = 32'h0;
         end
     end
-
-    // ALU Control
-    ALUControl alu_control (
-        .funct7(funct7),
-        .funct3(funct3),
-        .ALUOp(aluOp_ID),
-        .opcode(opcode),
-        .fpuOp(fpuOp_ID),
-        .ALUCtrl(ALUCtrl_ID),
-        .FPUCtrl(FPUCtrl_ID)
-    );
-
-    // Suppress register writeback & execution if an OP-FP / FMA encoding is invalid
-    logic valid_fpu_op_ID;
-    assign valid_fpu_op_ID = fpuOp_ID && (FPUCtrl_ID != 5'b11111);
 
     // Sign Extend
     SignExtend sign_extend (

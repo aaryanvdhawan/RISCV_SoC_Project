@@ -219,9 +219,9 @@ def run_openram(
         print_error(f"OpenRAM compiler not found at '{sram_compiler}'. Verify ./env.sh / OPENRAM_HOME.")
         return 1
 
-    print(f"{DIM}Executing: {' '.join(cmd)}{RESET}\n")
+    print(f"{DIM}Executing: {' '.join(cmd)} (cwd={openram_root}){RESET}\n")
     try:
-        proc = subprocess.run(cmd, cwd=str(project_root), env=env)
+        proc = subprocess.run(cmd, cwd=str(openram_root), env=env)
         ret = proc.returncode
     except KeyboardInterrupt:
         print("\nOpenRAM compilation interrupted by user.")
