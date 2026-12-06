@@ -5,8 +5,8 @@
   "source_file": "rtl/Execute/ALU.sv",
   "file_sha256": "a7244c0e1aca0e0f8e4dd8ca0e7dc0599b709a28fdc8431f81731c318304313a",
   "module_sha256": "584c3bee0652e5e86fe9e3225a60e1d6cfacdacd3a4648cdc03dd3205195aae6",
-  "last_updated": "2026-11-26 05:30 UTC",
-  "overview": "Parameterized 32-bit combinational Arithmetic Logic Unit in the EX stage. Executes all 10 base RV32I arithmetic, logical, shift, and comparison operations selected by `alu_op` (`ALUCtrl_EX`), while simultaneously generating `zero`, `lt_signed`, and `lt_unsigned` condition flags for branch resolution.",
+  "last_updated": "2026-12-06 04:15 UTC",
+  "overview": "Combinational integer Arithmetic Logic Unit in the processor's Execute (EX) stage. Computes all 10 base RV32I arithmetic, bitwise logical, shift, and comparison operations in a single cycle while simultaneously generating equality and less-than flags for branch resolution.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -102,56 +102,58 @@
       "direction": "input",
       "type": "logic",
       "width": "[WIDTH-1:0]",
-      "description": "Primary 32-bit operand (`OperandA` = forwarded `SR_A_EX`)."
+      "description": "Primary 32-bit source operand (forwarded rs1)."
     },
     {
       "name": "b",
       "direction": "input",
       "type": "logic",
       "width": "[WIDTH-1:0]",
-      "description": "Secondary 32-bit operand (`OperandB` = `aluSrc_EX ? imm_EX : SR_B_EX`)."
+      "description": "Secondary 32-bit source operand (forwarded rs2 or immediate)."
     },
     {
       "name": "alu_op",
       "direction": "input",
       "type": "logic",
       "width": "[4:0]",
-      "description": "5-bit operation selector from `ALUControl` (`ALUCtrl_EX`)."
+      "description": "5-bit operation selector from ALUControl."
     },
     {
       "name": "result",
       "direction": "output",
       "type": "logic",
       "width": "[WIDTH-1:0]",
-      "description": "32-bit combinational ALU computation result."
+      "description": "32-bit combinational computation result."
     },
     {
       "name": "lt_signed",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Active-high signed comparison flag (`$signed(a) < $signed(b)`), also zero-extended for `ALU_SLT`."
+      "description": "Active-high signed less-than flag ($signed(a) < $signed(b))."
     },
     {
       "name": "lt_unsigned",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Active-high unsigned comparison flag (`a < b`), also zero-extended for `ALU_SLTU`."
+      "description": "Active-high unsigned less-than flag (a < b)."
     },
     {
       "name": "zero",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Active-high equality flag (`a == b`) used by `BEQ` and `BNE` branch evaluation in EX."
+      "description": "Active-high equality flag (a == b) for branch evaluation."
     }
   ],
+  "detailed_operation": "ALU is purely combinational with 0-cycle latency: outputs settle within the same EX clock cycle as inputs arrive. The 5-bit `alu_op` input selects among 10 localparam encodings: `ALU_AND` (`5'b00000`), `ALU_OR` (`5'b00001`), `ALU_ADD` (`5'b00010`), `ALU_SLT` (`5'b00011`), `ALU_SLTU` (`5'b00100`), `ALU_SLL` (`5'b00101`), `ALU_XOR` (`5'b00110`), `ALU_SRA` (`5'b00111`), `ALU_SRL` (`5'b01000`), and `ALU_SUB` (`5'b01100`).\n\nIn parallel with the main operation multiplexer, a shared comparator evaluates `zero` (`a == b`), `lt_signed` (`$signed(a) < $signed(b)`), and `lt_unsigned` (`a < b`). These comparison results are zero-extended to 32 bits (`{31'b0, lt_*}`) for `SLT`/`SLTU` instructions and routed directly to `RISCV_Core` for `BEQ`/`BNE`/`BLT`/`BGE`/`BLTU`/`BGEU` branch resolution. Shift operations use the lower 5 bits of `b` as the shift amount per RV32I.",
   "state_machines": [],
   "datapath_and_logic": [
     {
       "section": "Shared Comparator & Branch Flag Generation",
       "description": "Computes `zero = (a == b)`, `lt_signed = ($signed(a) < $signed(b))`, and `lt_unsigned = (a < b)` in parallel with the main operation mux, feeding both `ALU_SLT`/`ALU_SLTU` results (`{31'b0, lt_*}`) and the branch decision logic in `RISCV_Core`."
     }
-  ]
+  ],
+  "documented_sha256": "584c3bee0652e5e86fe9e3225a60e1d6cfacdacd3a4648cdc03dd3205195aae6"
 }

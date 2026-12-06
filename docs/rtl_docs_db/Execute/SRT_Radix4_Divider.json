@@ -5,8 +5,8 @@
   "source_file": "rtl/Execute/SRT_Radix4_Divider.sv",
   "file_sha256": "0a4caa7c2f7bc55906da74c6b7b2a91fbbfee9d053387530f2ddcea988fe8a71",
   "module_sha256": "89a74189ca106e21466eb7c86cd2d4898d421d395d86535e2faf5c9a5420914a",
-  "last_updated": "2026-11-26 05:30 UTC",
-  "overview": "Multi-cycle 32-bit integer divider and remainder unit implementing radix-4 (2 bits per cycle) iterative shift-subtract division across 16 clock cycles in `DIVIDING`. Supports both signed two's-complement (`DIV`, `REM`) and unsigned (`DIVU`, `REMU`) operations, with single-cycle hardware bypass for division by zero per the RISC-V ISA specification.",
+  "last_updated": "2026-12-06 04:15 UTC",
+  "overview": "Multi-cycle 32-bit integer divider and remainder engine used by RV32M. Retires 2 quotient bits per clock cycle across 16 iteration cycles for both signed (DIV, REM) and unsigned (DIVU, REMU) operations, with a 1-cycle hardware bypass for division by zero.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -31,72 +31,73 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "System clock driving the divider FSM, iteration counter (`count`), and partial remainder/quotient registers (`R`, `Q`)."
+      "description": "System clock (active on rising edge) driving the divider FSM and datapath registers."
     },
     {
       "name": "reset",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high asynchronous/synchronous reset returning the FSM to `IDLE` and clearing `busy`, `valid`, and `count`."
+      "description": "Active-high reset returning the FSM to IDLE and clearing busy, valid, and count."
     },
     {
       "name": "start",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high start request from `RV32M` (`start && funct3[2]`)."
+      "description": "Active-high start request from RV32M."
     },
     {
       "name": "is_signed",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high signed operation selector (`1` for `DIV`/`REM`, `0` for `DIVU`/`REMU`)."
+      "description": "Signed operation selector (1 = DIV/REM, 0 = DIVU/REMU)."
     },
     {
       "name": "dividend",
       "direction": "input",
       "type": "logic",
       "width": "[31:0]",
-      "description": "32-bit dividend input (`rs1`)."
+      "description": "32-bit dividend input (rs1)."
     },
     {
       "name": "divisor",
       "direction": "input",
       "type": "logic",
       "width": "[31:0]",
-      "description": "32-bit divisor input (`rs2`)."
+      "description": "32-bit divisor input (rs2)."
     },
     {
       "name": "quotient",
       "direction": "output",
       "type": "logic",
       "width": "[31:0]",
-      "description": "32-bit signed or unsigned quotient output (`32'hFFFF_FFFF` on divide-by-zero)."
+      "description": "32-bit signed or unsigned quotient output."
     },
     {
       "name": "remainder",
       "direction": "output",
       "type": "logic",
       "width": "[31:0]",
-      "description": "32-bit remainder output with sign matching the dividend (`dividend` on divide-by-zero)."
+      "description": "32-bit remainder output (sign matches the dividend)."
     },
     {
       "name": "busy",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Active-high busy flag stalling the EX stage while division is in progress."
+      "description": "Active-high busy flag stalling the pipeline during division."
     },
     {
       "name": "valid",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Single-cycle active-high completion flag indicating `quotient` and `remainder` are ready."
+      "description": "Active-high 1-cycle completion pulse indicating outputs are ready."
     }
   ],
+  "detailed_operation": "When `start && !valid` is sampled in `IDLE`, `SRT_Radix4_Divider` first checks for division by zero (`divisor == 0`). Per the RISC-V ISA specification, divide-by-zero bypasses iteration and completes in 1 cycle with `quotient <= 32'hFFFF_FFFF` (`-1`), `remainder <= dividend`, and `valid <= 1`.\n\nFor non-zero divisors, the unit converts `dividend` and `divisor` to unsigned magnitudes (`abs_dividend`, `abs_divisor`), records target result signs (`sign_q = is_signed && (dividend[31] ^ divisor[31])` and `sign_r = is_signed && dividend[31]`), asserts `busy <= 1`, initializes `count <= 16`, and transitions to `DIVIDING`. Each cycle in `DIVIDING` executes two cascaded radix-2 shift-and-subtract steps (`repeat (2)`) in combinational logic, retiring 2 quotient bits per cycle over 16 cycles. In `FINISH`, two's-complement sign correction is applied to `quotient` and `remainder`, `busy` clears, and `valid` pulses for 1 cycle before returning to `IDLE`.",
   "state_machines": [
     {
       "name": "state_t",
@@ -133,5 +134,6 @@
       "section": "Divide-by-Zero & Signed Magnitude Handling",
       "description": "Pre-computes `abs_dividend` and `abs_divisor` before iteration and restores `sign_q = is_signed && (dividend[31] ^ divisor[31])` and `sign_r = is_signed && dividend[31]` in `FINISH`. Division by zero completes in 1 cycle returning `quotient = -1` (`0xFFFF_FFFF`) and `remainder = dividend`."
     }
-  ]
+  ],
+  "documented_sha256": "89a74189ca106e21466eb7c86cd2d4898d421d395d86535e2faf5c9a5420914a"
 }

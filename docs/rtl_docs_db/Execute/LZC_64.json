@@ -5,8 +5,8 @@
   "source_file": "rtl/Execute/ACU_Core.sv",
   "file_sha256": "6c20ceff3f9c7941c6eaea623c66150a986f68dbf31b5c762c183928f8e9ba18",
   "module_sha256": "3a473287d9ed128cc7eacc8db5cd365ef70427ac1956f4320aafc63af742c025",
-  "last_updated": "2026-12-02 23:07 UTC",
-  "overview": "Purely combinational 64-bit hierarchical tree Leading Zero Counter (`LZC_64`) submodule instantiated by `ACU_Core` (`norm_lzc`). Scans a 64-bit input vector (`in`) using an O(log N) 3-level nibble/16-bit/64-bit tree to compute the leading-zero count (`cnt`) from MSB bit 63 down to 0 and non-zero indicator (`valid`).",
+  "last_updated": "2026-12-06 04:15 UTC",
+  "overview": "Purely combinational 64-bit Leading Zero Counter used by ACU_Core to normalize floating-point significands and integer operands. Uses a balanced 3-level hierarchical tree to count leading zeros from the most significant bit in logarithmic gate depth.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -24,23 +24,24 @@
       "direction": "input",
       "type": "logic",
       "width": "[63:0]",
-      "description": "64-bit unnormalized input vector (`{exec_frac_res, 7'b0}` during `FADD`/`FSUB` `ROUND`, or `{i2f_abs, 32'b0}` during `FCVT.I2F` in `IDLE`)."
+      "description": "64-bit unnormalized input vector."
     },
     {
       "name": "cnt",
       "direction": "output",
       "type": "logic",
       "width": "[5:0]",
-      "description": "6-bit leading zero count (`6'd63 - msb_index`, or `6'd63` when `in == 64'd0`), indicating the left-shift amount required to normalize the MSB to bit 63."
+      "description": "6-bit leading-zero count (0 to 63) from bit 63 downward."
     },
     {
       "name": "valid",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Active-high non-zero input indicator computed at the root of the LZC tree (`|v16`). When `0`, indicates an all-zero input (exact cancellation or integer zero)."
+      "description": "Active-high non-zero input indicator (0 when in == 0)."
     }
   ],
+  "detailed_operation": "LZC_64 is purely combinational (0-cycle latency) and computes the left-shift distance needed to bring the highest set bit of `in` to bit 63. Level 1 encodes sixteen 4-bit nibbles in parallel into per-nibble valid bits (`v4[15:0]`) and 2-bit local counts (`c4[15:0]`). Level 2 merges groups of four nibbles into four 16-bit valid bits (`v16[3:0]`) and 4-bit counts (`c16[3:0]`).\n\nLevel 3 selects the highest-priority valid 16-bit chunk to produce the 6-bit count `cnt` and root indicator `valid = |v16`. When `in == 64'd0`, `valid` deasserts to `0` and `cnt` outputs `6'd63`, allowing `ACU_Core` to detect exact cancellation in `FADD`/`FSUB` or zero inputs in integer-to-FP conversions.",
   "state_machines": [],
   "datapath_and_logic": [
     {

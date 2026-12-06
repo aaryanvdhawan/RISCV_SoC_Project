@@ -5,8 +5,8 @@
   "source_file": "rtl/Top_Level/UART_AXI.sv",
   "file_sha256": "767acc61dda252e0d490228938ab017cddbdb89a88e801f2b225a980a3aca5d9",
   "module_sha256": "1a90e602a37aaeeb3eec91df2492828333697d66d62f1c8d62cd54f5b26bb31c",
-  "last_updated": "2026-12-05 01:25 UTC",
-  "overview": "Full-duplex 8N1 UART controller mapped to a 64 KB AXI4 slave window (0x1000_0000 - 0x1000_FFFF) with configurable TX/RX ring FIFOs (default depth 16), 16-bit programmable baud divider (bit period = baud_div + 1 cycles, reset 867), 2-FF RX synchronizer, internal TX->RX loopback mode, and TX-empty/RX-valid interrupt generation.",
+  "last_updated": "2026-12-06 04:15 UTC",
+  "overview": "Provides a full-duplex 8N1 serial UART controller for text console output, debug logging, and external serial communication. Software sends and receives bytes through 16-entry hardware FIFOs over the system bus (AXI4 at 0x1000_0000 - 0x1000_FFFF), with programmable baud rate, internal loopback, and TX/RX interrupts.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -78,44 +78,45 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "System clock (active rising edge)."
+      "description": "System clock (active on rising edge)."
     },
     {
       "name": "reset",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Synchronous active-high reset; clears FIFOs, FSMs, ctrl_q=0, rx_overrun_q=0, and sets baud_div_q=16'd867 and RX sync FFs to 1."
+      "description": "Synchronous active-high reset; clears FIFOs, FSMs, and control bits and sets BAUD_DIV to 867."
     },
     {
       "name": "bus",
       "direction": "interface",
       "type": "axi4_if.slave",
       "width": "bus",
-      "description": "32-bit AXI4 slave interface supporting single-beat and INCR burst reads/writes with byte-level wstrb."
+      "description": "32-bit AXI4 slave bus for reading/writing serial data and configuring UART settings."
     },
     {
       "name": "uart_tx",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Serial 8N1 transmit output (idles high = 1 in TX_IDLE and TX_STOP, drives 0 in TX_START, LSB-first in TX_DATA)."
+      "description": "Serial 8N1 transmit output (idles high)."
     },
     {
       "name": "uart_rx",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Serial 8N1 receive input (idle high = 1); ignored when CTRL.loopback (bit 4) is 1."
+      "description": "Serial 8N1 receive input (idles high; bypassed in loopback mode)."
     },
     {
       "name": "uart_irq",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Level-sensitive interrupt output to PLIC: (CTRL.tx_irq_en && tx_empty) || (CTRL.rx_irq_en && !rx_empty)."
+      "description": "Interrupt request line sent to the PLIC for TX-empty or RX-available events."
     }
   ],
+  "detailed_operation": "Software accesses UART_AXI over a 32-bit AXI4 slave interface supporting single-beat and INCR burst transfers with byte-level write strobes (writes with wstrb == 4'b0000 are ignored). The register map exposes TXDATA (+0x00, write pushes a byte to the TX FIFO; read returns tx_full in bit 31), RXDATA (+0x04, read returns rx_empty in bit 31 and pops the front byte on R handshake), STATUS (+0x08, exposing FIFO flags, tx_busy, and W1C rx_overrun), BAUD_DIV (+0x0C, 16-bit divider resetting to 867), and CTRL (+0x10, enabling TX, RX, TX/RX interrupts, and loopback).\n\nBoth the TX serializer and RX deserializer operate at one bit per (baud_div_q + 1) clock cycles in standard 8N1 format (1 start bit, 8 LSB-first data bits, 1 stop bit). The incoming serial line passes through a 2-FF synchronizer (2-cycle latency) and is sampled at bit midpoints to reject start-bit glitches, pushing valid bytes into the RX FIFO or flagging rx_overrun if full. Read data is registered on the AR/R handshake (r_rdata_q) to guarantee AXI4 stability across rready stalls.",
   "state_machines": [
     {
       "name": "tx_state_t",

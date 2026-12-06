@@ -16,7 +16,7 @@ When `sv_doc_manager.py sync <ModuleOrFile>` runs, it automatically populates an
   "file_sha256": "<sha256-of-sv-file>",
   "module_sha256": "<sha256-of-module-block>",
   "last_updated": "2026-11-14 20:15 UTC",
-  "overview": "2-4 sentences explaining the module's architectural role, supported operations, latency/pipeline behavior, and how it interacts with surrounding stages.",
+  "overview": "2-4 sentences giving a high-level description accessible to a non-technical reader while still capturing key architectural aspects (role in the SoC, bus/interface, and core capability).",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -55,9 +55,10 @@ When `sv_doc_manager.py sync <ModuleOrFile>` runs, it automatically populates an
       "direction": "input",
       "type": "logic",
       "width": "[4:0]",
-      "description": "5-bit FPU operation selector (00000=FADD, 00001=FSUB, 00100=FSGNJ, 00101=FMIN/FMAX, 10100=FCMP, 11000=FCVT.F2I, 11010=FCVT.I2F)."
+      "description": "5-bit operation selector choosing the floating-point operation to execute."
     }
   ],
+  "detailed_operation": "1-2 paragraphs placed after the Port Interface table explaining how the module operates internally: handshake/bus protocol, latency/pipeline stages, register-map or control encodings, edge/corner-case handling, and interaction with neighboring blocks.",
   "state_machines": [
     {
       "name": "state_t",
@@ -88,7 +89,8 @@ When `sv_doc_manager.py sync <ModuleOrFile>` runs, it automatically populates an
 
 ## Guidelines for Writing Module Documentation
 
-1. **Overview**: State whether the module is purely combinational, single-cycle synchronous, pipelined, or multi-cycle FSM-driven. Summarize its role in the RISC-V SoC.
-2. **Ports**: Document active polarity (e.g., active-high `reset`), control encodings (such as `FPUCtrl`, `ALUCtrl`, `Funct3`), and handshake semantics (`start`/`done`, `valid`/`ready`, `stall`/`flush`).
-3. **State Machines**: For every FSM state, clearly specify both what datapath registers/outputs are driven (`behavior`) and the exact boolean condition for every outgoing transition (`transitions`).
-4. **Datapath & Logic**: Add 2-5 concise entries in `datapath_and_logic` covering key internal functional blocks, forwarding/hazard rules, memory organization, or corner-case handling (NaN boxing, subnormals, AXI burst beats).
+1. **Overview**: Keep it simple enough for a non-technical reader to understand what the block does, while still capturing the key technical aspects (combinational vs. pipelined/FSM, bus window, or standard).
+2. **Ports**: Keep port descriptions concise and easy to scan (signal role, direction/polarity, or bus type). Save deep encoding lists and multi-cycle protocol rules for `detailed_operation`.
+3. **Detailed Operation**: Write a clear technical paragraph rendered right after the Port Interface table covering bus/handshake protocol, register map or control encodings, latency, synchronization/forwarding, and corner cases.
+4. **State Machines**: For every FSM state, clearly specify both what datapath registers/outputs are driven (`behavior`) and the exact boolean condition for every outgoing transition (`transitions`).
+5. **Datapath & Logic**: Add 2-5 concise entries in `datapath_and_logic` covering key internal functional blocks, forwarding/hazard rules, memory organization, or corner-case handling (NaN boxing, subnormals, AXI burst beats).

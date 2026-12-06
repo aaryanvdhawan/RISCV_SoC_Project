@@ -5,8 +5,8 @@
   "source_file": "rtl/Top_Level/CLINT_AXI.sv",
   "file_sha256": "e5b75971909ec208c608b82c256d85174abe9179e0e4d5419d79cfce32e7624d",
   "module_sha256": "a8e7ce05e85f7c8d727ed869dcf97b2523b597272e2db1eb408930f95b2b1b1f",
-  "last_updated": "2026-12-05 00:17 UTC",
-  "overview": "RISC-V Core-Local Interruptor (CLINT) mapped to a 64 KB AXI4 slave window (0x0200_0000 - 0x0200_FFFF). Implements msip (+0x0000, bit 0), 64-bit mtimecmp (+0x4000/+0x4004, reset 0xFFFF_FFFF_FFFF_FFFF), and free-running 64-bit mtime (+0xBFF8/+0xBFFC, reset 0, increments +1 per clk cycle with per-byte AXI write overrides). Drives msip_irq = msip_q, mtip_irq = (mtime_q >= mtimecmp_q), and mtime_out = mtime_q.",
+  "last_updated": "2026-12-06 04:15 UTC",
+  "overview": "Provides the RISC-V Core-Local Interruptor (CLINT) with a free-running 64-bit system timer and software interrupt trigger for the processor. Software accesses its registers over the system bus (AXI4 at 0x0200_0000 - 0x0200_FFFF) to schedule timer interrupts, trigger machine software interrupts, and read the current time counter.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -52,44 +52,45 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "System clock (active rising edge); increments mtime_q by 1 per cycle."
+      "description": "System clock (active on rising edge); advances the 64-bit timer each cycle."
     },
     {
       "name": "reset",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Synchronous active-high reset; resets msip_q=0, mtime_q=0, mtimecmp_q=0xFFFF_FFFF_FFFF_FFFF."
+      "description": "Synchronous active-high reset; clears msip and mtime to 0 and sets mtimecmp to all ones."
     },
     {
       "name": "bus",
       "direction": "interface",
       "type": "axi4_if.slave",
       "width": "bus",
-      "description": "32-bit AXI4 slave interface supporting single-beat and INCR burst reads/writes with byte-level wstrb."
+      "description": "32-bit AXI4 slave bus for reading and writing CLINT registers."
     },
     {
       "name": "msip_irq",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Machine software interrupt pending output (equals msip_q)."
+      "description": "Machine software interrupt request sent to the processor core."
     },
     {
       "name": "mtip_irq",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Machine timer interrupt pending output (high whenever mtime_q >= mtimecmp_q)."
+      "description": "Machine timer interrupt request asserted when mtime reaches or exceeds mtimecmp."
     },
     {
       "name": "mtime_out",
       "direction": "output",
       "type": "logic",
       "width": "[63:0]",
-      "description": "Current 64-bit mtime_q counter value exported to RISCV_Core time/timeh CSRs."
+      "description": "Current 64-bit mtime counter value exported to the processor's time/timeh CSRs."
     }
   ],
+  "detailed_operation": "Software accesses CLINT_AXI over a 32-bit AXI4 slave interface supporting single-beat and INCR burst transfers with byte-level write strobes (writes with wstrb == 4'b0000 are ignored). The register map exposes msip (+0x0000, bit 0) for software interrupts, 64-bit mtimecmp (+0x4000 low / +0x4004 high, resetting to 0xFFFF_FFFF_FFFF_FFFF), and 64-bit mtime (+0xBFF8 low / +0xBFFC high, resetting to 0). Unmapped offsets read as zero and ignore writes with an OKAY response.\n\nEach non-reset clock cycle, mtime_q increments by 1 (next_mtime = mtime_q + 1). If software writes to mtime (+0xBFF8 or +0xBFFC), only the bytes selected by bus.wstrb are overridden with wdata while unwritten bytes receive next_mtime. The combinational mtip_irq output asserts whenever mtime_q >= mtimecmp_q, and msip_irq directly reflects msip_q.",
   "state_machines": [
     {
       "name": "r_state_t",

@@ -5,8 +5,8 @@
   "source_file": "rtl/Execute/ACU_Core.sv",
   "file_sha256": "6c20ceff3f9c7941c6eaea623c66150a986f68dbf31b5c762c183928f8e9ba18",
   "module_sha256": "42cdae553a4a53f1fa5ba38a99928ca594a1d2f1c7349feef486dec5839dfbb3",
-  "last_updated": "2026-12-02 23:07 UTC",
-  "overview": "Purely combinational dual-precision (Single binary32 and Double binary64) IEEE-754 rounding unit instantiated by `ACU_Core` (`round_unit`) and reusable across FPU subcores. Supports all five RISC-V/IEEE-754 rounding modes (`RM_RNE`, `RM_RTZ`, `RM_RDN`, `RM_RUP`, `RM_RMM`) using a parallel speculative exponent increment (`exp_in + 1`) and `(&sig) & round_up` mantissa-overflow detection to keep the significand carry chain off the exponent path.",
+  "last_updated": "2026-12-06 04:15 UTC",
+  "overview": "Purely combinational IEEE-754 rounding unit supporting both Single-precision (24-bit significand) and Double-precision (53-bit significand) floating-point results. Evaluates all five RISC-V rounding modes in a single cycle and detects mantissa overflow in parallel with a speculative exponent increment to keep carry propagation off the critical path.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -24,79 +24,80 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Precision selector: `0` = Single (24-bit significand in `frac_in[52:29]`, with `lsb = frac_in[29]`, `g = frac_in[28]`, `r = frac_in[27]`, `s = (|frac_in[26:0]) | guard | round | sticky`), `1` = Double (53-bit significand in `frac_in[52:0]`, with `lsb = frac_in[0]`, `g = guard`, `r = round`, `s = sticky`)."
+      "description": "Precision selector (0 = Single 24-bit significand, 1 = Double 53-bit significand)."
     },
     {
       "name": "sign",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Sign bit of the result (`0` = positive, `1` = negative), used by directed rounding modes `RM_RDN` (round away from zero when negative and inexact) and `RM_RUP` (round away from zero when positive and inexact)."
+      "description": "Result sign bit (0 = positive, 1 = negative) used for directed rounding."
     },
     {
       "name": "rm",
       "direction": "input",
       "type": "logic",
       "width": "[2:0]",
-      "description": "Resolved 3-bit IEEE-754 rounding mode (`fp_pkg::RM_RNE = 3'b000`, `RM_RTZ = 3'b001`, `RM_RDN = 3'b010`, `RM_RUP = 3'b011`, `RM_RMM = 3'b100`)."
+      "description": "3-bit IEEE-754 rounding mode (RNE, RTZ, RDN, RUP, or RMM)."
     },
     {
       "name": "exp_in",
       "direction": "input",
       "type": "logic",
       "width": "[11:0]",
-      "description": "12-bit double-biased post-normalization exponent input (e.g., `12'd1` for Double subnormal, `12'd897` for Single subnormal, or normalized exponent)."
+      "description": "12-bit double-biased post-normalization exponent input."
     },
     {
       "name": "frac_in",
       "direction": "input",
       "type": "logic",
       "width": "[52:0]",
-      "description": "53-bit left-aligned significand input including explicit hidden bit `frac_in[52]` (for Single, active bits are `frac_in[52:29]` and lower bits `[28:0]` fold into G/R/S)."
+      "description": "53-bit left-aligned significand input including explicit hidden bit at [52]."
     },
     {
       "name": "guard",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Double-precision guard bit (first bit below `frac_in[0]`); folded into sticky when `fmt = 0`."
+      "description": "Double-precision guard bit (first bit below frac_in[0])."
     },
     {
       "name": "round",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Double-precision round bit (second bit below `frac_in[0]`); folded into sticky when `fmt = 0`."
+      "description": "Double-precision round bit (second bit below frac_in[0])."
     },
     {
       "name": "sticky",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Sticky bit (OR-reduction of trailing bits below `round`); folded into sticky when `fmt = 0`."
+      "description": "Sticky bit (OR-reduction of all trailing bits below round)."
     },
     {
       "name": "exp_out",
       "direction": "output",
       "type": "logic",
       "width": "[11:0]",
-      "description": "12-bit rounded exponent output (`exp_in + 12'd1` on mantissa overflow `mant_ovf`, else `exp_in`)."
+      "description": "12-bit rounded exponent output (incremented on mantissa overflow)."
     },
     {
       "name": "frac_out",
       "direction": "output",
       "type": "logic",
       "width": "[52:0]",
-      "description": "53-bit rounded significand output (`{1'b1, 52'd0}` on mantissa overflow, else incremented at bit 0 for Double or bit 29 for Single with lower 29 bits cleared). For subnormal inputs (`frac_in[52] == 0`), carry into bit 52 signals promotion to minimum normal."
+      "description": "53-bit rounded significand output."
     },
     {
       "name": "inexact_flag",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Active-high IEEE-754 Inexact (`NX`) exception flag (`g | r | s` for the active precision)."
+      "description": "Active-high IEEE-754 Inexact (NX) flag."
     }
   ],
+  "detailed_operation": "FPU_Rounding_Unit operates combinationally in 0 cycles. For Double precision (`fmt = 1`), it uses `lsb = frac_in[0]` and external `guard`, `round`, and `sticky` bits directly; for Single precision (`fmt = 0`), active significand bits occupy `frac_in[52:29]` (`lsb = frac_in[29]`), while `frac_in[28]` becomes `g`, `frac_in[27]` becomes `r`, and `(|frac_in[26:0]) | guard | round | sticky` folds into `s`. `inexact_flag` asserts whenever `g | r | s` is non-zero.\n\nThe unit computes `round_up` across the five `fp_pkg` rounding modes: `RM_RNE` (`3'b000`: `g & (r | s | lsb)`), `RM_RTZ` (`3'b001`: `0`), `RM_RDN` (`3'b010`: `sign & inexact_flag`), `RM_RUP` (`3'b011`: `~sign & inexact_flag`), and `RM_RMM` (`3'b100`: `g`). To keep carry propagation off the exponent path, `mant_ovf = (fmt ? (&frac_in) : (&frac_in[52:29])) & round_up` and `exp_inc = exp_in + 12'd1` are evaluated in parallel. On `mant_ovf`, `exp_out` selects `exp_inc` and `frac_out` becomes `{1'b1, 52'd0}`; otherwise `frac_in` is incremented at bit 0 (Double) or bit 29 (Single, with `[28:0]` cleared). For subnormal inputs (`frac_in[52] == 0`), a carry into bit 52 signals promotion to the minimum normal number.",
   "state_machines": [],
   "datapath_and_logic": [
     {

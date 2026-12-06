@@ -5,8 +5,8 @@
   "source_file": "rtl/Top_Level/RISCV_SoC_Top.sv",
   "file_sha256": "79c156ca476feff4fe82133e371bcbc910a856a547514d2c17a2c7ccecf2e202",
   "module_sha256": "45244a4534f454b3e085533707db434acc966b9e9eaeee828fe02eb39335e0b5",
-  "last_updated": "2026-12-05 01:15 UTC",
-  "overview": "Synthesizable flat-port top-level wrapper around `RISCV_Core` (`u_riscv_core`). Instantiates an internal `axi4_if` (`ext_mainmem_bus`) and flattens all five AXI4 master channels (AR, R, AW, W, B) to standard top-level Verilog ports so Yosys (`read_slang`) and ASIC synthesis flows (LibreLane) can elaborate `RISCV_Core` as a child scope without a top-level SystemVerilog interface port.",
+  "last_updated": "2026-12-06 04:16 UTC",
+  "overview": "Complete, synthesizable RISC-V System-on-Chip (SoC) integrating the 5-stage RV32IMFD processor core with six memory-mapped peripherals (CLINT, PLIC, UART, GPIO, Timer/PWM, and SPI Master) and an external AXI4 main memory interface. It exposes standard flat Verilog pins for external memory and peripheral I/O so ASIC synthesis and simulation tools can elaborate the entire chip cleanly.",
   "hierarchy": {
     "instantiated_by": [],
     "submodules": [
@@ -105,240 +105,241 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "System clock routed directly to `u_riscv_core`."
+      "description": "System clock (active on rising edge)."
     },
     {
       "name": "reset",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high synchronous reset routed to `u_riscv_core`."
+      "description": "Synchronous active-high reset."
     },
     {
       "name": "start",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high core start/enable input routed to `u_riscv_core`."
+      "description": "Active-high core start/enable input."
     },
     {
       "name": "m_axi_araddr",
       "direction": "output",
       "type": "logic",
       "width": "[ADDR_WIDTH-1:0]",
-      "description": "AXI4 Read Address channel address from `ext_mainmem_bus.araddr`."
+      "description": "External main memory AXI4 read address."
     },
     {
       "name": "m_axi_arlen",
       "direction": "output",
       "type": "logic",
       "width": "[7:0]",
-      "description": "AXI4 Read Address channel burst length (`beats - 1`) from `ext_mainmem_bus.arlen`."
+      "description": "External main memory AXI4 read burst length (beats - 1)."
     },
     {
       "name": "m_axi_arvalid",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "AXI4 Read Address channel valid strobe from `ext_mainmem_bus.arvalid`."
+      "description": "External main memory AXI4 read address valid."
     },
     {
       "name": "m_axi_arready",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "AXI4 Read Address channel ready handshake from external memory."
+      "description": "External main memory AXI4 read address ready."
     },
     {
       "name": "m_axi_rdata",
       "direction": "input",
       "type": "logic",
       "width": "[DATA_WIDTH-1:0]",
-      "description": "AXI4 Read Data channel payload returned by external memory."
+      "description": "External main memory AXI4 read data."
     },
     {
       "name": "m_axi_rlast",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "AXI4 Read Data channel last-beat indicator from external memory."
+      "description": "External main memory AXI4 read last beat indicator."
     },
     {
       "name": "m_axi_rvalid",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "AXI4 Read Data channel valid strobe from external memory."
+      "description": "External main memory AXI4 read data valid."
     },
     {
       "name": "m_axi_rready",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "AXI4 Read Data channel ready strobe from `ext_mainmem_bus.rready`."
+      "description": "External main memory AXI4 read data ready."
     },
     {
       "name": "m_axi_rresp",
       "direction": "input",
       "type": "logic",
       "width": "[1:0]",
-      "description": "AXI4 Read Data channel response code from external memory."
+      "description": "External main memory AXI4 read response (00=OKAY, 11=DECERR)."
     },
     {
       "name": "m_axi_awaddr",
       "direction": "output",
       "type": "logic",
       "width": "[ADDR_WIDTH-1:0]",
-      "description": "AXI4 Write Address channel address from `ext_mainmem_bus.awaddr`."
+      "description": "External main memory AXI4 write address."
     },
     {
       "name": "m_axi_awlen",
       "direction": "output",
       "type": "logic",
       "width": "[7:0]",
-      "description": "AXI4 Write Address channel burst length (`beats - 1`) from `ext_mainmem_bus.awlen`."
+      "description": "External main memory AXI4 write burst length (beats - 1)."
     },
     {
       "name": "m_axi_awvalid",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "AXI4 Write Address channel valid strobe from `ext_mainmem_bus.awvalid`."
+      "description": "External main memory AXI4 write address valid."
     },
     {
       "name": "m_axi_awready",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "AXI4 Write Address channel ready handshake from external memory."
+      "description": "External main memory AXI4 write address ready."
     },
     {
       "name": "m_axi_wdata",
       "direction": "output",
       "type": "logic",
       "width": "[DATA_WIDTH-1:0]",
-      "description": "AXI4 Write Data channel payload from `ext_mainmem_bus.wdata`."
+      "description": "External main memory AXI4 write data."
     },
     {
       "name": "m_axi_wlast",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "AXI4 Write Data channel last-beat indicator from `ext_mainmem_bus.wlast`."
+      "description": "External main memory AXI4 write last beat indicator."
     },
     {
       "name": "m_axi_wvalid",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "AXI4 Write Data channel valid strobe from `ext_mainmem_bus.wvalid`."
+      "description": "External main memory AXI4 write data valid."
     },
     {
       "name": "m_axi_wready",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "AXI4 Write Data channel ready handshake from external memory."
+      "description": "External main memory AXI4 write data ready."
     },
     {
       "name": "m_axi_wstrb",
       "direction": "output",
       "type": "logic",
       "width": "[(DATA_WIDTH/8)-1:0]",
-      "description": "AXI4 Write Data channel byte-enable strobes from `ext_mainmem_bus.wstrb`."
+      "description": "External main memory AXI4 write byte-enable strobes."
     },
     {
       "name": "m_axi_bresp",
       "direction": "input",
       "type": "logic",
       "width": "[1:0]",
-      "description": "AXI4 Write Response channel status code from external memory."
+      "description": "External main memory AXI4 write response (00=OKAY, 11=DECERR)."
     },
     {
       "name": "m_axi_bvalid",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "AXI4 Write Response channel valid strobe from external memory."
+      "description": "External main memory AXI4 write response valid."
     },
     {
       "name": "m_axi_bready",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "AXI4 Write Response channel ready strobe from `ext_mainmem_bus.bready`."
+      "description": "External main memory AXI4 write response ready."
     },
     {
       "name": "uart_tx",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Serial UART transmit output from u_uart."
+      "description": "Serial UART transmit output."
     },
     {
       "name": "uart_rx",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Serial UART receive input to u_uart."
+      "description": "Serial UART receive input."
     },
     {
       "name": "gpio_in",
       "direction": "input",
       "type": "logic",
       "width": "[31:0]",
-      "description": "32-bit external GPIO input bus routed to u_gpio."
+      "description": "32-bit external GPIO input pins."
     },
     {
       "name": "gpio_out",
       "direction": "output",
       "type": "logic",
       "width": "[31:0]",
-      "description": "32-bit external GPIO output data bus driven by u_gpio."
+      "description": "32-bit external GPIO output pins."
     },
     {
       "name": "gpio_oe",
       "direction": "output",
       "type": "logic",
       "width": "[31:0]",
-      "description": "32-bit external GPIO output-enable bus driven by u_gpio."
+      "description": "32-bit external GPIO output enables (1 = output)."
     },
     {
       "name": "pwm_out",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Timer PWM output pin driven by u_timer."
+      "description": "Timer PWM output pin."
     },
     {
       "name": "spi_sclk",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "SPI Master serial clock output driven by u_spi."
+      "description": "SPI Master serial clock output."
     },
     {
       "name": "spi_mosi",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "SPI Master-Out Slave-In output driven by u_spi."
+      "description": "SPI Master-Out Slave-In data output."
     },
     {
       "name": "spi_miso",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "SPI Master-In Slave-Out input routed to u_spi."
+      "description": "SPI Master-In Slave-Out data input."
     },
     {
       "name": "spi_cs_n",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Active-low SPI chip select output driven by u_spi."
+      "description": "Active-low SPI chip select output."
     }
   ],
+  "detailed_operation": "RISCV_SoC_Top instantiates RISCV_Core (u_riscv_core) alongside seven internal axi4_if buses bridging the core's AXI4 master ports to six on-chip peripherals and external main memory. CLINT_AXI (u_clint, 0x0200_0000) drives msip_irq, mtip_irq, and 64-bit mtime_val into the core, while PLIC_AXI (u_plic, 0x0C00_0000) aggregates interrupt lines from UART_AXI (IRQ 1, 0x1000_0000), GPIO_AXI (IRQ 2, 0x1001_0000), Timer_AXI (IRQ 3, 0x1002_0000), and SPI_AXI (IRQ 4, 0x1003_0000) to drive meip_irq and seip_irq.\n\nFor off-chip main memory (0x8000_0000+), RISCV_SoC_Top flattens all five channels of ext_mainmem_bus (AR, R, AW, W, B) to standard m_axi_* top-level ports with zero added latency, allowing Yosys/slang and LibreLane ASIC flows to synthesize the SoC without top-level SystemVerilog interface ports.",
   "state_machines": [],
   "datapath_and_logic": [
     {

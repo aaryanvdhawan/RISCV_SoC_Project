@@ -5,8 +5,8 @@
   "source_file": "rtl/Memory/sram_macros_behav.sv",
   "file_sha256": "04daefca1dd8a159b8f038f9caa8edd0cae6274dc0fa1ac7ea1aa8d37e28b252",
   "module_sha256": "0580cebd456f4270d2860a88ba2a7b9cc6761fb7fe11594a719c113d1c54246a",
-  "last_updated": "2026-11-27 18:25 UTC",
-  "overview": "PDK-independent behavioral model of a 1KB (128 words x 64-bit) byte-masked synchronous single-port SRAM matching the port interface of `rtl/PD/sram_macros_sky130.sv` (`sky130_sram_1kbyte_1rw_64x128`).",
+  "last_updated": "2026-12-06 04:15 UTC",
+  "overview": "Synchronous single-port 1KB (128 words x 64-bit) byte-masked SRAM macro model used as each way's data storage array in `L1D_Cache_64`. It supports 1-cycle synchronous reads and per-byte masked writes, matching the pinout of the Sky130 OpenRAM macro (`sky130_sram_1kbyte_1rw_64x128`).",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -24,51 +24,52 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "System clock triggering synchronous read and byte-masked write operations on the rising edge."
+      "description": "System clock (active on rising edge)."
     },
     {
       "name": "cs_n",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-low chip select"
+      "description": "Active-low chip select enabling memory access."
     },
     {
       "name": "we_n",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-low write enable (0 = write, 1 = read)"
+      "description": "Active-low write enable (`0` = write, `1` = read)."
     },
     {
       "name": "wmask",
       "direction": "input",
       "type": "logic",
       "width": "[7:0]",
-      "description": "Active-high per-byte write mask"
+      "description": "Active-high 8-bit per-byte write mask."
     },
     {
       "name": "addr",
       "direction": "input",
       "type": "logic",
       "width": "[6:0]",
-      "description": "7-bit word address (128 words)"
+      "description": "7-bit word address selecting 1 of 128 64-bit entries."
     },
     {
       "name": "din",
       "direction": "input",
       "type": "logic",
       "width": "[63:0]",
-      "description": "64-bit write data"
+      "description": "64-bit write data input."
     },
     {
       "name": "dout",
       "direction": "output",
       "type": "logic",
       "width": "[63:0]",
-      "description": "64-bit synchronous read data"
+      "description": "64-bit synchronous read data output."
     }
   ],
+  "detailed_operation": "sram_sp_64x128_wm models a 128-entry by 64-bit single-port synchronous SRAM array (1KB total) with 1-cycle read latency and byte-level write masking. On each rising edge of clk when cs_n is low: if we_n is low, each byte lane b (0..7) of mem[addr] is updated with din[b*8 +: 8] only where wmask[b] is high, leaving unmasked bytes untouched; if we_n is high, mem[addr] is registered onto dout. When cs_n is high, no write occurs and dout holds its previous value.",
   "state_machines": [],
   "datapath_and_logic": [
     {

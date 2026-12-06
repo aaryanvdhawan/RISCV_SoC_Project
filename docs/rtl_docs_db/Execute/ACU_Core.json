@@ -5,8 +5,8 @@
   "source_file": "rtl/Execute/ACU_Core.sv",
   "file_sha256": "2c816f61782ae532d93a53bb62ac04aedec4969ccdb3967fbae8ac06d32f4cac",
   "module_sha256": "56c0dabeb1572d0c109c89eeb22245ed73e6c1a141e7fc9c05e0e646181cbf26",
-  "last_updated": "2026-12-02 23:07 UTC",
-  "overview": "Full RV32F/RV32D IEEE-754 Single- and Double-Precision Floating-Point Arithmetic, Comparison, Sign-Injection, Min/Max, Move, Classify, and Conversion Core (`ACU_Core`) inside the `FPU`, importing shared types from `fp_pkg`. Supports all five RISC-V/IEEE-754 rounding modes (`RNE`, `RTZ`, `RDN`, `RUP`, `RMM`), Single-precision NaN-boxing (`32'hFFFF_FFFF` upper word), gradual underflow with tininess detected after rounding, and rounding-mode-aware overflow (`+/-Inf` vs. `+/-MAX_FINITE`). Implements a 1-cycle combinational fast path (`1c` inclusive, 0 clock edges) for `FSGNJ*`, `FMV.X.W`/`FCLASS`, `FMV.W.X`, and `FADD`/`FSUB` NaN/Inf special cases; `2c` inclusive (1 edge) for `FMIN`/`FMAX`, `FEQ`/`FLT`/`FLE`, non-subnormal `FCVT.D.S`, and `FCVT.S.D` special cases; `3c` inclusive (2 edges) for subnormal `FCVT.D.S` and finite `FCVT.S.D`; `4c` inclusive (3 edges) for `FCVT.S/D.W(U)` (`IDLE -> SHIFT -> ROUND -> IDLE`) and `FCVT.W(U).S/D` (`IDLE -> ALIGN -> ROUND -> IDLE`); and a 6-state (3-bit) FSM (`IDLE -> ALIGN -> EXEC -> LZC -> SHIFT -> ROUND -> IDLE`, `7c` inclusive / 6 edges) for normal finite `FADD.S/D` and `FSUB.S/D`.",
+  "last_updated": "2026-12-06 04:15 UTC",
+  "overview": "Performs core floating-point arithmetic (addition, subtraction), comparisons, sign manipulation, min/max selection, bit-level moves, classification, and integer/precision conversions inside the FPU. Supports both IEEE-754 Single-precision (32-bit) and Double-precision (64-bit) numbers across all five RISC-V rounding modes, using a single-cycle combinational fast path for simple or special-case operations and a 6-state multi-cycle FSM (2 to 7 cycles) for full arithmetic and conversions.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -48,107 +48,108 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "System clock driving the 6-state ACU FSM and internal pipeline registers (`algn_*`, `exec_frac_res`, `shift_*_q`, `round_*_q`, `f2i_*_q`, `fsm_result_reg`, `flags_reg`, `fsm_done_reg`)."
+      "description": "System clock (active on rising edge) driving the execution FSM and internal pipeline registers."
     },
     {
       "name": "reset",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high asynchronous reset (`posedge reset`) returning `state` to `IDLE` and clearing `fsm_done_reg`, `flags_reg`, and `fsm_result_reg` to zero (wide internal datapath registers omit async reset to minimize reset fanout)."
+      "description": "Active-high asynchronous reset returning the FSM to IDLE and clearing output registers."
     },
     {
       "name": "start",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high 1-cycle start strobe from `FPU`. When `state == IDLE`, initiates 1-cycle combinational fast-path completion (`done = 1` for `FSGNJ*`, `FMV*`, `FCLASS`, `FADD`/`FSUB` special cases); registers 1-edge results (`2c` inclusive) for `FMIN`/`FMAX`, `FCMP`, non-subnormal `FCVT.D.S`, and special `FCVT.S.D`; launches `3c` subnormal `FCVT.D.S` (`SHIFT`) and finite `FCVT.S.D` (`ROUND`); launches `4c` `FCVT.I2F` (`SHIFT -> ROUND`) and `FCVT.F2I` (`ALIGN -> ROUND`); or launches `7c` normal `FADD`/`FSUB` (`ALIGN -> EXEC -> LZC -> SHIFT -> ROUND`)."
+      "description": "Active-high 1-cycle start strobe from FPU initiating a fast-path or multi-cycle operation."
     },
     {
       "name": "fmt",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Destination/operation precision format indicator (`0` = Single binary32 NaN-boxed, `1` = Double binary64). Controls rounding width, subnormal/overflow thresholds, canonical NaN/Inf/Zero packing, and `FCVT.S.D` (`0`) vs. `FCVT.D.S` (`1`)."
+      "description": "Destination/operation precision selector (0 = Single binary32, 1 = Double binary64)."
     },
     {
       "name": "opA",
       "direction": "input",
       "type": "fp_data_t",
       "width": "fp_data_t",
-      "description": "70-bit unpacked floating-point operand A (`fp_data_t` from `fp_pkg`, unpacked in `src_fmt` for `FCVT.S.D`/`FCVT.D.S`). Pre-decoded `is_zero`, `is_sub`, `is_inf`, `is_nan`, and `is_snan` flags are consumed directly."
+      "description": "70-bit unpacked floating-point operand A with pre-decoded classification flags."
     },
     {
       "name": "opB",
       "direction": "input",
       "type": "fp_data_t",
       "width": "fp_data_t",
-      "description": "70-bit unpacked floating-point operand B (`fp_data_t` from `fp_pkg`). Pre-decoded `is_zero`, `is_sub`, `is_inf`, `is_nan`, and `is_snan` flags are consumed directly."
+      "description": "70-bit unpacked floating-point operand B with pre-decoded classification flags."
     },
     {
       "name": "raw_a_lo",
       "direction": "input",
       "type": "logic",
       "width": "[31:0]",
-      "description": "Raw lower 32 bits of `rs1` routed directly from `FPU` for `FMV.X.W` (`FPUCtrl = 5'b11100`, `Funct3 = 3'b000`), sign-extended to 64 bits (`{{32{raw_a_lo[31]}}, raw_a_lo}`) without NaN-boxing validation per the RISC-V specification."
+      "description": "Raw lower 32 bits of rs1 used by FMV.X.W without NaN-boxing validation."
     },
     {
       "name": "rs1_int",
       "direction": "input",
       "type": "logic",
       "width": "[31:0]",
-      "description": "32-bit RV32 integer operand used as signed (`rs2_subop = 0`) or unsigned (`rs2_subop = 1`) input during `FCVT.S/D.W(U)` (`FPUCtrl = 5'b11010`), and as raw 32-bit payload during `FMV.W.X` (`FPUCtrl = 5'b11110`, NaN-boxed as `{32'hFFFF_FFFF, rs1_int}`)."
+      "description": "32-bit integer source operand for integer-to-FP conversions and FMV.W.X."
     },
     {
       "name": "FPUCtrl",
       "direction": "input",
       "type": "logic",
       "width": "[4:0]",
-      "description": "5-bit FPU control code (`00000`=FADD, `00001`=FSUB, `00100`=FSGNJ*, `00101`=FMIN/FMAX, `01000`=FCVT.S.D/FCVT.D.S, `10100`=FCMP, `11000`=FCVT.W(U).S/D, `11010`=FCVT.S/D.W(U), `11100`=FMV.X.W/FCLASS, `11110`=FMV.W.X)."
+      "description": "5-bit operation code selecting the floating-point instruction class."
     },
     {
       "name": "Funct3",
       "direction": "input",
       "type": "logic",
       "width": "[2:0]",
-      "description": "3-bit sub-operation selector: `FSGNJ*` (`000`=FSGNJ, `001`=FSGNJN, `010`=FSGNJX), `FMIN/MAX` (`000`=FMIN, `001`=FMAX), `FCMP` (`000`=FLE, `001`=FLT, `010`=FEQ), `11100` (`000`=FMV.X.W, `001`=FCLASS)."
+      "description": "3-bit sub-operation selector for sign-injection, min/max, compare, and move/classify."
     },
     {
       "name": "rm",
       "direction": "input",
       "type": "logic",
       "width": "[2:0]",
-      "description": "Resolved 3-bit IEEE-754 rounding mode from `FPU` (`000`=RNE, `001`=RTZ, `010`=RDN, `011`=RUP, `100`=RMM). Applied across `FADD`/`FSUB`, `FCVT.S.D`, `FCVT.S.W(U)`, and `FCVT.W(U).S/D`, including signed-zero cancellation (`RDN`) and overflow saturation (`RTZ`/`RDN`/`RUP`)."
+      "description": "Resolved 3-bit IEEE-754 rounding mode (RNE, RTZ, RDN, RUP, or RMM)."
     },
     {
       "name": "rs2_subop",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Instruction `rs2[0]` modifier: for `FCVT.W(U).S/D` and `FCVT.S/D.W(U)`, selects signed (`0`, `.W`) vs. unsigned (`1`, `.WU`); for `FCVT.S.D`/`FCVT.D.S`, indicates source format (`0` = Single source, `1` = Double source)."
+      "description": "Sub-operation modifier (signed vs. unsigned for int/FP conversions; source format for FCVT.S.D/D.S)."
     },
     {
       "name": "result",
       "direction": "output",
       "type": "logic",
       "width": "[63:0]",
-      "description": "64-bit output multiplexed combinationally between `fast_result` (when `fast_path_active`) and `fsm_result_reg`. Single-precision FP results are NaN-boxed (`result[63:32] == 32'hFFFF_FFFF`); 32-bit integer results (`FMV.X.W`, `FCVT.W(U).*`) are sign-extended to 64 bits."
+      "description": "64-bit floating-point (NaN-boxed if Single) or sign-extended 32-bit integer result."
     },
     {
       "name": "fflags",
       "direction": "output",
       "type": "logic",
       "width": "[4:0]",
-      "description": "5-bit IEEE-754 exception flag vector `{NV, DZ, OF, UF, NX}`, multiplexed between `fast_fflags` (when `fast_path_active`) and `flags_reg`."
+      "description": "5-bit IEEE-754 exception flags {NV, DZ, OF, UF, NX}."
     },
     {
       "name": "done",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Active-high completion strobe (`1'b1` combinationally when `fast_path_active`; otherwise `fsm_done_reg` pulsed for 1 cycle on FSM completion)."
+      "description": "Active-high 1-cycle completion strobe (combinational on fast path, registered on FSM path)."
     }
   ],
+  "detailed_operation": "ACU_Core begins execution when start pulses in IDLE. Operations are selected by FPUCtrl (`5'b00000`=FADD, `5'b00001`=FSUB, `5'b00100`=FSGNJ*, `5'b00101`=FMIN/FMAX, `5'b01000`=FCVT.S.D/D.S, `5'b10100`=FCMP, `5'b11000`=FCVT.W(U).S/D, `5'b11010`=FCVT.S/D.W(U), `5'b11100`=FMV.X.W/FCLASS, `5'b11110`=FMV.W.X) and refined by Funct3 (`FSGNJ*`: 000=FSGNJ, 001=FSGNJN, 010=FSGNJX; `FMIN/MAX`: 000=FMIN, 001=FMAX; `FCMP`: 000=FLE, 001=FLT, 010=FEQ; `11100`: 000=FMV.X.W, 001=FCLASS). A 1-cycle combinational fast path (`done=1` immediately) handles FSGNJ*, FMV.X.W/FCLASS, FMV.W.X, and FADD/FSUB NaN or Infinity cases. Registered 2-cycle operations (`IDLE` -> `IDLE`) handle FMIN/FMAX, FEQ/FLT/FLE, non-subnormal FCVT.D.S, and special-case FCVT.S.D.\n\nMulti-cycle operations traverse a 6-state FSM (`IDLE`, `ALIGN`, `EXEC`, `LZC`, `SHIFT`, `ROUND`): subnormal FCVT.D.S (`IDLE -> SHIFT -> IDLE`) and finite FCVT.S.D (`IDLE -> ROUND -> IDLE`) take 3 cycles; FCVT.S/D.W(U) (`IDLE -> SHIFT -> ROUND -> IDLE`) and FCVT.W(U).S/D (`IDLE -> ALIGN -> ROUND -> IDLE`) take 4 cycles; normal finite FADD/FSUB (`IDLE -> ALIGN -> EXEC -> LZC -> SHIFT -> ROUND -> IDLE`) take 7 cycles. The datapath shares a 64-bit Leading Zero Counter (`LZC_64`) and `FPU_Rounding_Unit` across all five IEEE-754 rounding modes (`000`=RNE, `001`=RTZ, `010`=RDN, `011`=RUP, `100`=RMM), enforcing Single-precision NaN-boxing (`32'hFFFF_FFFF` upper word), gradual underflow with tininess detected after rounding, rounding-mode-aware overflow (`+/-Inf` vs. `+/-MAX_FINITE`), and signed-zero cancellation (`RDN`). For `FCVT.W(U).S/D`, 5-mode rounding occurs before the 32-bit range check so saturated outputs always report `NV=1, NX=0`.",
   "state_machines": [
     {
       "name": "state_t",

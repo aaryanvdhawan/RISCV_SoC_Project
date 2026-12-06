@@ -5,8 +5,8 @@
   "source_file": "rtl/Decode/ALUControl.sv",
   "file_sha256": "2a20ac693d4c3b026f5f8c16c97f36b123fe63bbcaf3ec1b3f63020e9e82b2a5",
   "module_sha256": "022fa028a977630edb2f06e6f0ca74e71fbb1de017dc631cfaacbe65907358c1",
-  "last_updated": "2026-11-26 05:30 UTC",
-  "overview": "Purely combinational second-level instruction decoder translating `ALUOp`, `fpuOp`, `opcode`, `funct3`, and `funct7` into a 5-bit integer/RV32M operation code (`ALUCtrl`) and a 5-bit floating-point operation code (`FPUCtrl`) aligned with the RISC-V Reference Card `funct5` (`funct7[6:2]`) encodings. Defaults both outputs to `5'b11111` (invalid/idle) when inactive.",
+  "last_updated": "2026-12-06 04:15 UTC",
+  "overview": "Purely combinational second-stage instruction decoder that turns instruction fields into specific operation codes for the integer arithmetic unit (ALU) and floating-point unit (FPU). It sits in the Decode stage right after the main ControlUnit, translating high-level instruction categories into exact 5-bit control signals (`ALUCtrl` and `FPUCtrl`) with zero clock-cycle latency.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -24,51 +24,52 @@
       "direction": "input",
       "type": "logic",
       "width": "[6:0]",
-      "description": "7-bit function field (`instr_ID[31:25]`) selecting `SUB`/`SRA` (`funct7[5]`), `RV32M` (`7'b0000001`), or `OP-FP` `funct5` operation (`funct7[6:2]`)."
+      "description": "7-bit instruction function field (`instr_ID[31:25]`) for R-type, RV32M, and FP sub-operation decode."
     },
     {
       "name": "funct3",
       "direction": "input",
       "type": "logic",
       "width": "[2:0]",
-      "description": "3-bit function field (`instr_ID[14:12]`) selecting ALU/branch sub-operations, RV32M operation, or validating FP sign-injection, min/max, comparison, move, and classify sub-modes."
+      "description": "3-bit instruction function field (`instr_ID[14:12]`) selecting ALU, branch, RV32M, or FP sub-modes/rounding."
     },
     {
       "name": "ALUOp",
       "direction": "input",
       "type": "logic",
       "width": "[1:0]",
-      "description": "2-bit category code from `ControlUnit` (`00`=ADD, `01`=Branch comparison, `10`=R-type/I-type/M-ext)."
+      "description": "2-bit high-level ALU category code from `ControlUnit`."
     },
     {
       "name": "opcode",
       "direction": "input",
       "type": "logic",
       "width": "[6:0]",
-      "description": "7-bit instruction opcode distinguishing R-type (`opcode[5] == 1`) from I-type (`opcode[5] == 0`) and identifying R4-type FMA instructions."
+      "description": "7-bit instruction opcode distinguishing R-type, I-type, and R4-type FMA instructions."
     },
     {
       "name": "fpuOp",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high floating-point instruction indicator from `ControlUnit`."
+      "description": "Active-high floating-point instruction enable from `ControlUnit`."
     },
     {
       "name": "ALUCtrl",
       "direction": "output",
       "type": "logic",
       "width": "[4:0]",
-      "description": "5-bit integer execution control code: bit 4 flags RV32M (`{2'b10, funct3}`), while bits `[3:0]` encode standard ALU operations (`00000`=AND, `00001`=OR, `00010`=ADD, `00011`=SLT, `00100`=SLTU, `00101`=SLL, `00110`=XOR, `00111`=SRA, `01000`=SRL, `01100`=SUB)."
+      "description": "5-bit integer ALU / RV32M operation selector."
     },
     {
       "name": "FPUCtrl",
       "direction": "output",
       "type": "logic",
       "width": "[4:0]",
-      "description": "5-bit FPU operation selector aligned with `funct5` (`00000`=FADD, `00001`=FSUB, `00010`=FMUL, `00011`=FDIV, `00100`=FSGNJ/N/X, `00101`=FMIN/FMAX, `01000`=FCVT.S.D/D.S, `01011`=FSQRT, `10000`..`10011`=FMADD/FMSUB/FNMSUB/FNMADD, `10100`=FEQ/FLT/FLE, `11000`=FCVT.W(U).S/D, `11010`=FCVT.S/D.W(U), `11100`=FMV.X.W/FCLASS.S/D, `11110`=FMV.W.X, `11111`=INVALID/NOP)."
+      "description": "5-bit FPU operation selector aligned with RISC-V `funct5`."
     }
   ],
+  "detailed_operation": "ALUControl operates purely combinationally with zero latency, defaulting both ALUCtrl and FPUCtrl to 5'b11111 (invalid/idle) when inactive. For integer instructions, ALUOp == 2'b00 (Loads, Stores, JALR, AUIPC) forces ALUCtrl = 5'b00010 (ADD), and ALUOp == 2'b01 (Branches) selects SUB (BEQ/BNE), SLT (BLT/BGE), or SLTU (BLTU/BGEU). When ALUOp == 2'b10, R-type RV32M instructions (opcode == 7'b0110011 && funct7 == 7'b0000001) map directly to ALUCtrl = {2'b10, funct3}, while standard RV32I operations decode funct3 and only select SUB when both opcode[5] (R-type) and funct7[5] are asserted so ADDI with negative immediates is never misdecoded as SUB.\n\nWhen fpuOp is asserted, ALUControl validates the floating-point format (funct7[1] == 1'b0) and rounding mode (funct3 != 3'b101 and 3'b110). OP-FP instructions (7'b1010011) map to their 5-bit funct5 = funct7[6:2] codes (covering FADD/FSUB/FMUL/FDIV, FSGNJ/N/X, FMIN/FMAX, FCVT.S.D/D.S, FSQRT, FEQ/FLT/FLE, FCVT.W(U).S/D, FCVT.S/D.W(U), FMV.X.W/FCLASS, and FMV.W.X, enforcing single-precision funct7[1:0] == 2'b00 on integer-bit moves), while R4-type FMA opcodes (7'b1000011..7'b1001111) map to 5'b10000..5'b10011.",
   "state_machines": [],
   "datapath_and_logic": [
     {
@@ -79,5 +80,6 @@
       "section": "RV32M & Floating-Point Control Generation",
       "description": "Detects `RV32M` instructions via `opcode == 7'b0110011 && funct7 == 7'b0000001` and encodes `ALUCtrl = {2'b10, funct3}`. When `fpuOp` is high, validates RV32FD format (`fmt_valid = (funct7[1] == 1'b0)`) and rounding mode (`rm_valid = (funct3 != 3'b101) && (funct3 != 3'b110)`), maps `OP-FP` (`7'b1010011`) to its 5-bit `funct5 = funct7[6:2]` code (enforcing Single-only `funct7[1:0] == 2'b00` for `FMV.X.W`/`FMV.W.X` and supporting `FCVT.S.D`/`FCVT.D.S`), and maps R4-type FMA opcodes (`7'b1000011`..`7'b1001111`) to `5'b10000`..`5'b10011`."
     }
-  ]
+  ],
+  "documented_sha256": "022fa028a977630edb2f06e6f0ca74e71fbb1de017dc631cfaacbe65907358c1"
 }

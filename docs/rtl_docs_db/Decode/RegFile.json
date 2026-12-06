@@ -5,8 +5,8 @@
   "source_file": "rtl/Decode/RegFile.sv",
   "file_sha256": "da30cd325cb1851f049b8350dc1e18d11b720887b66f7d1c8e2afba5f50609f8",
   "module_sha256": "d25e8f02bc9ca026fee8eda0f05f43762811b75fc3751005cb682110f7762f28",
-  "last_updated": "2026-11-26 05:30 UTC",
-  "overview": "Parameterized 32-entry by 32-bit general-purpose integer register file (`x0`-`x31`) for the ID/WB stages. Features two combinational (asynchronous) read ports (`rs1_data`, `rs2_data`) with same-cycle WB-to-ID write-through bypass and one rising-edge synchronous write port (`rd_addr`, `rd_data`, `rd_we`), with register `x0` (`5'd0`) hardwired to read zero and ignore writes.",
+  "last_updated": "2026-12-06 04:15 UTC",
+  "overview": "32-entry by 32-bit general-purpose integer register file (`x0`-`x31`) serving the Decode and Write-Back stages of the processor. It provides two combinational read ports with same-cycle write-through forwarding and one synchronous write port, while keeping register `x0` permanently hardwired to zero.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -39,70 +39,72 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "System clock triggering synchronous register writes on the rising edge."
+      "description": "System clock (writes occur on rising edge)."
     },
     {
       "name": "reset",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high synchronous reset clearing all 32 integer registers (`regs[0..31]`) to zero."
+      "description": "Synchronous active-high reset; clears all registers to zero."
     },
     {
       "name": "rs1_addr",
       "direction": "input",
       "type": "logic",
       "width": "[ADDR_WIDTH-1:0]",
-      "description": "5-bit source register 1 read address from ID stage (`instr_ID[19:15]`)."
+      "description": "5-bit source register 1 index from the ID stage."
     },
     {
       "name": "rs2_addr",
       "direction": "input",
       "type": "logic",
       "width": "[ADDR_WIDTH-1:0]",
-      "description": "5-bit source register 2 read address from ID stage (`instr_ID[24:20]`)."
+      "description": "5-bit source register 2 index from the ID stage."
     },
     {
       "name": "rd_addr",
       "direction": "input",
       "type": "logic",
       "width": "[ADDR_WIDTH-1:0]",
-      "description": "5-bit destination register write address from WB stage (`rd_WB`)."
+      "description": "5-bit destination register index from the WB stage."
     },
     {
       "name": "rd_data",
       "direction": "input",
       "type": "logic",
       "width": "[DATA_WIDTH-1:0]",
-      "description": "32-bit write-back data from WB stage (`ResultWB`)."
+      "description": "32-bit write-back data from the WB stage."
     },
     {
       "name": "rd_we",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high write enable from WB stage (`RegWrite_WB`)."
+      "description": "Active-high write enable from the WB stage."
     },
     {
       "name": "rs1_data",
       "direction": "output",
       "type": "logic",
       "width": "[DATA_WIDTH-1:0]",
-      "description": "32-bit asynchronous read data for source register 1 (`0` if `rs1_addr == 5'd0`)."
+      "description": "32-bit combinational read data for source register 1."
     },
     {
       "name": "rs2_data",
       "direction": "output",
       "type": "logic",
       "width": "[DATA_WIDTH-1:0]",
-      "description": "32-bit asynchronous read data for source register 2 (`0` if `rs2_addr == 5'd0`)."
+      "description": "32-bit combinational read data for source register 2."
     }
   ],
+  "detailed_operation": "RegFile implements a 2^ADDR_WIDTH-entry (default 32) by DATA_WIDTH-bit (default 32-bit) synchronous-write, asynchronous-read register array. On synchronous reset, every register entry is cleared to zero. During normal operation, writes occur on the rising edge of clk only when rd_we is asserted and rd_addr != 5'd0, ensuring architectural register x0 remains immutable.\n\nBoth read ports (rs1_data and rs2_data) resolve combinationally in the same cycle: if the requested address is 5'd0, the port immediately returns zero; otherwise, if rd_we is asserted and rd_addr matches rs1_addr or rs2_addr, the port forwards rd_data directly (WB-to-ID write-through bypass) so an instruction in Decode sees the newly written value without stalling.",
   "state_machines": [],
   "datapath_and_logic": [
     {
       "section": "Hardwired x0 Zero Register & WB-to-ID Write-Through Bypass",
       "description": "Both read ports return `'0` whenever the read address is `5'd0`, bypass `rd_data` combinationally when `rd_we && (rd_addr == rs*_addr)` to eliminate same-cycle WB/ID hazards, and guard synchronous writes with `rd_we && (rd_addr != 5'd0)`."
     }
-  ]
+  ],
+  "documented_sha256": "d25e8f02bc9ca026fee8eda0f05f43762811b75fc3751005cb682110f7762f28"
 }

@@ -5,8 +5,8 @@
   "source_file": "rtl/Execute/DIV_SQRT_Core.sv",
   "file_sha256": "57af4511de579c2ae511125f1b10026c640a822b6734665f1ec6c8aac91869b8",
   "module_sha256": "5a74669c964bceaf5e0a0cb812ecf5469eebfb26f858b5854936721c051daa3a",
-  "last_updated": "2026-12-02 23:07 UTC",
-  "overview": "Full RV32F/RV32D IEEE-754 Single- and Double-Precision Floating-Point Division and Square Root execution sub-core (`DIV_SQRT_Core`) instantiated inside `FPU`, importing shared types and control encodings from `fp_pkg`. Executes `FDIV.S`, `FDIV.D`, `FSQRT.S`, and `FSQRT.D` with exact IEEE-754 rounding across all five RISC-V rounding modes (`RNE`, `RTZ`, `RDN`, `RUP`, `RMM`), Single-precision NaN-boxing (`32'hFFFF_FFFF` upper word), full subnormal input/output support (gradual underflow with tininess detected after rounding), and rounding-mode-aware overflow (`+/-Inf` vs. `+/-MAX_FINITE`). Implements a 1-cycle combinational fast path (`1c` inclusive, 0 clock edges) for NaNs, Infinities, Zeros, `0/0`, `Inf/Inf`, `finite/0` (`DZ`), and negative non-zero `FSQRT` (`NV`), and a shared Carry-Save SRT Radix-4 engine (`q_i in {-2,-1,0,+1,+2}`, 2 bits/cycle, zero wide carry-propagating adders in `ITER`) with a 6-state (3-bit) FSM (`IDLE`, `PRE_ALIGN`, `ITER`, `CPA`, `NORM`, `ROUND`): `FDIV.S` 13 iters (`19c` inclusive), `FSQRT.S` 11 iters (`17c` inclusive), `FDIV.D` 28 iters (`34c` inclusive), `FSQRT.D` 26 iters (`32c` inclusive).",
+  "last_updated": "2026-12-06 04:15 UTC",
+  "overview": "Computes IEEE-754 Single-precision (32-bit) and Double-precision (64-bit) floating-point division and square root inside the FPU. Uses a 1-cycle combinational fast path for special inputs (NaNs, Infinities, Zeros, divide-by-zero, negative square root) and a 6-state Carry-Save SRT Radix-4 iterative engine (17 to 34 cycles) supporting all five RISC-V rounding modes and full subnormal handling.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -37,79 +37,80 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "System clock driving the 6-state Carry-Save SRT Radix-4 FSM and internal registers (`rem_s_q`, `rem_c_q`, `q_fp_q`, `qm1_fp_q`, `m_fp_q`, `q_final_q`, `round_*_q`, `iter_cnt_q`, `fsm_result_reg`, `flags_reg`, `fsm_done_reg`)."
+      "description": "System clock (active on rising edge) driving the SRT Radix-4 FSM and registers."
     },
     {
       "name": "reset",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high asynchronous reset (`posedge reset`) returning `state` to `IDLE` and clearing control/output registers (`fsm_done_reg`, `flags_reg`, `fsm_result_reg`, `is_sqrt_q`, `fmt_q`, `rm_q`, `res_sign_q`, `iter_cnt_q`); wide datapath registers omit async reset to minimize reset fanout."
+      "description": "Active-high asynchronous reset returning the FSM to IDLE and clearing control/output registers."
     },
     {
       "name": "start",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high 1-cycle start strobe from `FPU`. When `state == IDLE`, triggers 1-cycle combinational fast-path completion (`done = 1` immediately) for special cases, or latches pre-normalized operands and transitions `IDLE -> PRE_ALIGN` for finite non-zero operations."
+      "description": "Active-high 1-cycle start strobe from FPU initiating fast-path or iterative execution."
     },
     {
       "name": "fmt",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Precision format selector (`0` = Single binary32 NaN-boxed, `1` = Double binary64). Latched into `fmt_q` on `IDLE -> PRE_ALIGN` and selects SRT-4 iteration count (`13`/`11` for Single `FDIV`/`FSQRT`, `28`/`26` for Double `FDIV`/`FSQRT`), rounding width, subnormal/overflow exponent thresholds, and canonical NaN/Inf/Zero/Max-Finite packing."
+      "description": "Precision format selector (0 = Single binary32, 1 = Double binary64)."
     },
     {
       "name": "opA",
       "direction": "input",
       "type": "fp_data_t",
       "width": "fp_data_t",
-      "description": "70-bit unpacked floating-point dividend (`FDIV`) or radicand (`FSQRT`) operand A (`fp_data_t` from `fp_pkg`). Pre-decoded `is_zero`, `is_sub`, `is_inf`, `is_nan`, and `is_snan` flags are consumed directly."
+      "description": "70-bit unpacked dividend (FDIV) or radicand (FSQRT) operand A."
     },
     {
       "name": "opB",
       "direction": "input",
       "type": "fp_data_t",
       "width": "fp_data_t",
-      "description": "70-bit unpacked floating-point divisor operand B for `FDIV` (`fp_data_t` from `fp_pkg`). Completely gated off and ignored during `FSQRT` (`FPUCtrl == 5'b01011`), including `opB.is_nan`, `opB.is_snan`, `opB.is_zero`, and `opB.is_inf`."
+      "description": "70-bit unpacked divisor operand B for FDIV (ignored during FSQRT)."
     },
     {
       "name": "FPUCtrl",
       "direction": "input",
       "type": "logic",
       "width": "[4:0]",
-      "description": "5-bit FPU operation code: `00011`=FDIV (`opA / opB`), `01011`=FSQRT (`sqrt(opA)`)."
+      "description": "5-bit operation code (5'b00011 = FDIV, 5'b01011 = FSQRT)."
     },
     {
       "name": "rm",
       "direction": "input",
       "type": "logic",
       "width": "[2:0]",
-      "description": "Resolved 3-bit IEEE-754 rounding mode from `FPU` (`000`=RNE, `001`=RTZ, `010`=RDN, `011`=RUP, `100`=RMM). Latched into `rm_q` on `IDLE -> ITER` and applied to rounding and overflow saturation (`RTZ`/`RDN`/`RUP`)."
+      "description": "Resolved 3-bit IEEE-754 rounding mode (RNE, RTZ, RDN, RUP, or RMM)."
     },
     {
       "name": "result",
       "direction": "output",
       "type": "logic",
       "width": "[63:0]",
-      "description": "64-bit IEEE-754 result multiplexed combinationally between `fast_result` (when `fast_path_active`) and `fsm_result_reg`. Single-precision (`fmt=0`) results are always NaN-boxed (`result[63:32] == 32'hFFFF_FFFF`); NaNs return `CANONICAL_QNAN_S` (`64'hFFFF_FFFF_7FC0_0000`) or `CANONICAL_QNAN_D` (`64'h7FF8_0000_0000_0000`)."
+      "description": "64-bit IEEE-754 result (NaN-boxed in upper 32 bits when fmt = 0)."
     },
     {
       "name": "fflags",
       "direction": "output",
       "type": "logic",
       "width": "[4:0]",
-      "description": "5-bit IEEE-754 exception flag vector `{NV, DZ, OF, UF, NX}` multiplexed between `fast_fflags` (when `fast_path_active`) and `flags_reg`. Raises `NV` on sNaN, `0/0`, `Inf/Inf`, or negative non-zero `FSQRT`; raises `DZ` on finite non-zero divided by zero; raises `OF`/`UF`/`NX` from `ROUND`."
+      "description": "5-bit IEEE-754 exception flags {NV, DZ, OF, UF, NX}."
     },
     {
       "name": "done",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Active-high completion strobe (`1'b1` combinationally when `fast_path_active`; otherwise `fsm_done_reg` pulsed for 1 cycle upon returning to `IDLE` after `ROUND`)."
+      "description": "Active-high 1-cycle completion strobe (combinational on fast path, registered on FSM path)."
     }
   ],
+  "detailed_operation": "DIV_SQRT_Core launches when `start` pulses in `IDLE`, selecting `FDIV` (`FPUCtrl = 5'b00011`) or `FSQRT` (`FPUCtrl = 5'b01011`). Special-case operands complete combinationally in 1 cycle (`done = 1` in `IDLE`): NaNs return canonical qNaN (`NV = 1` on sNaN), `0/0`, `Inf/Inf`, and negative non-zero `FSQRT` raise `NV = 1` with canonical qNaN, `finite_nonzero / 0` raises `DZ = 1` with signed Infinity, and `0 / finite`, `finite / Inf`, or `+/-0` square roots return signed Zero (`fflags = 0`, preserving `-0` for `FSQRT(-0)`). During `FSQRT`, `opB` and all of its flags are completely ignored.\n\nFinite non-zero operations pre-normalize subnormal inputs via a 64-bit LZC in `IDLE`, initialize the redundant remainder and 5-entry `FSQRT` root LUT in `PRE_ALIGN`, and iterate 2 quotient/root bits per cycle in `ITER` using a Carry-Save SRT Radix-4 engine (`q_i in {-2,-1,0,+1,+2}`) with On-The-Fly Conversion and zero wide carry-propagating adders. Total inclusive latency is `19c` (13 iters) for `FDIV.S`, `17c` (11 iters) for `FSQRT.S`, `34c` (28 iters) for `FDIV.D`, and `32c` (26 iters) for `FSQRT.D`. Following `ITER`, `CPA` performs a 62-bit carry-select add to restore the exact quotient and infinite-precision sticky bit, `NORM` applies gradual-underflow right-shifting, and `ROUND` applies 5-mode IEEE-754 rounding (`RNE`, `RTZ`, `RDN`, `RUP`, `RMM`), tininess-after-rounding detection, overflow saturation (`+/-Inf` vs. `+/-MAX_FINITE`), and Single-precision NaN-boxing (`32'hFFFF_FFFF` upper word).",
   "state_machines": [
     {
       "name": "state_t",

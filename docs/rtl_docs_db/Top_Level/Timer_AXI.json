@@ -5,8 +5,8 @@
   "source_file": "rtl/Top_Level/Timer_AXI.sv",
   "file_sha256": "4741b72e14889c6d5305e754d567ada4801548af66cf9a8fb79d8dd047277d3c",
   "module_sha256": "ae4ef16286ca6d3cecef6ff70a6ccd33cb62b3951bf6e8fbb11c9608979976e8",
-  "last_updated": "2026-12-05 01:14 UTC",
-  "overview": "32-bit general-purpose Timer and PWM peripheral mapped to a 64 KB AXI4 slave window (0x1002_0000 - 0x1002_FFFF). Supports a programmable 32-bit prescaler (tick every PRESCALER + 1 cycles), one-shot and auto-reload modes, compare-match W1C interrupt flag (timer_irq), and duty-cycle PWM output (pwm_out).",
+  "last_updated": "2026-12-06 04:15 UTC",
+  "overview": "Provides a 32-bit programmable hardware timer and Pulse-Width Modulation (PWM) generator for delays, periodic interrupts, and analog-like output control. Software configures the prescaler, compare target, operating mode, and PWM duty cycle over the system bus (AXI4 at 0x1002_0000 - 0x1002_FFFF).",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -52,37 +52,38 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "System clock (active rising edge)."
+      "description": "System clock (active on rising edge)."
     },
     {
       "name": "reset",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Synchronous active-high reset; clears ctrl_q, prescaler_q, presc_cnt_q, count_q, status_match_q, pwm_duty_q to 0 and sets compare_q=0xFFFF_FFFF."
+      "description": "Synchronous active-high reset; clears control, counter, and PWM registers and sets COMPARE to all ones."
     },
     {
       "name": "bus",
       "direction": "interface",
       "type": "axi4_if.slave",
       "width": "bus",
-      "description": "32-bit AXI4 slave interface supporting single-beat and INCR burst reads/writes with byte-level wstrb."
+      "description": "32-bit AXI4 slave bus for configuring timer registers and reading the counter."
     },
     {
       "name": "pwm_out",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Combinational PWM output: CTRL.pwm_en && CTRL.en && (COUNT < PWM_DUTY)."
+      "description": "Pulse-Width Modulation output driven high when enabled and COUNT is below PWM_DUTY."
     },
     {
       "name": "timer_irq",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Level-sensitive interrupt output to PLIC: STATUS.match_flag && CTRL.irq_en."
+      "description": "Interrupt request line sent to the PLIC when a compare match occurs and interrupts are enabled."
     }
   ],
+  "detailed_operation": "Software accesses Timer_AXI over a 32-bit AXI4 slave interface supporting single-beat and INCR burst transfers with byte-level write strobes (writes with wstrb == 4'b0000 are ignored). The register map provides CTRL (+0x00, bits [3:0]: en, auto_reload, irq_en, pwm_en), PRESCALER (+0x04, writing resets the internal prescaler counter), COUNT (+0x08), COMPARE (+0x0C, resets to 0xFFFF_FFFF), STATUS (+0x10, bit 0 is W1C match_flag), and PWM_DUTY (+0x14).\n\nWhen CTRL.en is 1, the internal prescaler counts up to PRESCALER before generating a timer tick every (PRESCALER + 1) clock cycles. On each tick, if COUNT >= COMPARE, STATUS.match_flag is set (overriding any same-cycle W1C clear) and COUNT either resets to 0 (auto-reload mode) or CTRL.en clears to 0 (one-shot mode); otherwise COUNT increments by 1. Same-cycle AXI writes to CTRL or COUNT take precedence over the tick update, while pwm_out combinationally outputs (CTRL.pwm_en && CTRL.en && (COUNT < PWM_DUTY)).",
   "state_machines": [
     {
       "name": "r_state_t",

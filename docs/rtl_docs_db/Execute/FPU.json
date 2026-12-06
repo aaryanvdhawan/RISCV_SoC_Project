@@ -5,8 +5,8 @@
   "source_file": "rtl/Execute/FPU.sv",
   "file_sha256": "b09225a2c58e9a8c9ddf9387eee0af1a76b3e489abd1caa10562faf242bab2e4",
   "module_sha256": "11f450000db836374f0f6c32b4ed6eb8b485cd51d97538cf464e6e88c7a9eacd",
-  "last_updated": "2026-12-02 23:07 UTC",
-  "overview": "Top-level IEEE-754 Single/Double-Precision (RV32FD) Floating-Point Unit in the EX stage, importing shared types and `unpack_fp` from `fp_pkg`. Unpacks 64-bit operands (`SR_A_fp_EX`, `SR_B_fp_EX`, `SR_C_fp_EX`) with NaN-boxing validation into 70-bit `fp_data_t` structs, resolves dynamic rounding mode (`frm_in`), latches operands and control at the FPU boundary so EX-stage inputs remain stable while MEM/WB drain, dispatches to `ACU_Core`, `FMA_Core`, and `DIV_SQRT_Core` via a 4-state coordinator FSM (`IDLE`, `LAUNCH`, `BUSY`, `WRITE_BACK`), and holds outputs in `WRITE_BACK` while `stall_mem` is asserted.",
+  "last_updated": "2026-12-06 04:15 UTC",
+  "overview": "Top-level IEEE-754 Single-precision (RV32F) and Double-precision (RV32D) Floating-Point Unit in the processor's Execute (EX) stage. Unpacks and validates incoming 64-bit operands, resolves the rounding mode, and coordinates execution across three specialized sub-cores (ACU_Core, FMA_Core, and DIV_SQRT_Core) via a 4-state FSM while stalling the pipeline until results are ready.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -53,114 +53,115 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "System clock driving the FPU dispatcher FSM, boundary operand latches, and internal execution sub-cores."
+      "description": "System clock (active on rising edge) driving the coordinator FSM, boundary latches, and sub-cores."
     },
     {
       "name": "reset",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high asynchronous reset returning `State` to `IDLE`, `FPUCtrl_q` to `FPU_INVALID`, and clearing control and output registers (wide operand datapath latches `opA_q`/`opB_q`/`opC_q`/`raw_a_lo_q`/`rs1_int_q` omit async reset to minimize reset fanout)."
+      "description": "Active-high asynchronous reset returning the FSM to IDLE and clearing control/output registers."
     },
     {
       "name": "SR_A_fp_EX",
       "direction": "input",
       "type": "logic",
       "width": "[63:0]",
-      "description": "64-bit forwarded floating-point source operand A (`rs1`), unpacked via `unpack_fp(SR_A_fp_EX, src_fmt_EX)` with lower 32 bits also captured raw as `raw_a_lo_q`."
+      "description": "64-bit forwarded floating-point source operand A (rs1)."
     },
     {
       "name": "SR_B_fp_EX",
       "direction": "input",
       "type": "logic",
       "width": "[63:0]",
-      "description": "64-bit forwarded floating-point source operand B (`rs2`)."
+      "description": "64-bit forwarded floating-point source operand B (rs2)."
     },
     {
       "name": "SR_C_fp_EX",
       "direction": "input",
       "type": "logic",
       "width": "[63:0]",
-      "description": "64-bit forwarded floating-point source operand C (`rs3`) for fused multiply-add instructions."
+      "description": "64-bit forwarded floating-point source operand C (rs3) for FMA instructions."
     },
     {
       "name": "rs1_int_EX",
       "direction": "input",
       "type": "logic",
       "width": "[31:0]",
-      "description": "32-bit forwarded integer operand (RV32) for `FCVT.S/D.W(U)` and `FMV.W.X` instructions."
+      "description": "32-bit forwarded integer operand for integer-to-FP conversions and FMV.W.X."
     },
     {
       "name": "FPUCtrl",
       "direction": "input",
       "type": "logic",
       "width": "[4:0]",
-      "description": "5-bit FPU operation code from `ALUControl` (`5'b11111` / `FPU_INVALID` when idle)."
+      "description": "5-bit FPU operation code from ALUControl (FPU_INVALID when idle)."
     },
     {
       "name": "Funct3_EX",
       "direction": "input",
       "type": "logic",
       "width": "[2:0]",
-      "description": "3-bit instruction `funct3` field selecting static/dynamic (`3'b111`) rounding mode or sub-operation (`FSGNJ*`, `FMIN`/`FMAX`, `FEQ`/`FLT`/`FLE`, `FMV`/`FCLASS`)."
+      "description": "3-bit instruction funct3 field selecting rounding mode or sub-operation."
     },
     {
       "name": "fmt_EX",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Precision format selector (`0` = 32-bit Single Precision RV32F, `1` = 64-bit Double Precision RV32D; destination format for `FCVT.S.D`/`FCVT.D.S`)."
+      "description": "Precision format selector (0 = Single RV32F, 1 = Double RV32D; destination format for FCVT.S.D/D.S)."
     },
     {
       "name": "rs2_subop_EX",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Instruction `rs2[0]` modifier: selects signed (`0`) vs. unsigned (`1`) integer conversion, or Single (`0`) vs. Double (`1`) source format for `FCVT.S.D`/`FCVT.D.S`."
+      "description": "Instruction rs2[0] modifier (signed/unsigned for int conversions; source format for FCVT.S.D/D.S)."
     },
     {
       "name": "frm_in",
       "direction": "input",
       "type": "logic",
       "width": "[2:0]",
-      "description": "3-bit dynamic rounding mode from `fcsr.frm`, selected when `Funct3_EX == 3'b111`."
+      "description": "3-bit dynamic rounding mode from fcsr.frm (used when Funct3_EX == 3'b111)."
     },
     {
       "name": "stall_mem",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high memory-stage stall (`l1_stall`) holding the FPU in `WRITE_BACK` so `fpu_result_EX` and `fpu_flags_EX` remain stable until EX/MEM advances."
+      "description": "Active-high memory-stage stall holding outputs in WRITE_BACK until EX/MEM advances."
     },
     {
       "name": "fpu_result_EX",
       "direction": "output",
       "type": "logic",
       "width": "[63:0]",
-      "description": "64-bit registered result (`fpu_result_reg`) captured from the active sub-core upon completion."
+      "description": "64-bit registered floating-point or integer result."
     },
     {
       "name": "fpu_stall",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Active-high pipeline stall output asserted in `IDLE` (when `FPUCtrl != FPU_INVALID`), `LAUNCH`, and `BUSY`, and deasserted in `WRITE_BACK`."
+      "description": "Active-high pipeline stall output asserted while an FPU operation is in flight."
     },
     {
       "name": "fpu_valid",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Active-high result valid strobe asserted in `WRITE_BACK` (held across `stall_mem`)."
+      "description": "Active-high result valid strobe asserted in WRITE_BACK."
     },
     {
       "name": "fpu_flags_EX",
       "direction": "output",
       "type": "logic",
       "width": "[4:0]",
-      "description": "5-bit registered IEEE-754 exception flags (`{NV, DZ, OF, UF, NX}`) captured from the active sub-core."
+      "description": "5-bit registered IEEE-754 exception flags {NV, DZ, OF, UF, NX}."
     }
   ],
+  "detailed_operation": "When `FPUCtrl != FPU_INVALID` (`5'b11111`) in `IDLE`, `FPU` immediately asserts `fpu_stall = 1` and unpacks `SR_A_fp_EX`, `SR_B_fp_EX`, and `SR_C_fp_EX` via `fp_pkg::unpack_fp` into 70-bit `fp_data_t` structs. Single-precision inputs are checked for valid NaN-boxing (`[63:32] == 32'hFFFF_FFFF`), promoting improperly boxed values to canonical quiet NaN and rebiasing normal Single exponents by `+896`. The rounding mode is resolved as `(Funct3_EX == 3'b111) ? frm_in : Funct3_EX`, and all unpacked operands, raw `rs1` bits, and control signals are latched at the FPU boundary so EX inputs remain isolated while downstream stages drain.\n\nOn the next cycle (`LAUNCH`), `FPU` pulses `start` to the selected sub-core (`FMA_Core` for `FMUL`/`FMA*`, `DIV_SQRT_Core` for `FDIV`/`FSQRT`, or `ACU_Core` for all other operations). If the sub-core completes combinationally (`active_done == 1`), `FPU` captures `fpu_result_reg` and `fpu_flags_reg` and skips directly to `WRITE_BACK`; otherwise it waits in `BUSY` until `active_done` asserts. In `WRITE_BACK`, `fpu_stall` drops, `fpu_valid` asserts, and the registered outputs are held stable across any `stall_mem` assertion before returning to `IDLE`.",
   "state_machines": [
     {
       "name": "state_t",

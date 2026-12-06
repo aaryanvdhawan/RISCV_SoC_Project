@@ -5,8 +5,8 @@
   "source_file": "rtl/Memory/sram_macros_behav.sv",
   "file_sha256": "14720ef8a080709307b08ea0f3bc2044e00e8a6baeb3ee42f419b38145bff98b",
   "module_sha256": "5094fb68b7473f928e7cbf5ce3e1893bd8025c8940fdabf6d0abceaa555dc39e",
-  "last_updated": "2026-12-03 02:19 UTC",
-  "overview": "Behavioral synchronous single-port 64x88-bit (704-byte) per-way write-masked SRAM macro model backing `L1D_Cache_64`'s 4-way x 64-set x 22-bit tag array. Exposes the exact pinout mapped to Sky130 OpenRAM macro `sky130_sram_704b_1rw_88x64` (`wmask[3:0]` masks each 22-bit way tag independently on allocation).",
+  "last_updated": "2026-12-06 04:15 UTC",
+  "overview": "Synchronous single-port 704-byte (64 sets x 88-bit) per-way masked SRAM macro model storing all four 22-bit address tags per set for `L1D_Cache_64`. It allows reading all four way tags in 1 cycle or updating a single way's tag using a 4-bit write mask, matching the Sky130 OpenRAM macro (`sky130_sram_704b_1rw_88x64`).",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -24,51 +24,52 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "System clock triggering synchronous read and masked write operations on the rising edge."
+      "description": "System clock (active on rising edge)."
     },
     {
       "name": "cs_n",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-low chip select"
+      "description": "Active-low chip select enabling memory access."
     },
     {
       "name": "we_n",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-low write enable (0 = write, 1 = read)"
+      "description": "Active-low write enable (`0` = write, `1` = read)."
     },
     {
       "name": "wmask",
       "direction": "input",
       "type": "logic",
       "width": "[3:0]",
-      "description": "Active-high per-way (22-bit) write mask"
+      "description": "Active-high 4-bit per-way (22-bit) write mask."
     },
     {
       "name": "addr",
       "direction": "input",
       "type": "logic",
       "width": "[5:0]",
-      "description": "6-bit set address (64 sets)"
+      "description": "6-bit set address selecting 1 of 64 cache sets."
     },
     {
       "name": "din",
       "direction": "input",
       "type": "logic",
       "width": "[87:0]",
-      "description": "88-bit write data (4 ways x 22-bit tag)"
+      "description": "88-bit write data packing four 22-bit way tags."
     },
     {
       "name": "dout",
       "direction": "output",
       "type": "logic",
       "width": "[87:0]",
-      "description": "88-bit synchronous read data"
+      "description": "88-bit synchronous read data returning all four way tags."
     }
   ],
+  "detailed_operation": "sram_sp_88x64_wm4 models a 64-entry by 88-bit single-port synchronous SRAM array (704 bytes total) with 1-cycle read latency and 22-bit per-way write masking. On each rising edge of clk when cs_n is low: if we_n is low, each 22-bit way slice mem[addr][w*22 +: 22] (w = 0..3) is updated with din[w*22 +: 22] only where wmask[w] is high, allowing single-way tag allocation without disturbing the other three ways in the set; if we_n is high, all four 22-bit way tags for mem[addr] are registered onto dout.",
   "state_machines": [],
   "datapath_and_logic": [
     {

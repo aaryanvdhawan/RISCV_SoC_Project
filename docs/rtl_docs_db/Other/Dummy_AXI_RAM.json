@@ -5,8 +5,8 @@
   "source_file": "rtl/Other/Dummy_AXI_RAM.sv",
   "file_sha256": "cf593e63168ee8380a105e30cd6569e6bac8841754a4500138c3116f982db2d0",
   "module_sha256": "cfbb56090105282cd12e6c05d91a9197c2b50314992b43ca1e5fc161cf595749",
-  "last_updated": "2026-11-26 05:30 UTC",
-  "overview": "Behavioral AXI4 slave main memory model (`8192 x 32-bit` words = 32KB storage array mapped at `0x8000_0000`) used for simulation and verification of `RISCV_Core`. Implements an independent burst read controller (`r_active`, `r_addr`, `r_beats_left`) with zero-latency combinational `rdata` output and a 3-state burst write FSM (`W_IDLE`, `W_DATA`, `W_RESP`) handling cache line evictions.",
+  "last_updated": "2026-12-06 04:15 UTC",
+  "overview": "Behavioral 32KB (8192 x 32-bit) main memory model with an AXI4 slave interface used during simulation and verification of the RISC-V SoC. It services single-beat and incrementing burst reads and writes at the `0x8000_0000` memory region using an independent read tracker and a 3-state write FSM.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -31,23 +31,24 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "System clock driving the AXI4 read burst tracker, write FSM, and synchronous memory array updates."
+      "description": "System clock (active on rising edge)."
     },
     {
       "name": "reset",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high synchronous reset clearing `r_active`, `bus.rvalid`, `bus.rlast`, and returning `wstate` to `W_IDLE`."
+      "description": "Synchronous active-high reset; clears active read/write FSM states."
     },
     {
       "name": "bus",
       "direction": "interface",
       "type": "axi4_if.slave",
       "width": "bus",
-      "description": "AXI4 slave interface (`axi4_if.slave`) connected to `ext_mainmem_bus`."
+      "description": "32-bit AXI4 slave interface connected to the SoC main memory bus."
     }
   ],
+  "detailed_operation": "Dummy_AXI_RAM models an 8192-word (32KB) 32-bit memory array with independent AXI4 read and write channels. Address decoding masks off the upper nibble ((addr & 32'h0FFF_FFFF) >> 2) to index into the 32-bit word array. On the read channel, accepting an AR handshake (arvalid && arready) latches the starting word address and burst length (arlen), asserts r_active and rvalid, and drives bus.rdata = memory[r_addr] combinationally; each rvalid && rready beat advances r_addr and decrements r_beats_left until rlast completes.\n\nOn the write channel, the 3-state FSM (W_IDLE -> W_DATA -> W_RESP) accepts a write address on AW, writes each incoming 32-bit beat on W into memory while incrementing write_addr_reg by 4 bytes per beat until wlast, and returns an OKAY (2'b00) response on B.",
   "state_machines": [
     {
       "name": "wstate_t",
@@ -80,5 +81,6 @@
       "section": "AXI4 Burst Read Channel (`r_active`)",
       "description": "Masks the upper base nibble (`(bus.araddr & 32'h0FFF_FFFF) >> 2`) on `arvalid && arready`, asserts `r_active` and `bus.rvalid`, drives `bus.rdata = memory[r_addr]` combinationally, and increments `r_addr` while decrementing `r_beats_left` on each `rready` handshake until `rlast` completes."
     }
-  ]
+  ],
+  "documented_sha256": "cfbb56090105282cd12e6c05d91a9197c2b50314992b43ca1e5fc161cf595749"
 }

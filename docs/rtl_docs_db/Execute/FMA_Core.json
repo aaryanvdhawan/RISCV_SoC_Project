@@ -5,8 +5,8 @@
   "source_file": "rtl/Execute/FMA_Core.sv",
   "file_sha256": "f8a0abc80e9ba74fed6b3f283681f20305aea0cfa9ac036181c12230f4a5ccff",
   "module_sha256": "483e8a39953c0a712e7690d100e35a5ec92aec49f2685083ec2529dbd3d68dfd",
-  "last_updated": "2026-12-02 23:07 UTC",
-  "overview": "Full RV32F/RV32D IEEE-754 Single- and Double-Precision Floating-Point Multiply and Fused Multiply-Add Core (`FMA_Core`) instantiated inside `FPU`, importing shared types and control encodings from `fp_pkg`. Executes `FMUL`, `FMADD`, `FMSUB`, `FNMSUB`, and `FNMADD` with full 163-bit exact intermediate precision and a single IEEE-754 rounding step across all five RISC-V rounding modes (`RNE`, `RTZ`, `RDN`, `RUP`, `RMM`), Single-precision NaN-boxing (`32'hFFFF_FFFF` upper word), gradual underflow with tininess detected after rounding, and rounding-mode-aware overflow (`+/-Inf` vs. `+/-MAX_FINITE`). Implements a 1-cycle combinational fast path (`1c` inclusive, 0 clock edges) for NaNs, `0 * Inf`, Infinities, `FMUL` with zero, and FMA with zero product (`0 * b +/- c`), and a pipelined 9-state (4-bit) FSM (`IDLE`, `MUL_PP`, `MUL_SUM`, `ADD_LO`, `ADD_HI`, `LZC`, `SHIFT`, `SUBNORM`, `ROUND`) taking 9 clock edges (`10c` inclusive, `done=1` on return to `IDLE`) for finite non-zero operations.",
+  "last_updated": "2026-12-06 04:15 UTC",
+  "overview": "Executes IEEE-754 Single-precision (32-bit) and Double-precision (64-bit) floating-point multiplication and fused multiply-add (FMUL, FMADD, FMSUB, FNMSUB, FNMADD) inside the FPU. Maintains full 163-bit intermediate precision with a single rounding step across all five RISC-V rounding modes, using a 1-cycle combinational fast path for special inputs or zero products and a 9-state pipelined FSM (10 cycles inclusive) for finite non-zero operations.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -37,86 +37,87 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "System clock driving the 9-state FMA FSM and internal pipeline registers (`a/b/c_norm_q`, `a/b/c_exp_q`, `pp00..22_q`, `p/c_vec_q`, `sum_pc/cp_lo_q`, `sum_abs_q`, `lzc_cnt_q`, `norm_*_q`, `round_*_q`, `fsm_result_reg`, `flags_reg`, `fsm_done_reg`)."
+      "description": "System clock (active on rising edge) driving the 9-state FMA FSM and pipeline registers."
     },
     {
       "name": "reset",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high asynchronous reset (`posedge reset`) returning `state` to `IDLE` and clearing control/output registers (`fsm_done_reg`, `flags_reg`, `fsm_result_reg`, `prod_sign_q`, `c_sign_q`, `eff_sub_q`, `use_c_q`, `fmt_q`, `rm_q`); wide internal datapath registers omit async reset to minimize reset fanout."
+      "description": "Active-high asynchronous reset returning the FSM to IDLE and clearing control/output registers."
     },
     {
       "name": "start",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high 1-cycle start strobe from `FPU`. When `state == IDLE`, triggers 1-cycle combinational fast-path completion (`done = 1` immediately) for special/zero-product cases, or latches pre-normalized operands and transitions `IDLE -> MUL_PP` for finite non-zero operations."
+      "description": "Active-high 1-cycle start strobe from FPU initiating fast-path or pipelined FMA execution."
     },
     {
       "name": "fmt",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Precision format selector (`0` = Single binary32 NaN-boxed, `1` = Double binary64). Latched into `fmt_q` on `IDLE -> MUL_PP` and controls rounding width, subnormal/overflow exponent thresholds, and canonical NaN/Inf/Zero/Max-Finite packing."
+      "description": "Precision format selector (0 = Single binary32, 1 = Double binary64)."
     },
     {
       "name": "opA",
       "direction": "input",
       "type": "fp_data_t",
       "width": "fp_data_t",
-      "description": "70-bit unpacked floating-point multiplicand operand A (`fp_data_t` from `fp_pkg`). Pre-decoded `is_zero`, `is_sub`, `is_inf`, `is_nan`, and `is_snan` flags are consumed directly."
+      "description": "70-bit unpacked multiplicand operand A with pre-decoded classification flags."
     },
     {
       "name": "opB",
       "direction": "input",
       "type": "fp_data_t",
       "width": "fp_data_t",
-      "description": "70-bit unpacked floating-point multiplier operand B (`fp_data_t` from `fp_pkg`). Pre-decoded `is_zero`, `is_sub`, `is_inf`, `is_nan`, and `is_snan` flags are consumed directly."
+      "description": "70-bit unpacked multiplier operand B with pre-decoded classification flags."
     },
     {
       "name": "opC",
       "direction": "input",
       "type": "fp_data_t",
       "width": "fp_data_t",
-      "description": "70-bit unpacked floating-point addend operand C (`fp_data_t` from `fp_pkg`) for R4-type FMA operations. Completely gated off and ignored during `FMUL` (`FPUCtrl = 5'b00010`), including `opC.is_nan` and `opC.is_snan`."
+      "description": "70-bit unpacked addend operand C for FMA operations (ignored during FMUL)."
     },
     {
       "name": "FPUCtrl",
       "direction": "input",
       "type": "logic",
       "width": "[4:0]",
-      "description": "5-bit FPU operation code: `00010`=FMUL (`+(a*b)`), `10000`=FMADD (`+(a*b)+c`), `10001`=FMSUB (`+(a*b)-c`), `10010`=FNMSUB (`-(a*b)+c`), `10011`=FNMADD (`-(a*b)-c`)."
+      "description": "5-bit operation code selecting FMUL, FMADD, FMSUB, FNMSUB, or FNMADD."
     },
     {
       "name": "rm",
       "direction": "input",
       "type": "logic",
       "width": "[2:0]",
-      "description": "Resolved 3-bit IEEE-754 rounding mode from `FPU` (`000`=RNE, `001`=RTZ, `010`=RDN, `011`=RUP, `100`=RMM). Latched into `rm_q` on `IDLE -> MUL` and applied to rounding, exact-zero cancellation sign (`RDN`), and overflow saturation (`RTZ`/`RDN`/`RUP`)."
+      "description": "Resolved 3-bit IEEE-754 rounding mode (RNE, RTZ, RDN, RUP, or RMM)."
     },
     {
       "name": "result",
       "direction": "output",
       "type": "logic",
       "width": "[63:0]",
-      "description": "64-bit IEEE-754 result multiplexed combinationally between `fast_result` (when `fast_path_active`) and `fsm_result_reg`. Single-precision (`fmt=0`) results are always NaN-boxed (`result[63:32] == 32'hFFFF_FFFF`); NaNs return `CANONICAL_QNAN_S` (`64'hFFFF_FFFF_7FC0_0000`) or `CANONICAL_QNAN_D` (`64'h7FF8_0000_0000_0000`)."
+      "description": "64-bit IEEE-754 result (NaN-boxed in upper 32 bits when fmt = 0)."
     },
     {
       "name": "fflags",
       "direction": "output",
       "type": "logic",
       "width": "[4:0]",
-      "description": "5-bit IEEE-754 exception flag vector `{NV, DZ, OF, UF, NX}` multiplexed between `fast_fflags` (when `fast_path_active`) and `flags_reg`. `DZ` is always `0`."
+      "description": "5-bit IEEE-754 exception flags {NV, DZ, OF, UF, NX} (DZ is always 0)."
     },
     {
       "name": "done",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Active-high completion strobe (`1'b1` combinationally when `fast_path_active`; otherwise `fsm_done_reg` pulsed for 1 cycle upon returning to `IDLE` after `ROUND`)."
+      "description": "Active-high 1-cycle completion strobe (combinational on fast path, registered on FSM path)."
     }
   ],
+  "detailed_operation": "FMA_Core begins execution when `start` pulses in `IDLE`, decoding `FPUCtrl` (`5'b00010`=FMUL `+(a*b)`, `5'b10000`=FMADD `+(a*b)+c`, `5'b10001`=FMSUB `+(a*b)-c`, `5'b10010`=FNMSUB `-(a*b)+c`, `5'b10011`=FNMADD `-(a*b)-c`). During `FMUL`, `opC` and its NaN flags are completely gated off. A 1-cycle combinational fast path (`done = 1` in `IDLE`) handles NaNs, `0 * Inf` (including `0 * Inf + qNaN` raising `NV = 1` per RISC-V IEEE-754-2008), `(+Inf) + (-Inf)` (`NV = 1`), single/same-sign Infinities, `FMUL` with zero, and FMA with a zero product (`0 * b +/- c`, applying IEEE-754 Section 6.3 signed-zero rules when `c` is also zero).\n\nFinite non-zero operations traverse a 9-state FSM (`IDLE -> MUL_PP -> MUL_SUM -> ADD_LO -> ADD_HI -> LZC -> SHIFT -> SUBNORM -> ROUND -> IDLE`) completing in 10 cycles inclusive (9 clock edges). Subnormal inputs are pre-normalized in `IDLE`, nine <=18x18 partial products and `opC` alignment on the 162-bit grid execute in `MUL_PP`, CSA compression + 88-bit carry-select addition form the 106-bit product in `MUL_SUM`, split 81-bit carry-select add/sub stages (`ADD_LO`, `ADD_HI`) compute the 163-bit magnitude, three parallel 64-bit LZCs and a 163-bit barrel shifter normalize the sum (`LZC`, `SHIFT`), `SUBNORM` applies gradual-underflow right-shifting, and `ROUND` performs single-step 5-mode IEEE-754 rounding (`RNE`, `RTZ`, `RDN`, `RUP`, `RMM`), tininess-after-rounding detection, overflow saturation (`+/-Inf` vs. `+/-MAX_FINITE`), and Single-precision NaN-boxing (`32'hFFFF_FFFF` upper word).",
   "state_machines": [
     {
       "name": "state_t",

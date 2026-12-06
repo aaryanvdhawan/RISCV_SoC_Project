@@ -5,8 +5,8 @@
   "source_file": "rtl/Top_Level/SPI_AXI.sv",
   "file_sha256": "e4418ce441adc348512d8e37a783c9c51b0109024260d645034a29b413a7640f",
   "module_sha256": "26e72f1866eec58f289330e66cd580f48fd293e23e7f73cded722a837976dee5",
-  "last_updated": "2026-12-05 01:14 UTC",
-  "overview": "Full-duplex 8-bit MSB-first SPI Master controller mapped to a 64 KB AXI4 slave window (0x1003_0000 - 0x1003_FFFF). Supports all four SPI modes (CPOL/CPHA 0-3), 16-bit programmable half-period clock divider (each SCLK half-cycle = CLKDIV + 1 cycles), software-controlled active-low chip select (spi_cs_n), internal MOSI->MISO loopback, and transfer-complete interrupt generation (spi_irq).",
+  "last_updated": "2026-12-06 04:15 UTC",
+  "overview": "Provides a full-duplex Serial Peripheral Interface (SPI) master controller for communicating with external chips such as flash memory, sensors, or displays. Software configures the clock rate, SPI mode, chip select, and byte transfers over the system bus (AXI4 at 0x1003_0000 - 0x1003_FFFF), with an optional interrupt when a byte transfer completes.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -58,58 +58,59 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "System clock (active rising edge)."
+      "description": "System clock (active on rising edge)."
     },
     {
       "name": "reset",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Synchronous active-high reset; clears ctrl_q=0, cs_q=0, rx_valid_q=0, sets clkdiv_q=16'd1, and returns FSMs to IDLE."
+      "description": "Synchronous active-high reset; clears control, chip select, and status registers and sets CLKDIV to 1."
     },
     {
       "name": "bus",
       "direction": "interface",
       "type": "axi4_if.slave",
       "width": "bus",
-      "description": "32-bit AXI4 slave interface supporting single-beat and INCR burst reads/writes with byte-level wstrb."
+      "description": "32-bit AXI4 slave bus for configuring the SPI controller and transferring bytes."
     },
     {
       "name": "spi_sclk",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "SPI serial clock output; idles at CTRL.cpol when SPI_IDLE and toggles every (CLKDIV + 1) cycles during SPI_RUN."
+      "description": "SPI serial clock output driven to external slave devices."
     },
     {
       "name": "spi_mosi",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "SPI Master-Out Slave-In data output (drives MSB tx_shift_q[7])."
+      "description": "SPI Master-Out Slave-In serial data output (MSB first)."
     },
     {
       "name": "spi_miso",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "SPI Master-In Slave-Out data input; ignored when CTRL.loopback (bit 3) is 1."
+      "description": "SPI Master-In Slave-Out serial data input from external slave devices."
     },
     {
       "name": "spi_cs_n",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Active-low SPI chip select output (equals ~CS[0]; resets to 1 = deasserted)."
+      "description": "Active-low SPI chip select output (resets high / deasserted)."
     },
     {
       "name": "spi_irq",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Level-sensitive interrupt output to PLIC: CTRL.irq_en && STATUS.rx_valid."
+      "description": "Interrupt request line sent to the PLIC when a transfer completes and interrupts are enabled."
     }
   ],
+  "detailed_operation": "Software accesses SPI_AXI over a 32-bit AXI4 slave interface supporting single-beat and INCR burst transfers with byte-level write strobes (writes with wstrb == 4'b0000 are ignored). The register map includes TXDATA (+0x00, writing while idle starts an 8-bit MSB-first transfer), RXDATA (+0x04, read-only last received byte; reading clears STATUS.rx_valid), STATUS (+0x08, exposing rx_valid, tx_empty, and busy), CTRL (+0x0C, configuring CPOL, CPHA, irq_en, and internal MOSI-to-MISO loopback), CLKDIV (+0x10, 16-bit half-period divider), and CS (+0x14, bit 0 drives active-low spi_cs_n).\n\nEach 8-bit transfer runs for 16 * (CLKDIV + 1) clock cycles in SPI_RUN, toggling spi_sclk every (CLKDIV + 1) cycles. Depending on CTRL.cpha, miso_in is sampled on the leading edge (CPHA=0) or trailing edge (CPHA=1) of spi_sclk. Upon completing bit 7, the received byte is latched into RXDATA, STATUS.rx_valid is set (taking priority over a same-cycle RXDATA read), and spi_irq asserts if CTRL.irq_en is set.",
   "state_machines": [
     {
       "name": "spi_state_t",

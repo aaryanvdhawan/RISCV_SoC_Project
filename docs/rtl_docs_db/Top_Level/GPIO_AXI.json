@@ -5,8 +5,8 @@
   "source_file": "rtl/Top_Level/GPIO_AXI.sv",
   "file_sha256": "15e4d6b390c612a18ae42a6c2f610fcf7e2e72556a8d9e01bb079ce46a8ab7a8",
   "module_sha256": "8bac6bb7f263c0ba924426a55f3e1dc094801c8eac220058fd058db0e5f79e60",
-  "last_updated": "2026-12-05 03:08 UTC",
-  "overview": "32-bit General-Purpose I/O (GPIO) controller mapped to a 64 KB AXI4 slave window (0x1001_0000 - 0x1001_FFFF). Provides 2-FF synchronized input sampling (DATA_IN), output data/direction control (DATA_OUT, DIR), and per-pin rising/falling edge interrupt detection with sticky W1C IRQ_STATUS and IRQ_EN mask driving gpio_irq.",
+  "last_updated": "2026-12-06 03:38 UTC",
+  "overview": "Controls 32 general-purpose digital input/output pins (such as buttons, switches, or LEDs) for the processor. Software reads and configures these pins over the system bus (AXI4 at 0x1001_0000 - 0x1001_FFFF), choosing whether each pin acts as an input or output, setting output values, and optionally triggering an interrupt whenever an input pin changes state.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -45,51 +45,52 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "System clock (active rising edge)."
+      "description": "System clock (active on rising edge)."
     },
     {
       "name": "reset",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Synchronous active-high reset; clears all registers, synchronizer flip-flops, and IRQ status to 0."
+      "description": "Synchronous active-high reset; clears all registers and interrupts to 0."
     },
     {
       "name": "bus",
       "direction": "interface",
       "type": "axi4_if.slave",
       "width": "bus",
-      "description": "32-bit AXI4 slave interface supporting single-beat and INCR burst reads/writes with byte-level wstrb."
+      "description": "32-bit AXI4 slave bus for reading and writing GPIO registers."
     },
     {
       "name": "gpio_in",
       "direction": "input",
       "type": "logic",
       "width": "[31:0]",
-      "description": "32-bit external GPIO input pins; captured through a 2-FF synchronizer (2-cycle latency) into DATA_IN."
+      "description": "32 external input pins sampled from outside the chip."
     },
     {
       "name": "gpio_out",
       "direction": "output",
       "type": "logic",
       "width": "[31:0]",
-      "description": "32-bit GPIO output data pins (directly driven by DATA_OUT register)."
+      "description": "32 output pin values driven by the processor."
     },
     {
       "name": "gpio_oe",
       "direction": "output",
       "type": "logic",
       "width": "[31:0]",
-      "description": "32-bit GPIO output-enable pins (directly driven by DIR register; 1 = output, 0 = input)."
+      "description": "32 pin direction enables (1 = output, 0 = input)."
     },
     {
       "name": "gpio_irq",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Combined level-sensitive interrupt output to PLIC: |(IRQ_STATUS & IRQ_EN)."
+      "description": "Interrupt request line sent to the PLIC when an enabled pin event occurs."
     }
   ],
+  "detailed_operation": "Software accesses GPIO_AXI over a 32-bit AXI4 slave interface supporting single-beat and INCR burst transfers with byte-level write strobes (writes with wstrb == 4'b0000 are ignored). External gpio_in signals pass through a two-flip-flop synchronizer (2-cycle latency) before appearing in the read-only DATA_IN (+0x00) register, preventing metastability. Pin outputs and directions are controlled by DATA_OUT (+0x04) and DIR (+0x08). Edge detection compares the current synchronized input against the previous cycle's value; rising and falling transitions enabled in IRQ_RISE (+0x10) and IRQ_FALL (+0x14) latch sticky bits in IRQ_STATUS (+0x18), which are cleared by writing 1 (W1C). Whenever any bit is set in both IRQ_STATUS and IRQ_EN (+0x0C), the level-sensitive gpio_irq output is asserted to the PLIC.",
   "state_machines": [
     {
       "name": "r_state_t",

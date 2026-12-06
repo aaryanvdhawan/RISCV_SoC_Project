@@ -745,7 +745,9 @@ def merge_unit_with_existing(parsed: Dict[str, Any], existing: Dict[str, Any]) -
         if old_fsm["name"] not in parsed_fsm_names:
             merged["state_machines"].append(old_fsm)
 
-    # Preserve datapath_and_logic sections
+    # Preserve datapath_and_logic sections and detailed_operation
+    if existing.get("detailed_operation"):
+        merged["detailed_operation"] = existing["detailed_operation"]
     if existing.get("datapath_and_logic"):
         merged["datapath_and_logic"] = existing["datapath_and_logic"]
 
@@ -1412,7 +1414,7 @@ def render_module_section(pdf: PDFDocumentBuilder, ch_num: int, mod_num: int, do
 
     title_str = f"{ch_num}.{mod_num}  {mod_name}  [{unit_kind}]"
     pdf.draw_text(pdf.MARGIN_L + 13.0, y_top - 18.0, title_str, font="F2", size=13.0, rgb=(0.08, 0.20, 0.42))
-    meta_str = f"Source: {src_file}    |    Subsystem: {cat}    |    Updated: {updated}"
+    meta_str = f"Source: {src_file}  |  Subsystem: {cat}  |    Updated: {updated}"
     pdf.draw_text(pdf.MARGIN_L + 13.0, y_bot + 9.0, meta_str, font="F4", size=8.0, rgb=(0.28, 0.34, 0.44))
     pdf.y = y_bot - 10.0
 
@@ -1487,7 +1489,8 @@ def render_module_section(pdf: PDFDocumentBuilder, ch_num: int, mod_num: int, do
             )
 
     # 4. Ports Interface
-    pdf.add_section_heading(f"{ch_num}.{mod_num}.4", "Port Interface")
+    sec_idx = 4
+    pdf.add_section_heading(f"{ch_num}.{mod_num}.{sec_idx}", "Port Interface")
     ports = doc.get("ports", [])
     if ports:
         port_rows = [
@@ -1509,9 +1512,17 @@ def render_module_section(pdf: PDFDocumentBuilder, ch_num: int, mod_num: int, do
     else:
         pdf.add_paragraph("No external ports declared.", font="F3", size=9.0)
 
-    # 5. State Machines
+    # 5 (Optional). Detailed Operation
+    detailed_op = doc.get("detailed_operation", "")
+    if detailed_op:
+        sec_idx += 1
+        pdf.add_section_heading(f"{ch_num}.{mod_num}.{sec_idx}", "Detailed Operation")
+        pdf.add_paragraph(detailed_op, size=9.3, leading=13.5, space_after=6.0)
+
+    # State Machines
+    sec_idx += 1
     fsms = doc.get("state_machines", [])
-    pdf.add_section_heading(f"{ch_num}.{mod_num}.5", "State Machines (FSM)")
+    pdf.add_section_heading(f"{ch_num}.{mod_num}.{sec_idx}", "State Machines (FSM)")
     if fsms:
         for fsm in fsms:
             if fsm.get("summary"):
@@ -1543,7 +1554,8 @@ def render_module_section(pdf: PDFDocumentBuilder, ch_num: int, mod_num: int, do
     # 6. Internal Datapath & Key Logic
     logic_sections = doc.get("datapath_and_logic", [])
     if logic_sections:
-        pdf.add_section_heading(f"{ch_num}.{mod_num}.6", "Internal Architecture & Datapath")
+        sec_idx += 1
+        pdf.add_section_heading(f"{ch_num}.{mod_num}.{sec_idx}", "Internal Architecture & Datapath")
         l_rows = [
             [sec.get("section", ""), sec.get("description", "")]
             for sec in logic_sections
@@ -1611,9 +1623,156 @@ def build_single_pdf(output_path: Path) -> Path:
         size=8.5,
         rgb=(0.72, 0.84, 0.96),
     )
-    pdf.y = y_bot - 22.0
+    pdf.y = y_bot - 18.0
 
-    # ---- Interactive Table of Contents ----
+    # ---- System Overview & SoC Block Diagram (Page 1) ----
+    pdf.add_anchor("sys_overview")
+    pdf.add_bookmark("System Overview & Architecture", "sys_overview", level=0)
+    pdf.draw_text(pdf.MARGIN_L, pdf.y - 12.0, "System Overview & Core Architecture", font="F2", size=13.5, rgb=(0.09, 0.21, 0.42))
+    pdf.y -= 17.0
+    pdf.draw_line(pdf.MARGIN_L, pdf.y, pdf.MARGIN_L + pdf.CONTENT_W, pdf.y, rgb=(0.15, 0.32, 0.58), line_width=1.0)
+    pdf.y -= 10.0
+
+    pdf.add_paragraph(
+        "Processor Core (RISCV_Core): A 32-bit, 5-stage in-order pipelined RISC-V processor (IF, ID, EX, MEM, WB) "
+        "with full integer and floating-point data forwarding, hardware hazard stalls and branch flushes, and "
+        "single-commit-point precise traps supporting Machine (M), Supervisor (S), and User (U) privilege modes.",
+        size=9.2,
+        leading=13.0,
+        space_after=5.0,
+    )
+    pdf.add_paragraph(
+        "Supported Instructions (RV32IMFD + Zicsr + Zifencei): Base 32-bit integer (RV32I), hardware multiply and "
+        "radix-4 SRT divide (RV32M), IEEE-754 single- and double-precision floating-point (RV32F / RV32D), CSR and "
+        "privileged SYSTEM instructions (ECALL, EBREAK, MRET, SRET), and FENCE.I instruction cache invalidation.",
+        size=9.2,
+        leading=13.0,
+        space_after=5.0,
+    )
+    pdf.add_paragraph(
+        "SoC Interconnect & Connections (RISCV_SoC_Top): Separate L1 Instruction (1 KB 2-way) and L1 Data (4 KB 4-way "
+        "write-back with uncacheable MMIO bypass) caches connect through a 2-master x 8-slave AXI4 crossbar "
+        "(AXI_Interconnect) to on-chip BootROM, external main memory, interrupt controllers (CLINT_AXI, PLIC_AXI), "
+        "and memory-mapped I/O peripherals (UART_AXI, GPIO_AXI, Timer_AXI, SPI_AXI).",
+        size=9.2,
+        leading=13.0,
+        space_after=5.0,
+    )
+    pdf.add_paragraph(
+        "Each peripheral handles a distinct hardware protocol and timing domain "
+        "that cannot be served efficiently by a single generic interface: UART_AXI provides asynchronous serial TX/RX "
+        "with baud-rate framing for console/debug text; GPIO_AXI exposes 32 parallel pins with direction control and "
+        "edge interrupts for buttons/LEDs; Timer_AXI provides hardware compare/PWM timing independent of CPU cycles; "
+        "and SPI_AXI drives high-speed synchronous clocked transfers (SCLK/MOSI/MISO/CS) for external flash and sensors.",
+        size=9.2,
+        leading=13.0,
+        space_after=10.0,
+    )
+
+    # Small Vector TQFP Package Diagram: Core <-> AXI4 Interconnect <-> Memory, Control & I/O
+    diag_h = 238.0
+    pdf.ensure_space(diag_h + 10.0)
+    dx = pdf.MARGIN_L
+    dy_top = pdf.y
+    dy_bot = dy_top - diag_h
+
+    # Outer diagram frame
+    pdf.draw_rect(dx, dy_bot, pdf.CONTENT_W, diag_h, fill_rgb=(0.98, 0.985, 0.995), stroke_rgb=(0.78, 0.83, 0.90), line_width=0.7)
+    pdf.draw_text(dx + 10.0, dy_top - 14.0, "SoC Top-Level (RISCV_SoC_Top)", font="F2", size=9.0, rgb=(0.12, 0.25, 0.45))
+
+    # TQFP Package Body (dark epoxy mold)
+    pkg_w, pkg_h = 304.0, 150.0
+    pkg_x = dx + (pdf.CONTENT_W - pkg_w) / 2.0
+    pkg_y = dy_bot + 34.0
+    pdf.draw_rect(pkg_x, pkg_y, pkg_w, pkg_h, fill_rgb=(0.18, 0.21, 0.26), stroke_rgb=(0.08, 0.10, 0.13), line_width=1.2)
+
+    # Pin-1 orientation dot & package silkscreen
+    pdf.draw_rect(pkg_x + 7.0, pkg_y + pkg_h - 13.0, 6.0, 6.0, fill_rgb=(0.85, 0.88, 0.92))
+    pdf.draw_text(pkg_x + 18.0, pkg_y + pkg_h - 12.0, "RISCV_SoC_Top  (TQFP-SoC)", font="F2", size=7.8, rgb=(0.88, 0.92, 0.98))
+
+    # Silicon Die Cavity inside TQFP package
+    die_x, die_y, die_w, die_h = pkg_x + 10.0, pkg_y + 10.0, pkg_w - 20.0, pkg_h - 26.0
+    pdf.draw_rect(die_x, die_y, die_w, die_h, fill_rgb=(0.94, 0.96, 0.99), stroke_rgb=(0.42, 0.52, 0.66), line_width=0.8)
+
+    # Inside Die: RISCV_Core (left)
+    cx, cy, cw, ch = die_x + 6.0, die_y + 6.0, 98.0, die_h - 12.0
+    pdf.draw_rect(cx, cy, cw, ch, fill_rgb=(0.86, 0.92, 0.99), stroke_rgb=(0.15, 0.34, 0.60), line_width=0.8)
+    pdf.draw_text(cx + 6.0, cy + ch - 12.0, "RISCV_Core", font="F2", size=8.0, rgb=(0.08, 0.20, 0.42))
+    pdf.draw_text(cx + 6.0, cy + ch - 22.0, "IF->ID->EX->MEM->WB", font="F1", size=6.6, rgb=(0.25, 0.32, 0.42))
+    pdf.draw_rect(cx + 5.0, cy + 54.0, cw - 10.0, 22.0, fill_rgb=(1.0, 1.0, 1.0), stroke_rgb=(0.45, 0.58, 0.76), line_width=0.5)
+    pdf.draw_text(cx + 8.0, cy + 62.0, "L1I_Cache (32b RO)", font="F4", size=6.6, rgb=(0.15, 0.25, 0.40))
+    pdf.draw_rect(cx + 5.0, cy + 28.0, cw - 10.0, 22.0, fill_rgb=(1.0, 1.0, 1.0), stroke_rgb=(0.45, 0.58, 0.76), line_width=0.5)
+    pdf.draw_text(cx + 8.0, cy + 36.0, "L1D_Cache_64 (64b)", font="F4", size=6.6, rgb=(0.15, 0.25, 0.40))
+    pdf.draw_rect(cx + 5.0, cy + 5.0, cw - 10.0, 19.0, fill_rgb=(0.96, 0.98, 1.0), stroke_rgb=(0.45, 0.58, 0.76), line_width=0.5)
+    pdf.draw_text(cx + 8.0, cy + 12.0, "CSR_File (M/S/U)", font="F4", size=6.6, rgb=(0.15, 0.25, 0.40))
+
+    # Inside Die: AXI_Interconnect (center)
+    bx, by, bw, bh = cx + cw + 12.0, die_y + 6.0, 62.0, die_h - 12.0
+    pdf.draw_rect(bx, by, bw, bh, fill_rgb=(0.90, 0.92, 0.96), stroke_rgb=(0.28, 0.38, 0.52), line_width=0.8)
+    pdf.draw_text(bx + 5.0, by + bh / 2.0 + 6.0, "AXI4", font="F2", size=7.8, rgb=(0.10, 0.20, 0.36))
+    pdf.draw_text(bx + 5.0, by + bh / 2.0 - 4.0, "Crossbar", font="F2", size=7.5, rgb=(0.10, 0.20, 0.36))
+    pdf.draw_text(bx + 5.0, by + bh / 2.0 - 15.0, "2M x 8S", font="F1", size=6.6, rgb=(0.30, 0.35, 0.44))
+    pdf.draw_line(cx + cw, cy + 65.0, bx, cy + 65.0, rgb=(0.15, 0.34, 0.60), line_width=1.0)
+    pdf.draw_line(cx + cw, cy + 39.0, bx, cy + 39.0, rgb=(0.15, 0.34, 0.60), line_width=1.0)
+
+    # Inside Die: On-Chip Slaves (right)
+    sx, sw = bx + bw + 12.0, die_x + die_w - (bx + bw + 18.0)
+    die_slaves = [
+        ("BootROM_AXI", (0.91, 0.97, 0.92), (0.22, 0.50, 0.30)),
+        ("CLINT / PLIC", (0.99, 0.94, 0.89), (0.72, 0.42, 0.12)),
+        ("UART / GPIO", (0.93, 0.93, 0.99), (0.30, 0.34, 0.66)),
+        ("Timer / SPI", (0.93, 0.93, 0.99), (0.30, 0.34, 0.66)),
+    ]
+    sh = 23.0
+    sgap = 4.0
+    s_top = die_y + die_h - 6.0 - sh
+    for idx_s, (slbl, sfill, sstr) in enumerate(die_slaves):
+        sy = s_top - idx_s * (sh + sgap)
+        pdf.draw_rect(sx, sy, sw, sh, fill_rgb=sfill, stroke_rgb=sstr, line_width=0.7)
+        pdf.draw_text(sx + 6.0, sy + 8.5, slbl, font="F2", size=7.2, rgb=sstr)
+        pdf.draw_line(bx + bw, sy + sh / 2.0, sx, sy + sh / 2.0, rgb=(0.30, 0.36, 0.46), line_width=0.8)
+
+    # TQFP Gull-Wing Leads (4 sides)
+    pin_fill = (0.78, 0.81, 0.86)
+    pin_str = (0.42, 0.46, 0.52)
+
+    # Left pins (System & Ext Memory)
+    left_pins = ["clk / reset", "ext_mem (AXI)", "Boot / JTAG", "Status"]
+    for i, plbl in enumerate(left_pins):
+        py = pkg_y + pkg_h - 32.0 - i * 31.0
+        pdf.draw_rect(pkg_x - 10.0, py, 10.0, 7.0, fill_rgb=pin_fill, stroke_rgb=pin_str, line_width=0.5)
+        lw = measure_text_width(plbl, 7.2, "F4")
+        pdf.draw_text(pkg_x - 14.0 - lw, py + 1.0, plbl, font="F4", size=7.2, rgb=(0.18, 0.22, 0.28))
+
+    # Right pins (I/O Peripherals)
+    right_pins = ["UART (TX/RX)", "GPIO [31:0]", "Timer (PWM)", "SPI (4-wire)"]
+    for i, plbl in enumerate(right_pins):
+        py = pkg_y + pkg_h - 32.0 - i * 31.0
+        pdf.draw_rect(pkg_x + pkg_w, py, 10.0, 7.0, fill_rgb=pin_fill, stroke_rgb=pin_str, line_width=0.5)
+        pdf.draw_text(pkg_x + pkg_w + 14.0, py + 1.0, plbl, font="F4", size=7.2, rgb=(0.18, 0.22, 0.28))
+
+    # Top pins (Interrupts / Privilege)
+    top_pins = ["CLINT IRQ", "PLIC IRQ", "M/S/U Trap", "FENCE.I"]
+    for i, plbl in enumerate(top_pins):
+        px = pkg_x + 36.0 + i * 68.0
+        pdf.draw_rect(px, pkg_y + pkg_h, 7.0, 9.0, fill_rgb=pin_fill, stroke_rgb=pin_str, line_width=0.5)
+        lw = measure_text_width(plbl, 6.8, "F4")
+        pdf.draw_text(px + 3.5 - lw / 2.0, pkg_y + pkg_h + 12.0, plbl, font="F4", size=6.8, rgb=(0.18, 0.22, 0.28))
+
+    # Bottom pins (Power / SRAM / Bus)
+    bot_pins = ["VDD / VSS", "L1I SRAM", "L1D SRAM", "DECERR"]
+    for i, plbl in enumerate(bot_pins):
+        px = pkg_x + 36.0 + i * 68.0
+        pdf.draw_rect(px, pkg_y - 9.0, 7.0, 9.0, fill_rgb=pin_fill, stroke_rgb=pin_str, line_width=0.5)
+        lw = measure_text_width(plbl, 6.8, "F4")
+        pdf.draw_text(px + 3.5 - lw / 2.0, pkg_y - 19.0, plbl, font="F4", size=6.8, rgb=(0.18, 0.22, 0.28))
+
+    pdf.y = dy_bot - 12.0
+
+    # ---- Interactive Table of Contents (Page 2) ----
+    pdf.new_page(section_header="Table of Contents")
+    pdf.add_anchor("toc_top")
+    pdf.add_bookmark("Table of Contents", "toc_top", level=0)
     pdf.draw_text(pdf.MARGIN_L, pdf.y - 13.0, "Table of Contents", font="F2", size=14.0, rgb=(0.09, 0.21, 0.42))
     pdf.y -= 18.0
     pdf.draw_line(pdf.MARGIN_L, pdf.y, pdf.MARGIN_L + pdf.CONTENT_W, pdf.y, rgb=(0.15, 0.32, 0.58), line_width=1.0)
@@ -1633,15 +1792,10 @@ def build_single_pdf(output_path: Path) -> Path:
             m_name = doc["module_name"]
             m_anchor = f"mod_{m_name}"
             src = doc.get("source_file", "")
-            ov_short = (doc.get("overview") or "").split(".")[0]
-            if len(ov_short) > 62:
-                ov_short = ov_short[:59] + "..."
             entry_left = f"{ch_idx}.{m_idx}   {m_name}"
             entry_right = f"[{src}]"
             y_m = pdf.y - 9.0
             pdf.draw_text(pdf.MARGIN_L + 16.0, y_m, entry_left, font="F2", size=9.0, rgb=(0.15, 0.30, 0.55))
-            if ov_short:
-                pdf.draw_text(pdf.MARGIN_L + 145.0, y_m, ov_short, font="F1", size=8.5, rgb=(0.30, 0.34, 0.40))
             rw = measure_text_width(entry_right, 8.0, "F4")
             pdf.draw_text(pdf.MARGIN_L + pdf.CONTENT_W - rw, y_m, entry_right, font="F4", size=8.0, rgb=(0.40, 0.45, 0.52))
             pdf.add_link_rect(pdf.MARGIN_L + 14.0, y_m - 2.0, pdf.MARGIN_L + pdf.CONTENT_W, y_m + 10.0, m_anchor)

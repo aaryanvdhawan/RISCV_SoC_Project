@@ -5,8 +5,8 @@
   "source_file": "rtl/Decode/SignExtend.sv",
   "file_sha256": "770868da4c2332db51857394ba6e06084c2043471d17029f85509220ec793bc2",
   "module_sha256": "f826951d8b0f7510e1caee1c0009b92c0f5d08838cd3dd833904319d91c8b6ef",
-  "last_updated": "2026-11-26 05:30 UTC",
-  "overview": "Purely combinational immediate generator in the ID stage. Extracts instruction bitfields from `instr[31:7]` and sign-extends (or zero-fills for U-type) them into a 32-bit immediate (`imm_out`) according to the 3-bit `ImmSrc` format code produced by `ControlUnit`.",
+  "last_updated": "2026-12-06 04:15 UTC",
+  "overview": "Purely combinational immediate generator in the Decode (ID) stage that unpacks constant values embedded inside RISC-V instructions and expands them to full 32-bit signed (or upper-shifted) numbers. It supports all five RISC-V immediate formats (I, S, B, J, and U) with zero clock-cycle latency.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -32,28 +32,30 @@
       "direction": "input",
       "type": "logic",
       "width": "[31:7]",
-      "description": "Upper 25 bits of the fetched instruction (`instr_ID[31:7]`, excluding the 7-bit opcode)."
+      "description": "Upper 25 bits of the fetched instruction (`instr_ID[31:7]`)."
     },
     {
       "name": "ImmSrc",
       "direction": "input",
       "type": "logic",
       "width": "[2:0]",
-      "description": "3-bit immediate format selector (`000`=I-type, `001`=S-type, `010`=B-type, `011`=J-type, `100`=U-type)."
+      "description": "3-bit immediate format selector from `ControlUnit`."
     },
     {
       "name": "imm_out",
       "direction": "output",
       "type": "logic",
       "width": "[OUT_WIDTH-1:0]",
-      "description": "32-bit sign-extended immediate value routed to the ID/EX pipeline register."
+      "description": "32-bit sign-extended or upper-shifted immediate output."
     }
   ],
+  "detailed_operation": "SignExtend operates purely combinationally with zero latency, selecting among five RISC-V immediate bit-packing formats based on ImmSrc: 3'b000 (I-type) sign-extends instr[31:20] from bit 31; 3'b001 (S-type) concatenates and sign-extends {instr[31:25], instr[11:7]}; 3'b010 (B-type) reconstructs the 13-bit branch offset {instr[31], instr[7], instr[30:25], instr[11:8], 1'b0} and sign-extends bit 31; 3'b011 (J-type) reconstructs the 21-bit jump offset {instr[31], instr[19:12], instr[20], instr[30:21], 1'b0} and sign-extends bit 31; and 3'b100 (U-type) places instr[31:12] in the upper 20 bits with 12'b0 in the lower bits. Any other ImmSrc encoding defaults imm_out to zero.",
   "state_machines": [],
   "datapath_and_logic": [
     {
       "section": "RISC-V Immediate Format Multiplexer",
       "description": "Constructs 32-bit immediates for all five RISC-V encoding formats: I-type (`{{20{instr[31]}}, instr[31:20]}`), S-type (`{{20{instr[31]}}, instr[31:25], instr[11:7]}`), B-type (`{{19{instr[31]}}, instr[31], instr[7], instr[30:25], instr[11:8], 1'b0}`), J-type (`{{12{instr[31]}}, instr[19:12], instr[20], instr[30:21], 1'b0}`), and U-type (`{instr[31:12], 12'b0}`)."
     }
-  ]
+  ],
+  "documented_sha256": "f826951d8b0f7510e1caee1c0009b92c0f5d08838cd3dd833904319d91c8b6ef"
 }

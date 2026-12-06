@@ -5,8 +5,8 @@
   "source_file": "rtl/Top_Level/GPIO_AXI.sv",
   "file_sha256": "380889b601b35ed1b41eb2f76124a5d6b6303b518b1601738ee076d8a3a6b51f",
   "module_sha256": "8aa3e53bd655e5885fdc5073d891eaa89cacc2f4d63b116aa3ad5d0e0d9ea04e",
-  "last_updated": "2026-12-05 03:21 UTC",
-  "overview": "Flat-port formal-friendly core for GPIO_AXI. 32-bit General-Purpose I/O (GPIO) controller mapped to a 64 KB AXI4 slave window (0x1001_0000 - 0x1001_FFFF). Provides 2-FF synchronized input sampling (DATA_IN), output data/direction control (DATA_OUT, DIR), and per-pin rising/falling edge interrupt detection with sticky W1C IRQ_STATUS and IRQ_EN mask driving gpio_irq.",
+  "last_updated": "2026-12-06 04:15 UTC",
+  "overview": "Implements the flat-port core logic for the 32-bit General-Purpose I/O (GPIO) controller, separated from the AXI4 interface wrapper for formal verification. Software reads and configures 32 digital I/O pins over a 32-bit AXI4 slave bus (mapped at 0x1001_0000 - 0x1001_FFFF), controlling pin direction, output values, and edge-triggered interrupts.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -52,14 +52,14 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "System clock (active rising edge)."
+      "description": "System clock (active on rising edge)."
     },
     {
       "name": "reset",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Synchronous active-high reset; clears all registers, synchronizer flip-flops, and IRQ status to 0."
+      "description": "Synchronous active-high reset; clears all registers, synchronizers, and interrupts to 0."
     },
     {
       "name": "s_axi_araddr",
@@ -213,30 +213,31 @@
       "direction": "input",
       "type": "logic",
       "width": "[31:0]",
-      "description": "32-bit external GPIO input pins; captured through a 2-FF synchronizer (2-cycle latency) into DATA_IN."
+      "description": "32 external input pins sampled from outside the chip."
     },
     {
       "name": "gpio_out",
       "direction": "output",
       "type": "logic",
       "width": "[31:0]",
-      "description": "32-bit GPIO output data pins (directly driven by DATA_OUT register)."
+      "description": "32 output pin values driven by the processor."
     },
     {
       "name": "gpio_oe",
       "direction": "output",
       "type": "logic",
       "width": "[31:0]",
-      "description": "32-bit GPIO output-enable pins (directly driven by DIR register; 1 = output, 0 = input)."
+      "description": "32 pin direction enables (1 = output, 0 = input)."
     },
     {
       "name": "gpio_irq",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Combined level-sensitive interrupt output to PLIC: |(IRQ_STATUS & IRQ_EN)."
+      "description": "Interrupt request line sent to the PLIC when an enabled pin event occurs."
     }
   ],
+  "detailed_operation": "GPIO_AXI_core exposes flat AXI4 slave ports supporting single-beat and INCR burst transfers with byte-level write strobes (writes with s_axi_wstrb == 4'b0000 are ignored). External gpio_in signals pass through a two-flip-flop synchronizer (2-cycle latency) before appearing in the read-only DATA_IN (+0x00) register, preventing metastability. Pin outputs and directions are controlled by DATA_OUT (+0x04) and DIR (+0x08).\n\nEdge detection compares the current synchronized input against the previous cycle's value; rising and falling transitions enabled in IRQ_RISE (+0x10) and IRQ_FALL (+0x14) latch sticky bits in IRQ_STATUS (+0x18), which are cleared by writing 1 (W1C). Whenever any bit is set in both IRQ_STATUS and IRQ_EN (+0x0C), the level-sensitive gpio_irq output is asserted to the PLIC.",
   "state_machines": [
     {
       "name": "r_state_t",

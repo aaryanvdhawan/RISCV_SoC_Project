@@ -5,8 +5,8 @@
   "source_file": "rtl/Memory/sram_macros_behav.sv",
   "file_sha256": "04daefca1dd8a159b8f038f9caa8edd0cae6274dc0fa1ac7ea1aa8d37e28b252",
   "module_sha256": "0a6b272eec532886b3783296f6827a65c46a3e3494c47dea2f3251773b024dfe",
-  "last_updated": "2026-11-27 18:25 UTC",
-  "overview": "PDK-independent behavioral model of a 512-byte (128 words x 32-bit) synchronous single-port SRAM matching the port interface of `rtl/PD/sram_macros_sky130.sv` (`sky130_sram_512b_1rw_32x128`).",
+  "last_updated": "2026-12-06 04:15 UTC",
+  "overview": "Synchronous single-port 512-byte (128 words x 32-bit) SRAM memory macro model used as the instruction storage array in `L1I_Cache`. It performs one registered read or write per clock cycle and matches the pinout of the Sky130 OpenRAM macro (`sky130_sram_512b_1rw_32x128`) for technology-independent simulation.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -24,44 +24,45 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "System clock triggering synchronous read and write operations on the rising edge."
+      "description": "System clock (active on rising edge)."
     },
     {
       "name": "cs_n",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-low chip select"
+      "description": "Active-low chip select enabling memory access."
     },
     {
       "name": "we_n",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-low write enable (0 = write, 1 = read)"
+      "description": "Active-low write enable (`0` = write, `1` = read)."
     },
     {
       "name": "addr",
       "direction": "input",
       "type": "logic",
       "width": "[6:0]",
-      "description": "7-bit word address (128 words)"
+      "description": "7-bit word address selecting 1 of 128 words."
     },
     {
       "name": "din",
       "direction": "input",
       "type": "logic",
       "width": "[31:0]",
-      "description": "32-bit write data"
+      "description": "32-bit write data input."
     },
     {
       "name": "dout",
       "direction": "output",
       "type": "logic",
       "width": "[31:0]",
-      "description": "32-bit synchronous read data"
+      "description": "32-bit synchronous read data output."
     }
   ],
+  "detailed_operation": "sram_sp_32x128 models a 128-entry by 32-bit single-port synchronous SRAM array (512 bytes total) with 1-cycle read latency. On each rising edge of clk, if cs_n is low: when we_n is low, din is written into mem[addr]; when we_n is high, mem[addr] is registered onto dout. When cs_n is high, the array is deselected and dout holds its previous value.",
   "state_machines": [],
   "datapath_and_logic": [
     {

@@ -5,8 +5,8 @@
   "source_file": "rtl/Execute/RV32M.sv",
   "file_sha256": "48fa6f7b1eea7a2cbf5aed85169b4b9c766e9b13ac8aa187fe1af8cb2a6d87df",
   "module_sha256": "5b7320aa3d9077dc72b05e766c349ea98675693f93d81ad608f4c2037ceeff30",
-  "last_updated": "2026-12-03 00:47 UTC",
-  "overview": "RV32M Standard Extension execution unit for integer multiplication and division in the EX stage. Executes `MUL`, `MULH`, `MULHSU`, and `MULHU` across a shared 2-cycle pipelined 33x33 signed multiplier (17x17 partial-product decomposition registered on Cycle 0 with `busy = 1, valid = 0`, followed by 64-bit recombination and word select on Cycle 1 with `busy = 0, valid = 1`), and delegates `DIV`, `DIVU`, `REM`, and `REMU` (`funct3[2] == 1'b1`) to the multi-cycle `SRT_Radix4_Divider` submodule while asserting `busy` to stall the upstream pipeline.",
+  "last_updated": "2026-12-06 04:15 UTC",
+  "overview": "Executes the RISC-V RV32M integer multiplication and division extension in the Execute (EX) stage. Handles all four multiply variants (MUL, MULH, MULHSU, MULHU) in a shared 2-cycle pipelined 33x33 multiplier and delegates division and remainder operations (DIV, DIVU, REM, REMU) to the multi-cycle SRT_Radix4_Divider while stalling the pipeline via busy.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -30,65 +30,66 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "System clock driving the 2-cycle pipelined multiplier registers and `SRT_Radix4_Divider`."
+      "description": "System clock (active on rising edge) driving the multiplier pipeline and divider."
     },
     {
       "name": "reset",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high synchronous reset clearing `mul_active`, `mul_hi_sel_q`, and resetting `SRT_Radix4_Divider`."
+      "description": "Active-high synchronous reset clearing multiplier state and resetting the divider."
     },
     {
       "name": "start",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high execution request asserted when an RV32M instruction (`opcode == 7'b0110011 && funct7 == 7'b0000001`) is in EX."
+      "description": "Active-high execution request when an RV32M instruction is in EX."
     },
     {
       "name": "funct3",
       "direction": "input",
       "type": "logic",
       "width": "[2:0]",
-      "description": "3-bit RV32M operation code (`000`=MUL, `001`=MULH, `010`=MULHSU, `011`=MULHU, `100`=DIV, `101`=DIVU, `110`=REM, `111`=REMU)."
+      "description": "3-bit RV32M operation selector (MUL/MULH/MULHSU/MULHU or DIV/DIVU/REM/REMU)."
     },
     {
       "name": "rs1",
       "direction": "input",
       "type": "logic",
       "width": "[31:0]",
-      "description": "32-bit multiplicand / dividend (`OperandA`)."
+      "description": "32-bit multiplicand or dividend operand."
     },
     {
       "name": "rs2",
       "direction": "input",
       "type": "logic",
       "width": "[31:0]",
-      "description": "32-bit multiplier / divisor (`OperandB`)."
+      "description": "32-bit multiplier or divisor operand."
     },
     {
       "name": "result",
       "direction": "output",
       "type": "logic",
       "width": "[31:0]",
-      "description": "32-bit selected output (`mul_res[31:0]`, `mul_res[63:32]`, `div_res`, or `rem_res`)."
+      "description": "32-bit selected multiplication, quotient, or remainder result."
     },
     {
       "name": "busy",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Active-high pipeline stall flag: asserted on Cycle 0 (launch) of 2-cycle multiplication (`start && !funct3[2] && !mul_active`) and throughout multi-cycle division (`div_busy || (div_start && !div_valid)`)."
+      "description": "Active-high pipeline stall flag asserted while an operation is in progress."
     },
     {
       "name": "valid",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Active-high 1-cycle completion pulse: asserted on Cycle 1 of multiplication (`mul_active == 1'b1` when `funct3[2] == 1'b0`) or when `div_valid` pulses for division/remainder (`funct3[2] == 1'b1`)."
+      "description": "Active-high 1-cycle completion strobe indicating result is ready."
     }
   ],
+  "detailed_operation": "RV32M decodes `funct3` when `start` is asserted (`3'b000`=MUL, `3'b001`=MULH, `3'b010`=MULHSU, `3'b011`=MULHU, `3'b100`=DIV, `3'b101`=DIVU, `3'b110`=REM, `3'b111`=REMU). Multiply instructions (`funct3[2] == 0`) use a 2-cycle pipelined 33x33 signed multiplier: on Cycle 0 (`start && !funct3[2] && !mul_active`), operands are decomposed into signed/unsigned 17-bit halves, four 17x17 partial products (`p_ll_q`, `p_lh_q`, `p_hl_q`, `p_hh_q`) and `mul_hi_sel_q = (funct3[1:0] != 2'b00)` are registered, `mul_active` is set, and `busy = 1, valid = 0` are driven. On Cycle 1 (`mul_active == 1`), the partial products are summed into a 66-bit product, `prod_66[63:32]` (`MULH*`) or `prod_66[31:0]` (`MUL`) is selected, `busy` drops to `0`, and `valid` pulses for 1 cycle.\n\nDivision and remainder instructions (`funct3[2] == 1`) assert `div_start = start && funct3[2]` to `SRT_Radix4_Divider` with `is_signed = ~funct3[0]`. While the divider runs, `busy` remains asserted (`div_busy || (div_start && !div_valid)`); upon `div_valid`, `RV32M` routes `rem_res` when `funct3[1]` is set (`REM`/`REMU`) or `div_res` otherwise (`DIV`/`DIVU`) and pulses `valid = 1`.",
   "state_machines": [],
   "datapath_and_logic": [
     {

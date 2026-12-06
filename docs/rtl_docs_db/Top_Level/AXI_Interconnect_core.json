@@ -5,8 +5,8 @@
   "source_file": "rtl/Top_Level/AXI_Interconnect.sv",
   "file_sha256": "ca5bba22963135d1a2d6b7e03ee955c13c886074855556f89f821aced6d63e6a",
   "module_sha256": "9e2f23ee4a703cf0af6f21bd772e238e271f6574917ad3e98332179b6af8619c",
-  "last_updated": "2026-12-05 03:21 UTC",
-  "overview": "Flat-port formal-friendly core for AXI_Interconnect. 2-Master (`m_l1i`, `m_l1d`) by 8-Slave (`s_bootrom`, `s_clint`, `s_plic`, `s_uart`, `s_gpio`, `s_timer`, `s_spi`, `s_mainmem`) AXI4 crossbar with 64<->32 width conversion for `m_l1d` and an internal `DECERR` (`2'b11`) error responder for unmapped addresses and writes to read-only `s_bootrom`.",
+  "last_updated": "2026-12-06 04:16 UTC",
+  "overview": "Flat-port AXI4 crossbar core that connects the processor's instruction and data caches to eight memory and peripheral targets. It provides the underlying arbitration, address decoding, 64-to-32-bit data width conversion for the data cache, and decode-error handling in a synthesis- and formal-verification-friendly interface.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -49,14 +49,14 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "System clock synchronizing the AR arbiter FSM, `read_in_flight` lock flag, and `r_owner` register."
+      "description": "System clock (active on rising edge)."
     },
     {
       "name": "reset",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high synchronous reset returning `ar_state` to `IDLE`, clearing `read_in_flight`, and defaulting `r_owner` to `MASTER_L1D`."
+      "description": "Synchronous active-high reset; returns read/write arbiters to idle."
     },
     {
       "name": "m_l1i_araddr",
@@ -1445,6 +1445,7 @@
       "description": "Slave Main Memory AXI4 interface (0x8000_0000): AXI4 write response ready."
     }
   ],
+  "detailed_operation": "AXI_Interconnect_core implements the 2-master by 8-slave AXI4 crossbar logic using flattened signal ports. The read address arbiter (ar_state_t) gives strict priority to the 64-bit L1D master (m_l1d) over the 32-bit L1I master (m_l1i) and holds a single-outstanding-read lock (read_in_flight) until the active burst's final beat (rvalid && rready && rlast), routing read data back to the latched r_owner while packing pairs of 32-bit slave beats into 64-bit m_l1d beats.\n\nWrite transactions originate solely from m_l1d and are sequenced by w_state_t (W_IDLE, W_DATA, W_RESP), which unpacks each 64-bit write beat into two 32-bit slave beats (lower then upper word). Address decoding routes requests to BootROM (0x0000_0000-0x01FF_FFFF, read-only), CLINT (0x0200_0000-0x0200_FFFF), PLIC (0x0C00_0000-0x0CFF_FFFF), UART (0x1000_0000-0x1000_FFFF), GPIO (0x1001_0000-0x1001_FFFF), Timer (0x1002_0000-0x1002_FFFF), SPI (0x1003_0000-0x1003_FFFF), and Main Memory (0x8000_0000-0xFFFF_FFFF), returning DECERR (2'b11) for unmapped addresses or writes to BootROM.",
   "state_machines": [
     {
       "name": "target_t",

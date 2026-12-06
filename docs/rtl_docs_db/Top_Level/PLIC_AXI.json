@@ -5,8 +5,8 @@
   "source_file": "rtl/Top_Level/PLIC_AXI.sv",
   "file_sha256": "7768347ba4103b274fab3f8d98ed6cbbd4601d6f00e70f1d6b7ecc71200f08cc",
   "module_sha256": "c9b72e539d64b1752690cf50451e895985e4274e9b5429ad8d888f0c30b5fb95",
-  "last_updated": "2026-12-05 01:15 UTC",
-  "overview": "RISC-V Platform-Level Interrupt Controller (PLIC) mapped to a 16 MB AXI4 slave window (0x0C00_0000 - 0x0CFF_FFFF). Supports NUM_SOURCES (default 8) level-sensitive external interrupt inputs and 2 contexts (Context 0 = Hart 0 M-mode meip_irq, Context 1 = Hart 0 S-mode seip_irq) with 3-bit priorities (0..7, 0=disabled), per-context enable bitmaps, 3-bit priority thresholds, and atomic claim/complete gateway tracking.",
+  "last_updated": "2026-12-06 04:15 UTC",
+  "overview": "Routes and prioritizes external peripheral interrupts (such as UART, GPIO, Timer, and SPI) to the RISC-V processor's Machine and Supervisor contexts. Software configures interrupt priorities, per-context enable masks, and priority thresholds over the system bus (AXI4 at 0x0C00_0000 - 0x0CFF_FFFF), and uses an atomic claim-and-complete handshake to service each interrupt.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -52,44 +52,45 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "System clock (active rising edge)."
+      "description": "System clock (active on rising edge)."
     },
     {
       "name": "reset",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Synchronous active-high reset; clears all priorities, enables, thresholds, pending_q, and in_flight_q."
+      "description": "Synchronous active-high reset; clears all priorities, enables, thresholds, and pending/in-flight state."
     },
     {
       "name": "bus",
       "direction": "interface",
       "type": "axi4_if.slave",
       "width": "bus",
-      "description": "32-bit AXI4 slave interface supporting single-beat and INCR burst reads/writes with stable registered rdata."
+      "description": "32-bit AXI4 slave bus for configuring interrupt priorities and claiming/completing interrupts."
     },
     {
       "name": "irq_src",
       "direction": "input",
       "type": "logic",
       "width": "[NUM_SOURCES:1]",
-      "description": "Active-high level-sensitive external interrupt request inputs for sources 1..NUM_SOURCES."
+      "description": "Active-high level-sensitive external interrupt inputs for sources 1..NUM_SOURCES."
     },
     {
       "name": "meip_irq",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Context 0 (Hart 0 M-mode) external interrupt pending output (best_id[0] != 0)."
+      "description": "Machine-mode external interrupt output (Context 0) sent to Hart 0."
     },
     {
       "name": "seip_irq",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Context 1 (Hart 0 S-mode) external interrupt pending output (best_id[1] != 0)."
+      "description": "Supervisor-mode external interrupt output (Context 1) sent to Hart 0."
     }
   ],
+  "detailed_operation": "PLIC_AXI wraps PLIC_AXI_core and connects it to the system's axi4_if slave interface, supporting single-beat and INCR burst transfers across a 16 MB address window. The register map includes 3-bit source priorities (+0x000004..+0x000020 for sources 1..NUM_SOURCES, where 0 disables the source), a read-only pending bitmap (+0x001000), per-context enable bitmaps (+0x002000 for Context 0 M-mode, +0x002080 for Context 1 S-mode), 3-bit priority thresholds (+0x200000 / +0x201000), and claim/complete registers (+0x200004 / +0x201004).\n\nAn interrupt gateway latches pending_q[i] whenever irq_src[i] is asserted and source i is not already in-flight. For each context, priority arbitration selects the highest-priority pending and enabled source exceeding the context threshold (breaking ties by lowest source ID) and asserts meip_irq or seip_irq when a valid ID is present. Reading the claim register atomically returns the winning source ID (captured into r_rdata_q for AXI4 stability), clears pending_q[id], and sets in_flight_q[id] until software writes that ID back to the complete register.",
   "state_machines": [
     {
       "name": "r_state_t",

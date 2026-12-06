@@ -5,8 +5,8 @@
   "source_file": "rtl/Top_Level/AXI_Interconnect.sv",
   "file_sha256": "44b5a37400735fa7ed8f9727eb25e22827e2ddbd222c7d1d44d7e5e747929bda",
   "module_sha256": "eb18ed4cebebe1c21cda506e3b4dc4678c490dbeaa26eb83185042f23d648816",
-  "last_updated": "2026-12-05 03:08 UTC",
-  "overview": "2-Master (`m_l1i`, `m_l1d`) by 8-Slave (`s_bootrom`, `s_clint`, `s_plic`, `s_uart`, `s_gpio`, `s_timer`, `s_spi`, `s_mainmem`) AXI4 crossbar with 64<->32 width conversion for `m_l1d` and an internal `DECERR` (`2'b11`) error responder for unmapped addresses and writes to read-only `s_bootrom`.",
+  "last_updated": "2026-12-06 04:16 UTC",
+  "overview": "Routes memory and peripheral requests from the processor's instruction and data caches to eight on-chip and external targets over the AXI4 system bus. It arbitrates between simultaneous instruction fetches and data accesses, converts between the data cache's 64-bit bus and the 32-bit peripheral/memory buses, and returns a decode error for invalid addresses or attempted writes to read-only Boot ROM.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -30,86 +30,87 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "System clock synchronizing the AR arbiter FSM, `read_in_flight` lock flag, and `r_owner` register."
+      "description": "System clock (active on rising edge)."
     },
     {
       "name": "reset",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high synchronous reset returning `ar_state` to `IDLE`, clearing `read_in_flight`, and defaulting `r_owner` to `MASTER_L1D`."
+      "description": "Synchronous active-high reset; returns read/write arbiters to idle."
     },
     {
       "name": "m_l1i",
       "direction": "interface",
       "type": "axi4_if.slave",
       "width": "bus",
-      "description": "AXI4 slave modport connected to the L1 Instruction Cache master (read-only burst requester)."
+      "description": "32-bit AXI4 slave interface from the L1 Instruction Cache (read-only)."
     },
     {
       "name": "m_l1d",
       "direction": "interface",
       "type": "axi4_if.slave",
       "width": "bus",
-      "description": "AXI4 slave modport connected to the L1 Data Cache master (read and write-back burst requester, highest priority)."
+      "description": "64-bit AXI4 slave interface from the L1 Data Cache (read/write, highest priority)."
     },
     {
       "name": "s_bootrom",
       "direction": "interface",
       "type": "axi4_if.master",
       "width": "bus",
-      "description": "AXI4 master modport driving the on-chip Boot ROM slave mapped at `0x0000_0000` (`active_araddr[31:28] == 4'h0`)."
+      "description": "32-bit AXI4 master interface to Boot ROM (0x0000_0000 - 0x01FF_FFFF)."
     },
     {
       "name": "s_clint",
       "direction": "interface",
       "type": "axi4_if.master",
       "width": "bus",
-      "description": "AXI4 master modport driving CLINT_AXI mapped at 0x0200_0000 - 0x0200_FFFF."
+      "description": "32-bit AXI4 master interface to CLINT (0x0200_0000 - 0x0200_FFFF)."
     },
     {
       "name": "s_plic",
       "direction": "interface",
       "type": "axi4_if.master",
       "width": "bus",
-      "description": "AXI4 master modport driving PLIC_AXI mapped at 0x0C00_0000 - 0x0CFF_FFFF."
+      "description": "32-bit AXI4 master interface to PLIC (0x0C00_0000 - 0x0CFF_FFFF)."
     },
     {
       "name": "s_uart",
       "direction": "interface",
       "type": "axi4_if.master",
       "width": "bus",
-      "description": "AXI4 master modport driving UART_AXI mapped at 0x1000_0000 - 0x1000_FFFF."
+      "description": "32-bit AXI4 master interface to UART (0x1000_0000 - 0x1000_FFFF)."
     },
     {
       "name": "s_gpio",
       "direction": "interface",
       "type": "axi4_if.master",
       "width": "bus",
-      "description": "AXI4 master modport driving GPIO_AXI mapped at 0x1001_0000 - 0x1001_FFFF."
+      "description": "32-bit AXI4 master interface to GPIO (0x1001_0000 - 0x1001_FFFF)."
     },
     {
       "name": "s_timer",
       "direction": "interface",
       "type": "axi4_if.master",
       "width": "bus",
-      "description": "AXI4 master modport driving Timer_AXI mapped at 0x1002_0000 - 0x1002_FFFF."
+      "description": "32-bit AXI4 master interface to Timer/PWM (0x1002_0000 - 0x1002_FFFF)."
     },
     {
       "name": "s_spi",
       "direction": "interface",
       "type": "axi4_if.master",
       "width": "bus",
-      "description": "AXI4 master modport driving SPI_AXI mapped at 0x1003_0000 - 0x1003_FFFF."
+      "description": "32-bit AXI4 master interface to SPI Master (0x1003_0000 - 0x1003_FFFF)."
     },
     {
       "name": "s_mainmem",
       "direction": "interface",
       "type": "axi4_if.master",
       "width": "bus",
-      "description": "AXI4 master modport driving external Main Memory mapped at `0x8000_0000` (`active_araddr[31:28] == 4'h8`)."
+      "description": "32-bit AXI4 master interface to external Main Memory (0x8000_0000 - 0xFFFF_FFFF)."
     }
   ],
+  "detailed_operation": "AXI_Interconnect wraps AXI_Interconnect_core to adapt SystemVerilog axi4_if modports into a 2-master by 8-slave AXI4 crossbar. On the read path, an AR arbiter FSM grants strict priority to m_l1d over m_l1i and enforces a single-outstanding-read lock (read_in_flight) until the active burst completes (rvalid && rready && rlast), tracking the owning master in r_owner. Reads targeting 64-bit m_l1d are packed from two 32-bit slave beats into each 64-bit master beat, whereas 32-bit m_l1i reads pass through directly.\n\nOn the write path, only m_l1d issues write transactions; a dedicated write FSM (W_IDLE, W_DATA, W_RESP) decodes awaddr, forwards the request to the selected 32-bit slave, and unpacks each 64-bit write beat into two sequential 32-bit slave beats (lower then upper 32 bits) before returning bresp. Address decoding maps BootROM (0x0000_0000-0x01FF_FFFF), CLINT (0x0200_0000-0x0200_FFFF), PLIC (0x0C00_0000-0x0CFF_FFFF), UART (0x1000_0000-0x1000_FFFF), GPIO (0x1001_0000-0x1001_FFFF), Timer (0x1002_0000-0x1002_FFFF), SPI (0x1003_0000-0x1003_FFFF), and Main Memory (0x8000_0000-0xFFFF_FFFF); any unmapped address or write attempt to read-only BootROM is routed to an internal DECERR (2'b11) error responder.",
   "state_machines": [
     {
       "name": "target_t",

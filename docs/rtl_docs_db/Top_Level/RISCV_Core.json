@@ -5,8 +5,8 @@
   "source_file": "rtl/Top_Level/RISCV_Core.sv",
   "file_sha256": "6d257548e55cd030a29c1726dd0678c9945e74ddfb0b765e1e079ae93c031559",
   "module_sha256": "b380c1e152411b747da0cc34a3f29b5bc7e808968dda04dd5adf870572e2a18e",
-  "last_updated": "2026-12-05 01:28 UTC",
-  "overview": "Top-level 5-stage pipelined RISC-V processor core (IF, ID, EX, MEM, WB) implementing RV32IMFD instructions with integrated L1 Instruction Cache (`L1I_Cache`), 64-bit L1 Data Cache (`L1D_Cache_64`), on-chip AXI4 Boot ROM (`BootROM_AXI`), and an internal 2x2 AXI4 bus interconnect (`AXI_Interconnect`). Supports full integer and floating-point data forwarding from MEM and WB stages, hardware hazard detection with ripple stalls and pipeline flushes, and an external AXI4 master interface to main memory.",
+  "last_updated": "2026-12-06 04:16 UTC",
+  "overview": "5-stage pipelined RISC-V processor core (IF, ID, EX, MEM, WB) implementing the RV32IMFD instruction set with Machine, Supervisor, and User privilege modes. It integrates L1 instruction and 64-bit data caches, an on-chip Boot ROM, a Privileged v1.12 CSR/trap unit, full integer and floating-point forwarding, and an AXI4 crossbar connecting to system peripherals and external main memory.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -118,107 +118,108 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "System clock driving all pipeline registers, register files, caches, and AXI state machines (rising-edge triggered)."
+      "description": "System clock (active on rising edge)."
     },
     {
       "name": "reset",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high synchronous reset initializing the PC to `0x0000_0000`, pipeline stages to `NOP`/zero, and cache valid bits."
+      "description": "Synchronous active-high reset; initializes PC to 0x0000_0000 and clears pipeline."
     },
     {
       "name": "start",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high core enable gating Program Counter (`pc_IF`) updates during normal instruction fetch."
+      "description": "Active-high core enable gating instruction fetch PC updates."
     },
     {
       "name": "msip_irq",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Machine software interrupt pending (CLINT)"
+      "description": "Machine software interrupt pending input from CLINT."
     },
     {
       "name": "mtip_irq",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Machine timer interrupt pending (CLINT)"
+      "description": "Machine timer interrupt pending input from CLINT."
     },
     {
       "name": "meip_irq",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Machine external interrupt pending (PLIC)"
+      "description": "Machine external interrupt pending input from PLIC."
     },
     {
       "name": "seip_irq",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Supervisor external interrupt pending (PLIC)"
+      "description": "Supervisor external interrupt pending input from PLIC."
     },
     {
       "name": "mtime_in",
       "direction": "input",
       "type": "logic",
       "width": "[63:0]",
-      "description": "64-bit CLINT mtime for RO time/timeh CSRs"
+      "description": "Live 64-bit mtime value from CLINT for time/timeh CSRs."
     },
     {
       "name": "ext_clint_bus",
       "direction": "interface",
       "type": "axi4_if.master",
       "width": "bus",
-      "description": "AXI4 master bus exported from AXI_Interconnect to CLINT_AXI (0x0200_0000 - 0x0200_FFFF)."
+      "description": "32-bit AXI4 master bus to CLINT (0x0200_0000 - 0x0200_FFFF)."
     },
     {
       "name": "ext_plic_bus",
       "direction": "interface",
       "type": "axi4_if.master",
       "width": "bus",
-      "description": "AXI4 master bus exported from AXI_Interconnect to PLIC_AXI (0x0C00_0000 - 0x0CFF_FFFF)."
+      "description": "32-bit AXI4 master bus to PLIC (0x0C00_0000 - 0x0CFF_FFFF)."
     },
     {
       "name": "ext_uart_bus",
       "direction": "interface",
       "type": "axi4_if.master",
       "width": "bus",
-      "description": "AXI4 master bus exported from AXI_Interconnect to UART_AXI (0x1000_0000 - 0x1000_FFFF)."
+      "description": "32-bit AXI4 master bus to UART (0x1000_0000 - 0x1000_FFFF)."
     },
     {
       "name": "ext_gpio_bus",
       "direction": "interface",
       "type": "axi4_if.master",
       "width": "bus",
-      "description": "AXI4 master bus exported from AXI_Interconnect to GPIO_AXI (0x1001_0000 - 0x1001_FFFF)."
+      "description": "32-bit AXI4 master bus to GPIO (0x1001_0000 - 0x1001_FFFF)."
     },
     {
       "name": "ext_timer_bus",
       "direction": "interface",
       "type": "axi4_if.master",
       "width": "bus",
-      "description": "AXI4 master bus exported from AXI_Interconnect to Timer_AXI (0x1002_0000 - 0x1002_FFFF)."
+      "description": "32-bit AXI4 master bus to Timer/PWM (0x1002_0000 - 0x1002_FFFF)."
     },
     {
       "name": "ext_spi_bus",
       "direction": "interface",
       "type": "axi4_if.master",
       "width": "bus",
-      "description": "AXI4 master bus exported from AXI_Interconnect to SPI_AXI (0x1003_0000 - 0x1003_FFFF)."
+      "description": "32-bit AXI4 master bus to SPI Master (0x1003_0000 - 0x1003_FFFF)."
     },
     {
       "name": "ext_mainmem_bus",
       "direction": "interface",
       "type": "axi4_if.master",
       "width": "bus",
-      "description": "External AXI4 master interface routed from `AXI_Interconnect` (`s_mainmem`) to off-core main memory (`0x8000_0000`+)."
+      "description": "32-bit AXI4 master bus to external Main Memory (0x8000_0000+)."
     }
   ],
+  "detailed_operation": "RISCV_Core sequences instructions through five synchronous pipeline stages (IF, ID, EX, MEM, WB) controlled by HazardUnit. In IF, pc_IF (reset to 0x0000_0000) fetches 32-bit instructions from L1I_Cache; ID decodes opcodes via ControlUnit/ALUControl, sign-extends immediates, and reads the 32x32 integer (RegFile) and 32x64 floating-point (FP_RegFile) register files. EX performs integer/FP forwarding, executes ALU, RV32M (multiplier/SRT divider), and IEEE-754 FPU (ACU/FMA/DIV_SQRT) operations, and resolves branches/jumps (PCSrc_EX).\n\nMEM serves as the single architectural commit point: L1D_Cache_64 handles 64-bit-laned cached loads/stores, while CSR_File evaluates CSR accesses, interrupts, and traps, driving trap_flush_MEM on exceptions, MRET/SRET, or serialized system instructions. WB extracts loaded words/bytes, NaN-boxes single-precision FLW results, and writes back to RegFile or FP_RegFile. On-chip BootROM_AXI (0x0000_0000) and external AXI4 masters (CLINT, PLIC, UART, GPIO, Timer, SPI, and Main Memory) are accessed through AXI_Interconnect, with L1I/L1D cache misses freezing the pipeline via l1_stall.",
   "state_machines": [],
   "datapath_and_logic": [
     {

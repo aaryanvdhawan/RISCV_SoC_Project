@@ -48,7 +48,7 @@ python3 .agents/skills/sv-doc-gen/scripts/sv_doc_manager.py status
 
 1. For incremental updates to an already-documented module, inspect `git diff <source_file>` alongside the `sync` delta summary so you only patch affected JSON fields; for new modules, read the `.sv` source file.
 2. Read [module_schema.md](./references/module_schema.md) if you need the exact JSON structure and quality guidelines.
-3. Edit `docs/rtl_docs_db/<Category>/<ModuleName>.json` to populate or update any missing/affected fields (`overview`, `hierarchy.submodules[*].description`, `parameters[*].description`, `custom_types[*].description`, `ports[*].description`, `state_machines[*]`, `datapath_and_logic`).
+3. Edit `docs/rtl_docs_db/<Category>/<ModuleName>.json` to populate or update any missing/affected fields (`overview`, `hierarchy.submodules[*].description`, `parameters[*].description`, `custom_types[*].description`, `ports[*].description`, `detailed_operation`, `state_machines[*]`, `datapath_and_logic`).
 
 ### Step 3: Validate DV-Readiness & Stamp
 

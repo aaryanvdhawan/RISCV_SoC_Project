@@ -5,8 +5,8 @@
   "source_file": "rtl/Decode/ControlUnit.sv",
   "file_sha256": "341de7373877687067618da6d20164091711b180d12904f635429e80483a155b",
   "module_sha256": "16bb8d1fcd6f3922a5614fe8bca0ace73bc1296aa574075fb30308ceb9782c36",
-  "last_updated": "2026-12-04 03:05 UTC",
-  "overview": "Purely combinational primary instruction decoder in the ID stage for RV32IMFD + Zicsr + Zifencei + Privileged v1.12. Decodes `opcode`, `funct7`, `funct3`, `rs1`, `rs2`, `rd`, and `funct12` to generate integer and floating-point register write enables (`regWrite`, `FpRegWrite`), memory write enable (`memWrite`), branch/jump flags (`branch`, `jump`), operand/immediate mux selectors (`aluSrc`, `ImmSrc`, `ResultSrc`), `aluOp`, `fpuOp`, single/double precision select (`fpPrecision`), exact source-register-file usage flags (`uses_int_rs1/2`, `uses_fp_rs1/2/3`), `SYSTEM`/`MISC-MEM` control strobes (`csr_op_valid`, `csr_cmd`, `csr_use_imm`, `csr_we`, `sys_ecall`, `sys_ebreak`, `sys_mret`, `sys_sret`, `sys_wfi`, `sys_sfence_vma`, `sys_fence_i`), and full `illegal_instr` detection.",
+  "last_updated": "2026-12-06 04:15 UTC",
+  "overview": "Purely combinational primary instruction decoder in the Decode (ID) stage that inspects each 32-bit RISC-V instruction and generates all control signals needed by the rest of the pipeline. It supports integer, multiply/divide, single- and double-precision floating-point, CSR, fence, and privileged system instructions (RV32IMFD + Zicsr + Zifencei + Privileged v1.12), while flagging any unrecognized or invalid encoding as an illegal instruction.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -24,105 +24,105 @@
       "direction": "input",
       "type": "logic",
       "width": "[6:0]",
-      "description": "7-bit instruction opcode (`instr_ID[6:0]`) selecting the instruction class (R-type, I-type, Load, Store, Branch, JAL, JALR, LUI, AUIPC, LOAD-FP, STORE-FP, OP-FP, R4-FP)."
+      "description": "7-bit primary instruction opcode (`instr_ID[6:0]`)."
     },
     {
       "name": "funct7",
       "direction": "input",
       "type": "logic",
       "width": "[6:0]",
-      "description": "7-bit instruction function field (`instr_ID[31:25]`) used to distinguish FP comparisons/conversions targeting integer `rd` and single vs. double FP precision (`funct7[1:0]`)."
+      "description": "7-bit function field (`instr_ID[31:25]`) for R-type and FP precision/sub-op decode."
     },
     {
       "name": "funct3",
       "direction": "input",
       "type": "logic",
       "width": "[2:0]",
-      "description": "3-bit instruction function field (`instr_ID[14:12]`) used to validate legal Load/Store/Branch/JALR/OP-FP/FMA/MISC-MEM/SYSTEM encodings and select CSR/rounding sub-operations."
+      "description": "3-bit function field (`instr_ID[14:12]`) for instruction sub-operation and rounding mode."
     },
     {
       "name": "rs1",
       "direction": "input",
       "type": "logic",
       "width": "[4:0]",
-      "description": "5-bit source register 1 / CSR uimm field (`instr_ID[19:15]`) used to validate zero-field privileged instructions and determine `csr_we` for `CSRRS`/`CSRRC`/`CSRRSI`/`CSRRCI`."
+      "description": "5-bit source register 1 / CSR `uimm` field (`instr_ID[19:15]`)."
     },
     {
       "name": "rs2",
       "direction": "input",
       "type": "logic",
       "width": "[4:0]",
-      "description": "5-bit source register 2 / FP sub-operation modifier (`instr_ID[24:20]`) used to validate legal `FCVT`, `FSQRT`, `FMV`, and `FCLASS` encodings."
+      "description": "5-bit source register 2 / FP sub-op modifier (`instr_ID[24:20]`)."
     },
     {
       "name": "rd",
       "direction": "input",
       "type": "logic",
       "width": "[4:0]",
-      "description": "5-bit destination register field (`instr_ID[11:7]`) checked to be zero for `ECALL`, `EBREAK`, `MRET`, `SRET`, `WFI`, and `SFENCE.VMA`."
+      "description": "5-bit destination register field (`instr_ID[11:7]`)."
     },
     {
       "name": "funct12",
       "direction": "input",
       "type": "logic",
       "width": "[11:0]",
-      "description": "12-bit upper instruction field (`instr_ID[31:20]`) used to decode privileged `SYSTEM` instructions (`ECALL`, `EBREAK`, `MRET`, `SRET`, `WFI`)."
+      "description": "12-bit upper instruction field (`instr_ID[31:20]`) for privileged `SYSTEM` decode."
     },
     {
       "name": "regWrite",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Active-high write enable for the 32-bit integer `RegFile`."
+      "description": "Active-high write enable for the integer `RegFile`."
     },
     {
       "name": "memWrite",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Active-high write enable for the L1 Data Cache (`Store` and `STORE-FP` opcodes)."
+      "description": "Active-high write enable for the L1 Data Cache."
     },
     {
       "name": "branch",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Active-high conditional branch indicator (`7'b1100011`)."
+      "description": "Active-high conditional branch indicator."
     },
     {
       "name": "aluOp",
       "direction": "output",
       "type": "logic",
       "width": "[1:0]",
-      "description": "2-bit high-level ALU operation category (`00`=ADD for address/AUIPC, `01`=Branch compare, `10`=R/I-type decode)."
+      "description": "2-bit high-level ALU operation category sent to `ALUControl`."
     },
     {
       "name": "aluSrc",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "ALU operand B source selector (`0`=register `SR_B_EX`, `1`=sign-extended immediate `imm_EX`)."
+      "description": "ALU operand B mux selector (`0` = register, `1` = immediate)."
     },
     {
       "name": "ImmSrc",
       "direction": "output",
       "type": "logic",
       "width": "[2:0]",
-      "description": "3-bit immediate format selector (`000`=I-type, `001`=S-type, `010`=B-type, `011`=J-type, `100`=U-type)."
+      "description": "3-bit immediate format selector sent to `SignExtend`."
     },
     {
       "name": "ResultSrc",
       "direction": "output",
       "type": "logic",
       "width": "[2:0]",
-      "description": "3-bit write-back result multiplexer selector (`000`=ALU, `001`=Memory read data, `010`=`PC+4`, `011`=`imm` for LUI, `100`=FPU result, `101`=CSR read data)."
+      "description": "3-bit write-back result mux selector."
     },
     {
       "name": "jump",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Active-high unconditional jump indicator (`JAL` `7'b1101111` and `JALR` `7'b1100111`)."
+      "description": "Active-high unconditional jump indicator (`JAL`/`JALR`)."
     },
     {
       "name": "FpRegWrite",
@@ -136,135 +136,136 @@
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Active-high flag activating floating-point decode in `ALUControl` (`OP-FP` and `FMADD`/`FMSUB`/`FNMSUB`/`FNMADD`)."
+      "description": "Active-high floating-point decode enable for `ALUControl`."
     },
     {
       "name": "fpPrecision",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Floating-point format selector (`0` = RV32F Single Precision, `1` = RV32D Double Precision when `funct7[1:0] == 2'b01`)."
+      "description": "Floating-point precision selector (`0` = Single, `1` = Double)."
     },
     {
       "name": "uses_int_rs1",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Asserted when the instruction reads integer source register `rs1` (R/I/Load/Store/Branch/JALR/LOAD-FP/STORE-FP/`FCVT.*.W`/`FMV.W.X`)."
+      "description": "Active-high indicator that the instruction reads integer `rs1`."
     },
     {
       "name": "uses_int_rs2",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Asserted when the instruction reads integer source register `rs2` (R-type, Store, Branch)."
+      "description": "Active-high indicator that the instruction reads integer `rs2`."
     },
     {
       "name": "uses_fp_rs1",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Asserted when the instruction reads floating-point source register `rs1` (FP arithmetic, compare, `FCVT.S.D`/`D.S`, `FSQRT`, `FCVT.W.*`, `FMV.X.W`/`FCLASS`, FMA)."
+      "description": "Active-high indicator that the instruction reads floating-point `rs1`."
     },
     {
       "name": "uses_fp_rs2",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Asserted when the instruction reads floating-point source register `rs2` (`STORE-FP`, binary FP arithmetic, `FEQ`/`FLT`/`FLE`, FMA)."
+      "description": "Active-high indicator that the instruction reads floating-point `rs2`."
     },
     {
       "name": "uses_fp_rs3",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Asserted when the instruction reads floating-point source register `rs3` (R4-type `FMADD`/`FMSUB`/`FNMSUB`/`FNMADD`)."
+      "description": "Active-high indicator that the instruction reads floating-point `rs3`."
     },
     {
       "name": "csr_op_valid",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Valid CSRRW/RS/RC/RWI/RSI/RCI instruction"
+      "description": "Active-high indicator for valid CSR read/write instructions."
     },
     {
       "name": "csr_cmd",
       "direction": "output",
       "type": "logic",
       "width": "[1:0]",
-      "description": "2'b01=RW, 2'b10=RS, 2'b11=RC"
+      "description": "2-bit CSR operation command (`RW`, `RS`, or `RC`)."
     },
     {
       "name": "csr_use_imm",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "1 = immediate uimm[4:0] (rs1 field), 0 = rs1 register"
+      "description": "CSR source selector (`1` = 5-bit `uimm`, `0` = integer `rs1`)."
     },
     {
       "name": "csr_we",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "1 = writes CSR (RW/RWI always; RS/RC/RSI/RCI iff rs1!=0)"
+      "description": "Active-high CSR write enable."
     },
     {
       "name": "sys_ecall",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "ECALL instruction"
+      "description": "Active-high strobe for `ECALL`."
     },
     {
       "name": "sys_ebreak",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "EBREAK instruction"
+      "description": "Active-high strobe for `EBREAK`."
     },
     {
       "name": "sys_mret",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "MRET instruction"
+      "description": "Active-high strobe for `MRET`."
     },
     {
       "name": "sys_sret",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "SRET instruction"
+      "description": "Active-high strobe for `SRET`."
     },
     {
       "name": "sys_wfi",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "WFI instruction"
+      "description": "Active-high strobe for `WFI`."
     },
     {
       "name": "sys_sfence_vma",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "SFENCE.VMA instruction"
+      "description": "Active-high strobe for `SFENCE.VMA`."
     },
     {
       "name": "sys_fence_i",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "FENCE.I instruction"
+      "description": "Active-high strobe for `FENCE.I`."
     },
     {
       "name": "illegal_instr",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "1 = illegal/unrecognized RV32IMFD+Priv encoding"
+      "description": "Active-high flag asserted on any illegal or unrecognized instruction encoding."
     }
   ],
+  "detailed_operation": "ControlUnit is a latch-free combinational decoder with zero-cycle latency. It assigns safe default values to all outputs at the start of its combinational block and switches on opcode to classify RV32I base instructions (R-type, I-type, Load, Store, Branch, JAL, JALR, LUI, AUIPC), setting ImmSrc (000=I, 001=S, 010=B, 011=J, 100=U), aluOp (00=ADD, 01=Branch, 10=R/I-type), and ResultSrc (000=ALU, 001=Mem, 010=PC+4, 011=LUI imm, 100=FPU, 101=CSR). Exact register-usage flags (uses_int_rs1/2, uses_fp_rs1/2/3) are generated per instruction so HazardUnit only stalls on true data dependencies without false cross-register-file load-use hazards.\n\nFor floating-point opcodes (LOAD-FP, STORE-FP, OP-FP, and R4-type FMA), ControlUnit selects fpPrecision from funct7[1:0] (0=Single, 1=Double), routes integer-destination FP instructions (FEQ/FLT/FLE, FCVT.W(U).*, FMV.X.W/FCLASS) to regWrite instead of FpRegWrite, and enforces Single-only encoding on FMV.X.W/FMV.W.X. For MISC-MEM (0001111) it treats FENCE as a legal NOP and asserts sys_fence_i for FENCE.I; for SYSTEM (1110011) it decodes ECALL, EBREAK, MRET, SRET, WFI, SFENCE.VMA, and Zicsr instructions (csr_cmd = funct3[1:0] for RW/RS/RC, csr_use_imm = funct3[2], and csr_we = (funct3[1:0] == 2'b01) || (rs1 != 5'd0)). Any unrecognized opcode, invalid funct3/funct7/rs2/rd field, or reserved FP rounding mode (3'b101/3'b110) asserts illegal_instr = 1 and suppresses all architectural write enables.",
   "state_machines": [],
   "datapath_and_logic": [
     {

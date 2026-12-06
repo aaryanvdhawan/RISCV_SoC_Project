@@ -5,8 +5,8 @@
   "source_file": "rtl/Top_Level/CSR_File.sv",
   "file_sha256": "7ea4aeb2109f3c40b4f8a0730a912e1bb37d4968dd22328c9454db45cc16220e",
   "module_sha256": "2756eb06cf9427375e43a1b375f9b8aaa203f27b4d27681898d8bb9f1d859ab9",
-  "last_updated": "2026-12-04 03:05 UTC",
-  "overview": "RISC-V Privileged Specification v1.12 Control and Status Register (CSR) file for an RV32IMFD processor implementing Machine (M), Supervisor (S), and User (U) privilege modes. It provides combinational CSR reads and illegal-access checking (unimplemented address, privilege level, read-only write, TVM satp trap, and mcounteren/scounteren counter gating), synchronous Zicsr read-modify-write commits (RW/RS/RC), M/S trap delegation and Direct/Vectored trap target calculation, MRET/SRET privilege stack restoration, IEEE-754 floating-point fcsr/frm/fflags management, Sv32 satp storage, combinational interrupt priority resolution (M-mode over S-mode, External > Software > Timer), and 64-bit Zicntr/HPM performance counters (mcycle, minstret, mhpmcounter3/4) with unprivileged read-only shadows.",
+  "last_updated": "2026-12-06 04:16 UTC",
+  "overview": "Manages the processor's privilege levels (Machine, Supervisor, and User modes), system configuration, interrupt routing, exception handling, and performance counters according to the RISC-V Privileged Specification v1.12. It also stores the floating-point rounding mode and accrued exception flags, virtual memory page-table root (Sv32 satp), and 64-bit cycle/instruction/cache-miss counters.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -445,84 +445,84 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "System clock (rising-edge triggered)."
+      "description": "System clock (active on rising edge)."
     },
     {
       "name": "reset",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high synchronous reset. Resets priv_mode_out to M-mode (2'b11), mstatus.FS to 2'b11 (Dirty/Enabled, so SD=1), and all other CSRs/counters to 0."
+      "description": "Synchronous active-high reset; sets M-mode, mstatus.FS=Dirty, and clears other CSRs."
     },
     {
       "name": "csr_addr",
       "direction": "input",
       "type": "logic",
       "width": "[11:0]",
-      "description": "12-bit CSR address (instr[31:20]). Bits [11:10]==2'b11 indicate read-only CSRs; bits [9:8] indicate minimum required privilege level."
+      "description": "12-bit CSR address (instr[31:20])."
     },
     {
       "name": "csr_req",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Combinational CSR access request; enables csr_illegal evaluation."
+      "description": "Combinational CSR access request enabling legality evaluation."
     },
     {
       "name": "csr_we",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Combinational CSR write intent (1 for CSRRW/I; 1 for CSRRS/C/SI/CI only when rs1/uimm != 0). Gates read-only write violation checks and synchronous CSR writes."
+      "description": "Combinational CSR write intent gating RO-write checks and synchronous writes."
     },
     {
       "name": "csr_cmd",
       "direction": "input",
       "type": "logic",
       "width": "[1:0]",
-      "description": "CSR ALU operation: 2'b01=RW (write csr_wdata), 2'b10=RS (csr_rdata | csr_wdata), 2'b11=RC (csr_rdata & ~csr_wdata). Any other value leaves csr_rdata unchanged."
+      "description": "2-bit CSR operation (2'b01=RW, 2'b10=RS, 2'b11=RC)."
     },
     {
       "name": "csr_wdata",
       "direction": "input",
       "type": "logic",
       "width": "[31:0]",
-      "description": "32-bit CSR write operand (rs1 register value or zero-extended 5-bit uimm)."
+      "description": "32-bit CSR write operand (rs1 or zero-extended 5-bit uimm)."
     },
     {
       "name": "csr_commit",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Synchronous commit strobe. Performs CSR register write on posedge clk when csr_commit && csr_we && !csr_illegal (and neither trap_valid, mret_valid, nor sret_valid is asserted)."
+      "description": "Synchronous commit strobe enabling the CSR write in MEM stage."
     },
     {
       "name": "csr_rdata",
       "direction": "output",
       "type": "logic",
       "width": "[31:0]",
-      "description": "Combinational current value of the CSR addressed by csr_addr (returns 32'h0 for unimplemented addresses)."
+      "description": "Combinational read value of the addressed CSR (0 if unimplemented)."
     },
     {
       "name": "csr_illegal",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Combinational illegal CSR access indicator, asserted iff csr_req=1 and any legality check fails."
+      "description": "Combinational illegal CSR access indicator when csr_req=1."
     },
     {
       "name": "trap_valid",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Synchronous trap entry strobe in MEM stage (highest priority over mret_valid, sret_valid, and csr_commit)."
+      "description": "Synchronous trap entry strobe in MEM stage (highest commit priority)."
     },
     {
       "name": "trap_is_irq",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Trap type: 1 = asynchronous interrupt, 0 = synchronous exception. Sets MSB [31] of mcause/scause and selects mideleg vs. medeleg and vectored mode eligibility."
+      "description": "Trap type indicator (1 = interrupt, 0 = synchronous exception)."
     },
     {
       "name": "trap_cause",
@@ -536,219 +536,220 @@
       "direction": "input",
       "type": "logic",
       "width": "[31:0]",
-      "description": "PC of faulting or interrupted instruction, saved to mepc or sepc with bits [1:0] cleared to 2'b00."
+      "description": "Faulting or interrupted instruction PC saved to mepc or sepc."
     },
     {
       "name": "trap_tval",
       "direction": "input",
       "type": "logic",
       "width": "[31:0]",
-      "description": "Auxiliary trap value (faulting address or illegal instruction word) saved to mtval or stval."
+      "description": "Auxiliary trap value (bad address or instruction) saved to mtval/stval."
     },
     {
       "name": "mret_valid",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Synchronous MRET commit strobe: restores priv_mode from MPP, MIE from MPIE, sets MPIE=1 and MPP=U, and clears MPRV if previous MPP != M."
+      "description": "Synchronous MRET commit strobe restoring Machine privilege state."
     },
     {
       "name": "sret_valid",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Synchronous SRET commit strobe: restores priv_mode from {0, SPP}, SIE from SPIE, sets SPIE=1, SPP=0, and clears MPRV=0."
+      "description": "Synchronous SRET commit strobe restoring Supervisor privilege state."
     },
     {
       "name": "trap_target_pc",
       "direction": "output",
       "type": "logic",
       "width": "[31:0]",
-      "description": "Combinational trap handler PC computed from active tvec (stvec if trap_to_smode else mtvec): BASE ({tvec[31:2], 2'b00}) for Direct mode or exceptions; BASE + 4*trap_cause for Vectored mode (tvec[1:0]==2'b01) interrupts."
+      "description": "Combinational trap handler target PC (Direct or Vectored)."
     },
     {
       "name": "trap_to_smode",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Combinational delegation indicator: 1 iff (priv_mode_out != PRIV_M) && (trap_is_irq ? mideleg[trap_cause] : medeleg[trap_cause])."
+      "description": "Combinational indicator that the current trap delegates to S-mode."
     },
     {
       "name": "mepc_out",
       "direction": "output",
       "type": "logic",
       "width": "[31:0]",
-      "description": "Current mepc register value (MRET return target PC, always 4-byte aligned)."
+      "description": "Current mepc register value (4-byte aligned MRET target)."
     },
     {
       "name": "sepc_out",
       "direction": "output",
       "type": "logic",
       "width": "[31:0]",
-      "description": "Current sepc register value (SRET return target PC, always 4-byte aligned)."
+      "description": "Current sepc register value (4-byte aligned SRET target)."
     },
     {
       "name": "msip_irq",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Machine software interrupt pending input (from CLINT), reflected directly in mip[3]."
+      "description": "Machine software interrupt pending input from CLINT (mip[3])."
     },
     {
       "name": "mtip_irq",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Machine timer interrupt pending input (from CLINT), reflected directly in mip[7]."
+      "description": "Machine timer interrupt pending input from CLINT (mip[7])."
     },
     {
       "name": "meip_irq",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Machine external interrupt pending input (from PLIC), reflected directly in mip[11]."
+      "description": "Machine external interrupt pending input from PLIC (mip[11])."
     },
     {
       "name": "seip_irq",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Supervisor external interrupt pending input (from PLIC), ORed with software-writable mip_seip_sw in mip[9]."
+      "description": "Supervisor external interrupt pending input from PLIC (mip[9])."
     },
     {
       "name": "irq_pending",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Combinational flag: 1 when at least one pending interrupt is enabled for the current privilege mode."
+      "description": "Combinational flag high when an enabled interrupt is pending."
     },
     {
       "name": "irq_cause",
       "direction": "output",
       "type": "logic",
       "width": "[3:0]",
-      "description": "Combinational cause code of the highest-priority enabled pending interrupt (0 when irq_pending=0)."
+      "description": "Cause code of the highest-priority pending enabled interrupt."
     },
     {
       "name": "irq_to_smode",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Combinational flag: 1 when the highest-priority enabled pending interrupt is delegated to S-mode."
+      "description": "High when the highest-priority pending interrupt delegates to S-mode."
     },
     {
       "name": "fpu_fflags_we",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Synchronous strobe to OR fpu_fflags_in into fflags on posedge clk (overridden if an explicit CSR write to fflags/fcsr commits in the same cycle)."
+      "description": "Synchronous strobe to accumulate fpu_fflags_in into fflags."
     },
     {
       "name": "fpu_fflags_in",
       "direction": "input",
       "type": "logic",
       "width": "[4:0]",
-      "description": "5-bit IEEE-754 accrued exception flags {NV, DZ, OF, UF, NX} from a retiring FPU instruction."
+      "description": "5-bit IEEE-754 exception flags {NV, DZ, OF, UF, NX} from FPU."
     },
     {
       "name": "frm_out",
       "direction": "output",
       "type": "logic",
       "width": "[2:0]",
-      "description": "Current dynamic FP rounding mode (fcsr[7:5]), driven directly to the FPU."
+      "description": "Current dynamic FP rounding mode (fcsr[7:5]) driven to FPU."
     },
     {
       "name": "instret_inc",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Synchronous pulse incrementing 64-bit minstret by 1 on posedge clk (unless overridden by a CSR write to minstret/minstreth in the same cycle)."
+      "description": "Synchronous pulse incrementing 64-bit minstret by 1."
     },
     {
       "name": "l1i_miss_inc",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Synchronous pulse incrementing 64-bit mhpmcounter3 (L1I cache misses) by 1 on posedge clk."
+      "description": "Synchronous pulse incrementing 64-bit mhpmcounter3 (L1I misses) by 1."
     },
     {
       "name": "l1d_miss_inc",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Synchronous pulse incrementing 64-bit mhpmcounter4 (L1D cache misses) by 1 on posedge clk."
+      "description": "Synchronous pulse incrementing 64-bit mhpmcounter4 (L1D misses) by 1."
     },
     {
       "name": "mtime_in",
       "direction": "input",
       "type": "logic",
       "width": "[63:0]",
-      "description": "Live 64-bit mtime value from CLINT, exposed combinatorially through URO CSRs time (0xC01) and timeh (0xC81)."
+      "description": "Live 64-bit mtime value from CLINT for time/timeh CSRs."
     },
     {
       "name": "priv_mode_out",
       "direction": "output",
       "type": "logic",
       "width": "[1:0]",
-      "description": "Current architectural privilege mode (2'b00=U, 2'b01=S, 2'b11=M)."
+      "description": "Current architectural privilege mode (00=U, 01=S, 11=M)."
     },
     {
       "name": "satp_out",
       "direction": "output",
       "type": "logic",
       "width": "[31:0]",
-      "description": "Current Sv32 satp register value ({MODE[31], ASID[30:22], PPN[21:0]})."
+      "description": "Current Sv32 satp register value ({MODE, ASID, PPN})."
     },
     {
       "name": "mstatus_sum_out",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Current mstatus.SUM bit (bit 18; Permit Supervisor User Memory access)."
+      "description": "Current mstatus.SUM bit (Permit Supervisor User Memory access)."
     },
     {
       "name": "mstatus_mxr_out",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Current mstatus.MXR bit (bit 19; Make eXecutable Readable)."
+      "description": "Current mstatus.MXR bit (Make eXecutable Readable)."
     },
     {
       "name": "mstatus_tvm_out",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Current mstatus.TVM bit (bit 20; Trap Virtual Memory)."
+      "description": "Current mstatus.TVM bit (Trap Virtual Memory)."
     },
     {
       "name": "mstatus_tw_out",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Current mstatus.TW bit (bit 21; Timeout Wait)."
+      "description": "Current mstatus.TW bit (Timeout Wait)."
     },
     {
       "name": "mstatus_tsr_out",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Current mstatus.TSR bit (bit 22; Trap SRET)."
+      "description": "Current mstatus.TSR bit (Trap SRET)."
     },
     {
       "name": "mstatus_mprv_out",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Current mstatus.MPRV bit (bit 17; Modify PRiVilege)."
+      "description": "Current mstatus.MPRV bit (Modify PRiVilege)."
     },
     {
       "name": "mstatus_mpp_out",
       "direction": "output",
       "type": "logic",
       "width": "[1:0]",
-      "description": "Current mstatus.MPP field (bits [12:11]; Machine Previous Privilege)."
+      "description": "Current mstatus.MPP field (Machine Previous Privilege)."
     }
   ],
+  "detailed_operation": "CSR_File operates at the MEM stage single commit point, combining combinational CSR read/legality checking and interrupt arbitration with synchronous register updates on posedge clk. When csr_req is asserted, csr_rdata returns the addressed CSR (32'h0 if unimplemented) and csr_illegal flags unimplemented addresses, insufficient privilege (priv_mode_out < csr_addr[9:8]), writes to read-only CSRs (csr_we && csr_addr[11:10] == 2'b11), S-mode satp accesses when mstatus.TVM=1, or counter-shadow accesses gated by mcounteren/scounteren. Interrupt arbitration resolves pending enabled interrupts in strict priority: M-mode (MEI > MSI > MTI > SEI > SSI > STI) over S-mode (SEI > SSI > STI), respecting mstatus.MIE/SIE and mideleg.\n\nOn posedge clk, state updates follow strict priority: trap_valid > mret_valid > sret_valid > (csr_commit && csr_we && !csr_illegal). Trap entry checks trap_to_smode (delegating to S-mode when priv_mode != M and medeleg/mideleg is set), saves PC (4-byte aligned), cause, and tval into mepc/mcause/mtval or sepc/scause/stval, pushes the privilege/enable stack, and redirects via mtvec/stvec (Direct or Vectored for interrupts). MRET and SRET pop the saved privilege and interrupt-enable state. Independently, 64-bit counters (mcycle, minstret, mhpmcounter3/4) increment on their respective strobes, and fpu_fflags_in ORs into fflags unless overridden by a same-cycle CSR write.",
   "state_machines": [],
   "datapath_and_logic": [
     {

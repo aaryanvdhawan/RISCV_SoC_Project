@@ -5,8 +5,8 @@
   "source_file": "rtl/Top_Level/axi4_if.sv",
   "file_sha256": "b0174dd34d6ba1466d7b117e23837cc004e3dccfa9cd09f8c092c06039170893",
   "module_sha256": "5c7cf07d6660585f8a97ca5291a39e77337d42f69d784c51e8f05696524b3ac9",
-  "last_updated": "2026-11-26 05:30 UTC",
-  "overview": "Parameterized SystemVerilog AXI4 interface encapsulating all five standard AMBA AXI4 channels: Read Address (`AR`), Read Data (`R`), Write Address (`AW`), Write Data (`W`), and Write Response (`B`). Provides directional `master` and `slave` modports used to connect `L1I_Cache`, `L1D_Cache_64`, `AXI_Interconnect`, `BootROM_AXI`, and external main memory (`Dummy_AXI_RAM`).",
+  "last_updated": "2026-12-06 04:15 UTC",
+  "overview": "Defines the standard SystemVerilog AMBA AXI4 bus interface used to connect processor caches, the system interconnect, BootROM, main memory, and all memory-mapped peripherals. Bundles all five AXI4 channels (Read Address, Read Data, Write Address, Write Data, and Write Response) with directional master and slave modports.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -250,11 +250,13 @@
       "description": "Write burst type encoding (`2'b01` = `INCR`)."
     }
   ],
+  "detailed_operation": "axi4_if parameterizes address width (ADDR_WIDTH, default 32) and data width (DATA_WIDTH, default 32, instantiated as 64 for the L1D cache) across five independent valid/ready handshake channels: AR (read address), R (read data), AW (write address), W (write data), and B (write response). A transfer on any channel occurs only on a rising clock edge when both valid and ready are asserted.\n\nRead transactions begin with a master-driven AR request specifying araddr, arlen (burst length = arlen + 1), arsize, and arburst, followed by slave-driven R beats carrying rdata, rresp, and rlast on the final beat. Write transactions pair an AW address/burst request with one or more W data beats (each carrying wdata, byte-lane wstrb, and wlast on the final beat), concluding with a slave-driven B response (bresp) back to the master.",
   "state_machines": [],
   "datapath_and_logic": [
     {
       "section": "Master and Slave Modports",
       "description": "Defines `modport master` (initiates `AR`/`AW`/`W` requests and accepts `R`/`B` responses) and `modport slave` (accepts `AR`/`AW`/`W` requests and drives `R`/`B` responses) to enforce directionality across the memory hierarchy."
     }
-  ]
+  ],
+  "documented_sha256": "5c7cf07d6660585f8a97ca5291a39e77337d42f69d784c51e8f05696524b3ac9"
 }

@@ -5,8 +5,8 @@
   "source_file": "rtl/Fetch/L1_Instr_cache.sv",
   "file_sha256": "969031c4e0632b8ea13e57e1cf7c8182743f8d91688ef5332cf81f91ff5ad0a1",
   "module_sha256": "b3362c62ea96568817e771415ff26d2d3348cf793c38ad8e3e7536eaa590e117",
-  "last_updated": "2026-12-04 03:22 UTC",
-  "overview": "1KB 2-way set-associative L1 Instruction Cache (32 sets x 2 ways x 16-byte cache lines) backed by two synchronous single-port 128x32-bit SRAM macros (`sram_sp_32x128`), flip-flop tag/valid arrays, and lookahead pre-read tag/valid shadow registers (`way_tag_q`, `way_valid_q`). Uses lookahead addressing (`cpu_next_pc`) in `COMPARE` and `ALLOCATE` to synchronously pre-read both SRAM data and set tag/valid shadows in parallel, delivering 32-bit instructions in zero stall cycles on a cache hit with minimal tag-compare critical path, and fetches 16-byte cache lines via 4-beat 32-bit `INCR` AXI4 read bursts written directly into the target way's SRAM on a cache miss.",
+  "last_updated": "2026-12-06 04:15 UTC",
+  "overview": "1KB 2-way set-associative L1 Instruction Cache (32 sets x 2 ways x 16-byte lines) that supplies fetched RISC-V instructions to the processor core with zero stall cycles on a hit. It uses lookahead addressing to pre-read synchronous single-port data SRAMs (`sram_sp_32x128`) and tag/valid shadow registers in parallel, and automatically fetches missing 16-byte cache lines over a 32-bit AXI4 master burst interface on a miss.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -52,149 +52,150 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "System clock driving cache array allocation, replacement way toggle, line buffer assembly, and FSM state."
+      "description": "System clock (active on rising edge)."
     },
     {
       "name": "reset",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high asynchronous/synchronous reset clearing all `valid` bits and initializing `state <= COMPARE`."
+      "description": "Active-high reset; clears all valid bits and returns the FSM to `COMPARE`."
     },
     {
       "name": "cpu_pc",
       "direction": "input",
       "type": "logic",
       "width": "[31:0]",
-      "description": "32-bit byte program counter from IF stage sliced into `tag[31:9]`, `index[8:4]`, and `offset[3:0]`."
+      "description": "32-bit current byte program counter from the IF stage."
     },
     {
       "name": "cpu_next_pc",
       "direction": "input",
       "type": "logic",
       "width": "[31:0]",
-      "description": "Lookahead PC for synchronous SRAM read (0-cycle hit)"
+      "description": "32-bit lookahead PC used to pre-read SRAM and tag shadows for the next cycle."
     },
     {
       "name": "cpu_req_valid",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high instruction fetch request indicator from the CPU (tied high in `RISCV_Core`)."
+      "description": "Active-high instruction fetch request from the CPU."
     },
     {
       "name": "cache_inv_all",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Synchronous full cache invalidation strobe (FENCE.I)"
+      "description": "Synchronous full cache invalidation strobe (`FENCE.I`)."
     },
     {
       "name": "cpu_instr_out",
       "direction": "output",
       "type": "logic",
       "width": "[31:0]",
-      "description": "32-bit instruction word selected from the hitting 128-bit cache line using `offset[3:2]`."
+      "description": "32-bit instruction word returned to the IF stage."
     },
     {
       "name": "cpu_stall",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Active-high pipeline stall output asserted whenever `cpu_req_valid && (!cache_hit || state != COMPARE) && !cpu_bus_fault`. Deasserted for 1 cycle on `ALLOCATE` when `cpu_bus_fault` is asserted so IF captures the Instruction Access Fault."
+      "description": "Active-high pipeline stall asserted on cache misses and refills."
     },
     {
       "name": "cpu_bus_fault",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "1-cycle pulse asserted during `ALLOCATE` when any beat of the 4-beat AXI4 refill returned `m_axi_rresp != 2'b00` (`SLVERR`/`DECERR`). Suppresses cache line allocation, drives `cpu_instr_out = 32'b0`, and releases `cpu_stall = 1'b0` for that cycle."
+      "description": "1-cycle pulse indicating an AXI4 bus error during line refill."
     },
     {
       "name": "perf_miss_pulse",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "1-cycle pulse asserted in `COMPARE` when `cache_miss && !cache_inv_all` launches an instruction cache refill (feeds `CSR_File` `mhpmcounter3`)."
+      "description": "1-cycle pulse asserted when a cache miss launches a refill."
     },
     {
       "name": "m_axi_araddr",
       "direction": "output",
       "type": "logic",
       "width": "[31:0]",
-      "description": "16-byte aligned AXI4 read address (`{cpu_pc[31:4], 4'b0000}`)."
+      "description": "16-byte aligned AXI4 read address for line refills."
     },
     {
       "name": "m_axi_arvalid",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "AXI4 Read Address valid flag asserted in `AXI_AR_REQ`."
+      "description": "AXI4 read address valid handshake output."
     },
     {
       "name": "m_axi_arready",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "AXI4 Read Address ready handshake input from `AXI_Interconnect`."
+      "description": "AXI4 read address ready handshake input."
     },
     {
       "name": "m_axi_arlen",
       "direction": "output",
       "type": "logic",
       "width": "[7:0]",
-      "description": "AXI4 burst length fixed at `8'd3` (4 beats per 16-byte cache line)."
+      "description": "AXI4 burst length (fixed at 4 beats)."
     },
     {
       "name": "m_axi_arsize",
       "direction": "output",
       "type": "logic",
       "width": "[2:0]",
-      "description": "AXI4 beat size fixed at `3'b010` (4 bytes / 32 bits per beat)."
+      "description": "AXI4 beat size (fixed at 4 bytes)."
     },
     {
       "name": "m_axi_arburst",
       "direction": "output",
       "type": "logic",
       "width": "[1:0]",
-      "description": "AXI4 burst mode fixed at `2'b01` (`INCR` incrementing burst)."
+      "description": "AXI4 burst type (fixed at `INCR`)."
     },
     {
       "name": "m_axi_rdata",
       "direction": "input",
       "type": "logic",
       "width": "[31:0]",
-      "description": "32-bit AXI4 read data beat shifted into the 128-bit `line_buffer`."
+      "description": "32-bit AXI4 read data beat from memory."
     },
     {
       "name": "m_axi_rresp",
       "direction": "input",
       "type": "logic",
       "width": "[1:0]",
-      "description": "2-bit AXI4 read response status (`2'b00` = `OKAY`; any non-zero value during `AXI_R_WAIT` latches `refill_err_q`, suppressing line allocation and asserting `cpu_bus_fault` for 1 cycle in `ALLOCATE`)."
+      "description": "2-bit AXI4 read response status (`OKAY`, `SLVERR`, `DECERR`)."
     },
     {
       "name": "m_axi_rlast",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "AXI4 read last-beat flag triggering transition from `AXI_R_WAIT` to `ALLOCATE`."
+      "description": "AXI4 read last-beat indicator."
     },
     {
       "name": "m_axi_rvalid",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "AXI4 read data valid flag enabling `line_buffer` capture and `beat_count` increment."
+      "description": "AXI4 read data valid handshake input."
     },
     {
       "name": "m_axi_rready",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "AXI4 read data ready flag asserted in `AXI_R_WAIT`."
+      "description": "AXI4 read data ready handshake output."
     }
   ],
+  "detailed_operation": "L1I_Cache splits each 32-bit address into a 23-bit tag ([31:9]), 5-bit set index ([8:4]), and 4-bit line offset ([3:0]). To achieve 0-cycle hit latency with synchronous sram_sp_32x128 data macros, the cache uses lookahead addressing: during COMPARE and ALLOCATE, cpu_next_pc[8:2] drives both ways' SRAM read ports while cpu_next_pc[8:4] pre-loads the registered tag/valid shadow registers (way_tag_q, way_valid_q). On the next cycle in COMPARE, cpu_pc[31:9] is compared directly against way_tag_q[0:1] (avoiding a 32:1 tag mux in the critical path), and the hitting way's SRAM output is driven onto cpu_instr_out with cpu_stall = 0.\n\nOn a cache miss (!cache_inv_all && cpu_req_valid && hit_ways == 2'b00), the controller pulses perf_miss_pulse, asserts cpu_stall = 1, and transitions through AXI_AR_REQ and AXI_R_WAIT to fetch a 16-byte line via a 4-beat 32-bit INCR AXI4 read burst. Each beat is written directly into target_way's SRAM. In ALLOCATE, a clean refill updates valid/tags, toggles the replacement pointer target_way, forwards the new tag/valid to the lookahead shadows if cpu_next_pc targets miss_index, and returns to COMPARE. If any beat returned m_axi_rresp != 2'b00, ALLOCATE suppresses tag allocation, invalidates valid[target_way][miss_index], drives cpu_instr_out = 32'b0, and pulses cpu_bus_fault = 1 with cpu_stall = 0 for 1 cycle. Asserting cache_inv_all (FENCE.I) clears all valid bits and way_valid_q in a single cycle.",
   "state_machines": [
     {
       "name": "state_t",

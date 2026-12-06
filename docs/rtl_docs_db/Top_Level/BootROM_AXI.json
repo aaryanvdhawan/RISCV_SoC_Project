@@ -5,8 +5,8 @@
   "source_file": "rtl/Top_Level/BootROM.sv",
   "file_sha256": "565e2a2bb903210d442e4c1a2801d0b6ae05f7a9cf4d9a70fdb502d0d840bb31",
   "module_sha256": "24f657fdcc66036daa9dbde673ff811170e1a6bb23188e8c019adf9da912f7dd",
-  "last_updated": "2026-12-05 01:15 UTC",
-  "overview": "Synchronous AXI4 read-only Boot ROM slave storing 128 x 32-bit words (512 bytes) at base address `0x0000_0000`. Implements a 3-state AXI4 burst read controller (`IDLE`, `READ_SRAM`, `SEND_DATA`) that models a 1-cycle synchronous SRAM read latency per beat and comes pre-initialized with a holistic RV32IMFD self-test program covering integer ALU forwarding, RV32M division/remainder, conditional branches, 4-way L1D cache eviction, and comprehensive single/double-precision floating-point arithmetic, FMA, conversions, rounding modes, and FP load-use hazards.",
+  "last_updated": "2026-12-06 04:16 UTC",
+  "overview": "Read-only on-chip memory storing the processor's initial startup and self-test instructions at address 0x0000_0000. Connected to the system bus as a 32-bit AXI4 slave, it delivers 128 words (512 bytes) of pre-loaded RV32IMFD machine code with a deterministic 1-cycle memory read latency per beat.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -53,23 +53,24 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "System clock driving the AXI4 read FSM, burst address/beat counters, and synchronous ROM read register."
+      "description": "System clock (active on rising edge)."
     },
     {
       "name": "reset",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high synchronous reset returning the FSM to `IDLE` and clearing `beat_cnt` and `addr_reg`."
+      "description": "Synchronous active-high reset; returns the read FSM to IDLE."
     },
     {
       "name": "bus",
       "direction": "interface",
       "type": "axi4_if.slave",
       "width": "bus",
-      "description": "AXI4 slave interface (`axi4_if.slave`). Write channels (`awready`, `wready`, `bvalid`) are tied low for read-only operation."
+      "description": "32-bit AXI4 slave interface (read-only; write channels tied off)."
     }
   ],
+  "detailed_operation": "BootROM_AXI implements a 3-state AXI4 read controller (IDLE, READ_SRAM, SEND_DATA) over a 128 x 32-bit synchronous ROM array indexed by word address bits [$clog2(DEPTH)+1:2]. In IDLE, bus.arready is asserted; upon an AR handshake, the controller latches the start address and burst length (arlen), resets beat_cnt, pre-fetches the first word, and advances to READ_SRAM. READ_SRAM models a 1-cycle synchronous SRAM access latency before entering SEND_DATA.\n\nIn SEND_DATA, bus.rvalid is asserted with rresp = 2'b00 (OKAY) and rlast = (beat_cnt == len_reg). On each accepted beat (rvalid && rready), if more beats remain, the controller pre-fetches the next sequential word (addr_reg + 4), increments beat_cnt, and returns to READ_SRAM; on the final beat, it returns to IDLE. The ROM is pre-initialized with an RV32IMFD self-test program exercising integer forwarding, RV32M division, branches, L1D cache evictions, and IEEE-754 single/double-precision FPU operations.",
   "state_machines": [
     {
       "name": "state_t",

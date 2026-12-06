@@ -5,8 +5,8 @@
   "source_file": "rtl/Memory/L1D_Cache_64.sv",
   "file_sha256": "c5c8b0e8a08ffc6c9bdf382e7010c4c66a19623fa9d94a1e53580440c9ffe06d",
   "module_sha256": "42a2e6224b74138ee9a4fd3f5228d30f816405f6ee77b523195297796f4af6e6",
-  "last_updated": "2026-12-04 03:22 UTC",
-  "overview": "4KB 4-way set-associative write-back, write-allocate L1 Data Cache (64 sets x 4 ways x 16-byte lines) backed by four synchronous single-port byte-masked 128x64-bit Data SRAM macros (`sram_sp_64x128_wm`) and one synchronous single-port per-way masked 64x88-bit Tag SRAM macro (`sram_sp_88x64_wm4`) with a 64-bit CPU data interface and a 64-bit AXI4 burst manager interface. Performs parallel Tag SRAM + 4-way Data SRAM reads in `IDLE` (`dcache_stall = cpu_req_valid`), resolves both load hits and store hits in 2 cycles in `TAG_CHECK` (`dcache_stall = 0`, 1-hot way mux/write), uses tree-based Pseudo-LRU (`plru`) replacement, and decouples dirty victim evictions from demand line refills using an independent 1-entry 128-bit writeback victim buffer (`vb_state_t`) with a same-address coherency guard (`vb_addr_conflict`).",
+  "last_updated": "2026-12-06 04:15 UTC",
+  "overview": "4KB 4-way set-associative write-back, write-allocate L1 Data Cache (64 sets x 4 ways x 16-byte lines) for the Memory (MEM) stage. Built around synchronous single-port Data and Tag SRAM macros (`sram_sp_64x128_wm` and `sram_sp_88x64_wm4`), it resolves cacheable load and store hits in 2 cycles, uses Pseudo-LRU replacement with a decoupled writeback victim buffer to overlap dirty evictions with refills, and supports uncacheable single-beat MMIO bypass over a 64-bit AXI4 master interface.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -147,161 +147,161 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "System clock driving cache data/tag/valid/dirty/PLRU arrays, victim buffer registers, burst counters, and both FSMs (`state_t` and `vb_state_t`)."
+      "description": "System clock (active on rising edge)."
     },
     {
       "name": "reset",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high synchronous reset invalidating all cache ways (`valid=0`, `dirty=0`), zeroing `plru`, and setting `state <= IDLE` and `vb_state <= VB_IDLE`."
+      "description": "Synchronous active-high reset; invalidates all lines and resets both FSMs."
     },
     {
       "name": "cpu_req_addr",
       "direction": "input",
       "type": "logic",
       "width": "[ADDR_WIDTH-1:0]",
-      "description": "32-bit byte address from the MEM stage (`alu_result_MEM`)."
+      "description": "32-bit byte address from the MEM stage."
     },
     {
       "name": "cpu_req_valid",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high memory access request asserted for load or store instructions in MEM."
+      "description": "Active-high load or store request from the MEM stage."
     },
     {
       "name": "cpu_uncacheable",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "1 = uncacheable MMIO bypass (non-allocating single-beat AXI4)"
+      "description": "Active-high flag selecting uncacheable single-beat MMIO bypass."
     },
     {
       "name": "cpu_write_en",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high store enable (`MemWrite_MEM`)."
+      "description": "Active-high store enable (`0` = load, `1` = store)."
     },
     {
       "name": "cpu_write_strb",
       "direction": "input",
       "type": "logic",
       "width": "[(DATA_WIDTH/8)-1:0]",
-      "description": "8-bit byte-lane write enable mask (`cpu_write_strb_MEM`) supporting `SB`, `SH`, `SW`/`FSW`, and `SD`/`FSD`."
+      "description": "8-bit byte-lane write mask for sub-word and full-word stores."
     },
     {
       "name": "cpu_write_data",
       "direction": "input",
       "type": "logic",
       "width": "[DATA_WIDTH-1:0]",
-      "description": "64-bit store data from the MEM stage (`Write_data_MEM`)."
+      "description": "64-bit store data from the MEM stage."
     },
     {
       "name": "cpu_read_data",
       "direction": "output",
       "type": "logic",
       "width": "[DATA_WIDTH-1:0]",
-      "description": "64-bit read data: selected via 1-hot `hit_ways[0:3]` from `sram_dout[0:3]` in `TAG_CHECK` on a cacheable load hit (`state == TAG_CHECK && !req_write_en_reg && hit`), or driven from `uc_rdata_q` in `UC_RESP` on a non-faulting uncacheable read (`state == UC_RESP && !req_write_en_reg && !uc_err_q`); zero otherwise."
+      "description": "64-bit load data returned on a cache hit or uncacheable read."
     },
     {
       "name": "dcache_stall",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Active-high pipeline stall output: in `IDLE`, equals `cpu_req_valid`; in `TAG_CHECK`, equals `!hit`; in `ALLOCATE`, equals `!refill_err_q` (0 for 1 cycle on refill bus fault); in `UC_RESP`, `0` (completes uncacheable MMIO); asserted (`1`) in all other states."
+      "description": "Active-high pipeline stall asserted while a memory request is in flight."
     },
     {
       "name": "cpu_bus_fault",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "1-cycle pulse asserted with `dcache_stall = 0` when either a cacheable refill encounters `m_axi_rresp != 2'b00` (in `ALLOCATE`, suppressing allocation) or an uncacheable MMIO read/write encounters `m_axi_rresp != 2'b00` or `m_axi_bresp != 2'b00` (in `UC_RESP`)."
+      "description": "1-cycle pulse indicating an AXI4 bus error on refill or MMIO access."
     },
     {
       "name": "perf_miss_pulse",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "1-cycle pulse asserted in `TAG_CHECK` when `!hit` (cacheable load/store miss; feeds `CSR_File` `mhpmcounter4`). Not asserted for uncacheable MMIO accesses."
+      "description": "1-cycle pulse asserted on a cacheable miss (excludes MMIO bypass)."
     },
     {
       "name": "m_axi_awaddr",
       "direction": "output",
       "type": "logic",
       "width": "[ADDR_WIDTH-1:0]",
-      "description": "AXI4 Write Address aligned to 16-byte line boundary latched in the victim buffer (`vb_addr = {evict_tag_reg, miss_index_reg, 4'b0000}`)."
+      "description": "AXI4 write address for dirty victim evictions or MMIO stores."
     },
     {
       "name": "m_axi_awvalid",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "AXI4 Write Address valid asserted when `vb_state == VB_AW_START`."
+      "description": "AXI4 write address valid handshake output."
     },
     {
       "name": "m_axi_awready",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "AXI4 Write Address ready input from interconnect."
+      "description": "AXI4 write address ready handshake input."
     },
     {
       "name": "m_axi_awlen",
       "direction": "output",
       "type": "logic",
       "width": "[7:0]",
-      "description": "AXI4 write burst length (`AXI_BEATS - 1`)."
+      "description": "AXI4 write burst length (`0` for MMIO, `1` for 16-byte writeback)."
     },
     {
       "name": "m_axi_awsize",
       "direction": "output",
       "type": "logic",
       "width": "[2:0]",
-      "description": "AXI4 write beat size (`$clog2(DATA_BYTES)` = `3'b011` for 8 bytes)."
+      "description": "AXI4 write beat size (8 bytes)."
     },
     {
       "name": "m_axi_awburst",
       "direction": "output",
       "type": "logic",
       "width": "[1:0]",
-      "description": "AXI4 write burst type (`2'b01` = `INCR`)."
+      "description": "AXI4 write burst type (`INCR`)."
     },
     {
       "name": "m_axi_wdata",
       "direction": "output",
       "type": "logic",
       "width": "[DATA_WIDTH-1:0]",
-      "description": "64-bit AXI4 write data beat multiplexed from the decoupled 128-bit victim buffer (`vb_beat_count == 0 ? vb_data[63:0] : vb_data[127:64]`)."
+      "description": "64-bit AXI4 write data beat."
     },
     {
       "name": "m_axi_wstrb",
       "direction": "output",
       "type": "logic",
       "width": "[(DATA_WIDTH/8)-1:0]",
-      "description": "AXI4 write strobe mask asserted across all bytes (`{DATA_BYTES{1'b1}}`)."
+      "description": "8-bit AXI4 write byte strobe mask."
     },
     {
       "name": "m_axi_wlast",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "AXI4 write last-beat indicator asserted on the final write-back beat (`vb_state == VB_W_WAIT && vb_beat_count == AXI_BEATS - 1`)."
+      "description": "AXI4 write last-beat indicator."
     },
     {
       "name": "m_axi_wvalid",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "AXI4 write data valid asserted in `VB_W_WAIT`."
+      "description": "AXI4 write data valid handshake output."
     },
     {
       "name": "m_axi_wready",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "AXI4 write data ready input from interconnect."
+      "description": "AXI4 write data ready handshake input."
     },
     {
       "name": "m_axi_bresp",
@@ -315,63 +315,63 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "AXI4 write response valid input."
+      "description": "AXI4 write response valid handshake input."
     },
     {
       "name": "m_axi_bready",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "AXI4 write response ready asserted in `VB_B_WAIT`."
+      "description": "AXI4 write response ready handshake output."
     },
     {
       "name": "m_axi_araddr",
       "direction": "output",
       "type": "logic",
       "width": "[ADDR_WIDTH-1:0]",
-      "description": "16-byte aligned AXI4 Read Address (`{miss_tag_reg, miss_index_reg, 4'b0000}`)."
+      "description": "AXI4 read address for cache refills or MMIO loads."
     },
     {
       "name": "m_axi_arvalid",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "AXI4 Read Address valid asserted in `AXI_AR_START` whenever the victim buffer does not hold a conflicting dirty writeback for the same line (`!(vb_state != VB_IDLE && vb_addr == m_axi_araddr)`)."
+      "description": "AXI4 read address valid handshake output."
     },
     {
       "name": "m_axi_arready",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "AXI4 Read Address ready input from interconnect."
+      "description": "AXI4 read address ready handshake input."
     },
     {
       "name": "m_axi_arlen",
       "direction": "output",
       "type": "logic",
       "width": "[7:0]",
-      "description": "AXI4 read burst length (`AXI_BEATS - 1`)."
+      "description": "AXI4 read burst length (`0` for MMIO, `1` for 16-byte refill)."
     },
     {
       "name": "m_axi_arsize",
       "direction": "output",
       "type": "logic",
       "width": "[2:0]",
-      "description": "AXI4 read beat size (`$clog2(DATA_BYTES)`)."
+      "description": "AXI4 read beat size (8 bytes)."
     },
     {
       "name": "m_axi_arburst",
       "direction": "output",
       "type": "logic",
       "width": "[1:0]",
-      "description": "AXI4 read burst type (`2'b01` = `INCR`)."
+      "description": "AXI4 read burst type (`INCR`)."
     },
     {
       "name": "m_axi_rdata",
       "direction": "input",
       "type": "logic",
       "width": "[DATA_WIDTH-1:0]",
-      "description": "64-bit AXI4 read data beat captured into `line_buffer`."
+      "description": "64-bit AXI4 read data beat from memory."
     },
     {
       "name": "m_axi_rresp",
@@ -385,23 +385,24 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "AXI4 read last-beat indicator triggering transition to `ALLOCATE`."
+      "description": "AXI4 read last-beat indicator."
     },
     {
       "name": "m_axi_rvalid",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "AXI4 read data valid input."
+      "description": "AXI4 read data valid handshake input."
     },
     {
       "name": "m_axi_rready",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "AXI4 read data ready asserted in `AXI_R_WAIT`."
+      "description": "AXI4 read data ready handshake output."
     }
   ],
+  "detailed_operation": "L1D_Cache_64 organizes 4KB into 64 sets of 4 ways with 16-byte (2 x 64-bit) lines. In IDLE, a cacheable request (cpu_req_valid && !cpu_uncacheable) asserts dcache_stall = 1, latches request fields, and reads the shared 64x88-bit Tag SRAM (u_tag_sram) and all four 128x64-bit Data SRAMs (u_data_sram[0:3]) in parallel. In TAG_CHECK, 4-way tag comparison resolves hits in 2 total cycles with dcache_stall = 0: loads select the hitting way's 64-bit word onto cpu_read_data, while stores perform a byte-masked write (wmask = req_write_strb_reg) to the hitting way and set dirty = 1, updating the 3-bit tree PLRU state.\n\nOn a miss, perf_miss_pulse fires and an invalid way or PLRU victim is chosen. If the victim is valid and dirty, VB_CAP_0/1/COMMIT reads both 64-bit beats into a 128-bit victim buffer and launches a background AXI4 writeback (vb_state_t) while the main FSM immediately proceeds to AXI_AR_START -> AXI_R_WAIT -> ALLOCATE to fetch the missing line in a 2-beat INCR burst (stalling AR only if vb_addr_conflict detects the victim buffer is draining the exact same line). Any AXI read error in AXI_R_WAIT invalidates the overwritten victim way in ALLOCATE and pulses cpu_bus_fault with dcache_stall = 0. Uncacheable requests (cpu_uncacheable == 1) bypass the SRAMs, wait for !vb_busy, execute a single-beat AXI4 read or write, and complete in UC_RESP.",
   "state_machines": [
     {
       "name": "state_t",
