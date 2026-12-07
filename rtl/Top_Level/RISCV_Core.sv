@@ -864,8 +864,8 @@ module RISCV_Core (
             3'b010:  Forward_Data_MEM = pc_plus_4_MEM;        // JAL/JALR
             3'b011:  Forward_Data_MEM = imm_MEM;              // LUI
             3'b100:  Forward_Data_MEM = fpu_result_MEM[31:0]; // Int-destined FPU op (Option 3A)
-            3'b101:  Forward_Data_MEM = csr_rdata_MEM;        // CSR read value
-            default: Forward_Data_MEM = alu_result_MEM;       // ALU result (covers 000 and 001)
+            // 3'b101 (CSR read) stalls 1 cycle via is_load_EX and forwards from csr_rdata_WB in WB
+            default: Forward_Data_MEM = alu_result_MEM;       // ALU result (covers 000, 001, 101)
         endcase
     end
 
@@ -1160,7 +1160,7 @@ module RISCV_Core (
         .rs2_EX(rs2_EX),
         .rs3_EX(rs3_EX),
         .PCSrc_EX(PCSrc_EX),
-        .is_load_EX(ResultSrc_EX == 3'b001),
+        .is_load_EX((ResultSrc_EX == 3'b001) || (ResultSrc_EX == 3'b101)),
         .RegWrite_EX(RegWrite_EX),
         .fpRegWrite_EX(fpRegWrite_EX),
         .rd_MEM(rd_MEM),

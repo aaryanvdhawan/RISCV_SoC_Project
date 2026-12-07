@@ -170,7 +170,7 @@ public:
         // Non-allocation proof: UC store+load to 0x10000100, then cacheable load must MISS
         push_uc_store(0x10000100U, 0xFFU, 0x0102030405060708ULL, "UC_NoAllocSt");
         push_uc_load(0x10000100U, "UC_NoAllocLd");
-        push_load(0x10000100U, "VerifyMissAfterUC");  // Must be a cacheable miss (8c, perf_miss=1)
+        push_load(0x10000100U, "VerifyMissAfterUC");  // Must be a cacheable miss (9c, perf_miss=1)
 
         // UC Read and UC Write issued while Victim Buffer is draining (Set 11)
         for (uint32_t w = 0; w < 4; ++w) {
@@ -542,8 +542,10 @@ public:
         if (d->cpu_bus_fault && (d->dcache_stall || !d->cpu_req_valid)) {
             fail_count++; std::cerr << "[FAULT-FAIL] Cycle " << cyc << ": cpu_bus_fault asserted while stalled/idle\n";
         }
-        if (d->perf_miss_pulse && (!in_s.req_valid || in_s.uncacheable || !d->dcache_stall)) {
-            fail_count++; std::cerr << "[PERF-FAIL] Cycle " << cyc << ": perf_miss_pulse illegal assertion\n";
+        if (d->perf_miss_pulse && (!in_s.req_valid || in_s.uncacheable || !d->dcache_stall ||
+                                   (cyc - in_s.start_cycle) != 2)) {
+            fail_count++; std::cerr << "[PERF-FAIL] Cycle " << cyc << ": perf_miss_pulse illegal assertion (offset="
+                                    << (cyc - in_s.start_cycle) << ")\n";
         }
         if ((d->m_axi_arvalid || d->m_axi_rready) && !d->dcache_stall) {
             fail_count++; std::cerr << "[AXI-FAIL] Cycle " << cyc << ": dcache_stall=0 during AR/R\n";
@@ -721,11 +723,11 @@ public:
         bool lat_ok = true;
         uint64_t exp_lat = 0;
         if (is_hit) {
-            exp_lat = 2;
-            lat_ok = (out.latency_cycles == 2);
+            exp_lat = 3;
+            lat_ok = (out.latency_cycles == 3);
         } else if (!out.vb_busy_at_launch && zero_rd) {
             if (exp_fault) exp_lat = is_dirty ? 9 : 6;
-            else           exp_lat = is_dirty ? 11 : 8;
+            else           exp_lat = is_dirty ? 12 : 9;
             lat_ok = (out.latency_cycles == exp_lat);
         }
 

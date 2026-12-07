@@ -3,10 +3,10 @@
   "unit_kind": "module",
   "category": "Memory",
   "source_file": "rtl/Memory/L1D_Cache_64.sv",
-  "file_sha256": "c5c8b0e8a08ffc6c9bdf382e7010c4c66a19623fa9d94a1e53580440c9ffe06d",
-  "module_sha256": "42a2e6224b74138ee9a4fd3f5228d30f816405f6ee77b523195297796f4af6e6",
-  "last_updated": "2026-12-06 04:15 UTC",
-  "overview": "4KB 4-way set-associative write-back, write-allocate L1 Data Cache (64 sets x 4 ways x 16-byte lines) for the Memory (MEM) stage. Built around synchronous single-port Data and Tag SRAM macros (`sram_sp_64x128_wm` and `sram_sp_88x64_wm4`), it resolves cacheable load and store hits in 2 cycles, uses Pseudo-LRU replacement with a decoupled writeback victim buffer to overlap dirty evictions with refills, and supports uncacheable single-beat MMIO bypass over a 64-bit AXI4 master interface.",
+  "file_sha256": "40b878fa05bd34a94979d102c7918def678764d803af1dcf1dcb2a503c20eddc",
+  "module_sha256": "8355558295171ae82f7550e61cd5818201900be424cbcfd599939a0e0ea69481",
+  "last_updated": "2026-12-07 00:00 UTC",
+  "overview": "4KB 4-way set-associative write-back, write-allocate L1 Data Cache (64 sets x 4 ways x 16-byte lines) for the Memory (MEM) stage. Built around synchronous single-port Data and Tag SRAM macros (`sram_sp_64x128_wm` and `sram_sp_88x64_wm4`), it resolves cacheable load and store hits in 3 cycles (`IDLE -> TAG_CHECK -> TAG_RESP`) with registered hit data, stall, and miss-pulse outputs, uses Pseudo-LRU replacement with a decoupled writeback victim buffer to overlap dirty evictions with refills, and supports uncacheable single-beat MMIO bypass over a 64-bit AXI4 master interface.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -131,8 +131,8 @@
     {
       "name": "state_t",
       "kind": "enum",
-      "definition": "enum logic [3:0] { IDLE, TAG_CHECK, VB_CAP_0, VB_CAP_1, VB_COMMIT, AXI_AR_START, AXI_R_WAIT, ALLOCATE, UC_AR_START, UC_R_WAIT, UC_AW_START, UC_W_WAIT, UC_B_WAIT, UC_RESP }",
-      "description": "4-bit main cache, refill & uncacheable MMIO bypass FSM enumeration (`IDLE`, `TAG_CHECK`, `VB_CAP_0`, `VB_CAP_1`, `VB_COMMIT`, `AXI_AR_START`, `AXI_R_WAIT`, `ALLOCATE`, `UC_AR_START`, `UC_R_WAIT`, `UC_AW_START`, `UC_W_WAIT`, `UC_B_WAIT`, `UC_RESP`)."
+      "definition": "enum logic [3:0] { IDLE, TAG_CHECK, TAG_RESP, VB_CAP_0, VB_CAP_1, VB_COMMIT, AXI_AR_START, AXI_R_WAIT, ALLOCATE, UC_AR_START, UC_R_WAIT, UC_AW_START, UC_W_WAIT, UC_B_WAIT, UC_RESP }",
+      "description": "4-bit main cache, refill & uncacheable MMIO bypass FSM enumeration (`IDLE`, `TAG_CHECK`, `TAG_RESP`, `VB_CAP_0`, `VB_CAP_1`, `VB_COMMIT`, `AXI_AR_START`, `AXI_R_WAIT`, `ALLOCATE`, `UC_AR_START`, `UC_R_WAIT`, `UC_AW_START`, `UC_W_WAIT`, `UC_B_WAIT`, `UC_RESP`)."
     },
     {
       "name": "vb_state_t",
@@ -224,7 +224,7 @@
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "1-cycle pulse asserted on a cacheable miss (excludes MMIO bypass)."
+      "description": "1-cycle registered pulse asserted on the cycle immediately following a cacheable miss in `TAG_CHECK` (excludes MMIO bypass)."
     },
     {
       "name": "m_axi_awaddr",
@@ -402,12 +402,11 @@
       "description": "AXI4 read data ready handshake output."
     }
   ],
-  "detailed_operation": "L1D_Cache_64 organizes 4KB into 64 sets of 4 ways with 16-byte (2 x 64-bit) lines. In IDLE, a cacheable request (cpu_req_valid && !cpu_uncacheable) asserts dcache_stall = 1, latches request fields, and reads the shared 64x88-bit Tag SRAM (u_tag_sram) and all four 128x64-bit Data SRAMs (u_data_sram[0:3]) in parallel. In TAG_CHECK, 4-way tag comparison resolves hits in 2 total cycles with dcache_stall = 0: loads select the hitting way's 64-bit word onto cpu_read_data, while stores perform a byte-masked write (wmask = req_write_strb_reg) to the hitting way and set dirty = 1, updating the 3-bit tree PLRU state.\n\nOn a miss, perf_miss_pulse fires and an invalid way or PLRU victim is chosen. If the victim is valid and dirty, VB_CAP_0/1/COMMIT reads both 64-bit beats into a 128-bit victim buffer and launches a background AXI4 writeback (vb_state_t) while the main FSM immediately proceeds to AXI_AR_START -> AXI_R_WAIT -> ALLOCATE to fetch the missing line in a 2-beat INCR burst (stalling AR only if vb_addr_conflict detects the victim buffer is draining the exact same line). Any AXI read error in AXI_R_WAIT invalidates the overwritten victim way in ALLOCATE and pulses cpu_bus_fault with dcache_stall = 0. Uncacheable requests (cpu_uncacheable == 1) bypass the SRAMs, wait for !vb_busy, execute a single-beat AXI4 read or write, and complete in UC_RESP.",
   "state_machines": [
     {
       "name": "state_t",
-      "state_enum": "enum logic [3:0] { IDLE, TAG_CHECK, VB_CAP_0, VB_CAP_1, VB_COMMIT, AXI_AR_START, AXI_R_WAIT, ALLOCATE, UC_AR_START, UC_R_WAIT, UC_AW_START, UC_W_WAIT, UC_B_WAIT, UC_RESP }",
-      "summary": "14-state synchronous Tag+Data SRAM cache, refill & uncacheable MMIO bypass controller managing 2-cycle cacheable hits (`IDLE -> TAG_CHECK`), dirty victim capture (`VB_CAP_0 -> VB_CAP_1 -> VB_COMMIT`), 2-beat AXI4 line refills (`AXI_AR_START -> AXI_R_WAIT -> ALLOCATE`), and single-beat non-allocating MMIO bypass (`UC_AR_START -> UC_R_WAIT -> UC_RESP` and `UC_AW_START -> UC_W_WAIT -> UC_B_WAIT -> UC_RESP`).",
+      "state_enum": "enum logic [3:0] { IDLE, TAG_CHECK, TAG_RESP, VB_CAP_0, VB_CAP_1, VB_COMMIT, AXI_AR_START, AXI_R_WAIT, ALLOCATE, UC_AR_START, UC_R_WAIT, UC_AW_START, UC_W_WAIT, UC_B_WAIT, UC_RESP }",
+      "summary": "15-state synchronous Tag+Data SRAM cache, refill & uncacheable MMIO bypass controller managing 3-cycle cacheable hits (`IDLE -> TAG_CHECK -> TAG_RESP`), dirty victim capture (`VB_CAP_0 -> VB_CAP_1 -> VB_COMMIT`), 2-beat AXI4 line refills (`AXI_AR_START -> AXI_R_WAIT -> ALLOCATE`), and single-beat non-allocating MMIO bypass (`UC_AR_START -> UC_R_WAIT -> UC_RESP` and `UC_AW_START -> UC_W_WAIT -> UC_B_WAIT -> UC_RESP`).",
       "states": [
         {
           "name": "IDLE",
@@ -418,78 +417,84 @@
         {
           "name": "TAG_CHECK",
           "encoding": "1",
-          "behavior": "Evaluates 4-way 1-hot tag match (`hit_ways[w] = req_valid_q[w] && (way_tag[w] == req_tag_reg)`, `hit = |hit_ways`) using `u_tag_sram.dout`. On hit (`hit == 1`), deasserts `dcache_stall = 0` and updates `plru[req_index_reg]`: for loads (`!req_write_en_reg`), selects `cpu_read_data` from `sram_dout[0:3]` via 1-hot `hit_ways`; for stores (`req_write_en_reg`), writes `req_write_data_reg` directly to the hitting way's Data SRAM with `wmask = req_write_strb_reg` and sets `dirty <= 1'b1`. On miss (`hit == 0`), asserts `dcache_stall = 1`, selects `victim_way` via invalid-way priority or `req_plru_q`, and latches `victim_way_reg <= victim_way` and `evict_tag_reg <= way_tag[victim_way]`.",
-          "transitions": "On hit: returns to `IDLE`. On miss: transitions to `VB_CAP_0` if `req_valid_q[victim_way] && req_dirty_q[victim_way]`, or directly to `AXI_AR_START` if clean/invalid."
+          "behavior": "Unconditionally holds `dcache_stall = 1'b1` (pure FSM state decode, decoupled from Tag SRAM output) and keeps Data SRAM write enables idle. Evaluates 4-way 1-hot tag match (`hit_ways[w] = req_valid_q[w] && (way_tag[w] == req_tag_reg)`, `hit = |hit_ways`) using `u_tag_sram.dout`. On hit (`hit == 1`), updates `plru[req_index_reg]`, sets `dirty[hit_way_idx][req_index_reg] <= 1'b1` (for stores), registers `hit_way_idx_q <= hit_way_idx`, and (for loads) latches the 1-hot selected `sram_dout[0:3]` word into `hit_rdata_q`. On miss (`hit == 0`), sets registered `perf_miss_pulse_q <= 1'b1` (pulsing `perf_miss_pulse` high for 1 cycle on the next clock), selects `victim_way` via invalid-way priority or `req_plru_q`, and latches `victim_way_reg <= victim_way` and `evict_tag_reg <= way_tag[victim_way]`.",
+          "transitions": "On hit: transitions to `TAG_RESP`. On miss: transitions to `VB_CAP_0` if `req_valid_q[victim_way] && req_dirty_q[victim_way]`, or directly to `AXI_AR_START` if clean/invalid."
+        },
+        {
+          "name": "TAG_RESP",
+          "encoding": "2",
+          "behavior": "1-cycle registered hit-completion stage: unconditionally deasserts `dcache_stall = 1'b0` (pure flop decode). For load hits (`!req_write_en_reg`), drives `cpu_read_data = hit_rdata_q` (registered flop output). For store hits (`req_write_en_reg`), performs the byte-masked Data SRAM write (`wmask = req_write_strb_reg`, `din = req_write_data_reg`, `addr = {req_index_reg, req_offset_reg}`) into way `hit_way_idx_q`.",
+          "transitions": "Unconditionally returns to `IDLE` on the next clock edge."
         },
         {
           "name": "VB_CAP_0",
-          "encoding": "2",
+          "encoding": "3",
           "behavior": "Holds `dcache_stall = 1'b1`. Waits if a prior dirty victim is still draining (`vb_state != VB_IDLE`); once `vb_state == VB_IDLE`, issues a local synchronous SRAM read for beat 0 of `victim_way_reg` at `{req_index_reg, 1'b0}`.",
           "transitions": "When `vb_state == VB_IDLE`, transitions to `VB_CAP_1`; otherwise waits in `VB_CAP_0`."
         },
         {
           "name": "VB_CAP_1",
-          "encoding": "3",
+          "encoding": "4",
           "behavior": "Holds `dcache_stall = 1'b1`. Captures beat 0 (`vb_data[63:0] <= sram_dout[victim_way_reg]`) and simultaneously issues the local synchronous SRAM read for beat 1 of `victim_way_reg` at `{req_index_reg, 1'b1}`.",
           "transitions": "Unconditionally transitions to `VB_COMMIT` on the next clock edge."
         },
         {
           "name": "VB_COMMIT",
-          "encoding": "4",
+          "encoding": "5",
           "behavior": "Holds `dcache_stall = 1'b1`. Captures beat 1 (`vb_data[127:64] <= sram_dout[victim_way_reg]`), latches `vb_addr <= {evict_tag_reg, req_index_reg, 4'b0000}`, clears `valid[victim_way_reg][req_index_reg] <= 0` and `dirty[victim_way_reg][req_index_reg] <= 0`, and triggers `vb_state` to transition from `VB_IDLE` to `VB_AW_START`.",
           "transitions": "Unconditionally transitions to `AXI_AR_START` on the next clock edge so demand refill overlaps with background victim writeback."
         },
         {
           "name": "AXI_AR_START",
-          "encoding": "5",
+          "encoding": "6",
           "behavior": "Holds `dcache_stall = 1'b1`. Asserts `m_axi_arvalid = 1'b1` with aligned target address `{req_tag_reg, req_index_reg, 4'b0000}` unless a coherency hazard exists (`vb_addr_conflict = (vb_state != VB_IDLE) && (vb_addr == m_axi_araddr)`), in which case `m_axi_arvalid` is held low until the conflicting victim writeback completes.",
           "transitions": "When `!vb_addr_conflict && m_axi_arready`, resets `beat_count <= 0` and transitions to `AXI_R_WAIT`."
         },
         {
           "name": "AXI_R_WAIT",
-          "encoding": "6",
+          "encoding": "7",
           "behavior": "Holds `dcache_stall = 1'b1`. Asserts `m_axi_rready = 1'b1`, writes each incoming `m_axi_rdata` beat directly into `victim_way_reg`'s Data SRAM at `{req_index_reg, beat_count}` with `wmask = 8'hFF`, and latches `refill_err_q <= 1'b1` if `m_axi_rresp != 2'b00`.",
           "transitions": "On `m_axi_rvalid`: if `m_axi_rlast` is asserted, transitions to `ALLOCATE`; otherwise increments `beat_count`."
         },
         {
           "name": "ALLOCATE",
-          "encoding": "7",
+          "encoding": "8",
           "behavior": "If `!refill_err_q`: holds `dcache_stall = 1'b1`, writes `req_tag_reg` into `u_tag_sram` at `req_index_reg` with `tag_wmask = 4'b0001 << victim_way_reg`, sets `valid <= 1'b1`, `dirty <= 1'b0`, and updates `plru[req_index_reg]`. If `refill_err_q == 1'b1`: suppresses Tag SRAM write and `plru` update, invalidates `valid[victim_way_reg][req_index_reg] <= 1'b0` and `dirty[victim_way_reg][req_index_reg] <= 1'b0` (since `AXI_R_WAIT` overwrote the victim's Data SRAM beats), asserts `cpu_bus_fault = 1'b1` and `dcache_stall = 1'b0` for 1 cycle, and clears `refill_err_q <= 1'b0`.",
-          "transitions": "Unconditionally returns to `IDLE` on the next clock edge (on clean refill, the stalled CPU request re-enters `IDLE -> TAG_CHECK` as a hit; on bus fault, the CPU advances with `cpu_bus_fault = 1`)."
+          "transitions": "Unconditionally returns to `IDLE` on the next clock edge (on clean refill, the stalled CPU request re-enters `IDLE -> TAG_CHECK -> TAG_RESP` as a hit; on bus fault, the CPU advances with `cpu_bus_fault = 1`)."
         },
         {
           "name": "UC_AR_START",
-          "encoding": "8",
+          "encoding": "9",
           "behavior": "Holds `dcache_stall = 1'b1`. Waits until `!vb_busy`, then asserts `m_axi_arvalid = 1'b1` with 8-byte aligned `m_axi_araddr = {req_tag_reg, req_index_reg, req_offset_reg, 3'b000}`, `m_axi_arlen = 8'd0` (single beat), `m_axi_arsize = 3'b011`, and `m_axi_arburst = 2'b01`.",
           "transitions": "When `!vb_busy && m_axi_arready`, transitions to `UC_R_WAIT`."
         },
         {
           "name": "UC_R_WAIT",
-          "encoding": "9",
+          "encoding": "10",
           "behavior": "Holds `dcache_stall = 1'b1` and asserts `m_axi_rready = 1'b1`. On `m_axi_rvalid`, latches `uc_rdata_q <= m_axi_rdata` and `uc_err_q <= (m_axi_rresp != 2'b00)`.",
           "transitions": "When `m_axi_rvalid` is asserted, transitions to `UC_RESP`."
         },
         {
           "name": "UC_AW_START",
-          "encoding": "10",
+          "encoding": "11",
           "behavior": "Holds `dcache_stall = 1'b1`. Waits until `!vb_busy` (preventing AW/W/B collision with victim buffer), then asserts `m_axi_awvalid = 1'b1` with 8-byte aligned `m_axi_awaddr = {req_tag_reg, req_index_reg, req_offset_reg, 3'b000}`, `m_axi_awlen = 8'd0` (single beat), `m_axi_awsize = 3'b011`, and `m_axi_awburst = 2'b01`.",
           "transitions": "When `!vb_busy && m_axi_awready`, transitions to `UC_W_WAIT`."
         },
         {
           "name": "UC_W_WAIT",
-          "encoding": "11",
+          "encoding": "12",
           "behavior": "Holds `dcache_stall = 1'b1`. Asserts `m_axi_wvalid = 1'b1`, `m_axi_wlast = 1'b1`, `m_axi_wdata = req_write_data_reg`, and `m_axi_wstrb = req_write_strb_reg`.",
           "transitions": "When `m_axi_wready` is asserted, transitions to `UC_B_WAIT`."
         },
         {
           "name": "UC_B_WAIT",
-          "encoding": "12",
+          "encoding": "13",
           "behavior": "Holds `dcache_stall = 1'b1` and asserts `m_axi_bready = 1'b1`. On `m_axi_bvalid`, latches `uc_err_q <= (m_axi_bresp != 2'b00)`.",
           "transitions": "When `m_axi_bvalid` is asserted, transitions to `UC_RESP`."
         },
         {
           "name": "UC_RESP",
-          "encoding": "13",
+          "encoding": "14",
           "behavior": "Completes the uncacheable MMIO access for 1 cycle: deasserts `dcache_stall = 1'b0`, drives `cpu_bus_fault = uc_err_q`, and drives `cpu_read_data = (!req_write_en_reg && !uc_err_q) ? uc_rdata_q : 64'h0`. Clears `uc_err_q <= 1'b0`.",
           "transitions": "Unconditionally returns to `IDLE` on the next clock edge."
         }
@@ -529,8 +534,8 @@
   ],
   "datapath_and_logic": [
     {
-      "section": "Parallel Tag+Data SRAM Lookup (`IDLE -> TAG_CHECK`)",
-      "description": "Eliminates the 5,632-FF tag array and 4x 64:1 tag muxes by storing all four 22-bit way tags per set in a single synchronous `sram_sp_88x64_wm4` macro (`u_tag_sram`). In `IDLE`, every request (`cpu_req_valid == 1`) reads `u_tag_sram` and all 4 `sram_sp_64x128_wm` data ways in parallel while pre-latching request fields and per-set `valid`/`dirty`/`plru` shadows. In `TAG_CHECK`, 4-way 1-hot tag comparison (`hit_ways[0:3]`) resolves both Load Hits (`cpu_read_data = sram_dout[way]`) and Store Hits (`wmask = req_write_strb_reg`, `dirty <= 1`) in `2c` total latency with `dcache_stall = 0` and zero combinational input-to-output path from `cpu_req_addr`."
+      "section": "Parallel Tag+Data SRAM Lookup & Registered Hit Response (`IDLE -> TAG_CHECK -> TAG_RESP`)",
+      "description": "Eliminates the 5,632-FF tag array and 4x 64:1 tag muxes by storing all four 22-bit way tags per set in a single synchronous `sram_sp_88x64_wm4` macro (`u_tag_sram`). In `IDLE`, every cacheable request (`cpu_req_valid && !cpu_uncacheable`) reads `u_tag_sram` and all 4 `sram_sp_64x128_wm` data ways in parallel while pre-latching request fields and per-set `valid`/`dirty`/`plru` shadows. In `TAG_CHECK` (`dcache_stall = 1` unconditionally), 4-way 1-hot tag comparison (`hit_ways[0:3]`) evaluates local hit/miss and registers `hit_way_idx_q`, `hit_rdata_q` (for loads), `dirty` (for stores), `plru`, and `perf_miss_pulse_q` (on miss) so zero combinational paths from `u_tag_sram.dout` leave the cache or drive Data SRAM write enables. In `TAG_RESP`, `dcache_stall` deasserts (`0`), load hits drive registered `cpu_read_data = hit_rdata_q`, and store hits commit the masked Data SRAM write into `hit_way_idx_q` in `3c` total hit latency."
     },
     {
       "section": "Tree-Based Pseudo-LRU (PLRU) Victim Selection",
@@ -538,12 +543,13 @@
     },
     {
       "section": "Decoupled 1-Entry Writeback Victim Buffer & Coherency Guard",
-      "description": "On a dirty miss in `TAG_CHECK`, captures both 64-bit beats of the evicted victim line locally from SRAM into a 128-bit buffer (`VB_CAP_0 -> VB_CAP_1 -> VB_COMMIT`, 3 local cycles if buffer is free) and immediately overlaps the demand AXI4 `AR`/`R` refill with the background `vb_state_t` `AW`/`W`/`B` eviction. Subsequent CPU hits (`IDLE -> TAG_CHECK`) execute with `dcache_stall = 0` in `TAG_CHECK` while `AW`/`W`/`B` finishes draining. A coherency comparator (`vb_addr_conflict = (vb_state != VB_IDLE) && (vb_addr == m_axi_araddr)`) stalls `m_axi_arvalid` if a new miss requests the exact line currently in the victim buffer until `m_axi_bvalid` completes. Exact zero-AXI-read-wait-state latencies: `2c` Load Hit, `2c` Store Hit, `8c` clean miss (`IDLE` + `TAG_CHECK` + `AR` + 2x `R` + `ALLOCATE` + `IDLE` + `TAG_CHECK`), and `11c` dirty miss with idle victim buffer (`8c` + 3c `VB_CAP_0/1/COMMIT`)."
+      "description": "On a dirty miss in `TAG_CHECK`, captures both 64-bit beats of the evicted victim line locally from SRAM into a 128-bit buffer (`VB_CAP_0 -> VB_CAP_1 -> VB_COMMIT`, 3 local cycles if buffer is free) and immediately overlaps the demand AXI4 `AR`/`R` refill with the background `vb_state_t` `AW`/`W`/`B` eviction. Subsequent CPU hits (`IDLE -> TAG_CHECK -> TAG_RESP`) execute with `dcache_stall = 0` in `TAG_RESP` while `AW`/`W`/`B` finishes draining. A coherency comparator (`vb_addr_conflict = (vb_state != VB_IDLE) && (vb_addr == m_axi_araddr)`) stalls `m_axi_arvalid` if a new miss requests the exact line currently in the victim buffer until `m_axi_bvalid` completes. Exact zero-AXI-read-wait-state latencies: `3c` Load Hit, `3c` Store Hit, `9c` clean miss (`IDLE` + `TAG_CHECK` + `AR` + 2x `R` + `ALLOCATE` + `IDLE` + `TAG_CHECK` + `TAG_RESP`), and `12c` dirty miss with idle victim buffer (`9c` + 3c `VB_CAP_0/1/COMMIT`)."
     },
     {
       "section": "Uncacheable MMIO Bypass & AXI4 Bus Fault Propagation",
       "description": "When `cpu_uncacheable == 1` in `IDLE`, the cache bypasses Tag/Data SRAM lookup and allocation, waits for any in-flight victim buffer drain (`!vb_busy`) without disturbing active victim-buffer AXI4 signals, and executes a single-beat (`arlen=0`/`awlen=0`) 64-bit AXI4 read or write using the exact `cpu_write_strb` and `cpu_write_data`, returning `cpu_read_data` and `cpu_bus_fault` in `UC_RESP` (`dcache_stall = 0`) without touching `valid`, `dirty`, or `plru`. For cacheable refills, any `m_axi_rresp != 2'b00` during `AXI_R_WAIT` sets `refill_err_q`, suppressing Tag SRAM allocation and `plru` updates in `ALLOCATE` while invalidating `valid`/`dirty` of the overwritten victim way and pulsing `cpu_bus_fault = 1` with `dcache_stall = 0` for 1 cycle."
     }
   ],
-  "documented_sha256": "42a2e6224b74138ee9a4fd3f5228d30f816405f6ee77b523195297796f4af6e6"
+  "documented_sha256": "8355558295171ae82f7550e61cd5818201900be424cbcfd599939a0e0ea69481",
+  "detailed_operation": "L1D_Cache_64 organizes 4KB into 64 sets of 4 ways with 16-byte (2 x 64-bit) lines. In IDLE, a cacheable request (cpu_req_valid && !cpu_uncacheable) asserts dcache_stall = 1, latches request fields, and reads the shared 64x88-bit Tag SRAM (u_tag_sram) and all four 128x64-bit Data SRAMs (u_data_sram[0:3]) in parallel. In TAG_CHECK, dcache_stall remains unconditionally 1 while 4-way tag comparison evaluates hit/miss locally: on a hit, it updates dirty (for stores) and the 3-bit tree PLRU state, registers hit_way_idx_q and (for loads) hit_rdata_q, and transitions to TAG_RESP. In TAG_RESP, dcache_stall deasserts to 0 (3 total cycles for cacheable hits): loads drive registered cpu_read_data = hit_rdata_q, while stores perform the byte-masked Data SRAM write (wmask = req_write_strb_reg) into hit_way_idx_q before returning to IDLE.\n\nOn a miss in TAG_CHECK, registered perf_miss_pulse fires on the following cycle and an invalid way or PLRU victim is chosen. If the victim is valid and dirty, VB_CAP_0/1/COMMIT reads both 64-bit beats into a 128-bit victim buffer and launches a background AXI4 writeback (vb_state_t) while the main FSM immediately proceeds to AXI_AR_START -> AXI_R_WAIT -> ALLOCATE to fetch the missing line in a 2-beat INCR burst (stalling AR only if vb_addr_conflict detects the victim buffer is draining the exact same line). Any AXI read error in AXI_R_WAIT invalidates the overwritten victim way in ALLOCATE and pulses cpu_bus_fault with dcache_stall = 0. Uncacheable requests (cpu_uncacheable == 1) bypass the SRAMs, wait for !vb_busy, execute a single-beat AXI4 read or write, and complete in UC_RESP."
 }

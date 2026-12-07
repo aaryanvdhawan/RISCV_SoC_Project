@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/HazardUnit.sv",
-  "file_sha256": "4565504ea8f51cee2ed022be5cdb9986c0c19c032a711a6f3b52200fa69b90a1",
-  "module_sha256": "50fca2131d279701d0dcf3f5b08dc4bd297fc452d1a459a2ba38a6be26726194",
-  "last_updated": "2026-12-06 04:16 UTC",
+  "file_sha256": "06a86b63adfd1b93c8536e92b76bbcd558999e161b0fdf1b54d2e3b61a208d1e",
+  "module_sha256": "76cb5d345d7350b025aa0a89c8d51db5c7a10f13a77b216f9acdedf1e4adeabb",
+  "last_updated": "2026-12-07 00:00 UTC",
   "overview": "Coordinates data forwarding, pipeline stalls, and instruction flushes across the 5-stage processor pipeline so instructions execute in the right order without reading stale register values. It forwards results directly to the Execute stage for both integer and floating-point operands, inserts bubbles for load-use hazards and multi-cycle math operations, freezes all stages during cache misses, and clears speculative instructions on branches or traps.",
   "hierarchy": {
     "instantiated_by": [
@@ -115,7 +115,7 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "High when the EX instruction is an integer or FP load."
+      "description": "High when the EX instruction is an integer/FP load (`ResultSrc_EX == 3'b001`) or a CSR read (`ResultSrc_EX == 3'b101`), stalling dependent ID instructions 1 cycle so data forwards from the WB flop."
     },
     {
       "name": "RegWrite_EX",
@@ -293,7 +293,6 @@
       "description": "Forwarding mux select for FP operand C (00=reg, 10=MEM, 01=WB)."
     }
   ],
-  "detailed_operation": "HazardUnit is a purely combinational controller monitoring register indices and control flags across ID, EX, MEM, and WB. For data forwarding, it compares rs1_EX, rs2_EX, and (for FMA) rs3_EX against rd_MEM and rd_WB, giving MEM-to-EX (2'b10) priority over WB-to-EX (2'b01). Integer forwarding (forwardA_EX, forwardB_EX) masks out x0 (rd != 5'd0), whereas floating-point forwarding (forwardA/B/C_fp_EX) forwards all registers including writable f0.\n\nFor stall and flush control, load-use detection checks is_load_EX against ID-stage integer and FP source flags (uses_int_rs1/2_ID, uses_fp_rs1/2/3_ID); a match asserts stall_IF, stall_ID, and flush_EX for one cycle. Multi-cycle EX operations (ex_busy = busy_EX || fpu_stall) freeze IF, ID, and EX while asserting flush_MEM to insert a bubble into MEM/WB. Cache misses (l1_stall) freeze all five stages (stall_IF through stall_WB). Taken branches/jumps (PCSrc_EX) flush IF/ID and ID/EX when not stalled, and trap_flush_MEM clears preceding stages on precise traps, MRET/SRET, FENCE.I, or serialized CSR writes.",
   "state_machines": [],
   "datapath_and_logic": [
     {
@@ -309,5 +308,6 @@
       "description": "Gives `MEM -> EX` forwarding (`2'b10`) priority over `WB -> EX` forwarding (`2'b01`). Masks `rs*_EX != 5'd0` for integer forwarding (`x0` hardwired zero) while allowing forwarding to `f0` on all three FP forwarding paths (`forwardA/B/C_fp_EX`)."
     }
   ],
-  "documented_sha256": "50fca2131d279701d0dcf3f5b08dc4bd297fc452d1a459a2ba38a6be26726194"
+  "documented_sha256": "76cb5d345d7350b025aa0a89c8d51db5c7a10f13a77b216f9acdedf1e4adeabb",
+  "detailed_operation": "HazardUnit is a purely combinational controller monitoring register indices and control flags across ID, EX, MEM, and WB. For data forwarding, it compares rs1_EX, rs2_EX, and (for FMA) rs3_EX against rd_MEM and rd_WB, giving MEM-to-EX (2'b10) priority over WB-to-EX (2'b01). Integer forwarding (forwardA_EX, forwardB_EX) masks out x0 (rd != 5'd0), whereas floating-point forwarding (forwardA/B/C_fp_EX) forwards all registers including writable f0.\n\nFor stall and flush control, load-use detection checks is_load_EX against ID-stage integer and FP source flags (uses_int_rs1/2_ID, uses_fp_rs1/2/3_ID); a match asserts stall_IF, stall_ID, and flush_EX for one cycle. Multi-cycle EX operations (ex_busy = busy_EX || fpu_stall) freeze IF, ID, and EX while asserting flush_MEM to insert a bubble into MEM/WB. Cache misses (l1_stall) freeze all five stages (stall_IF through stall_WB). Taken branches/jumps (PCSrc_EX) flush IF/ID and ID/EX when not stalled, and trap_flush_MEM clears preceding stages on precise traps, MRET/SRET, FENCE.I, or serialized CSR writes."
 }

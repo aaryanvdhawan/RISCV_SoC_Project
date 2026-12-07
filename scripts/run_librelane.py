@@ -427,45 +427,47 @@ def _default_sram_floorplan(
         )
     if design_name in ("RISCV_SoC_Top", "RISCV_SoC_Top_PD", "RISCV_Core", "RISCV_Core_PD"):
         prefix = "u_riscv_core." if design_name.startswith("RISCV_SoC_Top") else ""
-        # Grouped, inward-facing SRAM floorplan on 2100 x 2000 um die:
-        #   - South bay: All 5 L1D_Cache_64 macros clustered tightly around a 936 um central bay
+        # Grouped, inward-facing SRAM floorplan on 2800 x 2600 um (7.28 mm^2) die:
+        #   - Sized to relieve Sky130 met1/met2 congestion on flat 173k-cell SoC (~24% stdcell util)
+        #     and reserve central core headroom for Phase 3 Sv32 TLB/PTW + Phase 4 OoO (RAT/ROB/RS/LSQ).
+        #   - South bay: All 5 L1D_Cache_64 macros with generous horizontal/vertical routing channels
         #     (Bottom row uses FS so South signal pins face North into core; second row uses N
         #     so South signal pins face South directly toward L1D Tag SRAM & Ways 0/1)
-        #   - North edge: Both L1I_Cache macros in N (South signal pins face South into core)
+        #   - North edge: Both L1I_Cache macros centered in N (South signal pins face South into core)
         return (
-            [0.0, 0.0, 2100.0, 2000.0],
+            [0.0, 0.0, 2800.0, 2600.0],
             {
                 "sky130_sram_512b_1rw_32x128": {
                     f"{prefix}l1_icache_inst.gen_way[0].u_data_sram.u_sram_macro": {
-                        "location": [690.0, 1750.0],
+                        "location": [1030.0, 2350.0],
                         "orientation": "N",
                     },
                     f"{prefix}l1_icache_inst.gen_way[1].u_data_sram.u_sram_macro": {
-                        "location": [1090.0, 1750.0],
+                        "location": [1450.0, 2350.0],
                         "orientation": "N",
                     },
                 },
                 "sky130_sram_1kbyte_1rw_64x128": {
                     f"{prefix}l1_dcache_inst.gen_way[0].u_data_sram.u_sram_macro": {
-                        "location": [40.0, 40.0],
+                        "location": [50.0, 40.0],
                         "orientation": "FS",
                     },
                     f"{prefix}l1_dcache_inst.gen_way[1].u_data_sram.u_sram_macro": {
-                        "location": [1510.0, 40.0],
+                        "location": [2208.0, 40.0],
                         "orientation": "FS",
                     },
                     f"{prefix}l1_dcache_inst.gen_way[2].u_data_sram.u_sram_macro": {
-                        "location": [40.0, 460.0],
+                        "location": [50.0, 500.0],
                         "orientation": "N",
                     },
                     f"{prefix}l1_dcache_inst.gen_way[3].u_data_sram.u_sram_macro": {
-                        "location": [1510.0, 460.0],
+                        "location": [2208.0, 500.0],
                         "orientation": "N",
                     },
                 },
                 "sky130_sram_704b_1rw_88x64": {
                     f"{prefix}l1_dcache_inst.u_tag_sram.u_sram_macro": {
-                        "location": [710.0, 40.0],
+                        "location": [1060.0, 40.0],
                         "orientation": "FS",
                     },
                 },
@@ -1401,8 +1403,8 @@ Examples:
         "--max-fanout",
         dest="max_fanout",
         type=int,
-        default=16,
-        help="MAX_FANOUT_CONSTRAINT (default: 16).",
+        default=24,
+        help="MAX_FANOUT_CONSTRAINT (default: 24).",
     )
     parser.add_argument(
         "--allow-delay-fanout",

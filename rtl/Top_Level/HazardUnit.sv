@@ -8,7 +8,7 @@ module HazardUnit (
     input  logic        uses_fp_rs3_ID,
     input  logic [4:0]  rd_EX, rs1_EX, rs2_EX, rs3_EX,
     input  logic        PCSrc_EX,
-    input  logic        is_load_EX,      // 1 when ResultSrc_EX == 3'b001 (LW/FLW/FLD)
+    input  logic        is_load_EX,      // 1 when ResultSrc_EX == 3'b001 (LW/FLW/FLD) or 3'b101 (CSR read, stalled 1 cycle so csr_rdata_WB forwards from WB flop)
     input  logic        RegWrite_EX,
     input  logic        fpRegWrite_EX,
     input  logic [4:0]  rd_MEM,

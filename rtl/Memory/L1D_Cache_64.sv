@@ -18,7 +18,7 @@ module L1D_Cache_64 #(
     output logic [DATA_WIDTH-1:0] cpu_read_data,
     output logic                  dcache_stall,
     output logic                  cpu_bus_fault,   // 1-cycle pulse on AXI RRESP/BRESP != OKAY (with dcache_stall=0)
-    output logic                  perf_miss_pulse, // 1-cycle pulse when a cacheable request misses in TAG_CHECK
+    output logic                  perf_miss_pulse, // 1-cycle registered pulse after a cacheable request misses in TAG_CHECK
 
     // AXI4 Manager Interface
     // Write Address Channel
@@ -100,6 +100,7 @@ module L1D_Cache_64 #(
     typedef enum logic [3:0] {
         IDLE,
         TAG_CHECK,
+        TAG_RESP,
         VB_CAP_0,
         VB_CAP_1,
         VB_COMMIT,
@@ -129,9 +130,10 @@ module L1D_Cache_64 #(
     beat_t                    beat_count;
     beat_t                    vb_beat_count;
 
-    // Bus-fault latches & uncacheable read buffer
+    // Bus-fault latches, perf counter pulse & uncacheable read buffer
     logic                     refill_err_q;
     logic                     uc_err_q;
+    logic                     perf_miss_pulse_q;
     logic [DATA_WIDTH-1:0]    uc_rdata_q;
 
     // Unreset request & datapath capture registers (strictly gated by FSM states)
@@ -144,6 +146,8 @@ module L1D_Cache_64 #(
     logic [WAYS-1:0]          req_valid_q;
     logic [WAYS-1:0]          req_dirty_q;
     logic [2:0]               req_plru_q;
+    logic [1:0]               hit_way_idx_q;
+    logic [DATA_WIDTH-1:0]    hit_rdata_q;
     logic [1:0]               victim_way_reg;
     logic [TAG_BITS-1:0]      evict_tag_reg;
 
@@ -257,18 +261,14 @@ module L1D_Cache_64 #(
                 end
             end
 
-            TAG_CHECK: begin
+            TAG_RESP: begin
                 if (req_write_en_reg) begin
-                    // Store Hit: 1-hot per-way write directly into hitting way's Data SRAM
-                    for (int w = 0; w < WAYS; w++) begin
-                        if (hit_ways[w]) begin
-                            sram_cs_n[w]  = 1'b0;
-                            sram_we_n[w]  = 1'b0;
-                            sram_wmask[w] = req_write_strb_reg;
-                            sram_addr[w]  = {req_index_reg, req_offset_reg};
-                            sram_din[w]   = req_write_data_reg;
-                        end
-                    end
+                    // Store Hit: masked write into registered hitting way's Data SRAM
+                    sram_cs_n[hit_way_idx_q]  = 1'b0;
+                    sram_we_n[hit_way_idx_q]  = 1'b0;
+                    sram_wmask[hit_way_idx_q] = req_write_strb_reg;
+                    sram_addr[hit_way_idx_q]  = {req_index_reg, req_offset_reg};
+                    sram_din[hit_way_idx_q]   = req_write_data_reg;
                 end
             end
 
@@ -332,12 +332,13 @@ module L1D_Cache_64 #(
     // Main Control & Metadata Sequential Block (Minimal Synchronous Reset Fanout)
     always_ff @(posedge clk) begin
         if (reset) begin
-            state         <= IDLE;
-            vb_state      <= VB_IDLE;
-            beat_count    <= '0;
-            vb_beat_count <= '0;
-            refill_err_q  <= 1'b0;
-            uc_err_q      <= 1'b0;
+            state             <= IDLE;
+            vb_state          <= VB_IDLE;
+            beat_count        <= '0;
+            vb_beat_count     <= '0;
+            refill_err_q      <= 1'b0;
+            uc_err_q          <= 1'b0;
+            perf_miss_pulse_q <= 1'b0;
             for (int i = 0; i < WAYS; i++) begin
                 for (int j = 0; j < SETS; j++) begin
                     valid[i][j] <= 1'b0;
@@ -346,6 +347,9 @@ module L1D_Cache_64 #(
             end
             for (int j = 0; j < SETS; j++) plru[j] <= 3'b000;
         end else begin
+            // Registered 1-cycle miss pulse (breaks Tag SRAM combinational path out of L1D_Cache_64)
+            perf_miss_pulse_q <= (state == TAG_CHECK) && !hit;
+
             // --- 1. Main Cache, Refill & Uncacheable MMIO FSM ---
             case (state)
                 IDLE: begin
@@ -371,7 +375,7 @@ module L1D_Cache_64 #(
                             2'd3: begin plru[req_index_reg][0] <= 1'b0; plru[req_index_reg][2] <= 1'b0; end
                             default: ;
                         endcase
-                        state <= IDLE;
+                        state <= TAG_RESP;
                     end else begin
                         if (req_valid_q[victim_way] && req_dirty_q[victim_way]) begin
                             state <= VB_CAP_0;
@@ -379,6 +383,10 @@ module L1D_Cache_64 #(
                             state <= AXI_AR_START;
                         end
                     end
+                end
+
+                TAG_RESP: begin
+                    state <= IDLE;
                 end
 
                 // LOCAL DIRTY VICTIM CAPTURE INTO 1-ENTRY WRITEBACK BUFFER
@@ -530,9 +538,22 @@ module L1D_Cache_64 #(
             req_plru_q         <= plru[index];
         end
 
-        if (state == TAG_CHECK && !hit) begin
-            victim_way_reg <= victim_way;
-            evict_tag_reg  <= way_tag[victim_way];
+        if (state == TAG_CHECK) begin
+            if (hit) begin
+                hit_way_idx_q <= hit_way_idx;
+                if (!req_write_en_reg) begin
+                    case (1'b1)
+                        hit_ways[0]: hit_rdata_q <= sram_dout[0];
+                        hit_ways[1]: hit_rdata_q <= sram_dout[1];
+                        hit_ways[2]: hit_rdata_q <= sram_dout[2];
+                        hit_ways[3]: hit_rdata_q <= sram_dout[3];
+                        default:     hit_rdata_q <= '0;
+                    endcase
+                end
+            end else begin
+                victim_way_reg <= victim_way;
+                evict_tag_reg  <= way_tag[victim_way];
+            end
         end
 
         if (state == VB_CAP_1) begin
@@ -547,30 +568,24 @@ module L1D_Cache_64 #(
         end
     end
 
-    // Output Logic (1-hot way mux or uncacheable read data)
+    // Output Logic (registered hit read data or uncacheable read data)
     always_comb begin
         cpu_read_data = '0;
-        if (state == TAG_CHECK && !req_write_en_reg) begin
-            case (1'b1)
-                hit_ways[0]: cpu_read_data = sram_dout[0];
-                hit_ways[1]: cpu_read_data = sram_dout[1];
-                hit_ways[2]: cpu_read_data = sram_dout[2];
-                hit_ways[3]: cpu_read_data = sram_dout[3];
-                default:     cpu_read_data = '0;
-            endcase
+        if (state == TAG_RESP && !req_write_en_reg) begin
+            cpu_read_data = hit_rdata_q;
         end else if (state == UC_RESP && !req_write_en_reg && !uc_err_q) begin
             cpu_read_data = uc_rdata_q;
         end
     end
 
     assign cpu_bus_fault   = ((state == ALLOCATE) && refill_err_q) || ((state == UC_RESP) && uc_err_q);
-    assign perf_miss_pulse = (state == TAG_CHECK) && !hit;
+    assign perf_miss_pulse = perf_miss_pulse_q;
 
-    assign dcache_stall  = (state == IDLE)      ? cpu_req_valid :
-                           (state == TAG_CHECK) ? !hit :
-                           (state == ALLOCATE)  ? !refill_err_q :
-                           (state == UC_RESP)   ? 1'b0 :
-                                                  1'b1;
+    assign dcache_stall  = (state == IDLE)     ? cpu_req_valid :
+                           (state == TAG_RESP) ? 1'b0 :
+                           (state == ALLOCATE) ? !refill_err_q :
+                           (state == UC_RESP)  ? 1'b0 :
+                                                 1'b1;
 
     // AXI Master Routing (Cacheable 2-beat bursts vs. Uncacheable 1-beat MMIO)
     wire [ADDR_WIDTH-1:0] uc_word_addr = {req_tag_reg, req_index_reg, req_offset_reg, {WORD_BITS{1'b0}}};
