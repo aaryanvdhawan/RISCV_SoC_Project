@@ -34,7 +34,6 @@ module RISCV_Core (
                  pc_plus_4_ID, 
                  pc_plus_4_EX, 
                  pc_plus_4_MEM, 
-                 pc_plus_4_WB,
                  
                  pc_target_EX;
     
@@ -50,19 +49,17 @@ module RISCV_Core (
                  rd_MEM,
                  rd_WB;
 
-    logic [2:0]  funct3_EX, funct3_MEM, funct3_WB;
+    logic [2:0]  funct3_EX, funct3_MEM;
 
     logic [31:0] imm_ID, 
                  imm_EX,
-                 imm_MEM,
-                 imm_WB;
+                 imm_MEM;
     
     logic [31:0] rs1_data_ID, rs2_data_ID, 
                  rs1_data_EX, rs2_data_EX;
     
     logic [31:0] alu_result_EX, 
-                 alu_result_MEM,
-                 alu_result_WB;
+                 alu_result_MEM;
     
     logic        RegWrite_ID, MemWrite_ID, branch_ID, aluSrc_ID, jump_ID,
                  RegWrite_EX, MemWrite_EX, branch_EX, aluSrc_EX, jump_EX, zero_EX,
@@ -71,8 +68,7 @@ module RISCV_Core (
 
     logic [2:0]  ResultSrc_ID, 
                  ResultSrc_EX, 
-                 ResultSrc_MEM,
-                 ResultSrc_WB;
+                 ResultSrc_MEM;
 
     logic [1:0]  aluOp_ID;
     
@@ -83,7 +79,7 @@ module RISCV_Core (
                  
                  ResultWB;
 
-    logic [63:0] Write_data_MEM, ReadData_MEM_raw, ReadData_MEM, ReadData_WB ;
+    logic [63:0] Write_data_MEM, ReadData_MEM_raw, ReadData_MEM;
     logic        uc_done_q, uc_fault_hold_q;
     logic [63:0] uc_rdata_hold_q;
 
@@ -96,15 +92,14 @@ module RISCV_Core (
     
     // Hazard Unit Signals
     logic        stall_IF, stall_ID, stall_EX, stall_MEM, stall_WB, flush_ID, flush_EX, flush_MEM;
-    logic        busy_EX; // New signal to indicate if EX stage is busy
-    logic        l1i_stall, l1d_stall; 
+    logic        busy_EX, fpu_stall; // Multi-cycle EX stall signals
+    logic        l1i_stall, l1d_stall, l1_stall; 
     logic [1:0]  forwardA_EX, forwardB_EX;
     logic        lt_unsigned_EX; // New signal for unsigned comparison result from ALU
     logic        lt_signed_EX; // New signal for signed comparison result from ALU
     logic branch_taken_EX;
     logic [7:0] cpu_write_strb_MEM; // Pipeline register for write strobe
     logic [63:0] fpu_result_MEM; // Pipeline register for FPU result
-    logic [63:0] fpu_ResultWB; // Pipeline register for FPU result in WB stage
     logic fpRegWrite_WB; // Pipeline register for FPU reg write enable in WB
     logic [1:0] forwardA_fp_EX, forwardB_fp_EX, forwardC_fp_EX; // Forwarding control for FPU operands
 
@@ -128,7 +123,7 @@ module RISCV_Core (
     logic        fpu_valid_MEM;
     logic [4:0]  fpu_flags_MEM;
 
-    logic [31:0] csr_rdata_MEM, csr_rdata_WB;
+    logic [31:0] csr_rdata_MEM;
     logic        csr_illegal_csr;
     logic [31:0] trap_target_pc_csr, mepc_csr, sepc_csr;
     logic        trap_to_smode_csr;
@@ -177,6 +172,25 @@ module RISCV_Core (
     assign branch_misalign_EX = PCSrc_EX_raw && (pc_target_EX[1:0] != 2'b00);
     assign PCSrc_EX           = PCSrc_EX_raw && !branch_misalign_EX && !exc_valid_EX;
 
+    // Registered EX -> IF branch/jump redirect (breaks WB/MEM/EX -> ALU -> next_pc_IF -> L1I_Cache path)
+    logic        branch_redirect_q;
+    logic [31:0] branch_target_q;
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            branch_redirect_q <= 1'b0;
+            branch_target_q   <= 32'h0;
+        end else if (trap_flush_MEM) begin
+            branch_redirect_q <= 1'b0;
+        end else if (start) begin
+            if (branch_redirect_q) begin
+                branch_redirect_q <= 1'b0;
+            end else if (PCSrc_EX && !l1_stall && !busy_EX && !fpu_stall) begin
+                branch_redirect_q <= 1'b1;
+                branch_target_q   <= pc_target_EX;
+            end
+        end
+    end
+
     // PC Next-State Lookahead (shared by PC register and L1I_Cache synchronous SRAM)
     logic [31:0] next_pc_IF;
     always_comb begin
@@ -185,8 +199,8 @@ module RISCV_Core (
             if (trap_flush_MEM) begin
                 next_pc_IF = redirect_pc_MEM;
             end
-            else if (PCSrc_EX) begin
-                next_pc_IF = pc_target_EX;
+            else if (branch_redirect_q) begin
+                next_pc_IF = branch_target_q;
             end
             else if (!stall_IF) begin
                 next_pc_IF = pc_plus_4_IF;
@@ -204,7 +218,6 @@ module RISCV_Core (
         end
     end
 
-    logic l1_stall;
     logic l1i_bus_fault, l1i_miss_pulse;
     logic l1d_bus_fault_raw, l1d_bus_fault, l1d_miss_pulse;
     assign l1_stall = l1i_stall || l1d_stall;
@@ -265,7 +278,7 @@ module RISCV_Core (
             exc_cause_ID   <= 4'd0;
             exc_tval_ID    <= 32'h0;
         end 
-        else if (flush_ID) begin
+        else if (flush_ID || branch_redirect_q) begin
             pc_ID          <= 32'h0;
             pc_plus_4_ID   <= 32'h0;
             instr_ID       <= NOP;
@@ -666,7 +679,6 @@ module RISCV_Core (
 
     // FPU Instantiation (frm_csr driven by CSR_File; fflags accumulated on non-trapping MEM commit)
     logic [63:0] fpu_result_EX;
-    logic        fpu_stall;
     logic        fpu_valid;
     logic [4:0]  fpu_flags_EX;
 
@@ -1066,83 +1078,70 @@ module RISCV_Core (
         .m_axi_arburst  (l1d_axi.arburst)
     );
 
-    // MEM/WB Pipeline Register
+    // MEM-Stage 64-bit Cache Lane Extraction, NaN-Boxing & Pre-WB Result Mux
+    // Registered directly into ResultWB / fp_ResultWB_final at MEM/WB so WB forwarding is a pure flop output.
+    logic [31:0] load_word_MEM;
+    logic [7:0]  load_byte_MEM;
+    logic [15:0] load_half_MEM;
+    logic [31:0] int_load_data_MEM;
+    logic [63:0] fp_load_data_MEM;
+    logic [31:0] Result_MEM_next;
+    logic [63:0] fp_Result_MEM_next;
+
+    assign load_word_MEM = alu_result_MEM[2] ? ReadData_MEM[63:32] : ReadData_MEM[31:0];
+    always_comb begin
+        case (alu_result_MEM[1:0])
+            2'b00: load_byte_MEM = load_word_MEM[7:0];
+            2'b01: load_byte_MEM = load_word_MEM[15:8];
+            2'b10: load_byte_MEM = load_word_MEM[23:16];
+            2'b11: load_byte_MEM = load_word_MEM[31:24];
+        endcase
+    end
+    assign load_half_MEM = alu_result_MEM[1] ? load_word_MEM[31:16] : load_word_MEM[15:0];
+
+    always_comb begin
+        case (funct3_MEM)
+            3'b000:  int_load_data_MEM = {{24{load_byte_MEM[7]}}, load_byte_MEM};   // LB
+            3'b001:  int_load_data_MEM = {{16{load_half_MEM[15]}}, load_half_MEM};  // LH
+            3'b010:  int_load_data_MEM = load_word_MEM;                             // LW
+            3'b100:  int_load_data_MEM = {24'b0, load_byte_MEM};                    // LBU
+            3'b101:  int_load_data_MEM = {16'b0, load_half_MEM};                    // LHU
+            default: int_load_data_MEM = load_word_MEM;
+        endcase
+    end
+
+    // FLW (funct3=010): NaN-box 32-bit word into 64-bit FP register; FLD (funct3=011): full 64-bit
+    assign fp_load_data_MEM   = (funct3_MEM == 3'b010) ? {32'hFFFFFFFF, load_word_MEM} : ReadData_MEM;
+    assign fp_Result_MEM_next = (ResultSrc_MEM == 3'b001) ? fp_load_data_MEM : fpu_result_MEM;
+
+    always_comb begin
+        case (ResultSrc_MEM)
+            3'b001:  Result_MEM_next = int_load_data_MEM; // Memory Load (LB/LH/LW/LBU/LHU)
+            3'b101:  Result_MEM_next = csr_rdata_MEM;     // CSR read result
+            default: Result_MEM_next = Forward_Data_MEM;  // ALU/RV32M/AUIPC, JAL/JALR, LUI, Int-FPU
+        endcase
+    end
+
+    // MEM/WB Pipeline Register (ResultWB & fp_ResultWB_final are pure flop outputs)
     always_ff @(posedge clk) begin
         if (reset) begin
-            RegWrite_WB    <= 1'b0;
-            ResultSrc_WB   <= 3'b000;
-            rd_WB          <= 5'd0;
-            funct3_WB      <= 3'b000;
-            pc_plus_4_WB   <= 32'h0;
-            alu_result_WB  <= 32'h0;
-            ReadData_WB    <= 64'h0;
-            imm_WB         <= 32'h0;
-            fpu_ResultWB   <= 64'h0;
-            fpRegWrite_WB  <= 1'b0;
-            csr_rdata_WB   <= 32'h0;
+            RegWrite_WB       <= 1'b0;
+            rd_WB             <= 5'd0;
+            ResultWB          <= 32'h0;
+            fp_ResultWB_final <= 64'h0;
+            fpRegWrite_WB     <= 1'b0;
         end
         else if (stall_WB) begin
             // Do nothing - hold current values
         end
         else begin
             // Normal Pipeline Flow (suppress architectural write enables if MEM trapped)
-            pc_plus_4_WB   <= pc_plus_4_MEM;
-            rd_WB          <= rd_MEM;
-            funct3_WB      <= funct3_MEM;
-            alu_result_WB  <= alu_result_MEM;
-            ReadData_WB    <= ReadData_MEM;
-            RegWrite_WB    <= trap_taken_MEM ? 1'b0 : RegWrite_MEM;
-            ResultSrc_WB   <= ResultSrc_MEM;
-            imm_WB         <= imm_MEM;
-            fpu_ResultWB   <= fpu_result_MEM;
-            fpRegWrite_WB  <= trap_taken_MEM ? 1'b0 : fpRegWrite_MEM;
-            csr_rdata_WB   <= csr_rdata_MEM;
+            rd_WB             <= rd_MEM;
+            ResultWB          <= Result_MEM_next;
+            fp_ResultWB_final <= fp_Result_MEM_next;
+            RegWrite_WB       <= trap_taken_MEM ? 1'b0 : RegWrite_MEM;
+            fpRegWrite_WB     <= trap_taken_MEM ? 1'b0 : fpRegWrite_MEM;
         end
-    end
-
-    // WB-Stage 64-bit Cache Lane Extraction & NaN-Boxing (Options 2B, 2D, 3A)
-    logic [31:0] load_word_WB;
-    logic [7:0]  load_byte_WB;
-    logic [15:0] load_half_WB;
-    logic [31:0] int_load_data_WB;
-    logic [63:0] fp_load_data_WB;
-
-    assign load_word_WB = alu_result_WB[2] ? ReadData_WB[63:32] : ReadData_WB[31:0];
-    always_comb begin
-        case (alu_result_WB[1:0])
-            2'b00: load_byte_WB = load_word_WB[7:0];
-            2'b01: load_byte_WB = load_word_WB[15:8];
-            2'b10: load_byte_WB = load_word_WB[23:16];
-            2'b11: load_byte_WB = load_word_WB[31:24];
-        endcase
-    end
-    assign load_half_WB = alu_result_WB[1] ? load_word_WB[31:16] : load_word_WB[15:0];
-
-    always_comb begin
-        case (funct3_WB)
-            3'b000:  int_load_data_WB = {{24{load_byte_WB[7]}}, load_byte_WB};   // LB
-            3'b001:  int_load_data_WB = {{16{load_half_WB[15]}}, load_half_WB};  // LH
-            3'b010:  int_load_data_WB = load_word_WB;                            // LW
-            3'b100:  int_load_data_WB = {24'b0, load_byte_WB};                   // LBU
-            3'b101:  int_load_data_WB = {16'b0, load_half_WB};                   // LHU
-            default: int_load_data_WB = load_word_WB;
-        endcase
-    end
-
-    // FLW (funct3=010): NaN-box 32-bit word into 64-bit FP register; FLD (funct3=011): full 64-bit
-    assign fp_load_data_WB   = (funct3_WB == 3'b010) ? {32'hFFFFFFFF, load_word_WB} : ReadData_WB;
-    assign fp_ResultWB_final = (ResultSrc_WB == 3'b001) ? fp_load_data_WB : fpu_ResultWB;
-
-    always_comb begin
-        case (ResultSrc_WB)
-            3'b000:  ResultWB = alu_result_WB;      // ALU / RV32M / AUIPC
-            3'b001:  ResultWB = int_load_data_WB;   // Memory Load (LB/LH/LW/LBU/LHU)
-            3'b010:  ResultWB = pc_plus_4_WB;       // Jump return
-            3'b011:  ResultWB = imm_WB;             // LUI passthrough
-            3'b100:  ResultWB = fpu_ResultWB[31:0]; // Int-destined FPU op (FEQ/FLT/FLE, FCVT.W*, FMV.X.W, FCLASS)
-            3'b101:  ResultWB = csr_rdata_WB;       // CSR read result
-            default: ResultWB = alu_result_WB;
-        endcase
     end
 
     // Hazard Unit

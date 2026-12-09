@@ -427,23 +427,23 @@ def _default_sram_floorplan(
         )
     if design_name in ("RISCV_SoC_Top", "RISCV_SoC_Top_PD", "RISCV_Core", "RISCV_Core_PD"):
         prefix = "u_riscv_core." if design_name.startswith("RISCV_SoC_Top") else ""
-        # Grouped, inward-facing SRAM floorplan on 2800 x 2600 um (7.28 mm^2) die:
-        #   - Sized to relieve Sky130 met1/met2 congestion on flat 173k-cell SoC (~24% stdcell util)
-        #     and reserve central core headroom for Phase 3 Sv32 TLB/PTW + Phase 4 OoO (RAT/ROB/RS/LSQ).
+        # Grouped, inward-facing SRAM floorplan on 2500 x 2400 um (6.00 mm^2) die:
+        #   - Sweet-spot die size: ~30% current stdcell util (0 GRT overflow) with ample headroom
+        #     for Phase 3 Sv32 TLB/PTW + Phase 4 OoO (RAT/ROB/RS/LSQ) while keeping wirelength tight.
         #   - South bay: All 5 L1D_Cache_64 macros with generous horizontal/vertical routing channels
         #     (Bottom row uses FS so South signal pins face North into core; second row uses N
         #     so South signal pins face South directly toward L1D Tag SRAM & Ways 0/1)
         #   - North edge: Both L1I_Cache macros centered in N (South signal pins face South into core)
         return (
-            [0.0, 0.0, 2800.0, 2600.0],
+            [0.0, 0.0, 2500.0, 2400.0],
             {
                 "sky130_sram_512b_1rw_32x128": {
                     f"{prefix}l1_icache_inst.gen_way[0].u_data_sram.u_sram_macro": {
-                        "location": [1030.0, 2350.0],
+                        "location": [880.0, 2150.0],
                         "orientation": "N",
                     },
                     f"{prefix}l1_icache_inst.gen_way[1].u_data_sram.u_sram_macro": {
-                        "location": [1450.0, 2350.0],
+                        "location": [1300.0, 2150.0],
                         "orientation": "N",
                     },
                 },
@@ -453,21 +453,21 @@ def _default_sram_floorplan(
                         "orientation": "FS",
                     },
                     f"{prefix}l1_dcache_inst.gen_way[1].u_data_sram.u_sram_macro": {
-                        "location": [2208.0, 40.0],
+                        "location": [1908.0, 40.0],
                         "orientation": "FS",
                     },
                     f"{prefix}l1_dcache_inst.gen_way[2].u_data_sram.u_sram_macro": {
-                        "location": [50.0, 500.0],
+                        "location": [50.0, 490.0],
                         "orientation": "N",
                     },
                     f"{prefix}l1_dcache_inst.gen_way[3].u_data_sram.u_sram_macro": {
-                        "location": [2208.0, 500.0],
+                        "location": [1908.0, 490.0],
                         "orientation": "N",
                     },
                 },
                 "sky130_sram_704b_1rw_88x64": {
                     f"{prefix}l1_dcache_inst.u_tag_sram.u_sram_macro": {
-                        "location": [1060.0, 40.0],
+                        "location": [912.0, 40.0],
                         "orientation": "FS",
                     },
                 },
