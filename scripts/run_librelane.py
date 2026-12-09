@@ -425,6 +425,26 @@ def _default_sram_floorplan(
                 },
             },
         )
+    if design_name in ("L2_Cache", "L2_Cache_PD"):
+        # 16 KB 4-way L2: 8x 2KB (64x256) data macros (~542 x 580 um est.) + 1x 88x256 tag macro
+        return (
+            [0.0, 0.0, 2600.0, 2100.0],
+            {
+                "sky130_sram_2kbyte_1rw_64x256": {
+                    "gen_way[0].gen_bank[0].u_data_sram.u_sram_macro": {"location": [40.0, 40.0], "orientation": "N"},
+                    "gen_way[0].gen_bank[1].u_data_sram.u_sram_macro": {"location": [680.0, 40.0], "orientation": "N"},
+                    "gen_way[1].gen_bank[0].u_data_sram.u_sram_macro": {"location": [1320.0, 40.0], "orientation": "N"},
+                    "gen_way[1].gen_bank[1].u_data_sram.u_sram_macro": {"location": [1960.0, 40.0], "orientation": "N"},
+                    "gen_way[2].gen_bank[0].u_data_sram.u_sram_macro": {"location": [40.0, 1420.0], "orientation": "N"},
+                    "gen_way[2].gen_bank[1].u_data_sram.u_sram_macro": {"location": [680.0, 1420.0], "orientation": "N"},
+                    "gen_way[3].gen_bank[0].u_data_sram.u_sram_macro": {"location": [1320.0, 1420.0], "orientation": "N"},
+                    "gen_way[3].gen_bank[1].u_data_sram.u_sram_macro": {"location": [1960.0, 1420.0], "orientation": "N"},
+                },
+                "sky130_sram_2816b_1rw_88x256": {
+                    "u_tag_sram.u_sram_macro": {"location": [900.0, 760.0], "orientation": "N"},
+                },
+            },
+        )
     if design_name in ("RISCV_SoC_Top", "RISCV_SoC_Top_PD", "RISCV_Core", "RISCV_Core_PD"):
         prefix = "u_riscv_core." if design_name.startswith("RISCV_SoC_Top") else ""
         # Grouped, inward-facing SRAM floorplan on 2500 x 2400 um (6.00 mm^2) die:
@@ -493,6 +513,8 @@ def resolve_sky130_sram_macros(
     used_32x128 = False
     used_64x128 = False
     used_88x64 = False
+    used_64x256 = False
+    used_88x256 = False
     updated_files: List[Path] = []
     for p in rtl_files:
         rp = p.resolve()
@@ -508,6 +530,10 @@ def resolve_sky130_sram_macros(
                 used_64x128 = True
             if re.search(r"\bsram_sp_88x64_wm4\b", text):
                 used_88x64 = True
+            if re.search(r"\bsram_sp_64x256_wm\b", text):
+                used_64x256 = True
+            if re.search(r"\bsram_sp_88x256_wm4\b", text):
+                used_88x256 = True
         except OSError:
             pass
 
@@ -518,6 +544,10 @@ def resolve_sky130_sram_macros(
         macro_specs.append("sky130_sram_1kbyte_1rw_64x128")
     if used_88x64:
         macro_specs.append("sky130_sram_704b_1rw_88x64")
+    if used_64x256:
+        macro_specs.append("sky130_sram_2kbyte_1rw_64x256")
+    if used_88x256:
+        macro_specs.append("sky130_sram_2816b_1rw_88x256")
 
     die_area, default_instances = _default_sram_floorplan(design_name)
     all_have_pg_shapes = True

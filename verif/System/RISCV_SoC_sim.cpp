@@ -30,6 +30,7 @@ void print_usage(const char* prog) {
               << "  --tohost <addr>      tohost word address (default: 0x8FFFFFF0)\n"
               << "  --max-cycles <N>     Watchdog cycle limit (default: 100000)\n"
               << "  --axi-mode <mode>    fast | slow_wr | rand_bp (default: fast)\n"
+              << "  --dram-latency <N>   Fixed DRAM first-beat read latency cycles (default: 0)\n"
               << "  --seed <val>         PRNG seed for AXI backpressure (default: 0x20261203)\n"
               << "  --vcd | --trace      Enable VCD waveform dump\n"
               << "  --vcd-file <path>    VCD output path (default: verif/System/RISCV_SoC_sim.vcd)\n"
@@ -55,6 +56,7 @@ int main(int argc, char** argv) {
     uint32_t    tohost_addr = 0x8FFFFFF0U;
     uint64_t    max_cycles  = 100000ULL;
     uint32_t    seed        = 0x20261203U;
+    int         dram_lat    = 0;
     bool        enable_vcd  = false;
     bool        axi_check   = true;
     std::string vcd_path    = "verif/System/RISCV_SoC_sim.vcd";
@@ -77,6 +79,8 @@ int main(int argc, char** argv) {
             max_cycles = static_cast<uint64_t>(std::stoull(argv[++i], nullptr, 0));
         } else if (arg == "--axi-mode" && i + 1 < argc) {
             axi_mode = parse_axi_mode(argv[++i]);
+        } else if (arg == "--dram-latency" && i + 1 < argc) {
+            dram_lat = std::stoi(argv[++i]);
         } else if (arg == "--seed" && i + 1 < argc) {
             seed = static_cast<uint32_t>(std::stoul(argv[++i], nullptr, 0));
         } else if (arg == "--vcd" || arg == "--trace") {
@@ -102,6 +106,7 @@ int main(int argc, char** argv) {
     auto*                          dut = sim.dut.get();
 
     dv::axi4::Axi4Slave32 ram(seed);
+    ram.read_latency_cycles = dram_lat;
     if (!hex_path.empty()) {
         if (!ram.mem.load_hex_words32(hex_path, base_addr)) {
             std::cerr << "ERROR: Failed to load hex file: " << hex_path << "\n";

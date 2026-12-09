@@ -1,0 +1,643 @@
+{
+  "module_name": "L2_Cache",
+  "unit_kind": "module",
+  "category": "Memory",
+  "source_file": "rtl/Memory/L2_Cache.sv",
+  "file_sha256": "255fce64f576f07d1a32d4e56e970c56ddc442b08831f507458ce41c7bd3a285",
+  "module_sha256": "0ce1d80aaa99cd0953e01ba9987f5eda076393bfe769c0b78fe5d20897ddcd26",
+  "last_updated": "2026-12-09 03:32 UTC",
+  "overview": "16 KB 4-way set-associative Unified Physically-Indexed Physically-Tagged (PIPT) write-back L2 cache with OpenRAM-backed data and tag arrays, 3-bit tree-PLRU replacement, a decoupled 1-entry 128-bit dirty Victim Buffer with read priority and same-address coherency guard, an optional Hardware One-Block-Lookahead (OBL) Tagged Prefetcher clamped to 4 KB physical page boundaries, and a Phase 5 dual-core snoop invalidation hook. Exposes a 64-bit AXI4 slave port toward AXI_Interconnect and a parameterized 32-bit (default) or 64-bit AXI4 master port toward external main memory.",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_SoC_Top",
+        "instance_name": "u_l2_cache"
+      }
+    ],
+    "submodules": [
+      {
+        "module_type": "sram_sp_88x256_wm4",
+        "instance_name": "u_tag_sram",
+        "description": "Single-port 256x88-bit Tag SRAM storing 4 ways x {coh_state[1:0], tag[19:0]} per set with 4-bit per-way write mask."
+      },
+      {
+        "module_type": "sram_sp_64x256_wm",
+        "instance_name": "u_data_sram",
+        "description": "8x single-port 256x64-bit byte-masked Data SRAMs (4 ways x 2 banks: Bank 0 = line[63:0], Bank 1 = line[127:64], indexed by set[7:0]) enabling single-cycle parallel 128-bit line access."
+      }
+    ]
+  },
+  "parameters": [
+    {
+      "name": "ADDR_WIDTH",
+      "kind": "parameter",
+      "type": "int",
+      "default": "32",
+      "description": "Physical address width in bits (32-bit PA: tag[31:12], set[11:4], byte offset[3:0])."
+    },
+    {
+      "name": "S_DATA_WIDTH",
+      "kind": "parameter",
+      "type": "int",
+      "default": "64",
+      "description": "Core-side AXI4 slave data width in bits (fixed 64-bit native connection to AXI_Interconnect)."
+    },
+    {
+      "name": "M_DATA_WIDTH",
+      "kind": "parameter",
+      "type": "int",
+      "default": "32",
+      "description": "DRAM-side AXI4 master data width in bits (32-bit default for 4-beat 16B line transfers, or 64-bit for 2-beat transfers)."
+    },
+    {
+      "name": "ENABLE_OBL_PREFETCH",
+      "kind": "parameter",
+      "type": "bit",
+      "default": "1'b1",
+      "description": "Enables (1) or disables (0) the Hardware One-Block-Lookahead (OBL) Tagged Prefetcher."
+    },
+    {
+      "name": "SETS",
+      "kind": "localparam",
+      "type": "int",
+      "default": "256",
+      "description": "Number of cache sets (256 sets x 4 ways x 16 B = 16 KB)."
+    },
+    {
+      "name": "WAYS",
+      "kind": "localparam",
+      "type": "int",
+      "default": "4",
+      "description": "Set associativity (4 ways per set)."
+    },
+    {
+      "name": "LINE_BYTES",
+      "kind": "localparam",
+      "type": "int",
+      "default": "16",
+      "description": "Cache line size in bytes (16 bytes, matching L1I and L1D)."
+    },
+    {
+      "name": "LINE_BITS",
+      "kind": "localparam",
+      "type": "int",
+      "default": "LINE_BYTES * 8",
+      "description": "Cache line size in bits (128 bits)."
+    },
+    {
+      "name": "INDEX_BITS",
+      "kind": "localparam",
+      "type": "int",
+      "default": "8",
+      "description": "Set index bit width ($clog2(256) = 8, address bits [11:4])."
+    },
+    {
+      "name": "OFFSET_BITS",
+      "kind": "localparam",
+      "type": "int",
+      "default": "4",
+      "description": "Byte offset bit width within a 16-byte line ($clog2(16) = 4, address bits [3:0])."
+    },
+    {
+      "name": "TAG_BITS",
+      "kind": "localparam",
+      "type": "int",
+      "default": "20",
+      "description": "Physical tag bit width (32 - 8 - 4 = 20, address bits [31:12])."
+    },
+    {
+      "name": "M_BEATS",
+      "kind": "localparam",
+      "type": "int",
+      "default": "LINE_BITS / M_DATA_WIDTH",
+      "description": "Number of DRAM-side AXI4 beats per 16-byte cache line (4 for 32-bit, 2 for 64-bit)."
+    },
+    {
+      "name": "M_BEAT_W",
+      "kind": "localparam",
+      "type": "int",
+      "default": "(M_BEATS > 1) ? $clog2(M_BEATS) : 1",
+      "description": "Bit width of DRAM-side AXI4 beat counters."
+    },
+    {
+      "name": "M_AXSIZE",
+      "kind": "localparam",
+      "type": "logic [2:0]",
+      "default": "(M_DATA_WIDTH == 64) ? 3'b011 : 3'b010",
+      "description": "AXI4 ARSIZE/AWSIZE encoding for DRAM-side transfers (3'b010 = 4B, 3'b011 = 8B)."
+    }
+  ],
+  "custom_types": [
+    {
+      "name": "state_t",
+      "kind": "enum",
+      "definition": "enum logic [3:0] { S_IDLE, S_W_RECV, S_TAG_CHECK, S_WRITE_HIT, S_MISS_PREP, S_REFILL_AR, S_REFILL_R, S_ALLOCATE, S_R_RESP, S_B_RESP }",
+      "description": "Main L2 cache controller FSM states handling demand reads/writes, OBL prefetches, snoop invalidations, and DRAM refills."
+    },
+    {
+      "name": "vb_state_t",
+      "kind": "enum",
+      "definition": "enum logic [1:0] { VB_IDLE, VB_AW, VB_W, VB_B }",
+      "description": "Decoupled 1-entry 128-bit dirty Victim Buffer FSM states draining evicted dirty lines to external main memory."
+    }
+  ],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock (rising-edge triggered)."
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Synchronous active-high reset; clears all valid/dirty/prefetched/PLRU metadata, victim buffer, and FSMs."
+    },
+    {
+      "name": "s_axi_araddr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[ADDR_WIDTH-1:0]",
+      "description": "Core-side AXI4 read address (tag[31:12], set[11:4], starting 64b bank[3])."
+    },
+    {
+      "name": "s_axi_arlen",
+      "direction": "input",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": "Core-side AXI4 read burst length minus 1 (0 = 1 beat 64b, 1 = 2 beats 128b within a 16B line)."
+    },
+    {
+      "name": "s_axi_arvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Core-side AXI4 read address valid."
+    },
+    {
+      "name": "s_axi_arready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Core-side AXI4 read address ready; high in S_IDLE when no snoop invalidation is pending."
+    },
+    {
+      "name": "s_axi_rdata",
+      "direction": "output",
+      "type": "logic",
+      "width": "[S_DATA_WIDTH-1:0]",
+      "description": "Core-side AXI4 64-bit read data beat selected by (req_word_off ^ r_beat_cnt)."
+    },
+    {
+      "name": "s_axi_rresp",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Core-side AXI4 read response (2'b00 OKAY, or latched non-OKAY m_axi_rresp on refill bus fault)."
+    },
+    {
+      "name": "s_axi_rlast",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Core-side AXI4 read last beat indicator."
+    },
+    {
+      "name": "s_axi_rvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Core-side AXI4 read data valid (asserted in S_R_RESP)."
+    },
+    {
+      "name": "s_axi_rready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Core-side AXI4 read data ready."
+    },
+    {
+      "name": "s_axi_awaddr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[ADDR_WIDTH-1:0]",
+      "description": "Core-side AXI4 write address (tag[31:12], set[11:4], starting 64b bank[3])."
+    },
+    {
+      "name": "s_axi_awlen",
+      "direction": "input",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": "Core-side AXI4 write burst length minus 1 (0 = 1 beat 64b, 1 = 2 beats 128b line writeback)."
+    },
+    {
+      "name": "s_axi_awvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Core-side AXI4 write address valid."
+    },
+    {
+      "name": "s_axi_awready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Core-side AXI4 write address ready; high in S_IDLE when no snoop invalidation or AR request is pending."
+    },
+    {
+      "name": "s_axi_wdata",
+      "direction": "input",
+      "type": "logic",
+      "width": "[S_DATA_WIDTH-1:0]",
+      "description": "Core-side AXI4 64-bit write data beat."
+    },
+    {
+      "name": "s_axi_wstrb",
+      "direction": "input",
+      "type": "logic",
+      "width": "[(S_DATA_WIDTH/8)-1:0]",
+      "description": "Core-side AXI4 8-bit per-byte write strobe."
+    },
+    {
+      "name": "s_axi_wlast",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Core-side AXI4 write last beat indicator."
+    },
+    {
+      "name": "s_axi_wvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Core-side AXI4 write data valid."
+    },
+    {
+      "name": "s_axi_wready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Core-side AXI4 write data ready (asserted in S_W_RECV)."
+    },
+    {
+      "name": "s_axi_bresp",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Core-side AXI4 write response (2'b00 OKAY, or latched non-OKAY m_axi_rresp if partial write-miss refill faults)."
+    },
+    {
+      "name": "s_axi_bvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Core-side AXI4 write response valid (asserted in S_B_RESP)."
+    },
+    {
+      "name": "s_axi_bready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Core-side AXI4 write response ready."
+    },
+    {
+      "name": "m_axi_araddr",
+      "direction": "output",
+      "type": "logic",
+      "width": "[ADDR_WIDTH-1:0]",
+      "description": "DRAM-side AXI4 16-byte aligned line refill address ({req_tag, req_set, 4'b0000})."
+    },
+    {
+      "name": "m_axi_arlen",
+      "direction": "output",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": "DRAM-side AXI4 read burst length minus 1 (M_BEATS - 1: 3 for 32-bit, 1 for 64-bit)."
+    },
+    {
+      "name": "m_axi_arsize",
+      "direction": "output",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "DRAM-side AXI4 read transfer size (M_AXSIZE: 3'b010 for 32-bit, 3'b011 for 64-bit)."
+    },
+    {
+      "name": "m_axi_arburst",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "DRAM-side AXI4 read burst type (always 2'b01 INCR)."
+    },
+    {
+      "name": "m_axi_arvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "DRAM-side AXI4 read address valid (asserted in S_REFILL_AR)."
+    },
+    {
+      "name": "m_axi_arready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "DRAM-side AXI4 read address ready."
+    },
+    {
+      "name": "m_axi_rdata",
+      "direction": "input",
+      "type": "logic",
+      "width": "[M_DATA_WIDTH-1:0]",
+      "description": "DRAM-side AXI4 refill read data beat."
+    },
+    {
+      "name": "m_axi_rresp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "DRAM-side AXI4 refill read response; any non-OKAY beat suppresses cache allocation and propagates to core."
+    },
+    {
+      "name": "m_axi_rlast",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "DRAM-side AXI4 refill last beat indicator."
+    },
+    {
+      "name": "m_axi_rvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "DRAM-side AXI4 refill read data valid."
+    },
+    {
+      "name": "m_axi_rready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "DRAM-side AXI4 refill read data ready (asserted in S_REFILL_R)."
+    },
+    {
+      "name": "m_axi_awaddr",
+      "direction": "output",
+      "type": "logic",
+      "width": "[ADDR_WIDTH-1:0]",
+      "description": "DRAM-side AXI4 16-byte aligned dirty victim writeback address from Victim Buffer."
+    },
+    {
+      "name": "m_axi_awlen",
+      "direction": "output",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": "DRAM-side AXI4 writeback burst length minus 1 (M_BEATS - 1)."
+    },
+    {
+      "name": "m_axi_awsize",
+      "direction": "output",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "DRAM-side AXI4 writeback transfer size (M_AXSIZE)."
+    },
+    {
+      "name": "m_axi_awburst",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "DRAM-side AXI4 writeback burst type (always 2'b01 INCR)."
+    },
+    {
+      "name": "m_axi_awvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "DRAM-side AXI4 writeback address valid (asserted in VB_AW)."
+    },
+    {
+      "name": "m_axi_awready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "DRAM-side AXI4 writeback address ready."
+    },
+    {
+      "name": "m_axi_wdata",
+      "direction": "output",
+      "type": "logic",
+      "width": "[M_DATA_WIDTH-1:0]",
+      "description": "DRAM-side AXI4 writeback data beat sourced from Victim Buffer."
+    },
+    {
+      "name": "m_axi_wstrb",
+      "direction": "output",
+      "type": "logic",
+      "width": "[(M_DATA_WIDTH/8)-1:0]",
+      "description": "DRAM-side AXI4 writeback byte strobes (always all-1s for full 16-byte line writebacks)."
+    },
+    {
+      "name": "m_axi_wlast",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "DRAM-side AXI4 writeback last beat indicator."
+    },
+    {
+      "name": "m_axi_wvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "DRAM-side AXI4 writeback data valid (asserted in VB_W)."
+    },
+    {
+      "name": "m_axi_wready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "DRAM-side AXI4 writeback data ready."
+    },
+    {
+      "name": "m_axi_bresp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "DRAM-side AXI4 writeback response."
+    },
+    {
+      "name": "m_axi_bvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "DRAM-side AXI4 writeback response valid."
+    },
+    {
+      "name": "m_axi_bready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "DRAM-side AXI4 writeback response ready (asserted in VB_B)."
+    },
+    {
+      "name": "snoop_inval_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Optional Phase 5 coherence snoop invalidation request valid (highest priority in S_IDLE; tie 0 in single-core)."
+    },
+    {
+      "name": "snoop_inval_addr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[ADDR_WIDTH-1:0]",
+      "description": "Physical line address to invalidate (and flush via Victim Buffer if dirty) on snoop_inval_valid."
+    },
+    {
+      "name": "snoop_inval_ready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Ready strobe indicating acceptance of snoop_inval_valid (asserted in S_IDLE)."
+    },
+    {
+      "name": "perf_l2_hit_pulse",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "1-cycle registered pulse asserted on every demand read or write hit in S_TAG_CHECK."
+    },
+    {
+      "name": "perf_l2_miss_pulse",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "1-cycle registered pulse asserted on every demand read or write miss in S_TAG_CHECK."
+    },
+    {
+      "name": "perf_l2_prefetch_pulse",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "1-cycle registered pulse asserted when an OBL prefetch line is allocated into L2."
+    }
+  ],
+  "state_machines": [
+    {
+      "name": "state_t",
+      "state_enum": "enum logic [3:0] { S_IDLE, S_W_RECV, S_TAG_CHECK, S_WRITE_HIT, S_MISS_PREP, S_REFILL_AR, S_REFILL_R, S_ALLOCATE, S_R_RESP, S_B_RESP }",
+      "summary": "Main 10-state L2 cache controller FSM coordinating core-side AXI4 reads/writes, snoop invalidations, OBL tagged prefetches, synchronous SRAM lookup/allocation, and DRAM refills.",
+      "states": [
+        {
+          "name": "S_IDLE",
+          "encoding": "0",
+          "behavior": "Accepts requests in strict priority order: snoop_inval_valid > s_axi_arvalid > s_axi_awvalid > pending OBL prefetch (pf_pending). Immediately launches synchronous Tag + Data SRAM read for snoop, AR, or prefetch.",
+          "transitions": "-> S_TAG_CHECK on snoop/AR/prefetch; -> S_W_RECV on AW handshake."
+        },
+        {
+          "name": "S_W_RECV",
+          "encoding": "1",
+          "behavior": "Accepts 1 or 2 64-bit write beats on s_axi_w* into wr_buf_data[127:0] and wr_buf_strb[15:0], starting at bank s_axi_awaddr[3] and toggling per beat. Launches synchronous Tag + Data SRAM read on s_axi_wlast handshake.",
+          "transitions": "-> S_TAG_CHECK when s_axi_wvalid && s_axi_wlast."
+        },
+        {
+          "name": "S_TAG_CHECK",
+          "encoding": "2",
+          "behavior": "Evaluates 4-way tag comparison against synchronous Tag SRAM output and computes PLRU victim way. Updates PLRU and OBL prefetch queue on demand hits (to prefetched lines) and demand misses (clamped to req_set != 8'hFF). Latches 128-bit read data on read hit or victim line on miss.",
+          "transitions": "Snoop: -> S_MISS_PREP (dirty hit) or S_IDLE; Prefetch: -> S_IDLE (hit) or S_MISS_PREP (miss); Demand Hit: -> S_R_RESP (read) or S_WRITE_HIT (write); Demand Miss: -> S_MISS_PREP."
+        },
+        {
+          "name": "S_WRITE_HIT",
+          "encoding": "3",
+          "behavior": "Writes modified bytes from wr_buf_data/wr_buf_strb into Bank 0 and/or Bank 1 of sel_way_q in a single cycle (breaking Tag-SRAM-to-Data-SRAM combinational timing).",
+          "transitions": "-> S_B_RESP unconditionally."
+        },
+        {
+          "name": "S_MISS_PREP",
+          "encoding": "4",
+          "behavior": "If victim_dirty_q is set, waits for !vb_valid and pushes the 128-bit dirty victim into the Victim Buffer. Then waits for !vb_addr_conflict (if target line is draining in VB) before proceeding.",
+          "transitions": "Snoop -> S_IDLE after VB push; Full-line write miss (wr_buf_strb == 16'hFFFF) -> S_ALLOCATE directly (skipping DRAM read); Otherwise -> S_REFILL_AR."
+        },
+        {
+          "name": "S_REFILL_AR",
+          "encoding": "5",
+          "behavior": "Drives 16-byte aligned m_axi_arvalid/araddr/arlen/arsize/arburst to external DRAM.",
+          "transitions": "-> S_REFILL_R when m_axi_arready is sampled high."
+        },
+        {
+          "name": "S_REFILL_R",
+          "encoding": "6",
+          "behavior": "Receives M_BEATS refill beats into refill_buf[127:0] and latches first non-OKAY m_axi_rresp if any beat faults.",
+          "transitions": "On m_axi_rvalid && m_axi_rlast: if refill error, suppresses allocation and -> S_IDLE (prefetch), S_B_RESP (write), or S_R_RESP (read); else -> S_ALLOCATE."
+        },
+        {
+          "name": "S_ALLOCATE",
+          "encoding": "7",
+          "behavior": "Writes merged 128-bit alloc_line into Bank 0/1 of sel_way_q and {2'b00, req_tag} into u_tag_sram in 1 cycle; sets valid=1, dirty=req_is_write, prefetched=req_is_prefetch, and updates PLRU.",
+          "transitions": "-> S_IDLE (prefetch), S_B_RESP (write), or S_R_RESP (demand read)."
+        },
+        {
+          "name": "S_R_RESP",
+          "encoding": "8",
+          "behavior": "Streams 1 or 2 registered 64-bit beats from resp_line onto s_axi_rdata/rresp/rlast/rvalid.",
+          "transitions": "-> S_IDLE when s_axi_rready completes the final beat (r_beat_cnt == req_len[0])."
+        },
+        {
+          "name": "S_B_RESP",
+          "encoding": "9",
+          "behavior": "Asserts s_axi_bvalid with resp_err on the core-side write response channel.",
+          "transitions": "-> S_IDLE when s_axi_bready is sampled high."
+        }
+      ]
+    },
+    {
+      "name": "vb_state_t",
+      "state_enum": "enum logic [1:0] { VB_IDLE, VB_AW, VB_W, VB_B }",
+      "summary": "Independent 4-state Victim Buffer FSM draining evicted 128-bit dirty lines to DRAM over m_axi_aw/w/b concurrently with L2 refills.",
+      "states": [
+        {
+          "name": "VB_IDLE",
+          "encoding": "0",
+          "behavior": "Waits for push_vb_now from S_MISS_PREP; latches 16B-aligned victim address and 128-bit data into vb_addr/vb_data and sets vb_valid=1.",
+          "transitions": "-> VB_AW on push_vb_now."
+        },
+        {
+          "name": "VB_AW",
+          "encoding": "1",
+          "behavior": "Drives m_axi_awvalid/awaddr/awlen/awsize/awburst to external DRAM.",
+          "transitions": "-> VB_W when m_axi_awready is sampled high."
+        },
+        {
+          "name": "VB_W",
+          "encoding": "2",
+          "behavior": "Streams M_BEATS beats from vb_data onto m_axi_wdata with full byte strobes and asserts m_axi_wlast on final beat.",
+          "transitions": "-> VB_B when m_axi_wready && m_axi_wlast."
+        },
+        {
+          "name": "VB_B",
+          "encoding": "3",
+          "behavior": "Asserts m_axi_bready and waits for DRAM write response.",
+          "transitions": "-> VB_IDLE and clears vb_valid=0 when m_axi_bvalid is sampled high."
+        }
+      ]
+    }
+  ],
+  "datapath_and_logic": [
+    {
+      "section": "Address Breakdown & Dual-Bank 128-Bit SRAM Organization",
+      "description": "32-bit physical addresses are sliced into tag[31:12] (20 bits), set index[11:4] (8 bits, 256 sets), 64-bit bank select[3], and byte offset[2:0]. Each of the 4 ways comprises two 256x64-bit OpenRAM banks (Bank 0 = [63:0], Bank 1 = [127:64]) indexed by set[7:0], allowing all 128 bits of all 4 ways to be read in parallel in 1 cycle during lookup and written in 1 cycle during allocation."
+    },
+    {
+      "section": "Tree-PLRU Replacement & Full-Line Write-Miss Optimization",
+      "description": "Invalid ways (lowest index 0..3) are allocated first; once all 4 ways are valid, 3-bit binary Tree-PLRU selects the victim way. Full-line write misses (wr_buf_strb == 16'hFFFF, e.g. L1D dirty writebacks) skip the DRAM read refill and directly allocate the 128-bit write buffer after evicting any dirty victim and resolving VB address conflicts. Partial-line write misses refill from DRAM and byte-merge wr_buf_data via wr_buf_strb."
+    },
+    {
+      "section": "Hardware OBL Tagged Prefetcher (4 KB Page-Clamped)",
+      "description": "When ENABLE_OBL_PREFETCH=1, any demand miss or first demand hit to a line with prefetched[way][set]==1 (which clears the tag bit) enqueues a 1-entry pending prefetch for {req_tag, req_set + 8'd1} provided req_set != 8'hFF (preventing cross-page prefetches past 4 KB physical page boundaries). Prefetches launch only when S_IDLE has no pending snoop, AR, or AW request, silently drop on hit or DRAM error, and allocate with dirty=0 and prefetched=1."
+    },
+    {
+      "section": "Decoupled Victim Buffer & Coherency Guard",
+      "description": "Dirty evictions are buffered in a 1-entry 128-bit Victim Buffer that drains over m_axi_aw/w/b concurrently with demand refills on m_axi_ar/r. A same-address coherency guard (vb_addr_conflict = vb_valid && vb_addr == req_line_addr) stalls S_MISS_PREP until the Victim Buffer finishes draining to DRAM, guaranteeing read-after-eviction consistency."
+    }
+  ],
+  "documented_sha256": "0ce1d80aaa99cd0953e01ba9987f5eda076393bfe769c0b78fe5d20897ddcd26"
+}

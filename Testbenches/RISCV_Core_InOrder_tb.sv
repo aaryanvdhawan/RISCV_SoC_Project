@@ -78,6 +78,9 @@ module RISCV_Core_tb;
     );
 
     // 3. Instantiations
+    axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(64)) core_mainmem_bus();
+    logic l2_snoop_rdy_unused, l2_hit_unused, l2_miss_unused, l2_pf_unused;
+
     RISCV_Core dut (
         .clk(clk),
         .reset(reset),
@@ -93,7 +96,69 @@ module RISCV_Core_tb;
         .ext_gpio_bus(gpio_bus.master),
         .ext_timer_bus(timer_bus.master),
         .ext_spi_bus(spi_bus.master),
-        .ext_mainmem_bus(mainmem_bus.master)
+        .ext_mainmem_bus(core_mainmem_bus.master)
+    );
+
+    L2_Cache #(
+        .ADDR_WIDTH          (32),
+        .S_DATA_WIDTH        (64),
+        .M_DATA_WIDTH        (32),
+        .ENABLE_OBL_PREFETCH (1'b1)
+    ) u_l2_cache (
+        .clk                    (clk),
+        .reset                  (reset),
+        .s_axi_araddr           (core_mainmem_bus.araddr),
+        .s_axi_arlen            (core_mainmem_bus.arlen),
+        .s_axi_arvalid          (core_mainmem_bus.arvalid),
+        .s_axi_arready          (core_mainmem_bus.arready),
+        .s_axi_rdata            (core_mainmem_bus.rdata),
+        .s_axi_rresp            (core_mainmem_bus.rresp),
+        .s_axi_rlast            (core_mainmem_bus.rlast),
+        .s_axi_rvalid           (core_mainmem_bus.rvalid),
+        .s_axi_rready           (core_mainmem_bus.rready),
+        .s_axi_awaddr           (core_mainmem_bus.awaddr),
+        .s_axi_awlen            (core_mainmem_bus.awlen),
+        .s_axi_awvalid          (core_mainmem_bus.awvalid),
+        .s_axi_awready          (core_mainmem_bus.awready),
+        .s_axi_wdata            (core_mainmem_bus.wdata),
+        .s_axi_wstrb            (core_mainmem_bus.wstrb),
+        .s_axi_wlast            (core_mainmem_bus.wlast),
+        .s_axi_wvalid           (core_mainmem_bus.wvalid),
+        .s_axi_wready           (core_mainmem_bus.wready),
+        .s_axi_bresp            (core_mainmem_bus.bresp),
+        .s_axi_bvalid           (core_mainmem_bus.bvalid),
+        .s_axi_bready           (core_mainmem_bus.bready),
+        .m_axi_araddr           (mainmem_bus.araddr),
+        .m_axi_arlen            (mainmem_bus.arlen),
+        .m_axi_arsize           (mainmem_bus.arsize),
+        .m_axi_arburst          (mainmem_bus.arburst),
+        .m_axi_arvalid          (mainmem_bus.arvalid),
+        .m_axi_arready          (mainmem_bus.arready),
+        .m_axi_rdata            (mainmem_bus.rdata),
+        .m_axi_rresp            (mainmem_bus.rresp),
+        .m_axi_rlast            (mainmem_bus.rlast),
+        .m_axi_rvalid           (mainmem_bus.rvalid),
+        .m_axi_rready           (mainmem_bus.rready),
+        .m_axi_awaddr           (mainmem_bus.awaddr),
+        .m_axi_awlen            (mainmem_bus.awlen),
+        .m_axi_awsize           (mainmem_bus.awsize),
+        .m_axi_awburst          (mainmem_bus.awburst),
+        .m_axi_awvalid          (mainmem_bus.awvalid),
+        .m_axi_awready          (mainmem_bus.awready),
+        .m_axi_wdata            (mainmem_bus.wdata),
+        .m_axi_wstrb            (mainmem_bus.wstrb),
+        .m_axi_wlast            (mainmem_bus.wlast),
+        .m_axi_wvalid           (mainmem_bus.wvalid),
+        .m_axi_wready           (mainmem_bus.wready),
+        .m_axi_bresp            (mainmem_bus.bresp),
+        .m_axi_bvalid           (mainmem_bus.bvalid),
+        .m_axi_bready           (mainmem_bus.bready),
+        .snoop_inval_valid      (1'b0),
+        .snoop_inval_addr       (32'h0),
+        .snoop_inval_ready      (l2_snoop_rdy_unused),
+        .perf_l2_hit_pulse      (l2_hit_unused),
+        .perf_l2_miss_pulse     (l2_miss_unused),
+        .perf_l2_prefetch_pulse (l2_pf_unused)
     );
 
     Dummy_AXI_RAM dummy_ram (
@@ -166,13 +231,16 @@ module RISCV_Core_tb;
         $display("       VERIFYING MEMORY SUBSYSTEM       ");
         $display("----------------------------------------");
 
-        // --- 4. Verify Cache Eviction (Way 0) via AXI RAM ---
-        // Address 0x8000_0000 maps to word 0 in dummy RAM.
-        // The 5th write should have evicted Way 0, writing -14 to main memory.
-        if (dummy_ram.memory[0] === 32'hFFFFFFF2) begin
-            $display("PASS: Cache Eviction Successful! -14 written to AXI RAM.");
+        // --- 4. Verify L1D Cache Eviction (Way 0) absorbed dirty into Unified L2_Cache ---
+        // Address 0x8000_0000 maps to L2 set 0, way 0 (write-back L2 absorbs the L1D eviction).
+        // The 5th write should have evicted L1D Way 0, writing -14 (0xFFFFFFF2) into L2_Cache.
+        if (u_l2_cache.valid[0][0] && u_l2_cache.dirty[0][0] &&
+            u_l2_cache.gen_way[0].gen_bank[0].u_data_sram.mem[8'd0][31:0] === 32'hFFFFFFF2) begin
+            $display("PASS: L1D Cache Eviction Successful! -14 absorbed dirty into L2_Cache Way 0 Set 0.");
         end else begin
-            $error("FAIL: Eviction missed! Expected FFFFFFF2 at AXI RAM index 0, got %h", dummy_ram.memory[0]);
+            $error("FAIL: L1D->L2 eviction missed! Expected FFFFFFF2 dirty in L2 Way 0 Set 0, got valid=%b dirty=%b data=%h",
+                   u_l2_cache.valid[0][0], u_l2_cache.dirty[0][0],
+                   u_l2_cache.gen_way[0].gen_bank[0].u_data_sram.mem[8'd0][31:0]);
         end
 
         // --- 5. Verify Internal Cache State (Ways 1, 2) ---
@@ -307,17 +375,25 @@ module RISCV_Core_tb;
                     dut.csr_file.fflags_q, dut.pc_IF);
         end
 
-        // --- 12B. Verify Full 16-Byte (64b<->32b AXI) Eviction & Refill in MainMem (0x8000_0040..4F) ---
-        // Word indices 16..19 correspond to byte addresses 0x8000_0040, 0x44, 0x48, 0x4C
-        if (dummy_ram.memory[16] === 32'h41380000 && // [0x40] 11.5f (beat 0 low)
-            dummy_ram.memory[17] === 32'hC0E00000 && // [0x44] -7.0f (beat 0 high)
-            dummy_ram.memory[18] === 32'h00000000 && // [0x48] 101.5 low  (beat 1 low)
-            dummy_ram.memory[19] === 32'h40596000) begin // [0x4C] 101.5 high (beat 1 high)
-            $display("PASS: Full 16-Byte 64b<->32b AXI Eviction & Refill Verified! RAM[0x40..4C] = %h, %h, %h, %h.",
-                    dummy_ram.memory[16], dummy_ram.memory[17], dummy_ram.memory[18], dummy_ram.memory[19]);
+        // --- 12B. Verify Full 16-Byte L1D->L2 64-bit Eviction & Refill (0x8000_0040..4F -> L2 Set 4) ---
+        // L2 Set 4 Way 0 holds the 16-byte dirty line absorbed from L1D writeback.
+        if (u_l2_cache.valid[0][4] && u_l2_cache.dirty[0][4] &&
+            u_l2_cache.gen_way[0].gen_bank[0].u_data_sram.mem[8'd4][31:0]  === 32'h41380000 && // [0x40] 11.5f (beat 0 low)
+            u_l2_cache.gen_way[0].gen_bank[0].u_data_sram.mem[8'd4][63:32] === 32'hC0E00000 && // [0x44] -7.0f (beat 0 high)
+            u_l2_cache.gen_way[0].gen_bank[1].u_data_sram.mem[8'd4][31:0]  === 32'h00000000 && // [0x48] 101.5 low  (beat 1 low)
+            u_l2_cache.gen_way[0].gen_bank[1].u_data_sram.mem[8'd4][63:32] === 32'h40596000) begin // [0x4C] 101.5 high (beat 1 high)
+            $display("PASS: Full 16-Byte L1D->L2 64-bit Eviction & Refill Verified! L2[0x40..4C] = %h, %h, %h, %h.",
+                    u_l2_cache.gen_way[0].gen_bank[0].u_data_sram.mem[8'd4][31:0],
+                    u_l2_cache.gen_way[0].gen_bank[0].u_data_sram.mem[8'd4][63:32],
+                    u_l2_cache.gen_way[0].gen_bank[1].u_data_sram.mem[8'd4][31:0],
+                    u_l2_cache.gen_way[0].gen_bank[1].u_data_sram.mem[8'd4][63:32]);
         end else begin
-            $error("FAIL: 16-Byte AXI Eviction mismatch! RAM[0x40..4C] = %h, %h, %h, %h (Expected 41380000, C0E00000, 00000000, 40596000)",
-                    dummy_ram.memory[16], dummy_ram.memory[17], dummy_ram.memory[18], dummy_ram.memory[19]);
+            $error("FAIL: 16-Byte L1D->L2 Eviction mismatch! valid=%b dirty=%b L2[0x40..4C] = %h, %h, %h, %h (Expected 41380000, C0E00000, 00000000, 40596000)",
+                    u_l2_cache.valid[0][4], u_l2_cache.dirty[0][4],
+                    u_l2_cache.gen_way[0].gen_bank[0].u_data_sram.mem[8'd4][31:0],
+                    u_l2_cache.gen_way[0].gen_bank[0].u_data_sram.mem[8'd4][63:32],
+                    u_l2_cache.gen_way[0].gen_bank[1].u_data_sram.mem[8'd4][31:0],
+                    u_l2_cache.gen_way[0].gen_bank[1].u_data_sram.mem[8'd4][63:32]);
         end
 
         // --- 13. Verify FP Forwarding, Multi-Hazard Stress & Special-Value Suite (Set 5: 0x8000_0050..5F) ---

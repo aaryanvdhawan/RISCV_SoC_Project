@@ -259,6 +259,7 @@ public:
     uint32_t rd_addr         = 0;
     uint8_t  rd_beat         = 0, rd_len = 0;
     int      rd_delay        = 0;
+    int      read_latency_cycles = 0; // Configurable first-beat DRAM read latency (AMAT benchmarks)
 
     WrState  wr_state        = WR_IDLE;
     AxiMode  wr_latched_mode = AXI_FAST;
@@ -330,7 +331,7 @@ public:
                 rd_addr  = dut->m_axi_araddr;
                 rd_len   = dut->m_axi_arlen;
                 rd_beat  = 0;
-                rd_delay = rd_bp ? static_cast<int>(rng() % 2) : 0;
+                rd_delay = read_latency_cycles + (rd_bp ? static_cast<int>(rng() % 2) : 0);
                 rd_state = (rd_delay > 0) ? RD_WAIT : RD_BURST;
             }
         } else if (rd_state == RD_WAIT) {
@@ -397,6 +398,7 @@ public:
     uint32_t rd_addr         = 0;
     uint8_t  rd_beat         = 0, rd_len = 0;
     int      rd_delay        = 0;
+    int      read_latency_cycles = 0; // Configurable first-beat DRAM read latency (AMAT benchmarks)
 
     WrState  wr_state        = WR_IDLE;
     AxiMode  wr_latched_mode = AXI_FAST;
@@ -468,7 +470,7 @@ public:
                 rd_addr  = dut->m_axi_araddr;
                 rd_len   = dut->m_axi_arlen;
                 rd_beat  = 0;
-                rd_delay = rd_bp ? static_cast<int>(rng() % 2) : 0;
+                rd_delay = read_latency_cycles + (rd_bp ? static_cast<int>(rng() % 2) : 0);
                 rd_state = (rd_delay > 0) ? RD_WAIT : RD_BURST;
             }
         } else if (rd_state == RD_WAIT) {

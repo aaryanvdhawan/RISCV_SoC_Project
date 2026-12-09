@@ -1,0 +1,80 @@
+{
+  "module_name": "sram_sp_64x256_wm",
+  "unit_kind": "module",
+  "category": "Memory",
+  "source_file": "rtl/Memory/sram_macros_behav.sv",
+  "file_sha256": "0bc5de5a0557aedf06e87804b9fbec5d95aa3707eb31ad164d84974c55d54045",
+  "module_sha256": "0b0a3113549502d09afc58c703e1435092c188abe57458015ac4bb9e73fce1db",
+  "last_updated": "2026-12-09 03:32 UTC",
+  "overview": "PDK-independent behavioral model of a single-port 2 KB (256 x 64-bit) synchronous byte-write-masked SRAM macro used for L2_Cache data banks. Swapped automatically for sky130_sram_2kbyte_1rw_64x256 during Sky130 LibreLane physical synthesis.",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "L2_Cache",
+        "instance_name": "u_data_sram"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [],
+  "custom_types": [],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Synchronous SRAM clock (rising-edge triggered)."
+    },
+    {
+      "name": "cs_n",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-low chip select"
+    },
+    {
+      "name": "we_n",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-low write enable (0 = write, 1 = read)"
+    },
+    {
+      "name": "wmask",
+      "direction": "input",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": "Active-high per-byte write mask"
+    },
+    {
+      "name": "addr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": "8-bit set address (256 sets)"
+    },
+    {
+      "name": "din",
+      "direction": "input",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": "64-bit write data"
+    },
+    {
+      "name": "dout",
+      "direction": "output",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": "64-bit synchronous read data"
+    }
+  ],
+  "state_machines": [],
+  "datapath_and_logic": [
+    {
+      "section": "Synchronous 1RW Byte-Masked Array",
+      "description": "On posedge clk when !cs_n: if !we_n, writes each byte b in 0..7 where wmask[b] is 1 into mem[addr]; if we_n is 1, latches mem[addr] onto dout."
+    }
+  ],
+  "documented_sha256": "0b0a3113549502d09afc58c703e1435092c188abe57458015ac4bb9e73fce1db"
+}

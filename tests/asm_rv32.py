@@ -246,8 +246,9 @@ def expand_macros(lines: List[str], equs: Dict[str, int]) -> List[Tuple[int, str
             # 0x8FFFFFF0 = lui 0x90000 + (-16)
             out.append((lineno, "lui x31, 0x90000"))
             out.append((lineno, "sw x30, -16(x31)"))
-            # 4 conflicting ways in same 16B set (4KB = 0x1000 stride) -> evicts 0x8FFFFFF0
-            for k in range(1, 5):
+            # 8 conflicting ways in same 16B set (4KB = 0x1000 stride) -> evicts 0x8FFFFFF0
+            # out of both 4-way L1D (set 0x3F) AND 4-way L2_Cache (set 0xFF) to external DRAM
+            for k in range(1, 9):
                 hi, lo = split_li(0x8FFF0FF0 + k * 0x1000)
                 out.append((lineno, f"lui x31, {hi}"))
                 out.append((lineno, f"sw x0, {lo}(x31)"))

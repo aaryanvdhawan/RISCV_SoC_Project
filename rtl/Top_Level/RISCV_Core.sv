@@ -22,8 +22,27 @@ module RISCV_Core (
     localparam NOP = 32'h00000013; // ADDI x0, x0, 0
     // AXI4 Bus Instantiations 
     axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(32)) l1i_axi();
+    axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(32)) ptw_axi();
     axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(64)) l1d_axi();
     axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(32)) bootrom_axi();
+
+    // Tie off PTW AXI master idle during Sub-Phase 3A (driven by Sv32_PTW in Sub-Phase 3B)
+    assign ptw_axi.araddr  = 32'h0;
+    assign ptw_axi.arlen   = 8'd0;
+    assign ptw_axi.arsize  = 3'b010;
+    assign ptw_axi.arburst = 2'b01;
+    assign ptw_axi.arvalid = 1'b0;
+    assign ptw_axi.rready  = 1'b1;
+    assign ptw_axi.awaddr  = 32'h0;
+    assign ptw_axi.awlen   = 8'd0;
+    assign ptw_axi.awsize  = 3'b010;
+    assign ptw_axi.awburst = 2'b01;
+    assign ptw_axi.awvalid = 1'b0;
+    assign ptw_axi.wdata   = 32'h0;
+    assign ptw_axi.wstrb   = 4'h0;
+    assign ptw_axi.wlast   = 1'b0;
+    assign ptw_axi.wvalid  = 1'b0;
+    assign ptw_axi.bready  = 1'b1;
     
     logic [31:0] pc_IF, 
                  pc_ID, 
@@ -147,8 +166,9 @@ module RISCV_Core (
         .clk        (clk),
         .reset      (reset),
         
-        // Masters (The L1 Caches)
+        // Masters (The L1 Caches & Sv32 PTW)
         .m_l1i      (l1i_axi),
+        .m_ptw      (ptw_axi),
         .m_l1d      (l1d_axi),
         
         // Slaves (Memory & Peripheral targets)

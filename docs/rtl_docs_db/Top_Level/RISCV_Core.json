@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/RISCV_Core.sv",
-  "file_sha256": "d6d963cf8de7acca0892c0774815c88f809ab0140918cc340b9013cf5ca75daf",
-  "module_sha256": "a0c6f77d68ed23a96df8a3b9848151d9c1052bb5b279453ba7b3bdb346dee943",
-  "last_updated": "2026-12-09 02:39 UTC",
+  "file_sha256": "b428e24a4816edfd01826d36cddea920ca7ddf1fad7b4e1c2a25f81e1d15be43",
+  "module_sha256": "07512dbf248f08576dc8bfcff0aa40f650f072ba65624d5f99a9a21120af5bea",
+  "last_updated": "2026-12-09 03:32 UTC",
   "overview": "5-stage pipelined RISC-V processor core (IF, ID, EX, MEM, WB) implementing the RV32IMFD instruction set with Machine, Supervisor, and User privilege modes. It integrates L1 instruction and 64-bit data caches, an on-chip Boot ROM, a Privileged v1.12 CSR/trap unit, full integer and floating-point forwarding, and an AXI4 crossbar connecting to system peripherals and external main memory.",
   "hierarchy": {
     "instantiated_by": [
@@ -19,6 +19,11 @@
         "module_type": "axi4_if",
         "instance_name": "l1i_axi",
         "description": "32-bit AXI4 interface connecting the L1 Instruction Cache master to the AXI Interconnect."
+      },
+      {
+        "module_type": "axi4_if",
+        "instance_name": "ptw_axi",
+        "description": "Internal 32-bit read-only AXI4 bus connecting Sv32_PTW (tied idle in Sub-Phase 3A) to AXI_Interconnect.m_ptw."
       },
       {
         "module_type": "axi4_if",
@@ -242,6 +247,6 @@
       "description": "Combines `l1i_stall` and `l1d_stall` into `l1_stall` to freeze pipeline stages during cache misses. Routes instruction fetches (`L1I_Cache`) and data accesses (`L1D_Cache_64`) through `AXI_Interconnect` to `BootROM_AXI` (`0x0000_0000`) or `ext_mainmem_bus` (`0x8000_0000`)."
     }
   ],
-  "documented_sha256": "a0c6f77d68ed23a96df8a3b9848151d9c1052bb5b279453ba7b3bdb346dee943",
+  "documented_sha256": "07512dbf248f08576dc8bfcff0aa40f650f072ba65624d5f99a9a21120af5bea",
   "detailed_operation": "RISCV_Core sequences instructions through five synchronous pipeline stages (IF, ID, EX, MEM, WB) controlled by HazardUnit. In IF, pc_IF (reset to 0x0000_0000) fetches 32-bit instructions from L1I_Cache; ID decodes opcodes via ControlUnit/ALUControl, sign-extends immediates, and reads the 32x32 integer (RegFile) and 32x64 floating-point (FP_RegFile) register files. EX performs integer/FP forwarding, executes ALU, RV32M (multiplier/SRT divider), and IEEE-754 FPU (ACU/FMA/DIV_SQRT) operations, and resolves branches/jumps (PCSrc_EX).\n\nMEM serves as the single architectural commit point: L1D_Cache_64 handles 64-bit-laned cached loads/stores, while CSR_File evaluates CSR accesses, interrupts, and traps, driving trap_flush_MEM on exceptions, MRET/SRET, or serialized system instructions. WB extracts loaded words/bytes, NaN-boxes single-precision FLW results, and writes back to RegFile or FP_RegFile. On-chip BootROM_AXI (0x0000_0000) and external AXI4 masters (CLINT, PLIC, UART, GPIO, Timer, SPI, and Main Memory) are accessed through AXI_Interconnect, with L1I/L1D cache misses freezing the pipeline via l1_stall."
 }

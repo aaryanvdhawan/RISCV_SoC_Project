@@ -19,6 +19,12 @@ module AXI_Interconnect_formal (
     input logic        l1i_arvalid,
     input logic        l1i_rready,
 
+    // Unconstrained Master PTW inputs (AR/R)
+    input logic [31:0] ptw_araddr,
+    input logic [7:0]  ptw_arlen,
+    input logic        ptw_arvalid,
+    input logic        ptw_rready,
+
     // Unconstrained Master L1D inputs (AR/R/AW/W/B)
     input logic [31:0] l1d_araddr,
     input logic [7:0]  l1d_arlen,
@@ -101,7 +107,7 @@ module AXI_Interconnect_formal (
     input logic        spi_bvalid,
 
     input logic        mainmem_arready,
-    input logic [31:0] mainmem_rdata,
+    input logic [63:0] mainmem_rdata,
     input logic        mainmem_rlast,
     input logic        mainmem_rvalid,
     input logic [1:0]  mainmem_rresp,
@@ -115,6 +121,10 @@ module AXI_Interconnect_formal (
     logic        m_l1i_arready, m_l1i_rlast, m_l1i_rvalid, m_l1i_awready, m_l1i_wready, m_l1i_bvalid;
     logic [31:0] m_l1i_rdata;
     logic [1:0]  m_l1i_rresp, m_l1i_bresp;
+
+    logic        m_ptw_arready, m_ptw_rlast, m_ptw_rvalid, m_ptw_awready, m_ptw_wready, m_ptw_bvalid;
+    logic [31:0] m_ptw_rdata;
+    logic [1:0]  m_ptw_rresp, m_ptw_bresp;
 
     logic        m_l1d_arready, m_l1d_rlast, m_l1d_rvalid, m_l1d_awready, m_l1d_wready, m_l1d_bvalid;
     logic [63:0] m_l1d_rdata;
@@ -155,9 +165,10 @@ module AXI_Interconnect_formal (
     logic [3:0]  s_spi_wstrb;
     logic        s_spi_arvalid, s_spi_rready, s_spi_awvalid, s_spi_wlast, s_spi_wvalid, s_spi_bready;
 
-    logic [31:0] s_mainmem_araddr, s_mainmem_awaddr, s_mainmem_wdata;
+    logic [31:0] s_mainmem_araddr, s_mainmem_awaddr;
+    logic [63:0] s_mainmem_wdata;
     logic [7:0]  s_mainmem_arlen, s_mainmem_awlen;
-    logic [3:0]  s_mainmem_wstrb;
+    logic [7:0]  s_mainmem_wstrb;
     logic        s_mainmem_arvalid, s_mainmem_rready, s_mainmem_awvalid, s_mainmem_wlast, s_mainmem_wvalid, s_mainmem_bready;
 
     AXI_Interconnect_core dut (
@@ -177,6 +188,20 @@ module AXI_Interconnect_formal (
         .m_l1i_wready      (m_l1i_wready),
         .m_l1i_bresp       (m_l1i_bresp),
         .m_l1i_bvalid      (m_l1i_bvalid),
+
+        .m_ptw_araddr      (ptw_araddr),
+        .m_ptw_arlen       (ptw_arlen),
+        .m_ptw_arvalid     (ptw_arvalid),
+        .m_ptw_arready     (m_ptw_arready),
+        .m_ptw_rdata       (m_ptw_rdata),
+        .m_ptw_rlast       (m_ptw_rlast),
+        .m_ptw_rvalid      (m_ptw_rvalid),
+        .m_ptw_rready      (ptw_rready),
+        .m_ptw_rresp       (m_ptw_rresp),
+        .m_ptw_awready     (m_ptw_awready),
+        .m_ptw_wready      (m_ptw_wready),
+        .m_ptw_bresp       (m_ptw_bresp),
+        .m_ptw_bvalid      (m_ptw_bvalid),
 
         .m_l1d_araddr      (l1d_araddr),
         .m_l1d_arlen       (l1d_arlen),
@@ -398,6 +423,11 @@ module AXI_Interconnect_formal (
                 assume(l1i_araddr == $past(l1i_araddr));
                 assume(l1i_arlen  == $past(l1i_arlen));
             end
+            if ($past(ptw_arvalid && !m_ptw_arready)) begin
+                assume(ptw_arvalid);
+                assume(ptw_araddr == $past(ptw_araddr));
+                assume(ptw_arlen  == $past(ptw_arlen));
+            end
             if ($past(l1d_awvalid && !m_l1d_awready)) begin
                 assume(l1d_awvalid);
                 assume(l1d_awaddr == $past(l1d_awaddr));
@@ -410,11 +440,11 @@ module AXI_Interconnect_formal (
                 assume(l1d_wlast == $past(l1d_wlast));
             end
 
-            // 1. Mutual Exclusion (No double-grant)
-            assert($onehot0({m_l1d_arready, m_l1i_arready}));
+            // 1. Mutual Exclusion (No double-grant across all 3 masters and 8 slaves)
+            assert($onehot0({m_l1d_arready, m_ptw_arready, m_l1i_arready}));
             assert($onehot0({s_bootrom_arvalid, s_clint_arvalid, s_plic_arvalid, s_uart_arvalid,
                              s_gpio_arvalid, s_timer_arvalid, s_spi_arvalid, s_mainmem_arvalid}));
-            assert(!(m_l1d_rvalid && m_l1i_rvalid));
+            assert($onehot0({m_l1d_rvalid, m_ptw_rvalid, m_l1i_rvalid}));
             assert($onehot0({s_bootrom_rready, s_clint_rready, s_plic_rready, s_uart_rready,
                              s_gpio_rready, s_timer_rready, s_spi_rready, s_mainmem_rready}));
             assert($onehot0({s_clint_awvalid, s_plic_awvalid, s_uart_awvalid,
@@ -448,6 +478,9 @@ module AXI_Interconnect_formal (
             assert(m_l1i_awready     == 1'b0);
             assert(m_l1i_wready      == 1'b0);
             assert(m_l1i_bvalid      == 1'b0);
+            assert(m_ptw_awready     == 1'b0);
+            assert(m_ptw_wready      == 1'b0);
+            assert(m_ptw_bvalid      == 1'b0);
 
             // 4. Reachability Covers
             cover(l1d_arvalid && m_l1d_arready && (l1d_araddr[31:16] == 16'h0200));
@@ -458,6 +491,7 @@ module AXI_Interconnect_formal (
             cover(l1d_arvalid && m_l1d_arready && (l1d_araddr[31:16] == 16'h1003));
             cover(m_l1d_rvalid && l1d_rready && (m_l1d_rresp == 2'b11));
             cover(m_l1d_bvalid && l1d_bready && (m_l1d_bresp == 2'b11));
+            cover(m_ptw_rvalid && ptw_rready && (m_ptw_rresp == 2'b00));
             cover(m_l1i_rvalid && l1i_rready && (m_l1i_rresp == 2'b00));
         end
     end
