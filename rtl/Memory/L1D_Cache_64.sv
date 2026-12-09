@@ -8,8 +8,11 @@ module L1D_Cache_64 #(
     input  logic                  clk,
     input  logic                  reset,
 
-    // CPU Interface
+    // CPU Interface (Zero-Synonym VIPT: virtual index, physical PPN tag)
     input  logic [ADDR_WIDTH-1:0] cpu_req_addr,
+    input  logic [19:0]           cpu_pa_ppn,      // Physical Page Number from D-TLB (PA[31:12])
+    input  logic                  cpu_tlb_hit,     // 1 when D-TLB translation is valid (including Bare mode)
+    input  logic                  cpu_page_fault,  // 1 on D-TLB/PTW page or access fault (suppresses op, clears stall)
     input  logic                  cpu_req_valid,
     input  logic                  cpu_uncacheable, // 1 = uncacheable MMIO bypass (non-allocating single-beat AXI4)
     input  logic                  cpu_write_en,
@@ -76,13 +79,15 @@ module L1D_Cache_64 #(
     logic       dirty [WAYS][SETS];
     logic [2:0] plru  [SETS];
 
-    // Address Slicing (from incoming CPU request)
+    // Address Slicing (VIPT: Virtual Index [9:4] subset of 4KB page offset, Physical Tag [31:10])
     logic [TAG_BITS-1:0]      tag;
     logic [INDEX_BITS-1:0]    index;
     logic [OFFSET_W_BITS-1:0] offset;
 
-    assign tag    = cpu_req_addr[ADDR_WIDTH-1 : OFFSET_BITS+INDEX_BITS];
+    assign tag    = {cpu_pa_ppn, cpu_req_addr[11:10]};
     assign index  = cpu_req_addr[OFFSET_BITS+INDEX_BITS-1 : OFFSET_BITS];
+
+    wire req_translated_valid = cpu_req_valid && cpu_tlb_hit && !cpu_page_fault;
 
     generate
         if (WORDS_PER_LINE > 1) begin : gen_word_offset
@@ -92,9 +97,9 @@ module L1D_Cache_64 #(
         end
     endgenerate
 
-    // Unused tie-off for sub-word address bits
+    // Unused tie-off for upper VA bits (translated via cpu_pa_ppn) & sub-word offsets
     logic _unused_l1d;
-    assign _unused_l1d = &{1'b0, cpu_req_addr[WORD_BITS-1:0]};
+    assign _unused_l1d = &{1'b0, cpu_req_addr[ADDR_WIDTH-1:12], cpu_req_addr[WORD_BITS-1:0]};
 
     // Main Cache, Refill & Uncacheable MMIO Bypass FSM States
     typedef enum logic [3:0] {
@@ -247,7 +252,7 @@ module L1D_Cache_64 #(
 
         case (state)
             IDLE: begin
-                if (cpu_req_valid && !cpu_uncacheable) begin
+                if (req_translated_valid && !cpu_uncacheable) begin
                     // Parallel Tag SRAM + 4-way speculative Data SRAM read
                     tag_cs_n = 1'b0;
                     tag_we_n = 1'b1;
@@ -353,7 +358,7 @@ module L1D_Cache_64 #(
             // --- 1. Main Cache, Refill & Uncacheable MMIO FSM ---
             case (state)
                 IDLE: begin
-                    if (cpu_req_valid) begin
+                    if (req_translated_valid) begin
                         if (cpu_uncacheable) begin
                             uc_err_q <= 1'b0;
                             state    <= cpu_write_en ? UC_AW_START : UC_AR_START;
@@ -524,7 +529,7 @@ module L1D_Cache_64 #(
 
     // Unreset Request, Metadata Shadow & Victim Buffer Capture Registers (Gated by FSM States)
     always_ff @(posedge clk) begin
-        if (state == IDLE && cpu_req_valid) begin
+        if (state == IDLE && req_translated_valid) begin
             req_tag_reg        <= tag;
             req_index_reg      <= index;
             req_offset_reg     <= offset;
@@ -581,7 +586,7 @@ module L1D_Cache_64 #(
     assign cpu_bus_fault   = ((state == ALLOCATE) && refill_err_q) || ((state == UC_RESP) && uc_err_q);
     assign perf_miss_pulse = perf_miss_pulse_q;
 
-    assign dcache_stall  = (state == IDLE)     ? cpu_req_valid :
+    assign dcache_stall  = (state == IDLE)     ? (cpu_req_valid && !cpu_page_fault) :
                            (state == TAG_RESP) ? 1'b0 :
                            (state == ALLOCATE) ? !refill_err_q :
                            (state == UC_RESP)  ? 1'b0 :

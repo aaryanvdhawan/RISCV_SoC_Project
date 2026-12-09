@@ -1,0 +1,443 @@
+{
+  "module_name": "Sv32_PTW",
+  "unit_kind": "module",
+  "category": "Memory",
+  "source_file": "rtl/Memory/Sv32_PTW.sv",
+  "file_sha256": "cd09c8f726f6b4c08064a8a30ba0369f099bdde035822e6bf00ebec612320650",
+  "module_sha256": "cef97051cb02e408fb64e7d3be1db72b7f0476ba35453167b0d5fd0afb476e22",
+  "last_updated": "2026-12-09 03:53 UTC",
+  "overview": "Shared 2-level hardware Sv32 Page Table Walker implementing the RISC-V Privileged Spec v1.12 Svade (software-managed A/D) policy and 32-bit PA subset. Arbitrates between D-TLB (higher priority) and I-TLB misses, performs strictly read-only single-word 32-bit AXI4 PTE fetches over AXI_Interconnect Master 2 (hitting L2_Cache), validates 4 MB superpages and 4 KB leaves including reserved pointer bits, misaligned superpages, PPN[21:20] range checks, and permissions, and supports AXI4-compliant walk abort on SFENCE.VMA or IF redirects.",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_Core",
+        "instance_name": "u_ptw"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [],
+  "custom_types": [
+    {
+      "name": "ptw_state_t",
+      "kind": "enum",
+      "definition": "enum logic [2:0] { PTW_IDLE = 3'd0, PTW_L1_AR = 3'd1, PTW_L1_R = 3'd2, PTW_CHECK_L1 = 3'd3, PTW_L2_AR = 3'd4, PTW_L2_R = 3'd5, PTW_CHECK_L2 = 3'd6, PTW_RESP = 3'd7 }",
+      "description": "8-state Sv32 2-level hardware page table walker FSM."
+    },
+    {
+      "name": "resp_kind_t",
+      "kind": "enum",
+      "definition": "enum logic [1:0] { RESP_NONE = 2'd0, RESP_REFILL = 2'd1, RESP_PAGE_FAULT = 2'd2, RESP_ACCESS_FAULT = 2'd3 }",
+      "description": "Latched outcome emitted for 1 cycle in PTW_RESP (TLB refill, Page Fault, or Access Fault)."
+    }
+  ],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock (rising-edge triggered)."
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Synchronous active-high reset; returns FSM to PTW_IDLE."
+    },
+    {
+      "name": "itlb_miss",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "I-TLB miss request (serviced when dtlb_miss is 0)."
+    },
+    {
+      "name": "itlb_va",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "Faulting/missing instruction virtual address."
+    },
+    {
+      "name": "itlb_abort",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Aborts an in-flight I-TLB walk cleanly after any active AXI handshake finishes (e.g. branch/trap redirect)."
+    },
+    {
+      "name": "itlb_refill_valid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "1-cycle pulse refilling I-TLB with a valid leaf translation."
+    },
+    {
+      "name": "itlb_page_fault",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "1-cycle pulse signaling Instruction Page Fault (Cause 12)."
+    },
+    {
+      "name": "itlb_access_fault",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "1-cycle pulse signaling Instruction Access Fault (Cause 1, AXI rresp!=OKAY or PPN[21:20]!=0)."
+    },
+    {
+      "name": "dtlb_miss",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "D-TLB miss request (strict priority over itlb_miss)."
+    },
+    {
+      "name": "dtlb_va",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "Missing load/store virtual address."
+    },
+    {
+      "name": "dtlb_is_store",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "1 if the missing D-TLB request is a store (requires W=1, A=1, D=1), 0 for load."
+    },
+    {
+      "name": "dtlb_refill_valid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "1-cycle pulse refilling D-TLB with a valid leaf translation."
+    },
+    {
+      "name": "dtlb_page_fault",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "1-cycle pulse signaling Load/Store Page Fault (Cause 13/15)."
+    },
+    {
+      "name": "dtlb_access_fault",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "1-cycle pulse signaling Load/Store Access Fault (Cause 5/7, AXI rresp!=OKAY or PPN[21:20]!=0)."
+    },
+    {
+      "name": "sfence_abort",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Aborts any in-flight I-TLB or D-TLB walk cleanly after active AXI handshake completes."
+    },
+    {
+      "name": "satp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "Sv32 satp CSR ({MODE[31], ASID[30:22], PPN[21:0]})."
+    },
+    {
+      "name": "priv_mode",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Current privilege mode (2'b11=M, 2'b01=S, 2'b00=U)."
+    },
+    {
+      "name": "mstatus_sum",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Permit Supervisor User Memory access."
+    },
+    {
+      "name": "mstatus_mxr",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Make eXecutable Readable."
+    },
+    {
+      "name": "mstatus_mprv",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Modify Privilege (applied to D-TLB walks when priv_mode==M)."
+    },
+    {
+      "name": "mstatus_mpp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Effective privilege for D-TLB walks when priv_mode==M and mstatus_mprv==1."
+    },
+    {
+      "name": "refill_vpn",
+      "direction": "output",
+      "type": "logic",
+      "width": "[19:0]",
+      "description": "Latched 20-bit VPN for TLB refill."
+    },
+    {
+      "name": "refill_asid",
+      "direction": "output",
+      "type": "logic",
+      "width": "[8:0]",
+      "description": "Latched 9-bit ASID for TLB refill."
+    },
+    {
+      "name": "refill_ppn",
+      "direction": "output",
+      "type": "logic",
+      "width": "[19:0]",
+      "description": "Translated 20-bit leaf PPN (pte[29:10]) for TLB refill."
+    },
+    {
+      "name": "refill_superpage",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "1 for 4 MB Level-1 superpage leaf, 0 for 4 KB Level-2 leaf."
+    },
+    {
+      "name": "refill_global",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Leaf PTE.G bit."
+    },
+    {
+      "name": "refill_r",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Leaf PTE.R bit."
+    },
+    {
+      "name": "refill_w",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Leaf PTE.W bit."
+    },
+    {
+      "name": "refill_x",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Leaf PTE.X bit."
+    },
+    {
+      "name": "refill_u",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Leaf PTE.U bit."
+    },
+    {
+      "name": "refill_a",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Leaf PTE.A bit."
+    },
+    {
+      "name": "refill_d",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Leaf PTE.D bit."
+    },
+    {
+      "name": "ptw_busy",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High whenever PTW is not in PTW_IDLE."
+    },
+    {
+      "name": "m_axi_araddr",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "32-bit physical PTE address ({root_ppn, vpn[19:10], 2'b00} at L1, {l2_base_ppn, vpn[9:0], 2'b00} at L2)."
+    },
+    {
+      "name": "m_axi_arlen",
+      "direction": "output",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": "Always 8'd0 (single-beat 32-bit PTE read)."
+    },
+    {
+      "name": "m_axi_arsize",
+      "direction": "output",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "Always 3'b010 (4-byte word)."
+    },
+    {
+      "name": "m_axi_arburst",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Always 2'b01 (INCR)."
+    },
+    {
+      "name": "m_axi_arvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 read address valid (asserted in PTW_L1_AR and PTW_L2_AR)."
+    },
+    {
+      "name": "m_axi_arready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 read address ready."
+    },
+    {
+      "name": "m_axi_rdata",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "32-bit fetched Sv32 PTE word."
+    },
+    {
+      "name": "m_axi_rresp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "AXI4 read response (non-OKAY raises Access Fault)."
+    },
+    {
+      "name": "m_axi_rlast",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 read last beat indicator."
+    },
+    {
+      "name": "m_axi_rvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 read data valid."
+    },
+    {
+      "name": "m_axi_rready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "AXI4 read data ready (asserted in PTW_L1_R and PTW_L2_R)."
+    }
+  ],
+  "state_machines": [
+    {
+      "name": "ptw_state_t",
+      "state_enum": "enum logic [2:0] { PTW_IDLE = 3'd0, PTW_L1_AR = 3'd1, PTW_L1_R = 3'd2, PTW_CHECK_L1 = 3'd3, PTW_L2_AR = 3'd4, PTW_L2_R = 3'd5, PTW_CHECK_L2 = 3'd6, PTW_RESP = 3'd7 }",
+      "summary": "8-state Sv32 2-level hardware page table walker FSM.",
+      "states": [
+        {
+          "name": "PTW_IDLE",
+          "encoding": "0",
+          "behavior": "Arbitrates dtlb_miss > itlb_miss (ignoring itlb_miss when itlb_abort is high, and ignoring all when sfence_abort is high). Latches VA, ASID, root PPN, and privilege context; if satp[21:20]!=0, raises immediate Access Fault.",
+          "transitions": "-> PTW_RESP on satp[21:20]!=0; -> PTW_L1_AR otherwise."
+        },
+        {
+          "name": "PTW_L1_AR",
+          "encoding": "1",
+          "behavior": "Drives Level-1 PTE read address {walk_root_ppn, walk_vpn[19:10], 2'b00} on m_axi_ar*.",
+          "transitions": "-> PTW_L1_R when m_axi_arready is high."
+        },
+        {
+          "name": "PTW_L1_R",
+          "encoding": "2",
+          "behavior": "Asserts m_axi_rready and captures 32-bit Level-1 PTE and rresp.",
+          "transitions": "-> PTW_CHECK_L1 when m_axi_rvalid is high."
+        },
+        {
+          "name": "PTW_CHECK_L1",
+          "encoding": "3",
+          "behavior": "Checks abort, AXI rresp, V/R/W validity, 4 MB superpage alignment (PPN[0]==0) + PPN[21:20]==0 + Svade permissions, or non-leaf pointer reserved D/A/U==0 + PPN[21:20]==0.",
+          "transitions": "-> PTW_IDLE if aborted; -> PTW_L2_AR if valid pointer; -> PTW_RESP on leaf refill or fault."
+        },
+        {
+          "name": "PTW_L2_AR",
+          "encoding": "4",
+          "behavior": "Drives Level-2 PTE read address {l2_base_ppn, walk_vpn[9:0], 2'b00} on m_axi_ar*.",
+          "transitions": "-> PTW_L2_R when m_axi_arready is high."
+        },
+        {
+          "name": "PTW_L2_R",
+          "encoding": "5",
+          "behavior": "Asserts m_axi_rready and captures 32-bit Level-2 PTE and rresp.",
+          "transitions": "-> PTW_CHECK_L2 when m_axi_rvalid is high."
+        },
+        {
+          "name": "PTW_CHECK_L2",
+          "encoding": "6",
+          "behavior": "Checks abort, AXI rresp, valid leaf encoding (V && (R||X) && !(W&&!R)), PPN[21:20]==0, and Svade permissions.",
+          "transitions": "-> PTW_IDLE if aborted; -> PTW_RESP on refill or fault."
+        },
+        {
+          "name": "PTW_RESP",
+          "encoding": "7",
+          "behavior": "Emits 1-cycle refill or page/access fault pulse to the requesting TLB unless walk_aborted is set.",
+          "transitions": "-> PTW_IDLE unconditionally."
+        }
+      ]
+    },
+    {
+      "name": "resp_kind_t",
+      "state_enum": "enum logic [1:0] { RESP_NONE = 2'd0, RESP_REFILL = 2'd1, RESP_PAGE_FAULT = 2'd2, RESP_ACCESS_FAULT = 2'd3 }",
+      "summary": "Latched walk completion status emitted in PTW_RESP.",
+      "states": [
+        {
+          "name": "RESP_NONE",
+          "encoding": "0",
+          "behavior": "No pending response.",
+          "transitions": "Set in PTW_IDLE."
+        },
+        {
+          "name": "RESP_REFILL",
+          "encoding": "1",
+          "behavior": "Asserts itlb_refill_valid or dtlb_refill_valid in PTW_RESP.",
+          "transitions": "Set in PTW_CHECK_L1 (superpage) or PTW_CHECK_L2 (4 KB)."
+        },
+        {
+          "name": "RESP_PAGE_FAULT",
+          "encoding": "2",
+          "behavior": "Asserts itlb_page_fault or dtlb_page_fault in PTW_RESP without refilling TLB.",
+          "transitions": "Set on invalid PTE, misaligned superpage, reserved non-leaf D/A/U, or permission/A/D violation."
+        },
+        {
+          "name": "RESP_ACCESS_FAULT",
+          "encoding": "3",
+          "behavior": "Asserts itlb_access_fault or dtlb_access_fault in PTW_RESP without refilling TLB.",
+          "transitions": "Set on AXI rresp!=OKAY or PPN[21:20]!=0."
+        }
+      ]
+    }
+  ],
+  "datapath_and_logic": [
+    {
+      "section": "Sv32 2-Level Walk & 32-Bit PA Subset Enforcement",
+      "description": "Level-1 PTE address is {satp[19:0], vpn[19:10], 2'b00}; Level-2 PTE address is {l2_pte[29:10], vpn[9:0], 2'b00}. Any satp[21:20]!=0, pointer pte[31:30]!=0, leaf pte[31:30]!=0, or AXI rresp!=2'b00 raises Access Fault without refilling the TLB."
+    },
+    {
+      "section": "Svade Permission & Fault Non-Caching Policy",
+      "description": "Invalid/misaligned/reserved-pointer PTEs and permission or A/D violations (A==0, or D==0 on store) raise Page Fault directly without caching the faulting entry in the TLB, ensuring subsequent retries after OS A/D updates observe fresh PTEs."
+    }
+  ],
+  "documented_sha256": "cef97051cb02e408fb64e7d3be1db72b7f0476ba35453167b0d5fd0afb476e22"
+}

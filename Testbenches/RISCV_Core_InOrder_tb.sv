@@ -366,7 +366,7 @@ module RISCV_Core_tb;
             dut.fp_reg_file.f_regs[31] === 64'h40596000_00000000 && // FLD 101.5 (reloaded post-eviction)
             dut.fp_reg_file.f_regs[28] === 64'h4056E000_00000000 && // FLD load-use -> FSUB.D = 91.5
             dut.csr_file.fflags_q      === 5'b11001 &&              // NV=1, DZ=1, NX=1 accumulated
-            (dut.pc_IF >= 32'h000001D4 && dut.pc_IF <= 32'h000001DC)) begin // Spinning in hang loop (rom[117] = 0x1D4)
+            (dut.pc_IF >= 32'h000001D4 && dut.pc_IF <= 32'h000001E0)) begin // Spinning in hang loop (rom[117] = 0x1D4, 3c branch redirect)
             $display("PASS: FP Memory (FSW/FLW/FSD/FLD), Load-Use Hazards & fflags_csr (NV|DZ|NX) Verified!");
         end else begin
             $error("FAIL: FP Memory/Hazard/Flags mismatch. f28=%h f29=%h f30=%h f31=%h fflags=%b pc_IF=%h",
