@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Memory",
   "source_file": "rtl/Memory/TLB.sv",
-  "file_sha256": "7f2af7c8b1e1ee46bd4bbb56e9c324e2a94d00e26b68cc896c93922c0e6cf684",
-  "module_sha256": "2a316bf2cc816b139e10072e05a022033b90f623946a9b08b87a6c9757f78802",
-  "last_updated": "2026-12-09 03:53 UTC",
+  "file_sha256": "5e9d394bd9547bc92b0ebe8d4a464e5172e4064e7ded1da178aec0c3a053364d",
+  "module_sha256": "cf58543c10a8f96e126e16db2da66f272d8f069db476471519317f9b6bab0be5",
+  "last_updated": "2026-12-10 01:11 UTC",
   "overview": "Parameterized fully-associative Sv32 Translation Lookaside Buffer (default 16 entries, instantiated as split u_itlb with IS_ITLB=1 and u_dtlb with IS_ITLB=0). Provides 0-cycle Bare-mode bypass, single-cycle parallel CAM lookup for 4 KB pages and 4 MB superpages with 9-bit ASID + Global (G) matching, full RISC-V Sv32 + Svade permission and A/D checking (R/W/X/U/A/D, SUM, MXR, MPRV/MPP on D-TLB), binary Tree-PLRU replacement with duplicate overwrite and invalid-first priority, and all 4 RISC-V SFENCE.VMA invalidation modes.",
   "hierarchy": {
     "instantiated_by": [
@@ -292,5 +292,5 @@
       "description": "On refill_valid (when !sfence_valid), allocation prioritizes overwriting an existing matching entry, then lowest invalid index, then binary Tree-PLRU victim; PLRU updates on every refill and every translated CAM hit. SFENCE.VMA supports all 4 RISC-V modes: (rs1=0,rs2=0) flush all; (rs1=0,rs2!=0) flush non-global matching ASID; (rs1!=0,rs2=0) flush all matching VA (respecting superpage); (rs1!=0,rs2!=0) flush non-global matching both VA and ASID."
     }
   ],
-  "documented_sha256": "2a316bf2cc816b139e10072e05a022033b90f623946a9b08b87a6c9757f78802"
+  "documented_sha256": "cf58543c10a8f96e126e16db2da66f272d8f069db476471519317f9b6bab0be5"
 }

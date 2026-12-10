@@ -81,14 +81,6 @@ module TLB #(
     tlb_entry_t entries [0:ENTRIES-1];
     logic [ENTRIES-2:0] plru_bits; // Binary tree PLRU (15 bits for 16 entries)
 
-    // Unused tie-offs for sub-page VA bits, satp root PPN & hit_entry match-only fields
-    logic _unused_tlb;
-    assign _unused_tlb = &{1'b0, req_va[11:0], sfence_vaddr[11:0], satp[21:0],
-                           req_is_store, mstatus_sum, mstatus_mxr,
-                           mstatus_mprv, mstatus_mpp,
-                           hit_entry.valid, hit_entry.global_pg,
-                           hit_entry.asid, hit_entry.vpn};
-
     // ========================================================================
     // Effective Privilege & Bare-Mode Bypass
     // ========================================================================
@@ -105,6 +97,14 @@ module TLB #(
     logic               cam_hit;
     logic [IDX_W-1:0]   hit_idx;
     tlb_entry_t         hit_entry;
+
+    // Unused tie-offs for sub-page VA bits, satp root PPN & hit_entry match-only fields
+    logic _unused_tlb;
+    assign _unused_tlb = &{1'b0, req_va[11:0], sfence_vaddr[11:0], satp[21:0],
+                           req_is_store, mstatus_sum, mstatus_mxr,
+                           mstatus_mprv, mstatus_mpp,
+                           hit_entry.valid, hit_entry.global_pg,
+                           hit_entry.asid, hit_entry.vpn};
 
     always_comb begin
         cam_hit   = 1'b0;

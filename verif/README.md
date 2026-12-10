@@ -104,16 +104,16 @@ CCACHE_DISABLE=1 ./flow.py verilator Testbenches/RISCV_Core_InOrder_tb.sv --no-v
 Every `dv_manager.py run` and `regress` merges per-seed event counters into **`verif/coverage_db.json`** and automatically refreshes the tables below. Both **Latest Run** (for immediate coverage-hole detection) and **Lifetime Cumulative** counts (persistent across the project) are tracked.
 
 <!-- COVERAGE:START -->
-*Last Updated:* `2026-12-09 03:58:39 UTC` *(auto-updated by `dv_manager.py` from `verif/coverage_db.json`)*
+*Last Updated:* `2026-12-10 01:22:25 UTC` *(auto-updated by `dv_manager.py` from `verif/coverage_db.json`)*
 
 ### Project-Wide Lifetime Totals
 
 | Metric | Cumulative Lifetime Count |
 | :--- | ---: |
-| **Total Regression Runs** | `68` |
-| **Total Seeds Executed** | `598` |
-| **Total Sequences Verified** | `282,112` |
-| **Total Simulation Cycles** | `5,666,937` |
+| **Total Regression Runs** | `69` |
+| **Total Seeds Executed** | `608` |
+| **Total Sequences Verified** | `291,651` |
+| **Total Simulation Cycles** | `5,676,781` |
 
 ### Per-Module Coverage & Event Counters
 
@@ -128,7 +128,7 @@ Every `dv_manager.py run` and `regress` merges per-seed event counters into **`v
 | `Memory` | **`L1D_Cache_64`** | `10/10` | `25/25` (100%) | `4,814` | `154` | `62,716` | `428,075` | ✅ `0` |
 | `Memory` | **`L2_Cache`** | `1/1` | `24/24` (100%) | `236` | `11` | `3,225` | `35,103` | ✅ `0` |
 | `Memory` | **`Sv32_PTW`** | `10/10` | `19/19` (100%) | `2,256` | `21` | `4,740` | `57,912` | ✅ `0` |
-| `Memory` | **`TLB`** | `10/10` | `29/29` (100%) | `10,264` | `21` | `21,923` | `22,684` | ✅ `0` |
+| `Memory` | **`TLB`** | `10/10` | `29/29` (100%) | `9,539` | `31` | `31,462` | `32,528` | ✅ `0` |
 | `Top_Level` | **`CLINT_AXI`** | `10/10` | `6/6` (100%) | `3,160` | `31` | `13,445` | `24,795` | ✅ `0` |
 | `Top_Level` | **`CSR_File`** | `10/10` | `30/30` (100%) | `8,956` | `21` | `18,968` | `19,635` | ✅ `0` |
 | `Top_Level` | **`PLIC_AXI`** | `10/10` | `15/16` (94%) | `2,097` | `21` | `4,440` | `15,138` | ⚠️ `1` |

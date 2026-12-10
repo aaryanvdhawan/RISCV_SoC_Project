@@ -2349,254 +2349,254 @@
         "bins": {
           "alloc/duplicate_overwrite": {
             "goal": 2,
-            "hits": 81
+            "hits": 76
           },
           "alloc/invalid_first": {
             "goal": 16,
-            "hits": 2258
+            "hits": 2037
           },
           "alloc/plru_evict": {
             "goal": 5,
-            "hits": 162
+            "hits": 232
           },
           "bare/m_mode_mprv0": {
             "goal": 1,
-            "hits": 148
+            "hits": 130
           },
           "bare/m_mode_mprv1_mppM": {
             "goal": 1,
-            "hits": 103
+            "hits": 85
           },
           "bare/satp_mode0": {
             "goal": 2,
-            "hits": 263
+            "hits": 221
           },
           "ctrl/idle_req_valid0": {
             "goal": 2,
-            "hits": 3556
+            "hits": 3303
           },
           "ctrl/mid_reset": {
             "goal": 1,
-            "hits": 75
+            "hits": 56
           },
           "perm/fault_r_or_mxr": {
             "goal": 2,
-            "hits": 379
+            "hits": 339
           },
           "perm/fault_s_in_u": {
             "goal": 2,
-            "hits": 1117
+            "hits": 1064
           },
           "perm/fault_svade_a0": {
             "goal": 2,
-            "hits": 636
+            "hits": 596
           },
           "perm/fault_svade_d0_store": {
             "goal": 2,
-            "hits": 455
+            "hits": 445
           },
           "perm/fault_u_in_s_nosum": {
             "goal": 2,
-            "hits": 412
+            "hits": 401
           },
           "perm/fault_w": {
             "goal": 2,
-            "hits": 920
+            "hits": 838
           },
           "perm/load_mxr_pass": {
             "goal": 2,
-            "hits": 97
+            "hits": 93
           },
           "perm/load_pass": {
             "goal": 10,
-            "hits": 1631
+            "hits": 1561
           },
           "perm/load_s_sum_pass": {
             "goal": 2,
-            "hits": 176
+            "hits": 185
           },
           "perm/store_pass": {
             "goal": 10,
-            "hits": 328
+            "hits": 322
           },
           "sfence/mode1_all": {
             "goal": 2,
-            "hits": 225
+            "hits": 212
           },
           "sfence/mode2_asid": {
             "goal": 2,
-            "hits": 150
+            "hits": 148
           },
           "sfence/mode3_va": {
             "goal": 2,
-            "hits": 174
+            "hits": 170
           },
           "sfence/mode4_va_asid": {
             "goal": 2,
-            "hits": 244
+            "hits": 220
           },
           "sfence/suppresses_refill": {
             "goal": 2,
-            "hits": 181
+            "hits": 164
           },
           "xlat/hit_4kb": {
             "goal": 10,
-            "hits": 4410
+            "hits": 4203
           },
           "xlat/hit_4mb_superpage": {
             "goal": 5,
-            "hits": 414
+            "hits": 359
           },
           "xlat/hit_global_other_asid": {
             "goal": 2,
-            "hits": 123
+            "hits": 121
           },
           "xlat/miss": {
             "goal": 10,
-            "hits": 1632
+            "hits": 1446
           },
           "xlat/mprv_mppS": {
             "goal": 2,
-            "hits": 650
+            "hits": 599
           },
           "xlat/mprv_mppU": {
             "goal": 2,
-            "hits": 389
+            "hits": 385
           }
         },
         "bins_goal_met": 29,
         "bins_hit": 29,
         "bins_total": 29,
-        "cycles": 10644,
+        "cycles": 9844,
         "seeds_passed": 10,
         "seeds_run": 10,
-        "sequences": 10264,
-        "timestamp": "2026-12-09 03:57:35 UTC"
+        "sequences": 9539,
+        "timestamp": "2026-12-10 01:22:25 UTC"
       },
       "lifetime": {
         "bins": {
           "alloc/duplicate_overwrite": {
             "goal": 2,
-            "hits": 163
+            "hits": 239
           },
           "alloc/invalid_first": {
             "goal": 16,
-            "hits": 4870
+            "hits": 6907
           },
           "alloc/plru_evict": {
             "goal": 5,
-            "hits": 377
+            "hits": 609
           },
           "bare/m_mode_mprv0": {
             "goal": 1,
-            "hits": 328
+            "hits": 458
           },
           "bare/m_mode_mprv1_mppM": {
             "goal": 1,
-            "hits": 234
+            "hits": 319
           },
           "bare/satp_mode0": {
             "goal": 2,
-            "hits": 575
+            "hits": 796
           },
           "ctrl/idle_req_valid0": {
             "goal": 2,
-            "hits": 7679
+            "hits": 10982
           },
           "ctrl/mid_reset": {
             "goal": 1,
-            "hits": 146
+            "hits": 202
           },
           "perm/fault_r_or_mxr": {
             "goal": 2,
-            "hits": 858
+            "hits": 1197
           },
           "perm/fault_s_in_u": {
             "goal": 2,
-            "hits": 2396
+            "hits": 3460
           },
           "perm/fault_svade_a0": {
             "goal": 2,
-            "hits": 1299
+            "hits": 1895
           },
           "perm/fault_svade_d0_store": {
             "goal": 2,
-            "hits": 1010
+            "hits": 1455
           },
           "perm/fault_u_in_s_nosum": {
             "goal": 2,
-            "hits": 917
+            "hits": 1318
           },
           "perm/fault_w": {
             "goal": 2,
-            "hits": 1920
+            "hits": 2758
           },
           "perm/load_mxr_pass": {
             "goal": 2,
-            "hits": 190
+            "hits": 283
           },
           "perm/load_pass": {
             "goal": 10,
-            "hits": 3332
+            "hits": 4893
           },
           "perm/load_s_sum_pass": {
             "goal": 2,
-            "hits": 375
+            "hits": 560
           },
           "perm/store_pass": {
             "goal": 10,
-            "hits": 682
+            "hits": 1004
           },
           "sfence/mode1_all": {
             "goal": 2,
-            "hits": 489
+            "hits": 701
           },
           "sfence/mode2_asid": {
             "goal": 2,
-            "hits": 362
+            "hits": 510
           },
           "sfence/mode3_va": {
             "goal": 2,
-            "hits": 382
+            "hits": 552
           },
           "sfence/mode4_va_asid": {
             "goal": 2,
-            "hits": 511
+            "hits": 731
           },
           "sfence/suppresses_refill": {
             "goal": 2,
-            "hits": 386
+            "hits": 550
           },
           "xlat/hit_4kb": {
             "goal": 10,
-            "hits": 9253
+            "hits": 13456
           },
           "xlat/hit_4mb_superpage": {
             "goal": 5,
-            "hits": 864
+            "hits": 1223
           },
           "xlat/hit_global_other_asid": {
             "goal": 2,
-            "hits": 268
+            "hits": 389
           },
           "xlat/miss": {
             "goal": 10,
-            "hits": 3515
+            "hits": 4961
           },
           "xlat/mprv_mppS": {
             "goal": 2,
-            "hits": 1349
+            "hits": 1948
           },
           "xlat/mprv_mppU": {
             "goal": 2,
-            "hits": 878
+            "hits": 1263
           }
         },
-        "cycles": 22684,
-        "runs": 3,
-        "seeds_passed": 21,
-        "seeds_run": 21,
-        "sequences": 21923
+        "cycles": 32528,
+        "runs": 4,
+        "seeds_passed": 31,
+        "seeds_run": 31,
+        "sequences": 31462
       },
       "stage": "Memory"
     },
@@ -3227,10 +3227,10 @@
   },
   "schema_version": 1,
   "totals": {
-    "lifetime_cycles": 5666937,
-    "lifetime_runs": 68,
-    "lifetime_seeds": 598,
-    "lifetime_sequences": 282112
+    "lifetime_cycles": 5676781,
+    "lifetime_runs": 69,
+    "lifetime_seeds": 608,
+    "lifetime_sequences": 291651
   },
-  "updated_at": "2026-12-09 03:58:39 UTC"
+  "updated_at": "2026-12-10 01:22:25 UTC"
 }
