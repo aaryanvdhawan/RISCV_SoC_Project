@@ -3,9 +3,12 @@ module L1I_Cache (
     input  logic         clk,
     input  logic         reset,
 
-    // --- CPU Interface ---
+    // --- CPU Interface (Zero-Synonym VIPT: virtual index, physical PPN tag) ---
     input  logic [31:0]  cpu_pc,
     input  logic [31:0]  cpu_next_pc,     // Lookahead PC for synchronous SRAM & tag read (0-cycle hit)
+    input  logic [19:0]  cpu_pa_ppn,      // Physical Page Number from I-TLB (PA[31:12])
+    input  logic         cpu_tlb_hit,     // 1 when I-TLB translation is valid (including Bare mode)
+    input  logic         cpu_page_fault,  // 1 on I-TLB/PTW page or access fault (suppresses miss, clears stall)
     input  logic         cpu_req_valid,
     input  logic         cache_inv_all,   // Synchronous full cache invalidation strobe (FENCE.I)
     output logic [31:0]  cpu_instr_out,
@@ -32,10 +35,9 @@ module L1I_Cache (
     localparam SETS = 32;
     localparam WAYS = 2;
 
-    // --- Address Slicing ---
-    // 32-bit PC sliced into: Tag (23 bits), Index (5 bits -> 32 Sets), Offset (4 bits -> 16 Bytes/Line)
+    // --- Address Slicing (VIPT: Virtual Index [8:4] subset of 4KB page offset, Physical Tag [31:9]) ---
     wire [4:0]  index      = cpu_pc[8:4];
-    wire [22:0] tag        = cpu_pc[31:9];
+    wire [22:0] tag        = {cpu_pa_ppn, cpu_pc[11:9]};
     wire [4:0]  next_index = cpu_next_pc[8:4];
     wire [6:0]  next_addr  = {cpu_next_pc[8:4], cpu_next_pc[3:2]};
 
@@ -63,17 +65,18 @@ module L1I_Cache (
     logic [4:0]  miss_index;
     logic        refill_err_q; // Latched non-OKAY AXI RRESP across 4-beat refill
 
-    // Unused tie-off for sub-word / upper lookahead address bits
+    // Unused tie-off for upper VA bits (translated via cpu_pa_ppn) & sub-word offsets
     logic _unused_l1i;
-    assign _unused_l1i = &{1'b0, cpu_pc[3:0], cpu_next_pc[31:9], cpu_next_pc[1:0]};
+    assign _unused_l1i = &{1'b0, cpu_pc[31:12], cpu_pc[3:0], cpu_next_pc[31:9], cpu_next_pc[1:0]};
 
-    // --- Hit/Miss Logic (compares cpu_pc tag against registered lookahead set tags) ---
+    // --- Hit/Miss Logic (compares physical tag against registered lookahead set tags) ---
+    wire tlb_ready = cpu_tlb_hit && !cpu_page_fault;
     logic [WAYS-1:0] hit_ways;
     assign hit_ways[0] = way_valid_q[0] && (way_tag_q[0] == tag);
     assign hit_ways[1] = way_valid_q[1] && (way_tag_q[1] == tag);
 
-    wire cache_hit  = (hit_ways != 2'b00) && cpu_req_valid;
-    wire cache_miss = (hit_ways == 2'b00) && cpu_req_valid;
+    wire cache_hit  = (hit_ways != 2'b00) && cpu_req_valid && tlb_ready;
+    wire cache_miss = (hit_ways == 2'b00) && cpu_req_valid && tlb_ready;
 
     // --- Synchronous SRAM Data Arrays (2 Ways x 128 x 32b = 1 KB) ---
     logic        sram_cs_n [0:WAYS-1];
@@ -130,7 +133,7 @@ module L1I_Cache (
 
     // --- Output Data Path ---
     always_comb begin
-        if (cpu_bus_fault) begin
+        if (cpu_bus_fault || cpu_page_fault || !cpu_tlb_hit) begin
             cpu_instr_out = 32'b0;
         end else begin
             case (1'b1)
@@ -143,7 +146,7 @@ module L1I_Cache (
 
     // Bus fault pulse on ALLOCATE when refill encountered non-OKAY RRESP; releases stall for 1 cycle
     assign cpu_bus_fault   = (state == ALLOCATE) && refill_err_q;
-    assign cpu_stall       = cpu_req_valid && (!cache_hit || state != COMPARE) && !cpu_bus_fault;
+    assign cpu_stall       = cpu_req_valid && !cpu_page_fault && (!cache_hit || state != COMPARE) && !cpu_bus_fault;
     assign perf_miss_pulse = (state == COMPARE) && cache_miss && !cache_inv_all;
 
     // --- Control & Valid FSM (Minimal Synchronous Reset Fanout) ---

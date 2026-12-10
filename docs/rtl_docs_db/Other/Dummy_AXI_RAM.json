@@ -3,10 +3,10 @@
   "unit_kind": "module",
   "category": "Other",
   "source_file": "rtl/Other/Dummy_AXI_RAM.sv",
-  "file_sha256": "cf593e63168ee8380a105e30cd6569e6bac8841754a4500138c3116f982db2d0",
-  "module_sha256": "cfbb56090105282cd12e6c05d91a9197c2b50314992b43ca1e5fc161cf595749",
-  "last_updated": "2026-12-06 04:15 UTC",
-  "overview": "Behavioral 32KB (8192 x 32-bit) main memory model with an AXI4 slave interface used during simulation and verification of the RISC-V SoC. It services single-beat and incrementing burst reads and writes at the `0x8000_0000` memory region using an independent read tracker and a 3-state write FSM.",
+  "file_sha256": "3bf6d3c62bb11810752c3dab6a6bb869c6cc3d05ec2f395eb080f8e35f2109a6",
+  "module_sha256": "d755ddb60dfab106b55be731d17df8bdc6ccdd72363e4d39a9699e8ff30510c3",
+  "last_updated": "2026-12-09 03:32 UTC",
+  "overview": "Behavioral 256 KB (65536 x 32-bit default, parameterized MEM_WORDS) main memory model with an AXI4 slave interface and optional configurable READ_LATENCY_CYCLES for AMAT benchmarking during simulation and verification of the RISC-V SoC.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -16,7 +16,29 @@
     ],
     "submodules": []
   },
-  "parameters": [],
+  "parameters": [
+    {
+      "name": "MEM_WORDS",
+      "kind": "parameter",
+      "type": "int",
+      "default": "65536",
+      "description": "256 KB (65536 x 32-bit words)"
+    },
+    {
+      "name": "READ_LATENCY_CYCLES",
+      "kind": "parameter",
+      "type": "int",
+      "default": "0",
+      "description": "Configurable DRAM read latency for AMAT benchmarks"
+    },
+    {
+      "name": "ADDR_BITS",
+      "kind": "localparam",
+      "type": "int",
+      "default": "$clog2(MEM_WORDS)",
+      "description": "Word address bit width derived from MEM_WORDS."
+    }
+  ],
   "custom_types": [
     {
       "name": "wstate_t",
@@ -48,7 +70,6 @@
       "description": "32-bit AXI4 slave interface connected to the SoC main memory bus."
     }
   ],
-  "detailed_operation": "Dummy_AXI_RAM models an 8192-word (32KB) 32-bit memory array with independent AXI4 read and write channels. Address decoding masks off the upper nibble ((addr & 32'h0FFF_FFFF) >> 2) to index into the 32-bit word array. On the read channel, accepting an AR handshake (arvalid && arready) latches the starting word address and burst length (arlen), asserts r_active and rvalid, and drives bus.rdata = memory[r_addr] combinationally; each rvalid && rready beat advances r_addr and decrements r_beats_left until rlast completes.\n\nOn the write channel, the 3-state FSM (W_IDLE -> W_DATA -> W_RESP) accepts a write address on AW, writes each incoming 32-bit beat on W into memory while incrementing write_addr_reg by 4 bytes per beat until wlast, and returns an OKAY (2'b00) response on B.",
   "state_machines": [
     {
       "name": "wstate_t",
@@ -82,5 +103,6 @@
       "description": "Masks the upper base nibble (`(bus.araddr & 32'h0FFF_FFFF) >> 2`) on `arvalid && arready`, asserts `r_active` and `bus.rvalid`, drives `bus.rdata = memory[r_addr]` combinationally, and increments `r_addr` while decrementing `r_beats_left` on each `rready` handshake until `rlast` completes."
     }
   ],
-  "documented_sha256": "cfbb56090105282cd12e6c05d91a9197c2b50314992b43ca1e5fc161cf595749"
+  "documented_sha256": "d755ddb60dfab106b55be731d17df8bdc6ccdd72363e4d39a9699e8ff30510c3",
+  "detailed_operation": "Dummy_AXI_RAM models an 8192-word (32KB) 32-bit memory array with independent AXI4 read and write channels. Address decoding masks off the upper nibble ((addr & 32'h0FFF_FFFF) >> 2) to index into the 32-bit word array. On the read channel, accepting an AR handshake (arvalid && arready) latches the starting word address and burst length (arlen), asserts r_active and rvalid, and drives bus.rdata = memory[r_addr] combinationally; each rvalid && rready beat advances r_addr and decrements r_beats_left until rlast completes.\n\nOn the write channel, the 3-state FSM (W_IDLE -> W_DATA -> W_RESP) accepts a write address on AW, writes each incoming 32-bit beat on W into memory while incrementing write_addr_reg by 4 bytes per beat until wlast, and returns an OKAY (2'b00) response on B."
 }

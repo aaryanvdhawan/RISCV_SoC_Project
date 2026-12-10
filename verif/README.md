@@ -104,16 +104,16 @@ CCACHE_DISABLE=1 ./flow.py verilator Testbenches/RISCV_Core_InOrder_tb.sv --no-v
 Every `dv_manager.py run` and `regress` merges per-seed event counters into **`verif/coverage_db.json`** and automatically refreshes the tables below. Both **Latest Run** (for immediate coverage-hole detection) and **Lifetime Cumulative** counts (persistent across the project) are tracked.
 
 <!-- COVERAGE:START -->
-*Last Updated:* `2026-12-07 00:01:24 UTC` *(auto-updated by `dv_manager.py` from `verif/coverage_db.json`)*
+*Last Updated:* `2026-12-10 02:37:44 UTC` *(auto-updated by `dv_manager.py` from `verif/coverage_db.json`)*
 
 ### Project-Wide Lifetime Totals
 
 | Metric | Cumulative Lifetime Count |
 | :--- | ---: |
-| **Total Regression Runs** | `55` |
-| **Total Seeds Executed** | `513` |
-| **Total Sequences Verified** | `238,390` |
-| **Total Simulation Cycles** | `5,455,023` |
+| **Total Regression Runs** | `71` |
+| **Total Seeds Executed** | `628` |
+| **Total Sequences Verified** | `297,395` |
+| **Total Simulation Cycles** | `5,745,031` |
 
 ### Per-Module Coverage & Event Counters
 
@@ -124,8 +124,11 @@ Every `dv_manager.py run` and `regress` merges per-seed event counters into **`v
 | `Execute` | **`FMA_Core`** | `10/10` | `19/19` (100%) | `8,381` | `20` | `16,023` | `81,898` | ✅ `0` |
 | `Execute` | **`FPU`** | `10/10` | `12/12` (100%) | `3,188` | `20` | `6,000` | `51,721` | ✅ `0` |
 | `Execute` | **`RV32M`** | `1/1` | `11/11` (100%) | `586` | `21` | `12,269` | `82,192` | ✅ `0` |
-| `Fetch` | **`L1I_Cache`** | `10/10` | `11/11` (100%) | `3,224` | `102` | `31,519` | `203,770` | ✅ `0` |
-| `Memory` | **`L1D_Cache_64`** | `10/10` | `18/18` (100%) | `3,820` | `133` | `52,539` | `362,318` | ✅ `0` |
+| `Fetch` | **`L1I_Cache`** | `1/1` | `16/16` (100%) | `314` | `113` | `35,176` | `234,228` | ✅ `0` |
+| `Memory` | **`L1D_Cache_64`** | `10/10` | `25/25` (100%) | `4,814` | `154` | `62,716` | `428,075` | ✅ `0` |
+| `Memory` | **`L2_Cache`** | `10/10` | `24/24` (100%) | `2,908` | `31` | `8,969` | `103,353` | ✅ `0` |
+| `Memory` | **`Sv32_PTW`** | `10/10` | `19/19` (100%) | `2,256` | `21` | `4,740` | `57,912` | ✅ `0` |
+| `Memory` | **`TLB`** | `10/10` | `29/29` (100%) | `9,539` | `31` | `31,462` | `32,528` | ✅ `0` |
 | `Top_Level` | **`CLINT_AXI`** | `10/10` | `6/6` (100%) | `3,160` | `31` | `13,445` | `24,795` | ✅ `0` |
 | `Top_Level` | **`CSR_File`** | `10/10` | `30/30` (100%) | `8,956` | `21` | `18,968` | `19,635` | ✅ `0` |
 | `Top_Level` | **`PLIC_AXI`** | `10/10` | `15/16` (94%) | `2,097` | `21` | `4,440` | `15,138` | ⚠️ `1` |

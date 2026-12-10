@@ -7,8 +7,10 @@
 // synthesis tools (LibreLane) can elaborate `RISCV_Core` as a child scope.
 // ============================================================================
 module RISCV_SoC_Top #(
-    parameter int ADDR_WIDTH = 32,
-    parameter int DATA_WIDTH = 32
+    parameter int ADDR_WIDTH          = 32,
+    parameter int DATA_WIDTH          = 32,
+    parameter bit ENABLE_L2_CACHE     = 1'b1,
+    parameter bit ENABLE_OBL_PREFETCH = 1'b1
 ) (
     input  logic                  clk,
     input  logic                  reset,
@@ -190,6 +192,88 @@ module RISCV_SoC_Top #(
         .spi_irq  (spi_irq)
     );
 
+    axi4_if #(
+        .ADDR_WIDTH(ADDR_WIDTH),
+        .DATA_WIDTH(64)
+    ) core_mainmem_bus();
+
+    logic perf_l2_hit_pulse;
+    logic perf_l2_miss_pulse;
+    logic perf_l2_prefetch_pulse;
+    logic l2_snoop_inval_ready;
+    logic _unused_soc_l2;
+    assign _unused_soc_l2 = &{1'b0, perf_l2_hit_pulse, perf_l2_miss_pulse,
+                              perf_l2_prefetch_pulse, l2_snoop_inval_ready,
+                              ENABLE_L2_CACHE};
+
+    L2_Cache #(
+        .ADDR_WIDTH          (ADDR_WIDTH),
+        .S_DATA_WIDTH        (64),
+        .M_DATA_WIDTH        (DATA_WIDTH),
+        .ENABLE_OBL_PREFETCH (ENABLE_OBL_PREFETCH)
+    ) u_l2_cache (
+        .clk                    (clk),
+        .reset                  (reset),
+
+        .s_axi_araddr           (core_mainmem_bus.araddr),
+        .s_axi_arlen            (core_mainmem_bus.arlen),
+        .s_axi_arvalid          (core_mainmem_bus.arvalid),
+        .s_axi_arready          (core_mainmem_bus.arready),
+        .s_axi_rdata            (core_mainmem_bus.rdata),
+        .s_axi_rresp            (core_mainmem_bus.rresp),
+        .s_axi_rlast            (core_mainmem_bus.rlast),
+        .s_axi_rvalid           (core_mainmem_bus.rvalid),
+        .s_axi_rready           (core_mainmem_bus.rready),
+
+        .s_axi_awaddr           (core_mainmem_bus.awaddr),
+        .s_axi_awlen            (core_mainmem_bus.awlen),
+        .s_axi_awvalid          (core_mainmem_bus.awvalid),
+        .s_axi_awready          (core_mainmem_bus.awready),
+        .s_axi_wdata            (core_mainmem_bus.wdata),
+        .s_axi_wstrb            (core_mainmem_bus.wstrb),
+        .s_axi_wlast            (core_mainmem_bus.wlast),
+        .s_axi_wvalid           (core_mainmem_bus.wvalid),
+        .s_axi_wready           (core_mainmem_bus.wready),
+        .s_axi_bresp            (core_mainmem_bus.bresp),
+        .s_axi_bvalid           (core_mainmem_bus.bvalid),
+        .s_axi_bready           (core_mainmem_bus.bready),
+
+        .m_axi_araddr           (ext_mainmem_bus.araddr),
+        .m_axi_arlen            (ext_mainmem_bus.arlen),
+        .m_axi_arsize           (ext_mainmem_bus.arsize),
+        .m_axi_arburst          (ext_mainmem_bus.arburst),
+        .m_axi_arvalid          (ext_mainmem_bus.arvalid),
+        .m_axi_arready          (ext_mainmem_bus.arready),
+        .m_axi_rdata            (ext_mainmem_bus.rdata),
+        .m_axi_rresp            (ext_mainmem_bus.rresp),
+        .m_axi_rlast            (ext_mainmem_bus.rlast),
+        .m_axi_rvalid           (ext_mainmem_bus.rvalid),
+        .m_axi_rready           (ext_mainmem_bus.rready),
+
+        .m_axi_awaddr           (ext_mainmem_bus.awaddr),
+        .m_axi_awlen            (ext_mainmem_bus.awlen),
+        .m_axi_awsize           (ext_mainmem_bus.awsize),
+        .m_axi_awburst          (ext_mainmem_bus.awburst),
+        .m_axi_awvalid          (ext_mainmem_bus.awvalid),
+        .m_axi_awready          (ext_mainmem_bus.awready),
+        .m_axi_wdata            (ext_mainmem_bus.wdata),
+        .m_axi_wstrb            (ext_mainmem_bus.wstrb),
+        .m_axi_wlast            (ext_mainmem_bus.wlast),
+        .m_axi_wvalid           (ext_mainmem_bus.wvalid),
+        .m_axi_wready           (ext_mainmem_bus.wready),
+        .m_axi_bresp            (ext_mainmem_bus.bresp),
+        .m_axi_bvalid           (ext_mainmem_bus.bvalid),
+        .m_axi_bready           (ext_mainmem_bus.bready),
+
+        .snoop_inval_valid      (1'b0),
+        .snoop_inval_addr       ('0),
+        .snoop_inval_ready      (l2_snoop_inval_ready),
+
+        .perf_l2_hit_pulse      (perf_l2_hit_pulse),
+        .perf_l2_miss_pulse     (perf_l2_miss_pulse),
+        .perf_l2_prefetch_pulse (perf_l2_prefetch_pulse)
+    );
+
     RISCV_Core u_riscv_core (
         .clk             (clk),
         .reset           (reset),
@@ -205,7 +289,7 @@ module RISCV_SoC_Top #(
         .ext_gpio_bus    (ext_gpio_bus.master),
         .ext_timer_bus   (ext_timer_bus.master),
         .ext_spi_bus     (ext_spi_bus.master),
-        .ext_mainmem_bus (ext_mainmem_bus.master)
+        .ext_mainmem_bus (core_mainmem_bus.master)
     );
 
 endmodule

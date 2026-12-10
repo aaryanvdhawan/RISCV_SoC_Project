@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/AXI_Interconnect.sv",
-  "file_sha256": "44b5a37400735fa7ed8f9727eb25e22827e2ddbd222c7d1d44d7e5e747929bda",
-  "module_sha256": "eb18ed4cebebe1c21cda506e3b4dc4678c490dbeaa26eb83185042f23d648816",
-  "last_updated": "2026-12-06 04:16 UTC",
+  "file_sha256": "d2f0510a18049b6b0f69b9a971fefff53eca8e73c2e52d7dd65cb9ab6170872e",
+  "module_sha256": "325b460faca59b7d035810bc9cb3c0c6482a46b403bf7585eb317db36f09bc25",
+  "last_updated": "2026-12-09 03:32 UTC",
   "overview": "Routes memory and peripheral requests from the processor's instruction and data caches to eight on-chip and external targets over the AXI4 system bus. It arbitrates between simultaneous instruction fetches and data accesses, converts between the data cache's 64-bit bus and the 32-bit peripheral/memory buses, and returns a decode error for invalid addresses or attempted writes to read-only Boot ROM.",
   "hierarchy": {
     "instantiated_by": [
@@ -18,7 +18,7 @@
       {
         "module_type": "AXI_Interconnect_core",
         "instance_name": "u_core",
-        "description": "Flat-port 2-master by 8-slave AXI4 crossbar core implementing address decoding, arbitration, 64<->32 width conversion, and internal DECERR responder."
+        "description": "Flat-port 3-master (L1D 64b > PTW 32b > L1I 32b) by 8-slave AXI4 crossbar core with native 64-bit main-memory L2 port, 64<->32 width converters, and internal DECERR responder."
       }
     ]
   },
@@ -45,6 +45,13 @@
       "type": "axi4_if.slave",
       "width": "bus",
       "description": "32-bit AXI4 slave interface from the L1 Instruction Cache (read-only)."
+    },
+    {
+      "name": "m_ptw",
+      "direction": "interface",
+      "type": "axi4_if.slave",
+      "width": "bus",
+      "description": "32-bit AXI4 slave interface from the Sv32 Hardware Page Table Walker (read-only, priority between L1D and L1I)."
     },
     {
       "name": "m_l1d",
@@ -110,7 +117,6 @@
       "description": "32-bit AXI4 master interface to external Main Memory (0x8000_0000 - 0xFFFF_FFFF)."
     }
   ],
-  "detailed_operation": "AXI_Interconnect wraps AXI_Interconnect_core to adapt SystemVerilog axi4_if modports into a 2-master by 8-slave AXI4 crossbar. On the read path, an AR arbiter FSM grants strict priority to m_l1d over m_l1i and enforces a single-outstanding-read lock (read_in_flight) until the active burst completes (rvalid && rready && rlast), tracking the owning master in r_owner. Reads targeting 64-bit m_l1d are packed from two 32-bit slave beats into each 64-bit master beat, whereas 32-bit m_l1i reads pass through directly.\n\nOn the write path, only m_l1d issues write transactions; a dedicated write FSM (W_IDLE, W_DATA, W_RESP) decodes awaddr, forwards the request to the selected 32-bit slave, and unpacks each 64-bit write beat into two sequential 32-bit slave beats (lower then upper 32 bits) before returning bresp. Address decoding maps BootROM (0x0000_0000-0x01FF_FFFF), CLINT (0x0200_0000-0x0200_FFFF), PLIC (0x0C00_0000-0x0CFF_FFFF), UART (0x1000_0000-0x1000_FFFF), GPIO (0x1001_0000-0x1001_FFFF), Timer (0x1002_0000-0x1002_FFFF), SPI (0x1003_0000-0x1003_FFFF), and Main Memory (0x8000_0000-0xFFFF_FFFF); any unmapped address or write attempt to read-only BootROM is routed to an internal DECERR (2'b11) error responder.",
   "state_machines": [
     {
       "name": "target_t",
@@ -233,5 +239,6 @@
       "description": "Since `L1I_Cache` and `BootROM_AXI` are read-only, all AXI write channels (`AW`, `W`, `B`) are wired directly between `m_l1d` and `s_mainmem`, while `s_bootrom` write inputs (`awvalid`, `wvalid`) are tied off to zero."
     }
   ],
-  "documented_sha256": "eb18ed4cebebe1c21cda506e3b4dc4678c490dbeaa26eb83185042f23d648816"
+  "documented_sha256": "325b460faca59b7d035810bc9cb3c0c6482a46b403bf7585eb317db36f09bc25",
+  "detailed_operation": "AXI_Interconnect wraps AXI_Interconnect_core to adapt SystemVerilog axi4_if modports into a 2-master by 8-slave AXI4 crossbar. On the read path, an AR arbiter FSM grants strict priority to m_l1d over m_l1i and enforces a single-outstanding-read lock (read_in_flight) until the active burst completes (rvalid && rready && rlast), tracking the owning master in r_owner. Reads targeting 64-bit m_l1d are packed from two 32-bit slave beats into each 64-bit master beat, whereas 32-bit m_l1i reads pass through directly.\n\nOn the write path, only m_l1d issues write transactions; a dedicated write FSM (W_IDLE, W_DATA, W_RESP) decodes awaddr, forwards the request to the selected 32-bit slave, and unpacks each 64-bit write beat into two sequential 32-bit slave beats (lower then upper 32 bits) before returning bresp. Address decoding maps BootROM (0x0000_0000-0x01FF_FFFF), CLINT (0x0200_0000-0x0200_FFFF), PLIC (0x0C00_0000-0x0CFF_FFFF), UART (0x1000_0000-0x1000_FFFF), GPIO (0x1001_0000-0x1001_FFFF), Timer (0x1002_0000-0x1002_FFFF), SPI (0x1003_0000-0x1003_FFFF), and Main Memory (0x8000_0000-0xFFFF_FFFF); any unmapped address or write attempt to read-only BootROM is routed to an internal DECERR (2'b11) error responder."
 }

@@ -22,8 +22,21 @@ module RISCV_Core (
     localparam NOP = 32'h00000013; // ADDI x0, x0, 0
     // AXI4 Bus Instantiations 
     axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(32)) l1i_axi();
+    axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(32)) ptw_axi();
     axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(64)) l1d_axi();
     axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(32)) bootrom_axi();
+
+    // Tie off unused write channels of read-only Sv32_PTW AXI4 master
+    assign ptw_axi.awaddr  = 32'h0;
+    assign ptw_axi.awlen   = 8'd0;
+    assign ptw_axi.awsize  = 3'b010;
+    assign ptw_axi.awburst = 2'b01;
+    assign ptw_axi.awvalid = 1'b0;
+    assign ptw_axi.wdata   = 32'h0;
+    assign ptw_axi.wstrb   = 4'h0;
+    assign ptw_axi.wlast   = 1'b0;
+    assign ptw_axi.wvalid  = 1'b0;
+    assign ptw_axi.bready  = 1'b1;
     
     logic [31:0] pc_IF, 
                  pc_ID, 
@@ -147,8 +160,9 @@ module RISCV_Core (
         .clk        (clk),
         .reset      (reset),
         
-        // Masters (The L1 Caches)
+        // Masters (The L1 Caches & Sv32 PTW)
         .m_l1i      (l1i_axi),
+        .m_ptw      (ptw_axi),
         .m_l1d      (l1d_axi),
         
         // Slaves (Memory & Peripheral targets)
@@ -221,15 +235,99 @@ module RISCV_Core (
     logic l1i_bus_fault, l1i_miss_pulse;
     logic l1d_bus_fault_raw, l1d_bus_fault, l1d_miss_pulse;
     assign l1_stall = l1i_stall || l1d_stall;
-    // --- 1. L1 Instruction Cache ---
+
+    // Sv32 Virtual Memory Wires (Split I-TLB & D-TLB + Shared Hardware Sv32_PTW)
+    logic        itlb_hit, itlb_miss, itlb_page_fault;
+    logic [19:0] itlb_pa_ppn;
+    logic        dtlb_hit, dtlb_miss, dtlb_page_fault;
+    logic [19:0] dtlb_pa_ppn;
+
+    logic        ptw_itlb_refill_valid, ptw_itlb_page_fault, ptw_itlb_access_fault;
+    logic        ptw_dtlb_refill_valid, ptw_dtlb_page_fault, ptw_dtlb_access_fault;
+    logic [19:0] ptw_refill_vpn, ptw_refill_ppn;
+    logic [8:0]  ptw_refill_asid;
+    logic        ptw_refill_superpage, ptw_refill_global;
+    logic        ptw_refill_r, ptw_refill_w, ptw_refill_x, ptw_refill_u, ptw_refill_a, ptw_refill_d;
+    logic        ptw_busy;
+
+    // Hold latches for 1-cycle PTW fault pulses when IF or MEM is concurrently stalled
+    logic        if_ptw_pf_hold_q, if_ptw_af_hold_q;
+    logic        mem_ptw_pf_hold_q, mem_ptw_af_hold_q;
+
+    // SFENCE.VMA operands latched into MEM stage
+    logic [31:0] sfence_vaddr_MEM;
+    logic [8:0]  sfence_asid_MEM;
+    wire         sfence_rs1_zero_MEM = (instr_MEM[19:15] == 5'd0);
+    wire         sfence_rs2_zero_MEM = (instr_MEM[24:20] == 5'd0);
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            if_ptw_pf_hold_q <= 1'b0;
+            if_ptw_af_hold_q <= 1'b0;
+        end else if (trap_flush_MEM || branch_redirect_q || !stall_IF) begin
+            if_ptw_pf_hold_q <= 1'b0;
+            if_ptw_af_hold_q <= 1'b0;
+        end else begin
+            if (ptw_itlb_page_fault)   if_ptw_pf_hold_q <= 1'b1;
+            if (ptw_itlb_access_fault) if_ptw_af_hold_q <= 1'b1;
+        end
+    end
+
+    wire if_page_fault   = itlb_page_fault || ptw_itlb_page_fault || if_ptw_pf_hold_q;
+    wire if_access_fault = l1i_bus_fault   || ptw_itlb_access_fault || if_ptw_af_hold_q;
+    wire if_tlb_fault    = if_page_fault   || ptw_itlb_access_fault || if_ptw_af_hold_q;
+    wire itlb_req_valid  = start && (pc_IF[1:0] == 2'b00);
+
+    TLB #(
+        .ENTRIES (16),
+        .IS_ITLB (1'b1)
+    ) u_itlb (
+        .clk              (clk),
+        .reset            (reset),
+        .req_valid        (itlb_req_valid),
+        .req_is_store     (1'b0),
+        .req_va           (pc_IF),
+        .satp             (satp_csr),
+        .priv_mode        (priv_mode_csr),
+        .mstatus_sum      (mstatus_sum_csr),
+        .mstatus_mxr      (mstatus_mxr_csr),
+        .mstatus_mprv     (mstatus_mprv_csr),
+        .mstatus_mpp      (mstatus_mpp_csr),
+        .tlb_hit          (itlb_hit),
+        .tlb_miss         (itlb_miss),
+        .pa_ppn           (itlb_pa_ppn),
+        .page_fault       (itlb_page_fault),
+        .refill_valid     (ptw_itlb_refill_valid),
+        .refill_vpn       (ptw_refill_vpn),
+        .refill_asid      (ptw_refill_asid),
+        .refill_ppn       (ptw_refill_ppn),
+        .refill_superpage (ptw_refill_superpage),
+        .refill_global    (ptw_refill_global),
+        .refill_r         (ptw_refill_r),
+        .refill_w         (ptw_refill_w),
+        .refill_x         (ptw_refill_x),
+        .refill_u         (ptw_refill_u),
+        .refill_a         (ptw_refill_a),
+        .refill_d         (ptw_refill_d),
+        .sfence_valid     (sfence_vma_commit_MEM),
+        .sfence_rs1_zero  (sfence_rs1_zero_MEM),
+        .sfence_rs2_zero  (sfence_rs2_zero_MEM),
+        .sfence_vaddr     (sfence_vaddr_MEM),
+        .sfence_asid      (sfence_asid_MEM)
+    );
+
+    // --- 1. L1 Instruction Cache (Zero-Synonym VIPT) ---
     L1I_Cache l1_icache_inst (
         .clk             (clk),
         .reset           (reset),
         
-        // CPU Interface
+        // CPU Interface (Virtual Index + Physical PPN Tag)
         .cpu_pc          (pc_IF),
         .cpu_next_pc     (next_pc_IF),
-        .cpu_req_valid   (1'b1), // Always fetch
+        .cpu_pa_ppn      (itlb_pa_ppn),
+        .cpu_tlb_hit     (itlb_hit),
+        .cpu_page_fault  (if_tlb_fault),
+        .cpu_req_valid   (itlb_req_valid),
         .cache_inv_all   (fence_i_commit_MEM),
         .cpu_instr_out   (instr_IF),
         .cpu_stall       (l1i_stall),
@@ -259,12 +357,13 @@ module RISCV_Core (
         .bus(bootrom_axi.slave)
     );
 
-    // IF-stage exception detection (PC Misalign cause 0 > Instr Access Fault cause 1)
+    // IF-stage exception detection (PC Misalign 0 > Instr Page Fault 12 > Instr Access Fault 1)
     logic        if_exc_valid;
     logic [3:0]  if_exc_cause;
     logic [31:0] if_exc_tval;
-    assign if_exc_valid = (pc_IF[1:0] != 2'b00) || l1i_bus_fault;
-    assign if_exc_cause = (pc_IF[1:0] != 2'b00) ? 4'd0 : 4'd1;
+    assign if_exc_valid = (pc_IF[1:0] != 2'b00) || if_page_fault || if_access_fault;
+    assign if_exc_cause = (pc_IF[1:0] != 2'b00) ? 4'd0  :
+                          if_page_fault         ? 4'd12 : 4'd1;
     assign if_exc_tval  = pc_IF;
 
     // IF/ID Pipeline Register
@@ -357,8 +456,7 @@ module RISCV_Core (
     );
     // Stage 2.4 unused CSR/VM hook outputs (connected to Step 3 Sv32 TLB/PTW)
     logic _unused_csr_hooks;
-    assign _unused_csr_hooks = &{1'b0, trap_to_smode_csr, irq_to_smode_csr, satp_csr,
-                                 mstatus_sum_csr, mstatus_mxr_csr, mstatus_mprv_csr, mstatus_mpp_csr};
+    assign _unused_csr_hooks = &{1'b0, trap_to_smode_csr, irq_to_smode_csr, ptw_busy};
 
     // ALU Control
     ALUControl alu_control (
@@ -820,6 +918,8 @@ module RISCV_Core (
             sys_wfi_MEM        <= 1'b0;
             sys_sfence_vma_MEM <= 1'b0;
             sys_fence_i_MEM    <= 1'b0;
+            sfence_vaddr_MEM   <= 32'h0;
+            sfence_asid_MEM    <= 9'h0;
         end
         else if (stall_MEM) begin
             // Freeze everything. In physical hardware, this prevents
@@ -857,6 +957,8 @@ module RISCV_Core (
             sys_wfi_MEM        <= !ex_exc_valid && sys_wfi_EX;
             sys_sfence_vma_MEM <= !ex_exc_valid && sys_sfence_vma_EX;
             sys_fence_i_MEM    <= !ex_exc_valid && sys_fence_i_EX;
+            sfence_vaddr_MEM   <= SR_A_EX;
+            sfence_asid_MEM    <= SR_B_EX[8:0];
 
             // Zero-delay lane replication so 64-bit L1D_Cache_64 byte strobes select the exact lane
             if (opcode_EX == 7'b0100111) begin // STORE-FP (FSW / FSD)
@@ -896,6 +998,10 @@ module RISCV_Core (
     logic        sync_exc_MEM;
     logic [3:0]  sync_exc_cause_MEM;
     logic [31:0] sync_exc_tval_MEM;
+    wire mem_page_fault   = dtlb_page_fault || ptw_dtlb_page_fault || mem_ptw_pf_hold_q;
+    wire mem_access_fault = l1d_bus_fault   || ptw_dtlb_access_fault || mem_ptw_af_hold_q;
+    wire mem_tlb_fault    = mem_page_fault  || ptw_dtlb_access_fault || mem_ptw_af_hold_q;
+
     always_comb begin
         sync_exc_MEM       = 1'b0;
         sync_exc_cause_MEM = 4'd0;
@@ -914,7 +1020,11 @@ module RISCV_Core (
                 sync_exc_cause_MEM = (priv_mode_csr == 2'b11) ? 4'd11 :
                                      (priv_mode_csr == 2'b01) ? 4'd9  : 4'd8;
                 sync_exc_tval_MEM  = 32'h0;
-            end else if (l1d_bus_fault) begin
+            end else if (mem_page_fault) begin
+                sync_exc_MEM       = 1'b1;
+                sync_exc_cause_MEM = MemWrite_MEM ? 4'd15 : 4'd13; // Store / Load Page Fault
+                sync_exc_tval_MEM  = alu_result_MEM;
+            end else if (mem_access_fault) begin
                 sync_exc_MEM       = 1'b1;
                 sync_exc_cause_MEM = MemWrite_MEM ? 4'd7 : 4'd5; // Store / Load Access Fault
                 sync_exc_tval_MEM  = alu_result_MEM;
@@ -1003,12 +1113,118 @@ module RISCV_Core (
     );
 
 
-    // Strictly-once uncacheable MMIO hold latch:
+    // =========================================================================
+    // MEM Stage: D-TLB, Shared Sv32_PTW, Uncacheable Hold Latch & VIPT L1D_Cache_64
+    // =========================================================================
+    wire dtlb_req_valid = (ResultSrc_MEM == 3'b001 || MemWrite_MEM) && !uc_done_q &&
+                          instr_valid_MEM && !exc_valid_MEM;
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            mem_ptw_pf_hold_q <= 1'b0;
+            mem_ptw_af_hold_q <= 1'b0;
+        end else if (!stall_MEM) begin
+            mem_ptw_pf_hold_q <= 1'b0;
+            mem_ptw_af_hold_q <= 1'b0;
+        end else begin
+            if (ptw_dtlb_page_fault)   mem_ptw_pf_hold_q <= 1'b1;
+            if (ptw_dtlb_access_fault) mem_ptw_af_hold_q <= 1'b1;
+        end
+    end
+
+    
+    TLB #(
+        .ENTRIES (16),
+        .IS_ITLB (1'b0)
+    ) u_dtlb (
+        .clk              (clk),
+        .reset            (reset),
+        .req_valid        (dtlb_req_valid),
+        .req_is_store     (MemWrite_MEM),
+        .req_va           (alu_result_MEM),
+        .satp             (satp_csr),
+        .priv_mode        (priv_mode_csr),
+        .mstatus_sum      (mstatus_sum_csr),
+        .mstatus_mxr      (mstatus_mxr_csr),
+        .mstatus_mprv     (mstatus_mprv_csr),
+        .mstatus_mpp      (mstatus_mpp_csr),
+        .tlb_hit          (dtlb_hit),
+        .tlb_miss         (dtlb_miss),
+        .pa_ppn           (dtlb_pa_ppn),
+        .page_fault       (dtlb_page_fault),
+        .refill_valid     (ptw_dtlb_refill_valid),
+        .refill_vpn       (ptw_refill_vpn),
+        .refill_asid      (ptw_refill_asid),
+        .refill_ppn       (ptw_refill_ppn),
+        .refill_superpage (ptw_refill_superpage),
+        .refill_global    (ptw_refill_global),
+        .refill_r         (ptw_refill_r),
+        .refill_w         (ptw_refill_w),
+        .refill_x         (ptw_refill_x),
+        .refill_u         (ptw_refill_u),
+        .refill_a         (ptw_refill_a),
+        .refill_d         (ptw_refill_d),
+        .sfence_valid     (sfence_vma_commit_MEM),
+        .sfence_rs1_zero  (sfence_rs1_zero_MEM),
+        .sfence_rs2_zero  (sfence_rs2_zero_MEM),
+        .sfence_vaddr     (sfence_vaddr_MEM),
+        .sfence_asid      (sfence_asid_MEM)
+    );
+
+    Sv32_PTW u_ptw (
+        .clk               (clk),
+        .reset             (reset),
+        .itlb_miss         (itlb_miss && !if_ptw_pf_hold_q && !if_ptw_af_hold_q),
+        .itlb_va           (pc_IF),
+        .itlb_abort        (trap_flush_MEM || branch_redirect_q),
+        .itlb_refill_valid (ptw_itlb_refill_valid),
+        .itlb_page_fault   (ptw_itlb_page_fault),
+        .itlb_access_fault (ptw_itlb_access_fault),
+        .dtlb_miss         (dtlb_miss && !mem_ptw_pf_hold_q && !mem_ptw_af_hold_q),
+        .dtlb_va           (alu_result_MEM),
+        .dtlb_is_store     (MemWrite_MEM),
+        .dtlb_refill_valid (ptw_dtlb_refill_valid),
+        .dtlb_page_fault   (ptw_dtlb_page_fault),
+        .dtlb_access_fault (ptw_dtlb_access_fault),
+        .sfence_abort      (sfence_vma_commit_MEM),
+        .satp              (satp_csr),
+        .priv_mode         (priv_mode_csr),
+        .mstatus_sum       (mstatus_sum_csr),
+        .mstatus_mxr       (mstatus_mxr_csr),
+        .mstatus_mprv      (mstatus_mprv_csr),
+        .mstatus_mpp       (mstatus_mpp_csr),
+        .refill_vpn        (ptw_refill_vpn),
+        .refill_asid       (ptw_refill_asid),
+        .refill_ppn        (ptw_refill_ppn),
+        .refill_superpage  (ptw_refill_superpage),
+        .refill_global     (ptw_refill_global),
+        .refill_r          (ptw_refill_r),
+        .refill_w          (ptw_refill_w),
+        .refill_x          (ptw_refill_x),
+        .refill_u          (ptw_refill_u),
+        .refill_a          (ptw_refill_a),
+        .refill_d          (ptw_refill_d),
+        .ptw_busy          (ptw_busy),
+        .m_axi_araddr      (ptw_axi.araddr),
+        .m_axi_arlen       (ptw_axi.arlen),
+        .m_axi_arsize      (ptw_axi.arsize),
+        .m_axi_arburst     (ptw_axi.arburst),
+        .m_axi_arvalid     (ptw_axi.arvalid),
+        .m_axi_arready     (ptw_axi.arready),
+        .m_axi_rdata       (ptw_axi.rdata),
+        .m_axi_rresp       (ptw_axi.rresp),
+        .m_axi_rlast       (ptw_axi.rlast),
+        .m_axi_rvalid      (ptw_axi.rvalid),
+        .m_axi_rready      (ptw_axi.rready)
+    );
+
+    // Strictly-once uncacheable MMIO hold latch (classified by physical address PA[31]):
     // If an uncacheable MMIO load/store in MEM finishes (!l1d_stall) while L1I is still
     // stalling the pipeline (stall_MEM=1), capture the response and suppress re-issuing
     // cpu_req_valid until MEM advances (prevents double-claiming PLIC / double-popping UART).
+    wire  mem_is_uc_phys = !dtlb_pa_ppn[19]; // Physical address below 0x8000_0000 is uncacheable MMIO
     logic mem_is_uc_req;
-    assign mem_is_uc_req = (ResultSrc_MEM == 3'b001 || MemWrite_MEM) && !alu_result_MEM[31];
+    assign mem_is_uc_req = dtlb_req_valid && dtlb_hit && !mem_tlb_fault && mem_is_uc_phys;
 
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -1027,15 +1243,18 @@ module RISCV_Core (
     assign ReadData_MEM  = uc_done_q ? uc_rdata_hold_q : ReadData_MEM_raw;
     assign l1d_bus_fault = uc_done_q ? uc_fault_hold_q : l1d_bus_fault_raw;
 
-    // L1 Data Cache
+    // L1 Data Cache (Zero-Synonym VIPT)
     L1D_Cache_64 l1_dcache_inst (
         .clk             (clk),
         .reset           (reset),
         
-        // CPU Interface
+        // CPU Interface (Virtual Index + Physical PPN Tag)
         .cpu_req_addr    (alu_result_MEM),
-        .cpu_req_valid   ((ResultSrc_MEM == 3'b001 || MemWrite_MEM) && !uc_done_q), // High for Loads/Stores
-        .cpu_uncacheable (!alu_result_MEM[31]),                                     // Uncacheable MMIO below 0x8000_0000
+        .cpu_pa_ppn      (dtlb_pa_ppn),
+        .cpu_tlb_hit     (dtlb_hit),
+        .cpu_page_fault  (mem_tlb_fault),
+        .cpu_req_valid   (dtlb_req_valid),
+        .cpu_uncacheable (mem_is_uc_phys),
         .cpu_write_en    (MemWrite_MEM),
         .cpu_write_strb  (cpu_write_strb_MEM), // Adjust based on SB/SH/SW decoding logic
         .cpu_write_data  (Write_data_MEM),

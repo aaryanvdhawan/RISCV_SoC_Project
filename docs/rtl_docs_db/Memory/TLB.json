@@ -1,0 +1,296 @@
+{
+  "module_name": "TLB",
+  "unit_kind": "module",
+  "category": "Memory",
+  "source_file": "rtl/Memory/TLB.sv",
+  "file_sha256": "5e9d394bd9547bc92b0ebe8d4a464e5172e4064e7ded1da178aec0c3a053364d",
+  "module_sha256": "cf58543c10a8f96e126e16db2da66f272d8f069db476471519317f9b6bab0be5",
+  "last_updated": "2026-12-10 01:11 UTC",
+  "overview": "Parameterized fully-associative Sv32 Translation Lookaside Buffer (default 16 entries, instantiated as split u_itlb with IS_ITLB=1 and u_dtlb with IS_ITLB=0). Provides 0-cycle Bare-mode bypass, single-cycle parallel CAM lookup for 4 KB pages and 4 MB superpages with 9-bit ASID + Global (G) matching, full RISC-V Sv32 + Svade permission and A/D checking (R/W/X/U/A/D, SUM, MXR, MPRV/MPP on D-TLB), binary Tree-PLRU replacement with duplicate overwrite and invalid-first priority, and all 4 RISC-V SFENCE.VMA invalidation modes.",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_Core",
+        "instance_name": "u_itlb"
+      },
+      {
+        "parent_module": "RISCV_Core",
+        "instance_name": "u_dtlb"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [
+    {
+      "name": "ENTRIES",
+      "kind": "parameter",
+      "type": "int",
+      "default": "16",
+      "description": "Number of fully-associative TLB entries (must be a power of 2; default 16 with 15-bit binary Tree-PLRU)."
+    },
+    {
+      "name": "IS_ITLB",
+      "kind": "parameter",
+      "type": "bit",
+      "default": "1'b0",
+      "description": "1 = Instruction TLB (checks X/U/A, ignores MPRV/SUM/MXR/req_is_store); 0 = Data TLB (checks R/W/X/U/A/D with SUM/MXR/MPRV)."
+    },
+    {
+      "name": "IDX_W",
+      "kind": "localparam",
+      "type": "int",
+      "default": "$clog2(ENTRIES)",
+      "description": "Entry index bit width ($clog2(ENTRIES))."
+    }
+  ],
+  "custom_types": [
+    {
+      "name": "tlb_entry_t",
+      "kind": "struct",
+      "definition": "struct packed { logic valid; logic global_pg; logic superpage; logic [8:0] asid; logic [19:0] vpn; logic [19:0] ppn; logic r; logic w; logic x; logic u; logic a; logic d; }",
+      "description": "Packed TLB entry storing validity, global flag, 4 MB superpage flag, 9-bit ASID, 20-bit VPN, 20-bit PPN (32-bit PA subset), and Sv32 R/W/X/U/A/D bits."
+    }
+  ],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock (rising-edge triggered)."
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Synchronous active-high reset; clears all TLB entries and Tree-PLRU bits."
+    },
+    {
+      "name": "req_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Translation lookup request valid."
+    },
+    {
+      "name": "req_is_store",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "D-TLB only: 1 = store access (requires W=1, A=1, D=1), 0 = load access."
+    },
+    {
+      "name": "req_va",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "32-bit virtual address; VPN[1]=req_va[31:22], VPN[0]=req_va[21:12]."
+    },
+    {
+      "name": "satp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "Sv32 satp CSR: MODE=satp[31] (1=Sv32, 0=Bare), ASID=satp[30:22], PPN=satp[21:0]."
+    },
+    {
+      "name": "priv_mode",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Current privilege mode (2'b11=M, 2'b01=S, 2'b00=U)."
+    },
+    {
+      "name": "mstatus_sum",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Permit Supervisor User Memory access (applies to D-TLB S-mode accesses only)."
+    },
+    {
+      "name": "mstatus_mxr",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Make eXecutable Readable (applies to D-TLB loads only)."
+    },
+    {
+      "name": "mstatus_mprv",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Modify Privilege (applies to D-TLB when priv_mode==M, never to I-TLB)."
+    },
+    {
+      "name": "mstatus_mpp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Effective privilege mode used by D-TLB when priv_mode==M and mstatus_mprv==1."
+    },
+    {
+      "name": "tlb_hit",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "1 on Bare-mode bypass or translated CAM match (including permission faults so PTW is not invoked)."
+    },
+    {
+      "name": "tlb_miss",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "1 when req_valid && !bare_mode && !cam_hit (triggers Sv32_PTW)."
+    },
+    {
+      "name": "pa_ppn",
+      "direction": "output",
+      "type": "logic",
+      "width": "[19:0]",
+      "description": "Translated 20-bit physical page number (req_va[31:12] in Bare mode, {ppn[19:10], req_va[21:12]} on superpage hit, entry.ppn on 4 KB hit)."
+    },
+    {
+      "name": "page_fault",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "1 on permission or Svade A/D violation during a translated CAM hit."
+    },
+    {
+      "name": "refill_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "1-cycle PTW refill write strobe (suppressed if sfence_valid is high on the same cycle)."
+    },
+    {
+      "name": "refill_vpn",
+      "direction": "input",
+      "type": "logic",
+      "width": "[19:0]",
+      "description": "Refill virtual page number {VPN[1], VPN[0]}."
+    },
+    {
+      "name": "refill_asid",
+      "direction": "input",
+      "type": "logic",
+      "width": "[8:0]",
+      "description": "Refill 9-bit ASID."
+    },
+    {
+      "name": "refill_ppn",
+      "direction": "input",
+      "type": "logic",
+      "width": "[19:0]",
+      "description": "Refill 20-bit physical page number (32-bit PA subset)."
+    },
+    {
+      "name": "refill_superpage",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "1 if refill entry is a 4 MB superpage (VPN[0] wildcarded), 0 for 4 KB page."
+    },
+    {
+      "name": "refill_global",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "PTE.G global mapping bit (matches all ASIDs)."
+    },
+    {
+      "name": "refill_r",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "PTE.R readable permission bit."
+    },
+    {
+      "name": "refill_w",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "PTE.W writable permission bit."
+    },
+    {
+      "name": "refill_x",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "PTE.X executable permission bit."
+    },
+    {
+      "name": "refill_u",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "PTE.U user-mode accessible bit."
+    },
+    {
+      "name": "refill_a",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "PTE.A accessed bit."
+    },
+    {
+      "name": "refill_d",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "PTE.D dirty bit."
+    },
+    {
+      "name": "sfence_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "1-cycle SFENCE.VMA invalidation strobe (takes priority over refill_valid)."
+    },
+    {
+      "name": "sfence_rs1_zero",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "1 when SFENCE.VMA rs1 == x0 (all VAs), 0 to filter by sfence_vaddr."
+    },
+    {
+      "name": "sfence_rs2_zero",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "1 when SFENCE.VMA rs2 == x0 (all ASIDs including global), 0 to filter non-global entries by sfence_asid."
+    },
+    {
+      "name": "sfence_vaddr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "Virtual address operand (rs1 value) for selective SFENCE.VMA invalidation."
+    },
+    {
+      "name": "sfence_asid",
+      "direction": "input",
+      "type": "logic",
+      "width": "[8:0]",
+      "description": "9-bit ASID operand (rs2[8:0]) for selective SFENCE.VMA invalidation."
+    }
+  ],
+  "state_machines": [],
+  "datapath_and_logic": [
+    {
+      "section": "Effective Privilege & Bare-Mode Bypass",
+      "description": "eff_priv = (!IS_ITLB && priv_mode==2'b11 && mstatus_mprv) ? mstatus_mpp : priv_mode. bare_mode = (!satp[31]) || (eff_priv == 2'b11). When bare_mode is 1, tlb_hit=req_valid, tlb_miss=0, pa_ppn=req_va[31:12], page_fault=0 in 0 cycles."
+    },
+    {
+      "section": "Parallel CAM Match, Superpage PPN & Svade Permissions",
+      "description": "Entry i matches when valid && (global_pg || asid==satp[30:22]) && (vpn[19:10]==req_va[31:22]) && (superpage || vpn[9:0]==req_va[21:12]). On superpage hit, pa_ppn={entry.ppn[19:10], req_va[21:12]}. I-TLB requires X && A && (eff_priv==U ? U : !U). D-TLB Load requires (R || (MXR && X)) && A && (eff_priv==U ? U : (!U || SUM)). D-TLB Store requires W && A && D && (eff_priv==U ? U : (!U || SUM))."
+    },
+    {
+      "section": "Tree-PLRU Replacement & 4-Mode SFENCE.VMA",
+      "description": "On refill_valid (when !sfence_valid), allocation prioritizes overwriting an existing matching entry, then lowest invalid index, then binary Tree-PLRU victim; PLRU updates on every refill and every translated CAM hit. SFENCE.VMA supports all 4 RISC-V modes: (rs1=0,rs2=0) flush all; (rs1=0,rs2!=0) flush non-global matching ASID; (rs1!=0,rs2=0) flush all matching VA (respecting superpage); (rs1!=0,rs2!=0) flush non-global matching both VA and ASID."
+    }
+  ],
+  "documented_sha256": "cf58543c10a8f96e126e16db2da66f272d8f069db476471519317f9b6bab0be5"
+}

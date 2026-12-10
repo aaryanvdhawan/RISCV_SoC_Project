@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Memory",
   "source_file": "rtl/Memory/L1D_Cache_64.sv",
-  "file_sha256": "40b878fa05bd34a94979d102c7918def678764d803af1dcf1dcb2a503c20eddc",
-  "module_sha256": "8355558295171ae82f7550e61cd5818201900be424cbcfd599939a0e0ea69481",
-  "last_updated": "2026-12-07 00:00 UTC",
+  "file_sha256": "e4ca2dc2575d7fb29b29fde5652a7bfdb8a729f54facdfbd7ec4e73d00891dcd",
+  "module_sha256": "106a30c7716857fe8554465ab8a6204334e2e842ed4f99273e73f98399ccf94a",
+  "last_updated": "2026-12-09 03:53 UTC",
   "overview": "4KB 4-way set-associative write-back, write-allocate L1 Data Cache (64 sets x 4 ways x 16-byte lines) for the Memory (MEM) stage. Built around synchronous single-port Data and Tag SRAM macros (`sram_sp_64x128_wm` and `sram_sp_88x64_wm4`), it resolves cacheable load and store hits in 3 cycles (`IDLE -> TAG_CHECK -> TAG_RESP`) with registered hit data, stall, and miss-pulse outputs, uses Pseudo-LRU replacement with a decoupled writeback victim buffer to overlap dirty evictions with refills, and supports uncacheable single-beat MMIO bypass over a 64-bit AXI4 master interface.",
   "hierarchy": {
     "instantiated_by": [
@@ -162,6 +162,27 @@
       "type": "logic",
       "width": "[ADDR_WIDTH-1:0]",
       "description": "32-bit byte address from the MEM stage."
+    },
+    {
+      "name": "cpu_pa_ppn",
+      "direction": "input",
+      "type": "logic",
+      "width": "[19:0]",
+      "description": "Physical Page Number from D-TLB (PA[31:12])"
+    },
+    {
+      "name": "cpu_tlb_hit",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "1 when D-TLB translation is valid (including Bare mode)"
+    },
+    {
+      "name": "cpu_page_fault",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "1 on D-TLB/PTW page or access fault (suppresses op, clears stall)"
     },
     {
       "name": "cpu_req_valid",
@@ -548,8 +569,12 @@
     {
       "section": "Uncacheable MMIO Bypass & AXI4 Bus Fault Propagation",
       "description": "When `cpu_uncacheable == 1` in `IDLE`, the cache bypasses Tag/Data SRAM lookup and allocation, waits for any in-flight victim buffer drain (`!vb_busy`) without disturbing active victim-buffer AXI4 signals, and executes a single-beat (`arlen=0`/`awlen=0`) 64-bit AXI4 read or write using the exact `cpu_write_strb` and `cpu_write_data`, returning `cpu_read_data` and `cpu_bus_fault` in `UC_RESP` (`dcache_stall = 0`) without touching `valid`, `dirty`, or `plru`. For cacheable refills, any `m_axi_rresp != 2'b00` during `AXI_R_WAIT` sets `refill_err_q`, suppressing Tag SRAM allocation and `plru` updates in `ALLOCATE` while invalidating `valid`/`dirty` of the overwritten victim way and pulsing `cpu_bus_fault = 1` with `dcache_stall = 0` for 1 cycle."
+    },
+    {
+      "section": "Zero-Synonym VIPT Tagging & TLB/Fault Gating",
+      "description": "SRAM indexing remains virtual (cpu_req_addr[9:4], cpu_req_addr[3], subset of 4 KB page offset), while 22-bit tag comparison, Tag SRAM storage, and AXI refill/uncacheable addresses use physical tag = {cpu_pa_ppn, cpu_req_addr[11:10]}. In IDLE, requests enter TAG_CHECK or UC_* only when req_translated_valid = (cpu_req_valid && cpu_tlb_hit && !cpu_page_fault). On TLB miss (!cpu_tlb_hit && !cpu_page_fault), dcache_stall stays 1 in IDLE without launching a lookup or AXI request. On cpu_page_fault==1, dcache_stall drops to 0 in IDLE and suppresses allocation/store/MMIO."
     }
   ],
-  "documented_sha256": "8355558295171ae82f7550e61cd5818201900be424cbcfd599939a0e0ea69481",
+  "documented_sha256": "106a30c7716857fe8554465ab8a6204334e2e842ed4f99273e73f98399ccf94a",
   "detailed_operation": "L1D_Cache_64 organizes 4KB into 64 sets of 4 ways with 16-byte (2 x 64-bit) lines. In IDLE, a cacheable request (cpu_req_valid && !cpu_uncacheable) asserts dcache_stall = 1, latches request fields, and reads the shared 64x88-bit Tag SRAM (u_tag_sram) and all four 128x64-bit Data SRAMs (u_data_sram[0:3]) in parallel. In TAG_CHECK, dcache_stall remains unconditionally 1 while 4-way tag comparison evaluates hit/miss locally: on a hit, it updates dirty (for stores) and the 3-bit tree PLRU state, registers hit_way_idx_q and (for loads) hit_rdata_q, and transitions to TAG_RESP. In TAG_RESP, dcache_stall deasserts to 0 (3 total cycles for cacheable hits): loads drive registered cpu_read_data = hit_rdata_q, while stores perform the byte-masked Data SRAM write (wmask = req_write_strb_reg) into hit_way_idx_q before returning to IDLE.\n\nOn a miss in TAG_CHECK, registered perf_miss_pulse fires on the following cycle and an invalid way or PLRU victim is chosen. If the victim is valid and dirty, VB_CAP_0/1/COMMIT reads both 64-bit beats into a 128-bit victim buffer and launches a background AXI4 writeback (vb_state_t) while the main FSM immediately proceeds to AXI_AR_START -> AXI_R_WAIT -> ALLOCATE to fetch the missing line in a 2-beat INCR burst (stalling AR only if vb_addr_conflict detects the victim buffer is draining the exact same line). Any AXI read error in AXI_R_WAIT invalidates the overwritten victim way in ALLOCATE and pulses cpu_bus_fault with dcache_stall = 0. Uncacheable requests (cpu_uncacheable == 1) bypass the SRAMs, wait for !vb_busy, execute a single-beat AXI4 read or write, and complete in UC_RESP."
 }

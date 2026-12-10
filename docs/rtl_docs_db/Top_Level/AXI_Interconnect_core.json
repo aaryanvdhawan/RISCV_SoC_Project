@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/AXI_Interconnect.sv",
-  "file_sha256": "ca5bba22963135d1a2d6b7e03ee955c13c886074855556f89f821aced6d63e6a",
-  "module_sha256": "9e2f23ee4a703cf0af6f21bd772e238e271f6574917ad3e98332179b6af8619c",
-  "last_updated": "2026-12-06 04:16 UTC",
+  "file_sha256": "d2f0510a18049b6b0f69b9a971fefff53eca8e73c2e52d7dd65cb9ab6170872e",
+  "module_sha256": "17d4c76c98e0df61fc2ae1d0674d60c40cd96f5aeb9abcafee5d3d158e28a113",
+  "last_updated": "2026-12-09 03:32 UTC",
   "overview": "Flat-port AXI4 crossbar core that connects the processor's instruction and data caches to eight memory and peripheral targets. It provides the underlying arbitration, address decoding, 64-to-32-bit data width conversion for the data cache, and decode-error handling in a synthesis- and formal-verification-friendly interface.",
   "hierarchy": {
     "instantiated_by": [
@@ -27,13 +27,13 @@
     {
       "name": "r_owner_t",
       "kind": "enum",
-      "definition": "enum logic { MASTER_L1D = 1'b0, MASTER_L1I = 1'b1 }",
+      "definition": "enum logic [1:0] { MASTER_L1D = 2'd0, MASTER_PTW = 2'd1, MASTER_L1I = 2'd2 }",
       "description": "Active read channel master owner (L1D vs L1I)."
     },
     {
       "name": "ar_state_t",
       "kind": "enum",
-      "definition": "enum logic [1:0] { AR_IDLE, SERVE_L1D_AR, SERVE_L1I_AR }",
+      "definition": "enum logic [1:0] { AR_IDLE   = 2'd0, SERVE_L1D_AR = 2'd1, SERVE_PTW_AR = 2'd2, SERVE_L1I_AR = 2'd3 }",
       "description": "AXI4 read address arbitration FSM state."
     },
     {
@@ -148,6 +148,97 @@
       "type": "logic",
       "width": "1",
       "description": "Master L1I cache AXI4 interface (32-bit RO): AXI4 write response valid."
+    },
+    {
+      "name": "m_ptw_araddr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "PTW master 32-bit AXI4 read address (Sv32 PTE physical address)."
+    },
+    {
+      "name": "m_ptw_arlen",
+      "direction": "input",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": "PTW master AXI4 read burst length minus 1 (0 for single 32-bit PTE read)."
+    },
+    {
+      "name": "m_ptw_arvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "PTW master AXI4 read address valid."
+    },
+    {
+      "name": "m_ptw_arready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "PTW master AXI4 read address ready."
+    },
+    {
+      "name": "m_ptw_rdata",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "PTW master 32-bit AXI4 read data."
+    },
+    {
+      "name": "m_ptw_rlast",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "PTW master AXI4 read last beat indicator."
+    },
+    {
+      "name": "m_ptw_rvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "PTW master AXI4 read data valid."
+    },
+    {
+      "name": "m_ptw_rready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "PTW master AXI4 read data ready."
+    },
+    {
+      "name": "m_ptw_rresp",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "PTW master AXI4 read response."
+    },
+    {
+      "name": "m_ptw_awready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "PTW master write address ready (tied 0; read-only master)."
+    },
+    {
+      "name": "m_ptw_wready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "PTW master write data ready (tied 0; read-only master)."
+    },
+    {
+      "name": "m_ptw_bresp",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "PTW master write response (tied 2'b00; read-only master)."
+    },
+    {
+      "name": "m_ptw_bvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "PTW master write response valid (tied 0; read-only master)."
     },
     {
       "name": "m_l1d_araddr",
@@ -1329,7 +1420,7 @@
       "name": "s_mainmem_rdata",
       "direction": "input",
       "type": "logic",
-      "width": "[31:0]",
+      "width": "[63:0]",
       "description": "Slave Main Memory AXI4 interface (0x8000_0000): AXI4 read data."
     },
     {
@@ -1392,7 +1483,7 @@
       "name": "s_mainmem_wdata",
       "direction": "output",
       "type": "logic",
-      "width": "[31:0]",
+      "width": "[63:0]",
       "description": "Slave Main Memory AXI4 interface (0x8000_0000): AXI4 write data."
     },
     {
@@ -1420,7 +1511,7 @@
       "name": "s_mainmem_wstrb",
       "direction": "output",
       "type": "logic",
-      "width": "[3:0]",
+      "width": "[7:0]",
       "description": "Slave Main Memory AXI4 interface (0x8000_0000): AXI4 write byte-enable strobes."
     },
     {
@@ -1445,40 +1536,63 @@
       "description": "Slave Main Memory AXI4 interface (0x8000_0000): AXI4 write response ready."
     }
   ],
-  "detailed_operation": "AXI_Interconnect_core implements the 2-master by 8-slave AXI4 crossbar logic using flattened signal ports. The read address arbiter (ar_state_t) gives strict priority to the 64-bit L1D master (m_l1d) over the 32-bit L1I master (m_l1i) and holds a single-outstanding-read lock (read_in_flight) until the active burst's final beat (rvalid && rready && rlast), routing read data back to the latched r_owner while packing pairs of 32-bit slave beats into 64-bit m_l1d beats.\n\nWrite transactions originate solely from m_l1d and are sequenced by w_state_t (W_IDLE, W_DATA, W_RESP), which unpacks each 64-bit write beat into two 32-bit slave beats (lower then upper word). Address decoding routes requests to BootROM (0x0000_0000-0x01FF_FFFF, read-only), CLINT (0x0200_0000-0x0200_FFFF), PLIC (0x0C00_0000-0x0CFF_FFFF), UART (0x1000_0000-0x1000_FFFF), GPIO (0x1001_0000-0x1001_FFFF), Timer (0x1002_0000-0x1002_FFFF), SPI (0x1003_0000-0x1003_FFFF), and Main Memory (0x8000_0000-0xFFFF_FFFF), returning DECERR (2'b11) for unmapped addresses or writes to BootROM.",
   "state_machines": [
     {
       "name": "target_t",
-      "state_enum": "enum logic [2:0] { TGT_BOOTROM = 3'd0, TGT_CLINT  = 3'd1, TGT_PLIC  = 3'd2, TGT_MAINMEM = 3'd3, TGT_ERR   = 3'd4 }",
+      "state_enum": "enum logic [3:0] { TGT_BOOTROM = 4'd0, TGT_CLINT  = 4'd1, TGT_PLIC  = 4'd2, TGT_UART  = 4'd3, TGT_GPIO  = 4'd4, TGT_TIMER  = 4'd5, TGT_SPI   = 4'd6, TGT_MAINMEM = 4'd7, TGT_ERR   = 4'd8 }",
       "summary": "Target slave selection decoded from transaction address.",
       "states": [
         {
           "name": "TGT_BOOTROM",
-          "encoding": "3'd0",
+          "encoding": "4'd0",
           "behavior": "Selects s_bootrom for reads in 0x0000_0000 - 0x01FF_FFFF; writes remap to TGT_ERR.",
           "transitions": "Combinational decode via decode_addr()."
         },
         {
           "name": "TGT_CLINT",
-          "encoding": "3'd1",
+          "encoding": "4'd1",
           "behavior": "Selects s_clint for 0x0200_0000 - 0x0200_FFFF.",
           "transitions": "Combinational decode via decode_addr()."
         },
         {
           "name": "TGT_PLIC",
-          "encoding": "3'd2",
+          "encoding": "4'd2",
           "behavior": "Selects s_plic for 0x0C00_0000 - 0x0CFF_FFFF.",
           "transitions": "Combinational decode via decode_addr()."
         },
         {
+          "name": "TGT_UART",
+          "encoding": "4'd3",
+          "behavior": "Routes 0x1000_0000 - 0x1000_FFFF transactions to the 32-bit UART_AXI slave.",
+          "transitions": "Selected combinationally by decode_addr."
+        },
+        {
+          "name": "TGT_GPIO",
+          "encoding": "4'd4",
+          "behavior": "Routes 0x1001_0000 - 0x1001_FFFF transactions to the 32-bit GPIO_AXI slave.",
+          "transitions": "Selected combinationally by decode_addr."
+        },
+        {
+          "name": "TGT_TIMER",
+          "encoding": "4'd5",
+          "behavior": "Routes 0x1002_0000 - 0x1002_FFFF transactions to the 32-bit Timer_AXI slave.",
+          "transitions": "Selected combinationally by decode_addr."
+        },
+        {
+          "name": "TGT_SPI",
+          "encoding": "4'd6",
+          "behavior": "Routes 0x1003_0000 - 0x1003_FFFF transactions to the 32-bit SPI_AXI slave.",
+          "transitions": "Selected combinationally by decode_addr."
+        },
+        {
           "name": "TGT_MAINMEM",
-          "encoding": "3'd3",
+          "encoding": "4'd7",
           "behavior": "Selects s_mainmem for 0x8000_0000 - 0xFFFF_FFFF.",
           "transitions": "Combinational decode via decode_addr()."
         },
         {
           "name": "TGT_ERR",
-          "encoding": "3'd4",
+          "encoding": "4'd8",
           "behavior": "Selects internal DECERR (2'b11) error responder for unmapped addresses and BootROM writes.",
           "transitions": "Combinational decode via decode_addr()."
         }
@@ -1486,18 +1600,24 @@
     },
     {
       "name": "r_owner_t",
-      "state_enum": "enum logic { MASTER_L1D = 1'b0, MASTER_L1I = 1'b1 }",
+      "state_enum": "enum logic [1:0] { MASTER_L1D = 2'd0, MASTER_PTW = 2'd1, MASTER_L1I = 2'd2 }",
       "summary": "Tracks the owning master (`MASTER_L1D` or `MASTER_L1I`) of the currently active AXI read burst to route `rvalid` and `rready`.",
       "states": [
         {
           "name": "MASTER_L1D",
-          "encoding": "1'b0",
+          "encoding": "2'd0",
           "behavior": "Routes `active_rvalid` to `m_l1d.rvalid` (gating `m_l1i.rvalid` to 0) and connects `m_l1d.rready` to the active slave's `rready`.",
           "transitions": "Set to `MASTER_L1D` on reset or when `ar_state == SERVE_L1D_AR && m_l1d.arready`; switches to `MASTER_L1I` when `ar_state == SERVE_L1I_AR && m_l1i.arready`."
         },
         {
+          "name": "MASTER_PTW",
+          "encoding": "2'd1",
+          "behavior": "Active read data channel belongs to the 32-bit Sv32_PTW master (unpacking 64->32 when reading s_mainmem).",
+          "transitions": "Cleared when the final R beat completes."
+        },
+        {
           "name": "MASTER_L1I",
-          "encoding": "1'b1",
+          "encoding": "2'd2",
           "behavior": "Routes `active_rvalid` to `m_l1i.rvalid` (gating `m_l1d.rvalid` to 0) and connects `m_l1i.rready` to the active slave's `rready`.",
           "transitions": "Switches to `MASTER_L1D` when a subsequent L1D read request completes its AR handshake (`ar_state == SERVE_L1D_AR && m_l1d.arready`)."
         }
@@ -1505,24 +1625,30 @@
     },
     {
       "name": "ar_state_t",
-      "state_enum": "enum logic [1:0] { AR_IDLE, SERVE_L1D_AR, SERVE_L1I_AR }",
+      "state_enum": "enum logic [1:0] { AR_IDLE   = 2'd0, SERVE_L1D_AR = 2'd1, SERVE_PTW_AR = 2'd2, SERVE_L1I_AR = 2'd3 }",
       "summary": "Strict-priority Read Address (`AR`) channel arbiter FSM with single-outstanding-read lockout (`read_in_flight`).",
       "states": [
         {
           "name": "AR_IDLE",
-          "encoding": "0",
+          "encoding": "2'd0",
           "behavior": "Waits for m_l1d.arvalid or m_l1i.arvalid while !read_in_flight (strict priority to m_l1d).",
           "transitions": "AR_IDLE -> SERVE_L1D_AR or SERVE_L1I_AR when !read_in_flight."
         },
         {
           "name": "SERVE_L1D_AR",
-          "encoding": "1",
+          "encoding": "2'd1",
           "behavior": "Routes `m_l1d.araddr` and `m_l1d.arlen` to the decoded slave (`s_bootrom` or `s_mainmem`) and asserts the target slave's `arvalid`.",
           "transitions": "When the targeted slave asserts `arready`, asserts `m_l1d.arready`, sets `read_in_flight <= 1'b1`, latches `r_owner <= MASTER_L1D`, and returns to `IDLE`."
         },
         {
+          "name": "SERVE_PTW_AR",
+          "encoding": "2'd2",
+          "behavior": "Drives PTW AR request to the decoded slave; asserts m_ptw_arready when slave accepts.",
+          "transitions": "-> AR_IDLE on ar_slave_ready."
+        },
+        {
           "name": "SERVE_L1I_AR",
-          "encoding": "2",
+          "encoding": "2'd3",
           "behavior": "Routes `m_l1i.araddr` and `m_l1i.arlen` to the decoded slave (`s_bootrom` or `s_mainmem`) and asserts the target slave's `arvalid`.",
           "transitions": "When the targeted slave asserts `arready`, asserts `m_l1i.arready`, sets `read_in_flight <= 1'b1`, latches `r_owner <= MASTER_L1I`, and returns to `IDLE`."
         }
@@ -1568,5 +1694,6 @@
       "description": "Since `L1I_Cache` and `BootROM_AXI` are read-only, all AXI write channels (`AW`, `W`, `B`) are wired directly between `m_l1d` and `s_mainmem`, while `s_bootrom` write inputs (`awvalid`, `wvalid`) are tied off to zero."
     }
   ],
-  "documented_sha256": "9e2f23ee4a703cf0af6f21bd772e238e271f6574917ad3e98332179b6af8619c"
+  "documented_sha256": "17d4c76c98e0df61fc2ae1d0674d60c40cd96f5aeb9abcafee5d3d158e28a113",
+  "detailed_operation": "AXI_Interconnect_core implements the 2-master by 8-slave AXI4 crossbar logic using flattened signal ports. The read address arbiter (ar_state_t) gives strict priority to the 64-bit L1D master (m_l1d) over the 32-bit L1I master (m_l1i) and holds a single-outstanding-read lock (read_in_flight) until the active burst's final beat (rvalid && rready && rlast), routing read data back to the latched r_owner while packing pairs of 32-bit slave beats into 64-bit m_l1d beats.\n\nWrite transactions originate solely from m_l1d and are sequenced by w_state_t (W_IDLE, W_DATA, W_RESP), which unpacks each 64-bit write beat into two 32-bit slave beats (lower then upper word). Address decoding routes requests to BootROM (0x0000_0000-0x01FF_FFFF, read-only), CLINT (0x0200_0000-0x0200_FFFF), PLIC (0x0C00_0000-0x0CFF_FFFF), UART (0x1000_0000-0x1000_FFFF), GPIO (0x1001_0000-0x1001_FFFF), Timer (0x1002_0000-0x1002_FFFF), SPI (0x1003_0000-0x1003_FFFF), and Main Memory (0x8000_0000-0xFFFF_FFFF), returning DECERR (2'b11) for unmapped addresses or writes to BootROM."
 }

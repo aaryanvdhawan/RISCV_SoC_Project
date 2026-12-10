@@ -1,0 +1,80 @@
+{
+  "module_name": "sram_sp_88x256_wm4",
+  "unit_kind": "module",
+  "category": "Memory",
+  "source_file": "rtl/Memory/sram_macros_behav.sv",
+  "file_sha256": "0bc5de5a0557aedf06e87804b9fbec5d95aa3707eb31ad164d84974c55d54045",
+  "module_sha256": "a08b12fa4e94db21dc131c2d482ce7ce14033a904b03e1b886d3902b27929f13",
+  "last_updated": "2026-12-09 03:32 UTC",
+  "overview": "PDK-independent behavioral model of a single-port 2,816-byte (256 x 88-bit) synchronous per-way-masked Tag SRAM macro storing 4 ways x {coh_state[1:0], tag[19:0]} for L2_Cache. Swapped automatically for sky130_sram_2816b_1rw_88x256 during Sky130 LibreLane physical synthesis.",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "L2_Cache",
+        "instance_name": "u_tag_sram"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [],
+  "custom_types": [],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Synchronous SRAM clock (rising-edge triggered)."
+    },
+    {
+      "name": "cs_n",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-low chip select"
+    },
+    {
+      "name": "we_n",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-low write enable (0 = write, 1 = read)"
+    },
+    {
+      "name": "wmask",
+      "direction": "input",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "Active-high per-way (22-bit) write mask"
+    },
+    {
+      "name": "addr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": "8-bit set address (256 sets)"
+    },
+    {
+      "name": "din",
+      "direction": "input",
+      "type": "logic",
+      "width": "[87:0]",
+      "description": "88-bit write data (4 ways x {coh_state[1:0], tag[19:0]})"
+    },
+    {
+      "name": "dout",
+      "direction": "output",
+      "type": "logic",
+      "width": "[87:0]",
+      "description": "88-bit synchronous read data"
+    }
+  ],
+  "state_machines": [],
+  "datapath_and_logic": [
+    {
+      "section": "Synchronous 1RW Per-Way Tag Array",
+      "description": "On posedge clk when !cs_n: if !we_n, writes each 22-bit way slice w in 0..3 where wmask[w] is 1 into mem[addr]; if we_n is 1, latches all 88 bits of mem[addr] onto dout."
+    }
+  ],
+  "documented_sha256": "a08b12fa4e94db21dc131c2d482ce7ce14033a904b03e1b886d3902b27929f13"
+}

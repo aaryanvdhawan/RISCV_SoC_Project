@@ -1,16 +1,21 @@
 `timescale 1ns/1ps
 
 // ============================================================================
-// AXI_Interconnect_core - Flat-Port 2-Master x 8-Slave AXI4 Crossbar
+// AXI_Interconnect_core - Flat-Port 3-Master x 8-Slave AXI4 Crossbar
+// Masters (Fixed Read Priority: L1D > PTW > L1I):
+//   - m_l1d (64-bit, RW)
+//   - m_ptw (32-bit, RO) — Sv32 Hardware Page Table Walker
+//   - m_l1i (32-bit, RO)
+//
 // Address Map:
-//   0x0000_0000 - 0x01FF_FFFF : s_bootrom (RO)
-//   0x0200_0000 - 0x0200_FFFF : s_clint   (RW, Uncacheable MMIO)
-//   0x0C00_0000 - 0x0CFF_FFFF : s_plic    (RW, Uncacheable MMIO)
-//   0x1000_0000 - 0x1000_FFFF : s_uart    (RW, Uncacheable MMIO)
-//   0x1001_0000 - 0x1001_FFFF : s_gpio    (RW, Uncacheable MMIO)
-//   0x1002_0000 - 0x1002_FFFF : s_timer   (RW, Uncacheable MMIO)
-//   0x1003_0000 - 0x1003_FFFF : s_spi     (RW, Uncacheable MMIO)
-//   0x8000_0000 - 0xFFFF_FFFF : s_mainmem (RW, Cacheable Main Memory)
+//   0x0000_0000 - 0x01FF_FFFF : s_bootrom (32-bit, RO)
+//   0x0200_0000 - 0x0200_FFFF : s_clint   (32-bit, RW, Uncacheable MMIO)
+//   0x0C00_0000 - 0x0CFF_FFFF : s_plic    (32-bit, RW, Uncacheable MMIO)
+//   0x1000_0000 - 0x1000_FFFF : s_uart    (32-bit, RW, Uncacheable MMIO)
+//   0x1001_0000 - 0x1001_FFFF : s_gpio    (32-bit, RW, Uncacheable MMIO)
+//   0x1002_0000 - 0x1002_FFFF : s_timer   (32-bit, RW, Uncacheable MMIO)
+//   0x1003_0000 - 0x1003_FFFF : s_spi     (32-bit, RW, Uncacheable MMIO)
+//   0x8000_0000 - 0xFFFF_FFFF : s_mainmem (64-bit, RW, Unified PIPT L2 Cache)
 //   All other addresses       : Internal Error Responder (DECERR = 2'b11)
 // ============================================================================
 module AXI_Interconnect_core (
@@ -31,6 +36,21 @@ module AXI_Interconnect_core (
     output logic        m_l1i_wready,
     output logic [1:0]  m_l1i_bresp,
     output logic        m_l1i_bvalid,
+
+    // Master: PTW (32-bit, Read-Only)
+    input  logic [31:0] m_ptw_araddr,
+    input  logic [7:0]  m_ptw_arlen,
+    input  logic        m_ptw_arvalid,
+    output logic        m_ptw_arready,
+    output logic [31:0] m_ptw_rdata,
+    output logic        m_ptw_rlast,
+    output logic        m_ptw_rvalid,
+    input  logic        m_ptw_rready,
+    output logic [1:0]  m_ptw_rresp,
+    output logic        m_ptw_awready,
+    output logic        m_ptw_wready,
+    output logic [1:0]  m_ptw_bresp,
+    output logic        m_ptw_bvalid,
 
     // Master: L1D (64-bit, Read/Write)
     input  logic [31:0] m_l1d_araddr,
@@ -212,12 +232,12 @@ module AXI_Interconnect_core (
     input  logic        s_spi_bvalid,
     output logic        s_spi_bready,
 
-    // Slave: MainMem (32-bit, RW)
+    // Slave: MainMem / L2_Cache (64-bit, RW)
     output logic [31:0] s_mainmem_araddr,
     output logic [7:0]  s_mainmem_arlen,
     output logic        s_mainmem_arvalid,
     input  logic        s_mainmem_arready,
-    input  logic [31:0] s_mainmem_rdata,
+    input  logic [63:0] s_mainmem_rdata,
     input  logic        s_mainmem_rlast,
     input  logic        s_mainmem_rvalid,
     output logic        s_mainmem_rready,
@@ -226,11 +246,11 @@ module AXI_Interconnect_core (
     output logic [7:0]  s_mainmem_awlen,
     output logic        s_mainmem_awvalid,
     input  logic        s_mainmem_awready,
-    output logic [31:0] s_mainmem_wdata,
+    output logic [63:0] s_mainmem_wdata,
     output logic        s_mainmem_wlast,
     output logic        s_mainmem_wvalid,
     input  logic        s_mainmem_wready,
-    output logic [3:0]  s_mainmem_wstrb,
+    output logic [7:0]  s_mainmem_wstrb,
     input  logic [1:0]  s_mainmem_bresp,
     input  logic        s_mainmem_bvalid,
     output logic        s_mainmem_bready
@@ -274,38 +294,78 @@ module AXI_Interconnect_core (
     endfunction
 
     // ------------------------------------------------------------------------
-    // 2. Read Address (AR) Arbiter & Read Data (R) 32->64 Packer
+    // 2. Read Address (AR) Arbiter (L1D > PTW > L1I) & Width Adapters
     // ------------------------------------------------------------------------
-    typedef enum logic { MASTER_L1D = 1'b0, MASTER_L1I = 1'b1 } r_owner_t;
-    typedef enum logic [1:0] { AR_IDLE, SERVE_L1D_AR, SERVE_L1I_AR } ar_state_t;
+    typedef enum logic [1:0] {
+        MASTER_L1D = 2'd0,
+        MASTER_PTW = 2'd1,
+        MASTER_L1I = 2'd2
+    } r_owner_t;
+
+    typedef enum logic [1:0] {
+        AR_IDLE      = 2'd0,
+        SERVE_L1D_AR = 2'd1,
+        SERVE_PTW_AR = 2'd2,
+        SERVE_L1I_AR = 2'd3
+    } ar_state_t;
 
     ar_state_t   ar_state, ar_next_state;
     r_owner_t    r_owner;
     target_t     r_target_q;
     logic        read_in_flight;
 
+    // 32->64 read packer state (L1D reading 32-bit slaves or TGT_ERR)
     logic        r_pack_phase;
     logic [31:0] r_lo_buf;
     logic [1:0]  r_lo_resp;
 
+    // 64->32 read unpacker state (L1I / PTW reading 64-bit s_mainmem)
+    logic        r_unpack_phase;
+    logic        r_32_single_q;   // 1 = single 32-bit beat (arlen==0, e.g. PTW PTE)
+    logic        r_word_sel_q;    // araddr[2] for single 32-bit beat selection
+
+    // Internal DECERR read burst beat counter
     logic [7:0]  err_r_len_q;
     logic [7:0]  err_r_beat_q;
 
     logic [31:0] active_araddr;
-    logic [7:0]  active_arlen;
+    logic [7:0]  active_arlen_32;
+    logic [7:0]  active_arlen_64;
     target_t     ar_target;
     logic        ar_slave_ready;
 
-    logic [31:0] active_rdata;
-    logic        active_rvalid;
-    logic        active_rlast;
-    logic [1:0]  active_rresp;
-    logic        active_rready;
+    logic [31:0] active_rdata_32;
+    logic        active_rvalid_32;
+    logic        active_rlast_32;
+    logic [1:0]  active_rresp_32;
+    logic        active_rready_32;
 
-    assign active_araddr = (ar_state == SERVE_L1D_AR) ? m_l1d_araddr :
-                           (ar_state == SERVE_L1I_AR) ? m_l1i_araddr : 32'h0;
-    assign active_arlen  = (ar_state == SERVE_L1D_AR) ? {m_l1d_arlen[6:0], 1'b1} : m_l1i_arlen;
-    assign ar_target     = decode_addr(active_araddr);
+    always_comb begin
+        case (ar_state)
+            SERVE_L1D_AR: begin
+                active_araddr   = m_l1d_araddr;
+                active_arlen_32 = {m_l1d_arlen[6:0], 1'b1}; // 64b -> 2x 32b beats
+                active_arlen_64 = m_l1d_arlen;              // 64b -> native 64b
+            end
+            SERVE_PTW_AR: begin
+                active_araddr   = m_ptw_araddr;
+                active_arlen_32 = m_ptw_arlen;              // 32b -> native 32b
+                active_arlen_64 = {1'b0, m_ptw_arlen[7:1]}; // 32b -> 64b beats (0->0, 3->1)
+            end
+            SERVE_L1I_AR: begin
+                active_araddr   = m_l1i_araddr;
+                active_arlen_32 = m_l1i_arlen;              // 32b -> native 32b
+                active_arlen_64 = {1'b0, m_l1i_arlen[7:1]}; // 32b -> 64b beats (0->0, 3->1)
+            end
+            default: begin
+                active_araddr   = 32'h0;
+                active_arlen_32 = 8'd0;
+                active_arlen_64 = 8'd0;
+            end
+        endcase
+    end
+
+    assign ar_target = decode_addr(active_araddr);
 
     assign s_bootrom_araddr = active_araddr;
     assign s_clint_araddr   = active_araddr;
@@ -316,18 +376,19 @@ module AXI_Interconnect_core (
     assign s_spi_araddr     = active_araddr;
     assign s_mainmem_araddr = active_araddr;
 
-    assign s_bootrom_arlen  = active_arlen;
-    assign s_clint_arlen    = active_arlen;
-    assign s_plic_arlen     = active_arlen;
-    assign s_uart_arlen     = active_arlen;
-    assign s_gpio_arlen     = active_arlen;
-    assign s_timer_arlen    = active_arlen;
-    assign s_spi_arlen      = active_arlen;
-    assign s_mainmem_arlen  = active_arlen;
+    assign s_bootrom_arlen  = active_arlen_32;
+    assign s_clint_arlen    = active_arlen_32;
+    assign s_plic_arlen     = active_arlen_32;
+    assign s_uart_arlen     = active_arlen_32;
+    assign s_gpio_arlen     = active_arlen_32;
+    assign s_timer_arlen    = active_arlen_32;
+    assign s_spi_arlen      = active_arlen_32;
+    assign s_mainmem_arlen  = active_arlen_64;
 
     always_comb begin
         ar_next_state     = ar_state;
         m_l1i_arready     = 1'b0;
+        m_ptw_arready     = 1'b0;
         m_l1d_arready     = 1'b0;
         s_bootrom_arvalid = 1'b0;
         s_clint_arvalid   = 1'b0;
@@ -341,14 +402,18 @@ module AXI_Interconnect_core (
 
         case (ar_state)
             AR_IDLE: begin
-                if (m_l1d_arvalid && !read_in_flight) begin
-                    ar_next_state = SERVE_L1D_AR;
-                end else if (m_l1i_arvalid && !read_in_flight) begin
-                    ar_next_state = SERVE_L1I_AR;
+                if (!read_in_flight) begin
+                    if (m_l1d_arvalid) begin
+                        ar_next_state = SERVE_L1D_AR;
+                    end else if (m_ptw_arvalid) begin
+                        ar_next_state = SERVE_PTW_AR;
+                    end else if (m_l1i_arvalid) begin
+                        ar_next_state = SERVE_L1I_AR;
+                    end
                 end
             end
 
-            SERVE_L1D_AR, SERVE_L1I_AR: begin
+            SERVE_L1D_AR, SERVE_PTW_AR, SERVE_L1I_AR: begin
                 case (ar_target)
                     TGT_BOOTROM: begin s_bootrom_arvalid = 1'b1; ar_slave_ready = s_bootrom_arready; end
                     TGT_CLINT:   begin s_clint_arvalid   = 1'b1; ar_slave_ready = s_clint_arready;   end
@@ -363,8 +428,9 @@ module AXI_Interconnect_core (
                 endcase
 
                 if (ar_slave_ready) begin
-                    if (ar_state == SERVE_L1D_AR) m_l1d_arready = 1'b1;
-                    else                          m_l1i_arready = 1'b1;
+                    if (ar_state == SERVE_L1D_AR)      m_l1d_arready = 1'b1;
+                    else if (ar_state == SERVE_PTW_AR) m_ptw_arready = 1'b1;
+                    else                               m_l1i_arready = 1'b1;
                     ar_next_state = AR_IDLE;
                 end
             end
@@ -373,97 +439,120 @@ module AXI_Interconnect_core (
         endcase
     end
 
+    // Read Data (R) Mux for 32-bit Slaves & Internal DECERR Responder
     always_comb begin
-        active_rdata  = 32'h0;
-        active_rvalid = 1'b0;
-        active_rlast  = 1'b0;
-        active_rresp  = 2'b00;
+        active_rdata_32  = 32'h0;
+        active_rvalid_32 = 1'b0;
+        active_rlast_32  = 1'b0;
+        active_rresp_32  = 2'b00;
 
         if (read_in_flight) begin
             case (r_target_q)
                 TGT_BOOTROM: begin
-                    active_rdata  = s_bootrom_rdata;
-                    active_rvalid = s_bootrom_rvalid;
-                    active_rlast  = s_bootrom_rlast;
-                    active_rresp  = s_bootrom_rresp;
+                    active_rdata_32  = s_bootrom_rdata;
+                    active_rvalid_32 = s_bootrom_rvalid;
+                    active_rlast_32  = s_bootrom_rlast;
+                    active_rresp_32  = s_bootrom_rresp;
                 end
                 TGT_CLINT: begin
-                    active_rdata  = s_clint_rdata;
-                    active_rvalid = s_clint_rvalid;
-                    active_rlast  = s_clint_rlast;
-                    active_rresp  = s_clint_rresp;
+                    active_rdata_32  = s_clint_rdata;
+                    active_rvalid_32 = s_clint_rvalid;
+                    active_rlast_32  = s_clint_rlast;
+                    active_rresp_32  = s_clint_rresp;
                 end
                 TGT_PLIC: begin
-                    active_rdata  = s_plic_rdata;
-                    active_rvalid = s_plic_rvalid;
-                    active_rlast  = s_plic_rlast;
-                    active_rresp  = s_plic_rresp;
+                    active_rdata_32  = s_plic_rdata;
+                    active_rvalid_32 = s_plic_rvalid;
+                    active_rlast_32  = s_plic_rlast;
+                    active_rresp_32  = s_plic_rresp;
                 end
                 TGT_UART: begin
-                    active_rdata  = s_uart_rdata;
-                    active_rvalid = s_uart_rvalid;
-                    active_rlast  = s_uart_rlast;
-                    active_rresp  = s_uart_rresp;
+                    active_rdata_32  = s_uart_rdata;
+                    active_rvalid_32 = s_uart_rvalid;
+                    active_rlast_32  = s_uart_rlast;
+                    active_rresp_32  = s_uart_rresp;
                 end
                 TGT_GPIO: begin
-                    active_rdata  = s_gpio_rdata;
-                    active_rvalid = s_gpio_rvalid;
-                    active_rlast  = s_gpio_rlast;
-                    active_rresp  = s_gpio_rresp;
+                    active_rdata_32  = s_gpio_rdata;
+                    active_rvalid_32 = s_gpio_rvalid;
+                    active_rlast_32  = s_gpio_rlast;
+                    active_rresp_32  = s_gpio_rresp;
                 end
                 TGT_TIMER: begin
-                    active_rdata  = s_timer_rdata;
-                    active_rvalid = s_timer_rvalid;
-                    active_rlast  = s_timer_rlast;
-                    active_rresp  = s_timer_rresp;
+                    active_rdata_32  = s_timer_rdata;
+                    active_rvalid_32 = s_timer_rvalid;
+                    active_rlast_32  = s_timer_rlast;
+                    active_rresp_32  = s_timer_rresp;
                 end
                 TGT_SPI: begin
-                    active_rdata  = s_spi_rdata;
-                    active_rvalid = s_spi_rvalid;
-                    active_rlast  = s_spi_rlast;
-                    active_rresp  = s_spi_rresp;
-                end
-                TGT_MAINMEM: begin
-                    active_rdata  = s_mainmem_rdata;
-                    active_rvalid = s_mainmem_rvalid;
-                    active_rlast  = s_mainmem_rlast;
-                    active_rresp  = s_mainmem_rresp;
+                    active_rdata_32  = s_spi_rdata;
+                    active_rvalid_32 = s_spi_rvalid;
+                    active_rlast_32  = s_spi_rlast;
+                    active_rresp_32  = s_spi_rresp;
                 end
                 TGT_ERR: begin
-                    active_rdata  = 32'h0;
-                    active_rvalid = 1'b1;
-                    active_rlast  = (err_r_beat_q == err_r_len_q);
-                    active_rresp  = 2'b11; // DECERR
+                    active_rdata_32  = 32'h0;
+                    active_rvalid_32 = 1'b1;
+                    active_rlast_32  = (err_r_beat_q == err_r_len_q);
+                    active_rresp_32  = 2'b11; // DECERR
                 end
                 default: ;
             endcase
         end
     end
 
-    assign m_l1d_rdata  = {active_rdata, r_lo_buf};
-    assign m_l1d_rlast  = active_rlast && r_pack_phase;
-    assign m_l1d_rresp  = (r_lo_resp != 2'b00) ? r_lo_resp : active_rresp;
+    // Unpacked 32-bit view of 64-bit s_mainmem for 32-bit masters (PTW / L1I)
+    wire        r_from_mainmem  = (r_target_q == TGT_MAINMEM);
+    wire        r_m32_word_hi   = r_32_single_q ? r_word_sel_q : r_unpack_phase;
+    wire [31:0] mainmem_rdata32 = r_m32_word_hi ? s_mainmem_rdata[63:32] : s_mainmem_rdata[31:0];
+    wire        mainmem_rlast32 = r_32_single_q ? s_mainmem_rlast : (s_mainmem_rlast && r_unpack_phase);
 
-    assign m_l1i_rdata  = active_rdata;
-    assign m_l1i_rlast  = active_rlast;
-    assign m_l1i_rresp  = active_rresp;
+    // Master R-Channel Outputs
+    assign m_l1d_rdata  = r_from_mainmem ? s_mainmem_rdata : {active_rdata_32, r_lo_buf};
+    assign m_l1d_rlast  = r_from_mainmem ? s_mainmem_rlast : (active_rlast_32 && r_pack_phase);
+    assign m_l1d_rresp  = r_from_mainmem ? s_mainmem_rresp
+                                         : ((r_lo_resp != 2'b00) ? r_lo_resp : active_rresp_32);
+    assign m_l1d_rvalid = read_in_flight && (r_owner == MASTER_L1D) &&
+                          (r_from_mainmem ? s_mainmem_rvalid : (active_rvalid_32 && r_pack_phase));
 
-    assign m_l1d_rvalid = read_in_flight && (r_owner == MASTER_L1D) && active_rvalid && r_pack_phase;
-    assign m_l1i_rvalid = read_in_flight && (r_owner == MASTER_L1I) && active_rvalid;
+    wire [31:0] m32_rdata  = r_from_mainmem ? mainmem_rdata32 : active_rdata_32;
+    wire        m32_rlast  = r_from_mainmem ? mainmem_rlast32 : active_rlast_32;
+    wire [1:0]  m32_rresp  = r_from_mainmem ? s_mainmem_rresp : active_rresp_32;
+    wire        m32_rvalid = r_from_mainmem ? s_mainmem_rvalid : active_rvalid_32;
 
-    assign active_rready = (r_owner == MASTER_L1D) ? (r_pack_phase ? m_l1d_rready : 1'b1) : m_l1i_rready;
+    assign m_ptw_rdata  = m32_rdata;
+    assign m_ptw_rlast  = m32_rlast;
+    assign m_ptw_rresp  = m32_rresp;
+    assign m_ptw_rvalid = read_in_flight && (r_owner == MASTER_PTW) && m32_rvalid;
 
-    assign s_bootrom_rready = read_in_flight && (r_target_q == TGT_BOOTROM) && active_rready;
-    assign s_clint_rready   = read_in_flight && (r_target_q == TGT_CLINT)   && active_rready;
-    assign s_plic_rready    = read_in_flight && (r_target_q == TGT_PLIC)    && active_rready;
-    assign s_uart_rready    = read_in_flight && (r_target_q == TGT_UART)    && active_rready;
-    assign s_gpio_rready    = read_in_flight && (r_target_q == TGT_GPIO)    && active_rready;
-    assign s_timer_rready   = read_in_flight && (r_target_q == TGT_TIMER)   && active_rready;
-    assign s_spi_rready     = read_in_flight && (r_target_q == TGT_SPI)     && active_rready;
-    assign s_mainmem_rready = read_in_flight && (r_target_q == TGT_MAINMEM) && active_rready;
+    assign m_l1i_rdata  = m32_rdata;
+    assign m_l1i_rlast  = m32_rlast;
+    assign m_l1i_rresp  = m32_rresp;
+    assign m_l1i_rvalid = read_in_flight && (r_owner == MASTER_L1I) && m32_rvalid;
+
+    // Slave RREADY Generation
+    wire m32_rready = (r_owner == MASTER_PTW) ? m_ptw_rready : m_l1i_rready;
+
+    assign active_rready_32 = (r_owner == MASTER_L1D)
+                              ? (r_pack_phase ? m_l1d_rready : 1'b1)
+                              : m32_rready;
+
+    assign s_bootrom_rready = read_in_flight && (r_target_q == TGT_BOOTROM) && active_rready_32;
+    assign s_clint_rready   = read_in_flight && (r_target_q == TGT_CLINT)   && active_rready_32;
+    assign s_plic_rready    = read_in_flight && (r_target_q == TGT_PLIC)    && active_rready_32;
+    assign s_uart_rready    = read_in_flight && (r_target_q == TGT_UART)    && active_rready_32;
+    assign s_gpio_rready    = read_in_flight && (r_target_q == TGT_GPIO)    && active_rready_32;
+    assign s_timer_rready   = read_in_flight && (r_target_q == TGT_TIMER)   && active_rready_32;
+    assign s_spi_rready     = read_in_flight && (r_target_q == TGT_SPI)     && active_rready_32;
+
+    assign s_mainmem_rready = read_in_flight && r_from_mainmem && (
+        (r_owner == MASTER_L1D) ? m_l1d_rready :
+        r_32_single_q           ? m32_rready :
+                                  (r_unpack_phase && m32_rready)
+    );
 
     // ------------------------------------------------------------------------
-    // 3. Write Channels (AW, W, B) with 64->32 Unpacker & DECERR Responder
+    // 3. Write Channels (AW, W, B): 64b Passthrough to L2, 64->32 to Periphs
     // ------------------------------------------------------------------------
     typedef enum logic [1:0] { W_IDLE, W_DATA, W_RESP } w_state_t;
     w_state_t w_state;
@@ -487,7 +576,7 @@ module AXI_Interconnect_core (
     assign s_gpio_awlen     = {m_l1d_awlen[6:0], 1'b1};
     assign s_timer_awlen    = {m_l1d_awlen[6:0], 1'b1};
     assign s_spi_awlen      = {m_l1d_awlen[6:0], 1'b1};
-    assign s_mainmem_awlen  = {m_l1d_awlen[6:0], 1'b1};
+    assign s_mainmem_awlen  = m_l1d_awlen; // Native 64-bit to L2_Cache
 
     always_comb begin
         m_l1d_awready     = 1'b0;
@@ -518,6 +607,7 @@ module AXI_Interconnect_core (
     logic [3:0]  unpack_wstrb;
     logic        unpack_wlast;
     logic        w_slave_ready;
+    wire         w_to_mainmem = (w_target_q == TGT_MAINMEM);
 
     assign unpack_wdata = w_unpack_phase ? m_l1d_wdata[63:32] : m_l1d_wdata[31:0];
     assign unpack_wstrb = w_unpack_phase ? m_l1d_wstrb[7:4]   : m_l1d_wstrb[3:0];
@@ -529,7 +619,7 @@ module AXI_Interconnect_core (
     assign s_gpio_wdata    = unpack_wdata;
     assign s_timer_wdata   = unpack_wdata;
     assign s_spi_wdata     = unpack_wdata;
-    assign s_mainmem_wdata = unpack_wdata;
+    assign s_mainmem_wdata = m_l1d_wdata; // Native 64-bit to L2_Cache
 
     assign s_clint_wstrb   = unpack_wstrb;
     assign s_plic_wstrb    = unpack_wstrb;
@@ -537,7 +627,7 @@ module AXI_Interconnect_core (
     assign s_gpio_wstrb    = unpack_wstrb;
     assign s_timer_wstrb   = unpack_wstrb;
     assign s_spi_wstrb     = unpack_wstrb;
-    assign s_mainmem_wstrb = unpack_wstrb;
+    assign s_mainmem_wstrb = m_l1d_wstrb; // Native 8-bit byte strobe
 
     assign s_clint_wlast   = unpack_wlast;
     assign s_plic_wlast    = unpack_wlast;
@@ -545,7 +635,7 @@ module AXI_Interconnect_core (
     assign s_gpio_wlast    = unpack_wlast;
     assign s_timer_wlast   = unpack_wlast;
     assign s_spi_wlast     = unpack_wlast;
-    assign s_mainmem_wlast = unpack_wlast;
+    assign s_mainmem_wlast = m_l1d_wlast; // Native wlast
 
     always_comb begin
         s_clint_wvalid   = 1'b0;
@@ -572,7 +662,8 @@ module AXI_Interconnect_core (
         end
     end
 
-    assign m_l1d_wready = (w_state == W_DATA) && w_slave_ready && w_unpack_phase;
+    assign m_l1d_wready = (w_state == W_DATA) && w_slave_ready &&
+                          (w_to_mainmem ? 1'b1 : w_unpack_phase);
 
     always_comb begin
         m_l1d_bvalid     = 1'b0;
@@ -600,10 +691,16 @@ module AXI_Interconnect_core (
         end
     end
 
+    // Read-only master write-channel tie-offs
     assign m_l1i_awready     = 1'b0;
     assign m_l1i_wready      = 1'b0;
     assign m_l1i_bvalid      = 1'b0;
     assign m_l1i_bresp       = 2'b00;
+
+    assign m_ptw_awready     = 1'b0;
+    assign m_ptw_wready      = 1'b0;
+    assign m_ptw_bvalid      = 1'b0;
+    assign m_ptw_bresp       = 2'b00;
 
     assign s_bootrom_awvalid = 1'b0;
     assign s_bootrom_awaddr  = '0;
@@ -626,6 +723,9 @@ module AXI_Interconnect_core (
             r_pack_phase   <= 1'b0;
             r_lo_buf       <= 32'h0;
             r_lo_resp      <= 2'b00;
+            r_unpack_phase <= 1'b0;
+            r_32_single_q  <= 1'b0;
+            r_word_sel_q   <= 1'b0;
             err_r_len_q    <= 8'd0;
             err_r_beat_q   <= 8'd0;
 
@@ -635,13 +735,28 @@ module AXI_Interconnect_core (
         end else begin
             ar_state <= ar_next_state;
 
+            // AR Handshake Capture
             if (ar_state == SERVE_L1D_AR && m_l1d_arready) begin
                 read_in_flight <= 1'b1;
                 r_owner        <= MASTER_L1D;
                 r_target_q     <= ar_target;
                 r_pack_phase   <= 1'b0;
                 r_lo_resp      <= 2'b00;
-                err_r_len_q    <= active_arlen;
+                r_unpack_phase <= 1'b0;
+                r_32_single_q  <= 1'b0;
+                r_word_sel_q   <= 1'b0;
+                err_r_len_q    <= active_arlen_32;
+                err_r_beat_q   <= 8'd0;
+            end else if (ar_state == SERVE_PTW_AR && m_ptw_arready) begin
+                read_in_flight <= 1'b1;
+                r_owner        <= MASTER_PTW;
+                r_target_q     <= ar_target;
+                r_pack_phase   <= 1'b0;
+                r_lo_resp      <= 2'b00;
+                r_unpack_phase <= 1'b0;
+                r_32_single_q  <= (m_ptw_arlen == 8'd0);
+                r_word_sel_q   <= m_ptw_araddr[2];
+                err_r_len_q    <= active_arlen_32;
                 err_r_beat_q   <= 8'd0;
             end else if (ar_state == SERVE_L1I_AR && m_l1i_arready) begin
                 read_in_flight <= 1'b1;
@@ -649,33 +764,62 @@ module AXI_Interconnect_core (
                 r_target_q     <= ar_target;
                 r_pack_phase   <= 1'b0;
                 r_lo_resp      <= 2'b00;
-                err_r_len_q    <= active_arlen;
+                r_unpack_phase <= 1'b0;
+                r_32_single_q  <= (m_l1i_arlen == 8'd0);
+                r_word_sel_q   <= m_l1i_araddr[2];
+                err_r_len_q    <= active_arlen_32;
                 err_r_beat_q   <= 8'd0;
             end
 
-            if (read_in_flight && active_rvalid && active_rready) begin
-                if (r_target_q == TGT_ERR) begin
-                    err_r_beat_q <= err_r_beat_q + 8'd1;
-                end
-
-                if (r_owner == MASTER_L1D) begin
-                    if (!r_pack_phase) begin
-                        r_lo_buf     <= active_rdata;
-                        r_lo_resp    <= active_rresp;
-                        r_pack_phase <= 1'b1;
-                    end else begin
-                        r_pack_phase <= 1'b0;
-                        if (active_rlast) begin
+            // R-Channel Beat Tracking
+            if (read_in_flight) begin
+                if (r_from_mainmem) begin
+                    if (r_owner == MASTER_L1D) begin
+                        if (s_mainmem_rvalid && m_l1d_rready && s_mainmem_rlast) begin
                             read_in_flight <= 1'b0;
                         end
+                    end else begin
+                        // 32-bit master (PTW / L1I) reading 64-bit s_mainmem
+                        if (s_mainmem_rvalid && m32_rready) begin
+                            if (r_32_single_q) begin
+                                if (s_mainmem_rlast) begin
+                                    read_in_flight <= 1'b0;
+                                end
+                            end else if (!r_unpack_phase) begin
+                                r_unpack_phase <= 1'b1;
+                            end else begin
+                                r_unpack_phase <= 1'b0;
+                                if (s_mainmem_rlast) begin
+                                    read_in_flight <= 1'b0;
+                                end
+                            end
+                        end
                     end
-                end else begin
-                    if (active_rlast) begin
-                        read_in_flight <= 1'b0;
+                end else if (active_rvalid_32 && active_rready_32) begin
+                    if (r_target_q == TGT_ERR) begin
+                        err_r_beat_q <= err_r_beat_q + 8'd1;
+                    end
+
+                    if (r_owner == MASTER_L1D) begin
+                        if (!r_pack_phase) begin
+                            r_lo_buf     <= active_rdata_32;
+                            r_lo_resp    <= active_rresp_32;
+                            r_pack_phase <= 1'b1;
+                        end else begin
+                            r_pack_phase <= 1'b0;
+                            if (active_rlast_32) begin
+                                read_in_flight <= 1'b0;
+                            end
+                        end
+                    end else begin
+                        if (active_rlast_32) begin
+                            read_in_flight <= 1'b0;
+                        end
                     end
                 end
             end
 
+            // Write FSM
             case (w_state)
                 W_IDLE: begin
                     if (m_l1d_awvalid && m_l1d_awready) begin
@@ -687,9 +831,15 @@ module AXI_Interconnect_core (
 
                 W_DATA: begin
                     if (m_l1d_wvalid && w_slave_ready) begin
-                        w_unpack_phase <= ~w_unpack_phase;
-                        if (m_l1d_wlast && w_unpack_phase) begin
-                            w_state <= W_RESP;
+                        if (w_to_mainmem) begin
+                            if (m_l1d_wlast) begin
+                                w_state <= W_RESP;
+                            end
+                        end else begin
+                            w_unpack_phase <= ~w_unpack_phase;
+                            if (m_l1d_wlast && w_unpack_phase) begin
+                                w_state <= W_RESP;
+                            end
                         end
                     end
                 end
@@ -719,6 +869,9 @@ module AXI_Interconnect_core (
             if (read_in_flight && r_target_q == TGT_ERR && m_l1d_rvalid) begin
                 assert(m_l1d_rresp == 2'b11);
             end
+            if (read_in_flight && r_target_q == TGT_ERR && m_ptw_rvalid) begin
+                assert(m_ptw_rresp == 2'b11);
+            end
             if (read_in_flight && r_target_q == TGT_ERR && m_l1i_rvalid) begin
                 assert(m_l1i_rresp == 2'b11);
             end
@@ -741,6 +894,7 @@ module AXI_Interconnect (
 
     // CPU Masters
     axi4_if.slave m_l1i,
+    axi4_if.slave m_ptw,
     axi4_if.slave m_l1d,
 
     // Memory & Peripheral Slaves
@@ -771,6 +925,20 @@ module AXI_Interconnect (
         .m_l1i_wready      (m_l1i.wready),
         .m_l1i_bresp       (m_l1i.bresp),
         .m_l1i_bvalid      (m_l1i.bvalid),
+
+        .m_ptw_araddr      (m_ptw.araddr),
+        .m_ptw_arlen       (m_ptw.arlen),
+        .m_ptw_arvalid     (m_ptw.arvalid),
+        .m_ptw_arready     (m_ptw.arready),
+        .m_ptw_rdata       (m_ptw.rdata),
+        .m_ptw_rlast       (m_ptw.rlast),
+        .m_ptw_rvalid      (m_ptw.rvalid),
+        .m_ptw_rready      (m_ptw.rready),
+        .m_ptw_rresp       (m_ptw.rresp),
+        .m_ptw_awready     (m_ptw.awready),
+        .m_ptw_wready      (m_ptw.wready),
+        .m_ptw_bresp       (m_ptw.bresp),
+        .m_ptw_bvalid      (m_ptw.bvalid),
 
         .m_l1d_araddr      (m_l1d.araddr),
         .m_l1d_arlen       (m_l1d.arlen),

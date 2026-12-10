@@ -20,6 +20,9 @@
 ../rtl/Memory/sram_macros_behav.sv
 ../rtl/Fetch/L1_Instr_cache.sv
 ../rtl/Memory/L1D_Cache_64.sv
+../rtl/Memory/L2_Cache.sv
+../rtl/Memory/TLB.sv
+../rtl/Memory/Sv32_PTW.sv
 ../rtl/Other/Dummy_AXI_RAM.sv
 ../rtl/Top_Level/AXI_Interconnect.sv
 ../rtl/Top_Level/BootROM.sv

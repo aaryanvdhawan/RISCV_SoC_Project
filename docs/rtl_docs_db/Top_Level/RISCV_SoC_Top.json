@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/RISCV_SoC_Top.sv",
-  "file_sha256": "79c156ca476feff4fe82133e371bcbc910a856a547514d2c17a2c7ccecf2e202",
-  "module_sha256": "45244a4534f454b3e085533707db434acc966b9e9eaeee828fe02eb39335e0b5",
-  "last_updated": "2026-12-06 04:16 UTC",
+  "file_sha256": "db9c871287a424218da3ad229fb0f450b3630f8bca69c8ded8270038e514e9f7",
+  "module_sha256": "d5eb557bfd99750f03fc6257b9d8b1f5cbcc9411dcb4d2ac5a9050b2a02bc852",
+  "last_updated": "2026-12-09 03:32 UTC",
   "overview": "Complete, synthesizable RISC-V System-on-Chip (SoC) integrating the 5-stage RV32IMFD processor core with six memory-mapped peripherals (CLINT, PLIC, UART, GPIO, Timer/PWM, and SPI Master) and an external AXI4 main memory interface. It exposes standard flat Verilog pins for external memory and peripheral I/O so ASIC synthesis and simulation tools can elaborate the entire chip cleanly.",
   "hierarchy": {
     "instantiated_by": [],
@@ -76,6 +76,16 @@
         "description": "SPI Master peripheral mapped at 0x1003_0000 driving spi_sclk/mosi/cs_n and PLIC IRQ source 4."
       },
       {
+        "module_type": "axi4_if",
+        "instance_name": "core_mainmem_bus",
+        "description": "Internal 64-bit AXI4 bus connecting RISCV_Core.ext_mainmem_bus to L2_Cache core-side slave port."
+      },
+      {
+        "module_type": "L2_Cache",
+        "instance_name": "u_l2_cache",
+        "description": "16 KB 4-way Unified PIPT L2 Cache bridging 64-bit core_mainmem_bus to 32-bit ext_mainmem_bus."
+      },
+      {
         "module_type": "RISCV_Core",
         "instance_name": "u_riscv_core",
         "description": "5-stage pipelined RV32IMFD processor core connected via `ext_mainmem_bus.master`."
@@ -96,6 +106,20 @@
       "type": "int",
       "default": "32",
       "description": "External AXI4 data bus width in bits (default `32`)."
+    },
+    {
+      "name": "ENABLE_L2_CACHE",
+      "kind": "parameter",
+      "type": "bit",
+      "default": "1'b1",
+      "description": "Configuration flag indicating L2 cache instantiation (reserved for bypass benchmarking)."
+    },
+    {
+      "name": "ENABLE_OBL_PREFETCH",
+      "kind": "parameter",
+      "type": "bit",
+      "default": "1'b1",
+      "description": "Enables (1) or disables (0) the L2_Cache Hardware OBL Tagged Prefetcher."
     }
   ],
   "custom_types": [],
@@ -339,7 +363,6 @@
       "description": "Active-low SPI chip select output."
     }
   ],
-  "detailed_operation": "RISCV_SoC_Top instantiates RISCV_Core (u_riscv_core) alongside seven internal axi4_if buses bridging the core's AXI4 master ports to six on-chip peripherals and external main memory. CLINT_AXI (u_clint, 0x0200_0000) drives msip_irq, mtip_irq, and 64-bit mtime_val into the core, while PLIC_AXI (u_plic, 0x0C00_0000) aggregates interrupt lines from UART_AXI (IRQ 1, 0x1000_0000), GPIO_AXI (IRQ 2, 0x1001_0000), Timer_AXI (IRQ 3, 0x1002_0000), and SPI_AXI (IRQ 4, 0x1003_0000) to drive meip_irq and seip_irq.\n\nFor off-chip main memory (0x8000_0000+), RISCV_SoC_Top flattens all five channels of ext_mainmem_bus (AR, R, AW, W, B) to standard m_axi_* top-level ports with zero added latency, allowing Yosys/slang and LibreLane ASIC flows to synthesize the SoC without top-level SystemVerilog interface ports.",
   "state_machines": [],
   "datapath_and_logic": [
     {
@@ -347,5 +370,6 @@
       "description": "Continuously maps all master-driven (`araddr`, `arlen`, `arvalid`, `rready`, `awaddr`, `awlen`, `awvalid`, `wdata`, `wlast`, `wvalid`, `wstrb`, `bready`) and slave-driven (`arready`, `rdata`, `rlast`, `rvalid`, `rresp`, `awready`, `wready`, `bresp`, `bvalid`) signals between `ext_mainmem_bus` and flat top-level pins with zero added latency."
     }
   ],
-  "documented_sha256": "45244a4534f454b3e085533707db434acc966b9e9eaeee828fe02eb39335e0b5"
+  "documented_sha256": "d5eb557bfd99750f03fc6257b9d8b1f5cbcc9411dcb4d2ac5a9050b2a02bc852",
+  "detailed_operation": "RISCV_SoC_Top instantiates RISCV_Core (u_riscv_core) alongside seven internal axi4_if buses bridging the core's AXI4 master ports to six on-chip peripherals and external main memory. CLINT_AXI (u_clint, 0x0200_0000) drives msip_irq, mtip_irq, and 64-bit mtime_val into the core, while PLIC_AXI (u_plic, 0x0C00_0000) aggregates interrupt lines from UART_AXI (IRQ 1, 0x1000_0000), GPIO_AXI (IRQ 2, 0x1001_0000), Timer_AXI (IRQ 3, 0x1002_0000), and SPI_AXI (IRQ 4, 0x1003_0000) to drive meip_irq and seip_irq.\n\nFor off-chip main memory (0x8000_0000+), RISCV_SoC_Top flattens all five channels of ext_mainmem_bus (AR, R, AW, W, B) to standard m_axi_* top-level ports with zero added latency, allowing Yosys/slang and LibreLane ASIC flows to synthesize the SoC without top-level SystemVerilog interface ports."
 }

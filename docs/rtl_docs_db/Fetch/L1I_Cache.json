@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Fetch",
   "source_file": "rtl/Fetch/L1_Instr_cache.sv",
-  "file_sha256": "969031c4e0632b8ea13e57e1cf7c8182743f8d91688ef5332cf81f91ff5ad0a1",
-  "module_sha256": "b3362c62ea96568817e771415ff26d2d3348cf793c38ad8e3e7536eaa590e117",
-  "last_updated": "2026-12-06 04:15 UTC",
+  "file_sha256": "1aa69c8a49ad858910003d3f2a1ea6ba2bb9e93cf221291a6c6eaafd15050239",
+  "module_sha256": "5ba5d6b1e0ac1397cdf5157b9eabc7f0090875939534f4aa6267908a04d9315a",
+  "last_updated": "2026-12-09 03:53 UTC",
   "overview": "1KB 2-way set-associative L1 Instruction Cache (32 sets x 2 ways x 16-byte lines) that supplies fetched RISC-V instructions to the processor core with zero stall cycles on a hit. It uses lookahead addressing to pre-read synchronous single-port data SRAMs (`sram_sp_32x128`) and tag/valid shadow registers in parallel, and automatically fetches missing 16-byte cache lines over a 32-bit AXI4 master burst interface on a miss.",
   "hierarchy": {
     "instantiated_by": [
@@ -74,6 +74,27 @@
       "type": "logic",
       "width": "[31:0]",
       "description": "32-bit lookahead PC used to pre-read SRAM and tag shadows for the next cycle."
+    },
+    {
+      "name": "cpu_pa_ppn",
+      "direction": "input",
+      "type": "logic",
+      "width": "[19:0]",
+      "description": "Physical Page Number from I-TLB (PA[31:12])"
+    },
+    {
+      "name": "cpu_tlb_hit",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "1 when I-TLB translation is valid (including Bare mode)"
+    },
+    {
+      "name": "cpu_page_fault",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "1 on I-TLB/PTW page or access fault (suppresses miss, clears stall)"
     },
     {
       "name": "cpu_req_valid",
@@ -195,7 +216,6 @@
       "description": "AXI4 read data ready handshake output."
     }
   ],
-  "detailed_operation": "L1I_Cache splits each 32-bit address into a 23-bit tag ([31:9]), 5-bit set index ([8:4]), and 4-bit line offset ([3:0]). To achieve 0-cycle hit latency with synchronous sram_sp_32x128 data macros, the cache uses lookahead addressing: during COMPARE and ALLOCATE, cpu_next_pc[8:2] drives both ways' SRAM read ports while cpu_next_pc[8:4] pre-loads the registered tag/valid shadow registers (way_tag_q, way_valid_q). On the next cycle in COMPARE, cpu_pc[31:9] is compared directly against way_tag_q[0:1] (avoiding a 32:1 tag mux in the critical path), and the hitting way's SRAM output is driven onto cpu_instr_out with cpu_stall = 0.\n\nOn a cache miss (!cache_inv_all && cpu_req_valid && hit_ways == 2'b00), the controller pulses perf_miss_pulse, asserts cpu_stall = 1, and transitions through AXI_AR_REQ and AXI_R_WAIT to fetch a 16-byte line via a 4-beat 32-bit INCR AXI4 read burst. Each beat is written directly into target_way's SRAM. In ALLOCATE, a clean refill updates valid/tags, toggles the replacement pointer target_way, forwards the new tag/valid to the lookahead shadows if cpu_next_pc targets miss_index, and returns to COMPARE. If any beat returned m_axi_rresp != 2'b00, ALLOCATE suppresses tag allocation, invalidates valid[target_way][miss_index], drives cpu_instr_out = 32'b0, and pulses cpu_bus_fault = 1 with cpu_stall = 0 for 1 cycle. Asserting cache_inv_all (FENCE.I) clears all valid bits and way_valid_q in a single cycle.",
   "state_machines": [
     {
       "name": "state_t",
@@ -237,7 +257,12 @@
     {
       "section": "AXI4 Bus Fault Handling & Full Cache Invalidation (`FENCE.I`)",
       "description": "During `AXI_R_WAIT`, any beat with `m_axi_rresp != 2'b00` sets `refill_err_q`. In `ALLOCATE`, `refill_err_q == 1` suppresses line allocation (`tags` and `target_way` remain unchanged) and invalidates `valid[target_way][miss_index] <= 1'b0` (and lookahead `way_valid_q` on `miss_index`) so the overwritten victim way cannot produce a stale hit, while asserting `cpu_bus_fault = 1` and `cpu_stall = 0` for 1 cycle with `cpu_instr_out = 32'b0`. Asserting synchronous `cache_inv_all = 1` clears all `valid[0:1][0:31]` and `way_valid_q[0:1]` in a single cycle and suppresses allocation/miss-launch on that cycle."
+    },
+    {
+      "section": "Zero-Synonym VIPT Tagging & TLB/Fault Gating",
+      "description": "SRAM and tag lookahead indexing remain virtual (cpu_next_pc[8:4], cpu_pc[8:4], subset of 4 KB page offset), while 23-bit tag comparison and AXI refill addresses use physical tag = {cpu_pa_ppn, cpu_pc[11:9]}. cache_hit and cache_miss require tlb_ready = (cpu_tlb_hit && !cpu_page_fault). When !cpu_tlb_hit && !cpu_page_fault (TLB miss), cpu_stall stays 1 without launching an AXI refill. When cpu_page_fault==1, miss launch is suppressed, cpu_instr_out=0, and cpu_stall=0."
     }
   ],
-  "documented_sha256": "b3362c62ea96568817e771415ff26d2d3348cf793c38ad8e3e7536eaa590e117"
+  "documented_sha256": "5ba5d6b1e0ac1397cdf5157b9eabc7f0090875939534f4aa6267908a04d9315a",
+  "detailed_operation": "L1I_Cache splits each 32-bit address into a 23-bit tag ([31:9]), 5-bit set index ([8:4]), and 4-bit line offset ([3:0]). To achieve 0-cycle hit latency with synchronous sram_sp_32x128 data macros, the cache uses lookahead addressing: during COMPARE and ALLOCATE, cpu_next_pc[8:2] drives both ways' SRAM read ports while cpu_next_pc[8:4] pre-loads the registered tag/valid shadow registers (way_tag_q, way_valid_q). On the next cycle in COMPARE, cpu_pc[31:9] is compared directly against way_tag_q[0:1] (avoiding a 32:1 tag mux in the critical path), and the hitting way's SRAM output is driven onto cpu_instr_out with cpu_stall = 0.\n\nOn a cache miss (!cache_inv_all && cpu_req_valid && hit_ways == 2'b00), the controller pulses perf_miss_pulse, asserts cpu_stall = 1, and transitions through AXI_AR_REQ and AXI_R_WAIT to fetch a 16-byte line via a 4-beat 32-bit INCR AXI4 read burst. Each beat is written directly into target_way's SRAM. In ALLOCATE, a clean refill updates valid/tags, toggles the replacement pointer target_way, forwards the new tag/valid to the lookahead shadows if cpu_next_pc targets miss_index, and returns to COMPARE. If any beat returned m_axi_rresp != 2'b00, ALLOCATE suppresses tag allocation, invalidates valid[target_way][miss_index], drives cpu_instr_out = 32'b0, and pulses cpu_bus_fault = 1 with cpu_stall = 0 for 1 cycle. Asserting cache_inv_all (FENCE.I) clears all valid bits and way_valid_q in a single cycle."
 }
