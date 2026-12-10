@@ -998,6 +998,10 @@ module RISCV_Core (
     logic        sync_exc_MEM;
     logic [3:0]  sync_exc_cause_MEM;
     logic [31:0] sync_exc_tval_MEM;
+    wire mem_page_fault   = dtlb_page_fault || ptw_dtlb_page_fault || mem_ptw_pf_hold_q;
+    wire mem_access_fault = l1d_bus_fault   || ptw_dtlb_access_fault || mem_ptw_af_hold_q;
+    wire mem_tlb_fault    = mem_page_fault  || ptw_dtlb_access_fault || mem_ptw_af_hold_q;
+
     always_comb begin
         sync_exc_MEM       = 1'b0;
         sync_exc_cause_MEM = 4'd0;
@@ -1128,10 +1132,7 @@ module RISCV_Core (
         end
     end
 
-    wire mem_page_fault   = dtlb_page_fault || ptw_dtlb_page_fault || mem_ptw_pf_hold_q;
-    wire mem_access_fault = l1d_bus_fault   || ptw_dtlb_access_fault || mem_ptw_af_hold_q;
-    wire mem_tlb_fault    = mem_page_fault  || ptw_dtlb_access_fault || mem_ptw_af_hold_q;
-
+    
     TLB #(
         .ENTRIES (16),
         .IS_ITLB (1'b0)

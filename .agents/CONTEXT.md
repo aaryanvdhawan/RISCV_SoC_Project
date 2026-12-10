@@ -33,7 +33,7 @@ We are executing a staged single-core progression before scaling to Out-of-Order
   * `Sv32_PTW` (`rtl/Memory/Sv32_PTW.sv`): Shared 2-level read-only `Svade` hardware PTW (`D-TLB > I-TLB` priority, 32-bit PA subset with `PPN[21:20]!=0` access fault, AXI4-safe abort), connected to `AXI_Interconnect` Master 2 → `L2_Cache`.
   * `L1I_Cache` (`rtl/Fetch/L1_Instr_cache.sv`): **1 KB**, 2-way × 32 sets × 16 B (**512 B/way**, VIPT: virtual index `pc[8:4]`, physical tag `{pa_ppn, pc[11:9]}`). Lookahead SRAM + tag/valid shadow (`0`-stall hits), TLB-miss stall gating & page-fault suppression, 32-bit AXI4 RO.
   * `L1D_Cache_64` (`rtl/Memory/L1D_Cache_64.sv`): **4 KB**, 4-way × 64 sets × 16 B (**1 KB/way**, VIPT: virtual index `addr[9:4]`, physical tag `{pa_ppn, addr[11:10]}`). Parallel `88x64` Tag SRAM + 4-way Data SRAM (`IDLE -> TAG_CHECK -> TAG_RESP`), physical-address uncacheable MMIO classification (`!dtlb_pa_ppn[19]`), 3-bit tree PLRU, write-back/write-allocate, decoupled 1-entry 128-bit Victim Buffer, 64-bit AXI4 RW.
-  * `L2_Cache` (`rtl/Memory/L2_Cache.sv`): **16 KB**, 4-way × 256 sets × 16 B Unified PIPT L2 instantiated in `RISCV_SoC_Top` (outside `RISCV_Core`, ready for Phase 5 dual-core sharing). 8× `sram_sp_64x256_wm` dual-bank data macros + 1× `sram_sp_88x256_wm4` tag macro, 3-bit tree PLRU, full-line write-miss bypass, decoupled 128-bit Victim Buffer, 4 KB page-clamped OBL Tagged Prefetcher, Phase 5 `snoop_inval_*` hook, 64-bit slave → 32-bit external `m_axi_*`.
+  * `L2_Cache` (`rtl/Memory/L2_Cache.sv`): **16 KB**, 4-way × 256 sets × 16 B Unified PIPT L2 instantiated in `RISCV_SoC_Top` (outside `RISCV_Core`, ready for Phase 5 dual-core sharing). 8× `sram_sp_64x256_wm` dual-bank data macros + 1× `sram_sp_88x256_wm4` tag macro, `S_TAG_CHECK -> S_TAG_RESP` registered SRAM capture + pre-muxed 256-set FF arrays (`set_valid_q`/`set_dirty_q`/`set_prefetched_q`/`set_plru_q`), 3-bit tree PLRU, full-line write-miss bypass, decoupled 128-bit Victim Buffer, 4 KB page-clamped OBL Tagged Prefetcher, Phase 5 `snoop_inval_*` hook, 64-bit slave → 32-bit external `m_axi_*`.
 * **Bus & Address Map (`AXI_Interconnect.sv`):** 3-master (`L1D` 64b > `PTW` 32b > `L1I` 32b priority; native 64b passthrough to `s_mainmem` L2, 64→32 read unpacker for `L1I`/`PTW`, 64↔32 converters for 32b peripherals) to 8-slave (`0x0000_xxxx` → `BootROM_AXI` RO, `0x0200_xxxx` → `CLINT_AXI`, `0x0C00_xxxx` → `PLIC_AXI`, `0x1000_xxxx` → `UART_AXI` [PLIC ID 1], `0x1001_xxxx` → `GPIO_AXI` [PLIC ID 2], `0x1002_xxxx` → `Timer_AXI` [PLIC ID 3], `0x1003_xxxx` → `SPI_AXI` [PLIC ID 4], `0x8000_xxxx` → 64-bit `L2_Cache` → `ext_mainmem_bus` / `Dummy_AXI_RAM`) + internal `DECERR` (`2'b11`) responder on unmapped/BootROM-write accesses.
 
 ---
@@ -47,7 +47,16 @@ We are executing a staged single-core progression before scaling to Out-of-Order
 | **`RV32M`** | Mid-PnR + CTS | `2.8m` | `106.5k µm²` | — | **`+7.90 ns` (`475.6 MHz`)** | `-0.08 ns` (`99.2 MHz`, w/ 4 ns ext I/O) |
 | **`L1I_Cache`** | Mid-PnR + CTS | `2.3m` | `79.5k µm²` | `128.2k µm²` (2) | **`+6.68 ns` (`300.8 MHz`)** | **`+0.81 ns` (`108.8 MHz`)** |
 | **`L1D_Cache_64`** | Mid-PnR + CTS | `1.2m` | `87.9k µm²` | `869.3k µm²` (5) | **`+0.23 ns` (`102.3 MHz`)** | `-1.68 ns` (`85.6 MHz`; `9.43 ns` arrival w/ 2 ns ext out) |
+| **`TLB`** | Mid-PnR + CTS | — | `85.6k µm²` | — | **`+0.00 ns` (`100+ MHz`)** | **`+0.00 ns` (`100+ MHz`)** *(`43.4%` util; `-3.69 ns` @ `nom_ss`)* |
+| **`Sv32_PTW`** | Mid-PnR + CTS | — | `8.6k µm²` | — | **`+0.00 ns` (`100+ MHz`)** | **`+0.00 ns` (`100+ MHz`)** *(`50.3%` util; `+3.49 ns` @ `nom_ss`)* |
+| **`L2_Cache`** | Mid-PnR + CTS *(`p3_l2_tier1_v3`)* | — | `378.5k µm²` | `2.726 mm²` (9) | **`+3.16 ns` (`146.1 MHz`)** | **`+2.63 ns` (`135.6 MHz`)** *(`5.46 mm²` die, `57.7%` util)* |
 | **`RISCV_SoC_Top`** | Mid-PnR + CTS *(Phase 2.5, pre-resizer)* | `~12m` | `1.108 mm²` (`102.6k`) | `1.026 mm²` (7) | **`-1.995 ns` (`83.4 MHz`)** | `-1.995 ns` (`6.00 mm²` die: `2.5×2.4 mm`, `22.7%` stdcell util) |
+
+* **Phase 3 `L2_Cache` Timing Closure (`p3_l2_tier1` → `v2` → `v3`):**
+  1. `p3_l2_tier1`: `-5.022 ns` (`66.6 MHz`) due to `negedge` `u_tag_sram` → `S_TAG_CHECK` 4-way compare + 128-bit mux + 1024-bit FF array fanout in a single 5.0 ns half-cycle.
+  2. `p3_l2_tier1_v2`: Added `S_TAG_CHECK -> S_TAG_RESP` SRAM output capture (`way_tag_q`, `data_dout_q`) → `-1.321 ns` (`88.3 MHz`, bottlenecked by `req_set` 256:1 FF mux trees).
+  3. `p3_l2_tier1_v3`: Pre-muxed `set_valid_q`/`set_dirty_q`/`set_prefetched_q`/`set_plru_q` in `S_TAG_CHECK` → **`+3.157 ns` (`146.1 MHz` r2r) / `+2.628 ns` (`135.6 MHz` overall)**, `0` setup violations, `0` r2r hold violations (`+0.186 ns`).
+* **Phase 3 `RISCV_SoC_Top` Floorplan Note:** `p3_soc_tier1` stopped at `26-openroad-generatepdn` (`[PDN-0234]`) because `u_l2_cache` (9 macros, `2.726 mm²`) is not yet added to the SoC manual macro placement / expanded die floorplan (or hardened as a macro).
 
 * **Phase 2.5 Timing & Placement Progress (`p2_5_tier1_100mhz_v3` vs. Phase 2 `RUN_2026-12-05_23-49-23`):**
   1. **Pre-PnR STA (`12-openroad-staprepnr` @ `nom_tt`):** **`-0.158 ns` (`98.4 MHz`)**, `78` paths (`-8.21 ns` TNS), `0` hold violations (`+0.128 ns`).
@@ -64,8 +73,8 @@ We are executing a staged single-core progression before scaling to Out-of-Order
   * `sram_sp_32x128` → `sky130_sram_512b_1rw_32x128` (`312.9 × 204.8 µm`, 33b w/ 1 spare col)
   * `sram_sp_64x128_wm` → `sky130_sram_1kbyte_1rw_64x128` (`541.9 × 324.8 µm`, 65b w/ 1 spare col)
   * `sram_sp_88x64_wm4` → `sky130_sram_704b_1rw_88x64` (`675.4 × 244.7 µm`, 89b w/ 1 spare col, 4×22b mask)
-  * `sram_sp_64x256_wm` → `sky130_sram_2kbyte_1rw_64x256` (`OpenRAM/configs/l2_sram_64x256.py`, ready to compile locally)
-  * `sram_sp_88x256_wm4` → `sky130_sram_2816b_1rw_88x256` (`OpenRAM/configs/l2_tag_sram_88x256.py`, ready to compile locally)
+  * `sram_sp_64x256_wm` → `sky130_sram_2kbyte_1rw_64x256` (compiled from `OpenRAM/configs/l2_sram_64x256.py`)
+  * `sram_sp_88x256_wm4` → `sky130_sram_2816b_1rw_88x256` (compiled from `OpenRAM/configs/l2_tag_sram_88x256.py`)
 * **Behavioral vs. Physical Swap:** `rtl/Memory/sram_macros_behav.sv` is used for Verilator/slang/docs; `OpenRAM/wrappers/sram_macros_sky130.sv` is swapped in automatically by `scripts/run_librelane.py --sky130-sram` (kept outside `rtl/` to avoid duplicate module defs in `.vscode/rtl.f`).
 * **PDK / Tooling Gotchas:**
   1. **OpenRAM Power Pins:** Current configs use `route_supplies = False` → empty `vccd1`/`vssd1` `PORT ... END` in LEF. `run_librelane.py` auto-detects this and sets `PDN_CONNECT_MACROS_TO_GRID: false` (auto-enabling `PDN_MACRO_CONNECTIONS` once rebuilt with power rings).
