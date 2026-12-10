@@ -51,12 +51,15 @@ We are executing a staged single-core progression before scaling to Out-of-Order
 | **`Sv32_PTW`** | Mid-PnR + CTS | — | `8.6k µm²` | — | **`+0.00 ns` (`100+ MHz`)** | **`+0.00 ns` (`100+ MHz`)** *(`50.3%` util; `+3.49 ns` @ `nom_ss`)* |
 | **`L2_Cache`** | Mid-PnR + CTS *(`p3_l2_tier1_v3`)* | — | `378.5k µm²` | `2.726 mm²` (9) | **`+3.16 ns` (`146.1 MHz`)** | **`+2.63 ns` (`135.6 MHz`)** *(`5.46 mm²` die, `57.7%` util)* |
 | **`RISCV_SoC_Top`** | Mid-PnR + CTS *(Phase 2.5, pre-resizer)* | `~12m` | `1.108 mm²` (`102.6k`) | `1.026 mm²` (7) | **`-1.995 ns` (`83.4 MHz`)** | `-1.995 ns` (`6.00 mm²` die: `2.5×2.4 mm`, `22.7%` stdcell util) |
+| **`RISCV_SoC_Top`** | Mid-PnR + CTS *(Phase 3, `p3_soc_tier1_v2`, pre-resizer)* | `~26m` | `1.906 mm²` | `3.752 mm²` (16) | **`-5.161 ns` (`65.9 MHz`)** | `-5.161 ns` (`11.20 mm²` die: `3.5×3.2 mm`, `26.0%` stdcell util) |
 
 * **Phase 3 `L2_Cache` Timing Closure (`p3_l2_tier1` → `v2` → `v3`):**
   1. `p3_l2_tier1`: `-5.022 ns` (`66.6 MHz`) due to `negedge` `u_tag_sram` → `S_TAG_CHECK` 4-way compare + 128-bit mux + 1024-bit FF array fanout in a single 5.0 ns half-cycle.
   2. `p3_l2_tier1_v2`: Added `S_TAG_CHECK -> S_TAG_RESP` SRAM output capture (`way_tag_q`, `data_dout_q`) → `-1.321 ns` (`88.3 MHz`, bottlenecked by `req_set` 256:1 FF mux trees).
   3. `p3_l2_tier1_v3`: Pre-muxed `set_valid_q`/`set_dirty_q`/`set_prefetched_q`/`set_plru_q` in `S_TAG_CHECK` → **`+3.157 ns` (`146.1 MHz` r2r) / `+2.628 ns` (`135.6 MHz` overall)**, `0` setup violations, `0` r2r hold violations (`+0.186 ns`).
-* **Phase 3 `RISCV_SoC_Top` Floorplan Note:** `p3_soc_tier1` stopped at `26-openroad-generatepdn` (`[PDN-0234]`) because `u_l2_cache` (9 macros, `2.726 mm²`) is not yet added to the SoC manual macro placement / expanded die floorplan (or hardened as a macro).
+* **Phase 3 `RISCV_SoC_Top` (`p3_soc_tier1_v2`, 16-Macro `3500 × 3200 µm` Floorplan):**
+  - Dedicated 16-macro floorplan in `scripts/run_librelane.py` (`11.20 mm²` die, `51.05%` total util / `26.00%` stdcell util): 7 L1 macros in South/lower-center bay + 9 `u_l2_cache` macros in North bay.
+  - Pre-resizer Mid-PnR + CTS @ `nom_tt`: `-5.161 ns` (`65.9 MHz`, `5,887` paths, `-8,234.5 ns` TNS; top path `u_riscv_core.if_exc_tval[20]` across flat `11.20 mm²` die; `0` violations @ `min_ff`), Hold = `+0.066 ns` (`0` violations @ `nom_tt`), `0` max-slew, `0` max-fanout, `7` max-cap, clock skew `-1.038 / +0.899 ns`. Hardening `L2_Cache` (`146.1 MHz` r2r) and `FPU` (`105.8 MHz`) as macros in Stage 2 will cut flat SoC stdcells & wirelength substantially.
 
 * **Phase 2.5 Timing & Placement Progress (`p2_5_tier1_100mhz_v3` vs. Phase 2 `RUN_2026-12-05_23-49-23`):**
   1. **Pre-PnR STA (`12-openroad-staprepnr` @ `nom_tt`):** **`-0.158 ns` (`98.4 MHz`)**, `78` paths (`-8.21 ns` TNS), `0` hold violations (`+0.128 ns`).
