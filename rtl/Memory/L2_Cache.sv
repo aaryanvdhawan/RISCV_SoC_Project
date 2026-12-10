@@ -137,6 +137,7 @@ module L2_Cache #(
         S_IDLE,
         S_W_RECV,
         S_TAG_CHECK,
+        S_TAG_RESP,
         S_WRITE_HIT,
         S_MISS_PREP,
         S_REFILL_AR,
@@ -166,7 +167,13 @@ module L2_Cache #(
     logic [1:0]            resp_err;
     logic                  r_beat_cnt;
 
-    // Registered Tag-Check result (breaks Tag-SRAM-to-Data-SRAM path for 100 MHz)
+    // Registered Tag-Check result (breaks Tag-SRAM-to-Data-SRAM & 256:1 FF-mux paths)
+    logic [TAG_BITS-1:0]   way_tag_q        [WAYS];
+    logic [LINE_BITS-1:0]  data_dout_q      [WAYS];
+    logic                  set_valid_q      [WAYS];
+    logic                  set_dirty_q      [WAYS];
+    logic                  set_prefetched_q [WAYS];
+    logic [2:0]            set_plru_q;
     logic [1:0]            sel_way_q;       // hit way (on hit) or victim way (on miss)
     logic [TAG_BITS-1:0]   victim_tag_q;
     logic                  victim_dirty_q;
@@ -257,7 +264,6 @@ module L2_Cache #(
     // ========================================================================
     // Combinational Tag Comparison, PLRU Victim Selection & Merge Logic
     // ========================================================================
-    logic [TAG_BITS-1:0] way_tag [WAYS];
     logic [WAYS-1:0]     hit_ways;
     logic                tag_hit;
     logic [1:0]          hit_way;
@@ -265,8 +271,7 @@ module L2_Cache #(
 
     always_comb begin
         for (int w = 0; w < WAYS; w++) begin
-            way_tag[w]  = tag_dout[w*22 +: TAG_BITS];
-            hit_ways[w] = valid[w][req_set] && (way_tag[w] == req_tag);
+            hit_ways[w] = set_valid_q[w] && (way_tag_q[w] == req_tag);
         end
 
         tag_hit = (hit_ways != 4'b0000);
@@ -276,15 +281,15 @@ module L2_Cache #(
         else                  hit_way = 2'd3;
 
         // Invalid ways take priority over tree-PLRU
-        if (!valid[0][req_set])      victim_way = 2'd0;
-        else if (!valid[1][req_set]) victim_way = 2'd1;
-        else if (!valid[2][req_set]) victim_way = 2'd2;
-        else if (!valid[3][req_set]) victim_way = 2'd3;
+        if (!set_valid_q[0])      victim_way = 2'd0;
+        else if (!set_valid_q[1]) victim_way = 2'd1;
+        else if (!set_valid_q[2]) victim_way = 2'd2;
+        else if (!set_valid_q[3]) victim_way = 2'd3;
         else begin
-            if (plru[req_set][0] == 1'b0)
-                victim_way = (plru[req_set][1] == 1'b0) ? 2'd0 : 2'd1;
+            if (set_plru_q[0] == 1'b0)
+                victim_way = (set_plru_q[1] == 1'b0) ? 2'd0 : 2'd1;
             else
-                victim_way = (plru[req_set][2] == 1'b0) ? 2'd2 : 2'd3;
+                victim_way = (set_plru_q[2] == 1'b0) ? 2'd2 : 2'd3;
         end
     end
 
@@ -471,6 +476,14 @@ module L2_Cache #(
             resp_line              <= '0;
             resp_err               <= 2'b00;
             r_beat_cnt             <= 1'b0;
+            for (int w = 0; w < WAYS; w++) begin
+                way_tag_q[w]        <= '0;
+                data_dout_q[w]      <= '0;
+                set_valid_q[w]      <= 1'b0;
+                set_dirty_q[w]      <= 1'b0;
+                set_prefetched_q[w] <= 1'b0;
+            end
+            set_plru_q             <= 3'b000;
             sel_way_q              <= 2'd0;
             victim_tag_q           <= '0;
             victim_dirty_q         <= 1'b0;
@@ -615,15 +628,28 @@ module L2_Cache #(
                 end
 
                 S_TAG_CHECK: begin
+                    // Half-cycle SRAM capture + pre-mux 256-set FF arrays for req_set
+                    for (int w = 0; w < WAYS; w++) begin
+                        way_tag_q[w]        <= tag_dout[w*22 +: TAG_BITS];
+                        data_dout_q[w]      <= {data_dout[w][1], data_dout[w][0]};
+                        set_valid_q[w]      <= valid[w][req_set];
+                        set_dirty_q[w]      <= dirty[w][req_set];
+                        set_prefetched_q[w] <= prefetched[w][req_set];
+                    end
+                    set_plru_q <= plru[req_set];
+                    state      <= S_TAG_RESP;
+                end
+
+                S_TAG_RESP: begin
                     if (req_is_snoop) begin
                         if (tag_hit) begin
                             valid[hit_way][req_set]      <= 1'b0;
                             prefetched[hit_way][req_set] <= 1'b0;
-                            if (dirty[hit_way][req_set]) begin
+                            if (set_dirty_q[hit_way]) begin
                                 dirty[hit_way][req_set] <= 1'b0;
-                                victim_tag_q            <= way_tag[hit_way];
+                                victim_tag_q            <= way_tag_q[hit_way];
                                 victim_dirty_q          <= 1'b1;
-                                victim_line_q           <= {data_dout[hit_way][1], data_dout[hit_way][0]};
+                                victim_line_q           <= data_dout_q[hit_way];
                                 state                   <= S_MISS_PREP;
                             end else begin
                                 state <= S_IDLE;
@@ -637,19 +663,19 @@ module L2_Cache #(
                             state <= S_IDLE;
                         end else begin
                             sel_way_q      <= victim_way;
-                            victim_tag_q   <= way_tag[victim_way];
-                            victim_dirty_q <= valid[victim_way][req_set] && dirty[victim_way][req_set];
-                            victim_line_q  <= {data_dout[victim_way][1], data_dout[victim_way][0]};
+                            victim_tag_q   <= way_tag_q[victim_way];
+                            victim_dirty_q <= set_valid_q[victim_way] && set_dirty_q[victim_way];
+                            victim_line_q  <= data_dout_q[victim_way];
                             state          <= S_MISS_PREP;
                         end
                     end else if (tag_hit) begin
                         // Demand Read or Write Hit
                         perf_l2_hit_pulse <= 1'b1;
-                        plru[req_set]     <= next_plru(plru[req_set], hit_way);
+                        plru[req_set]     <= next_plru(set_plru_q, hit_way);
                         sel_way_q         <= hit_way;
 
                         // OBL Tagged Prefetch trigger on first demand hit to a prefetched line
-                        if (prefetched[hit_way][req_set]) begin
+                        if (set_prefetched_q[hit_way]) begin
                             prefetched[hit_way][req_set] <= 1'b0;
                             if (ENABLE_OBL_PREFETCH && (req_set != 8'hFF)) begin
                                 pf_pending <= 1'b1;
@@ -662,7 +688,7 @@ module L2_Cache #(
                             dirty[hit_way][req_set] <= 1'b1;
                             state                   <= S_WRITE_HIT;
                         end else begin
-                            resp_line  <= {data_dout[hit_way][1], data_dout[hit_way][0]};
+                            resp_line  <= data_dout_q[hit_way];
                             resp_err   <= 2'b00;
                             r_beat_cnt <= 1'b0;
                             state      <= S_R_RESP;
@@ -671,9 +697,9 @@ module L2_Cache #(
                         // Demand Read or Write Miss
                         perf_l2_miss_pulse <= 1'b1;
                         sel_way_q          <= victim_way;
-                        victim_tag_q       <= way_tag[victim_way];
-                        victim_dirty_q     <= valid[victim_way][req_set] && dirty[victim_way][req_set];
-                        victim_line_q      <= {data_dout[victim_way][1], data_dout[victim_way][0]};
+                        victim_tag_q       <= way_tag_q[victim_way];
+                        victim_dirty_q     <= set_valid_q[victim_way] && set_dirty_q[victim_way];
+                        victim_line_q      <= data_dout_q[victim_way];
 
                         // OBL Tagged Prefetch trigger on demand miss (clamped to 4 KB page)
                         if (ENABLE_OBL_PREFETCH && (req_set != 8'hFF)) begin

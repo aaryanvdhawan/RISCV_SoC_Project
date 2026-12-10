@@ -104,16 +104,16 @@ CCACHE_DISABLE=1 ./flow.py verilator Testbenches/RISCV_Core_InOrder_tb.sv --no-v
 Every `dv_manager.py run` and `regress` merges per-seed event counters into **`verif/coverage_db.json`** and automatically refreshes the tables below. Both **Latest Run** (for immediate coverage-hole detection) and **Lifetime Cumulative** counts (persistent across the project) are tracked.
 
 <!-- COVERAGE:START -->
-*Last Updated:* `2026-12-10 01:22:25 UTC` *(auto-updated by `dv_manager.py` from `verif/coverage_db.json`)*
+*Last Updated:* `2026-12-10 02:37:44 UTC` *(auto-updated by `dv_manager.py` from `verif/coverage_db.json`)*
 
 ### Project-Wide Lifetime Totals
 
 | Metric | Cumulative Lifetime Count |
 | :--- | ---: |
-| **Total Regression Runs** | `69` |
-| **Total Seeds Executed** | `608` |
-| **Total Sequences Verified** | `291,651` |
-| **Total Simulation Cycles** | `5,676,781` |
+| **Total Regression Runs** | `71` |
+| **Total Seeds Executed** | `628` |
+| **Total Sequences Verified** | `297,395` |
+| **Total Simulation Cycles** | `5,745,031` |
 
 ### Per-Module Coverage & Event Counters
 
@@ -126,7 +126,7 @@ Every `dv_manager.py run` and `regress` merges per-seed event counters into **`v
 | `Execute` | **`RV32M`** | `1/1` | `11/11` (100%) | `586` | `21` | `12,269` | `82,192` | ✅ `0` |
 | `Fetch` | **`L1I_Cache`** | `1/1` | `16/16` (100%) | `314` | `113` | `35,176` | `234,228` | ✅ `0` |
 | `Memory` | **`L1D_Cache_64`** | `10/10` | `25/25` (100%) | `4,814` | `154` | `62,716` | `428,075` | ✅ `0` |
-| `Memory` | **`L2_Cache`** | `1/1` | `24/24` (100%) | `236` | `11` | `3,225` | `35,103` | ✅ `0` |
+| `Memory` | **`L2_Cache`** | `10/10` | `24/24` (100%) | `2,908` | `31` | `8,969` | `103,353` | ✅ `0` |
 | `Memory` | **`Sv32_PTW`** | `10/10` | `19/19` (100%) | `2,256` | `21` | `4,740` | `57,912` | ✅ `0` |
 | `Memory` | **`TLB`** | `10/10` | `29/29` (100%) | `9,539` | `31` | `31,462` | `32,528` | ✅ `0` |
 | `Top_Level` | **`CLINT_AXI`** | `10/10` | `6/6` (100%) | `3,160` | `31` | `13,445` | `24,795` | ✅ `0` |
