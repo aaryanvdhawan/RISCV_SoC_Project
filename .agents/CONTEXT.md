@@ -1,21 +1,26 @@
 # `.agents/CONTEXT.md` — RISC-V SoC Live Engineering Context & Routing Table
 
-> **Scope:** Designer, Architecture, and EDA Session Context (ICM Layer 1). **Clean-Room DV (`[CLEAN-ROOM-DV-SESSION]`) agents must ignore this file** and derive testbenches exclusively from `dv_manager.py spec <Module>` and `docs/rtl_docs_db/`.
-> **Last Updated:** 2026-12-09 (`main` — Phase 3 Complete: Unified PIPT `L2_Cache` + `Sv32` VIPT Virtual Memory, Split TLBs & Hardware `Sv32_PTW`)
+> **Scope:** Designer, Architecture, and EDA Session Context (ICM Layer 1). **Clean-Room DV (`[CLEAN-ROOM-DV-SESSION]`) agents must ignore this file and `.agents/plans/`** and derive testbenches exclusively from `dv_manager.py spec <Module>` and `docs/rtl_docs_db/`.
+> **Last Updated:** 2026-12-10 (`main` — Phase 3 Complete; Phases 4–8 Roadmap & Workplans Finalized)
 
 ---
 
 ## 1. Active Roadmap & Plan Routing
 
-We are executing a staged single-core progression before scaling to Out-of-Order (Phase 4) and Dual-Core/SoC (Phase 5):
+We are executing a staged single-core progression before scaling to 2-Wide Out-of-Order (Phase 4), 2-Way SMT (Phase 5), Coherent Multi-Core + Private L2/Shared L3 + `RV32A`/HTM + Sky130 I/O (Phase 6), On-Die Hybrid GPU (Phase 7), and No-FPGA Verilator OS Emulation (Phase 8):
 
-| Step | Scope | Status | Plan File *(git-ignored in `plans/`)* |
+| Step | Scope | Status | Plan File *(tracked in `.agents/plans/`)* |
 | :--- | :--- | :---: | :--- |
-| **Step 0_A *(Side-Step)*** | *Nice-to-Do (Active Pre-Step 2 on `main`):* **Part A:** `verif/common/` consolidation (`dv_harness`, `trace_logger`, generic `dv_monitor`, `dv_rand` weighted/GIGO policy, `fp_golden`, `axi4_dv`) + **Part B:** Scalable System-Sim RAM `.hex`/`.bin` loader (`verif/System/RISCV_SoC_sim.cpp`) & `tohost` BIST (`tests/isa/*.S`) | **Complete** | `plans/step0_A_verif_cpp_consolidation_plan.md` |
-| **Step 1 (Phase 0 Closeout)** | Reusable-block PPA (`RV32M`, `L1I`, `L1D` Tag-SRAM + Victim Buffer), Sky130 OpenRAM wrapper, `100 MHz @ nom_tt` SoC baseline | **Complete** | `plans/step1_phase0_ppa_optimizations_plan.md` |
-| **Step 2 (Phase 2 Privileged)** | `CSR_File` (`fcsr`, `mcycle`/`minstret`, M/S trap CSRs, `satp`), `M`/`S`/`U` modes, single-commit-point precise exceptions, `CLINT_AXI`/`PLIC_AXI` + `DECERR`, `UART_AXI`/`GPIO_AXI`/`Timer_AXI`/`SPI_AXI` | **Complete** | `plans/step2_phase2_privileged_csr_traps_plan.md` |
-| **Step 2.5 (Phase 2.5 Timing)** | `RISCV_SoC_Top` `100 MHz` timing closure (`L1D` registered `TAG_RESP`, CSR load-use stall, registered `ResultWB`/`fp_ResultWB_final` & `EX→IF` branch redirect, `2500×2400` grouped SRAM floorplan + SDC/pin-order) | **RTL Complete** *(83.4 MHz pre-resizer; Tier 2 signoff deferred)* | `plans/step2_5_phase2_5_100mhz_timing_closure_plan.md` |
-| **Step 3 (Phase 3 Memory)** | **3A:** Unified PIPT `L2_Cache` (16 KB 4-way, OpenRAM, OBL prefetcher) → **3B:** `Sv32` split I/D-TLB (`Svade`, 32-bit PA subset), Hardware 2-level `Sv32_PTW`, Zero-Synonym VIPT L1 tags | **Complete** | `plans/step3_phase3_l2_and_sv32_vm_plan.md` |
+| **Step 0_A *(Side-Step)*** | *Nice-to-Do (Active Pre-Step 2 on `main`):* **Part A:** `verif/common/` consolidation (`dv_harness`, `trace_logger`, generic `dv_monitor`, `dv_rand` weighted/GIGO policy, `fp_golden`, `axi4_dv`) + **Part B:** Scalable System-Sim RAM `.hex`/`.bin` loader (`verif/System/RISCV_SoC_sim.cpp`) & `tohost` BIST (`tests/isa/*.S`) | **Complete** | `.agents/plans/step0_A_verif_cpp_consolidation_plan.md` |
+| **Step 1 (Phase 0 Closeout)** | Reusable-block PPA (`RV32M`, `L1I`, `L1D` Tag-SRAM + Victim Buffer), Sky130 OpenRAM wrapper, `100 MHz @ nom_tt` SoC baseline | **Complete** | `.agents/plans/step1_phase0_ppa_optimizations_plan.md` |
+| **Step 2 (Phase 2 Privileged)** | `CSR_File` (`fcsr`, `mcycle`/`minstret`, M/S trap CSRs, `satp`), `M`/`S`/`U` modes, single-commit-point precise exceptions, `CLINT_AXI`/`PLIC_AXI` + `DECERR`, `UART_AXI`/`GPIO_AXI`/`Timer_AXI`/`SPI_AXI` | **Complete** | `.agents/plans/step2_phase2_privileged_csr_traps_plan.md` |
+| **Step 2.5 (Phase 2.5 Timing)** | `RISCV_SoC_Top` `100 MHz` timing closure (`L1D` registered `TAG_RESP`, CSR load-use stall, registered `ResultWB`/`fp_ResultWB_final` & `EX→IF` branch redirect, `2500×2400` grouped SRAM floorplan + SDC/pin-order) | **RTL Complete** *(83.4 MHz pre-resizer; Tier 2 signoff deferred)* | `.agents/plans/step2_5_phase2_5_100mhz_timing_closure_plan.md` |
+| **Step 3 (Phase 3 Memory)** | **3A:** Unified PIPT `L2_Cache` (16 KB 4-way, OpenRAM, OBL prefetcher) → **3B:** `Sv32` split I/D-TLB (`Svade`, 32-bit PA subset), Hardware 2-level `Sv32_PTW`, Zero-Synonym VIPT L1 tags | **Complete** | `.agents/plans/step3_phase3_l2_and_sv32_vm_plan.md` |
+| **Step 4 (Phase 4 OoO Core)** | **4A:** 128e BTB / 1024e Gshare / 8e RAS + 2-wide FetchBuffer → **4B:** 2-wide Merged-PRF OoO (32e ROB, 64e INT/FP PRF, RAT+4 ckpts, distributed IQs, `4× ALU` + `1× RV32M` + decomposed `FP_ExecCluster` [`3× ACU`, `2× FMA`, `1× DIV_SQRT`]) → **4C:** 16e Split LSQ + 4e Non-Blocking L1D MSHRs → **4D:** Sky130 Leaf Macro Hardening (`ACU_Core`, `FMA_Core`, `DIV_SQRT_Core`, `RV32M`, `L2_Cache`) | **Planned** | `.agents/plans/step4_phase4_ooo_superscalar_plan.md` |
+| **Step 5 (Phase 5 SMT)** | 2-way SMT on OoO core (`ICOUNT` fetch, dual-hart RAT/ROB/CSR/IRQs, hart-tagged shared 96e PRF/IQ/LSQ/TLB, 2-hart `CLINT`/`PLIC`, hardened `RISCV_Core_Tile` macro) | **Planned** | `.agents/plans/step5_phase5_smt_multithreading_plan.md` |
+| **Step 6 (Phase 6 Multi-Core & I/O)** | **6A:** Parameterized Dual/Quad-Core (`NUM_CORES=2..4`), Private L2 + Scalable 64 KB→128 KB+ Shared L3 Directory (MESI, back-inval, `RV32A`, reserved HTM hooks) → **6B:** Best-Effort HTM (`TSTART`/`TCOMMIT`/`TABORT`/`TTEST`) → **6C:** HyperRAM/PSRAM (12p DDR), 10/100 RMII Ethernet MAC, USB 2.0 ULPI Host (HIDs), APB bridge, 32-src/MSI `PLIC_AXI` | **Planned** | `.agents/plans/step6_phase6_multicore_l3_htm_io_plan.md` |
+| **Step 7 (Phase 7 Hybrid GPU)** | On-Die Hybrid GPU on Shared L3: **7A:** Command Ring DMA + Fixed-Function 2D Blitter/Compositor + Parallel RGB/DPI Scanout (non-allocating L3 DMA) → **7B:** Compact 4-lane SIMD/SIMT Micro-Shader (`FP32-lite`/`INT32`) + 8 KB OpenRAM Tile SRAM | **Planned** | `.agents/plans/step7_phase7_hybrid_gpu_plan.md` |
+| **Step 8 (Phase 8 Verilator OS)** | No-FPGA Verilator Emulation Ladder (`RISCV_SoC_sim.cpp` + C++ HyperRAM/SDL2-DPI/ULPI-HID/RMII-TAP/PTY wrappers + `--savable` checkpointing): **8A:** Bare-Metal GUI/HID Demo → **8B:** `xv6` RV32 SMP → **8C:** Full Linux (OpenSBI + Kernel + BusyBox) | **Planned** | `.agents/plans/step8_phase8_verilator_os_emulation_plan.md` |
 
 * **Explicitly Deferred to Phase 4 (OoO):** Enhanced branch prediction (BTB/Gshare/RAS), non-blocking cache MSHRs, and deep tuning of `RegFile`/`FP_RegFile`/`HazardUnit` (all replaced by PRF/RAT/ROB/LSQ).
 * **Branch Hygiene:** `main` is the single source of truth; `riscv_singlecore_pd_test` is fully superseded (its `88x64` L1D Tag SRAM is merged into `main` without duplicated `rtl/PD/` files).

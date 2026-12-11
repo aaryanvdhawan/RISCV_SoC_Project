@@ -17,6 +17,5 @@ scripts/__pycache__/
 setup.log
 docs/Digital Design & Computer Architecture RISC-V Edition.pdf
 docs/lecture
-plans/
 *.trace
 *.trace

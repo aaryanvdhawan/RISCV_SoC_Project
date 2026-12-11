@@ -1,11 +1,11 @@
 # RISC-V SoC Project
 
-This repository contains the design and implementation of a RISC-V System on Chip (SoC) with the following specifications:
+This repository contains the design and implementation of a Sky130-targeted RISC-V System on Chip (SoC) progressing toward:
 
-- **Dual Core CPU** with a shared L2 Cache (`RV32IMFD` 5-stage pipelined architecture)
-- **USB Controller** for USB interface
-- **System Memory** for storage and data transfer (L1I Cache, 64-bit Write-Back L1D Cache, AXI4 Interconnect, BootROM)
-- **Small GPU** for graphical operations (details to be specified)
+- **Coherent Multi-Core CPU** (`NUM_CORES = 2..4`, 2-wide OoO, 2-way SMT `RV32IMAFD` + Best-Effort HTM) with **Core-Private L2** and **Scalable Shared L3 Directory Cache**
+- **Sky130-Synthesizable Memory & I/O**: HyperRAM/Octal PSRAM main memory controller, 10/100 RMII Ethernet MAC, USB 2.0 ULPI Host Controller (HIDs), and APB peripheral suite
+- **On-Die Hybrid GPU** attached to Shared L3 (fixed-function 2D blitter/compositor + Parallel RGB/DPI scanout + compact 4-lane SIMD/SIMT micro-shader)
+- **No-FPGA Verilator Emulation**: C++ pin-level wrappers (SDL2 display/HID, Linux TAP/TUN, PTY, `--savable` checkpoints) targeting bare-metal GUI → `xv6` SMP → Full Linux
 
 ## DISCLAIMER
 
@@ -17,13 +17,13 @@ This project is/was being developed using Google Gemini IE Generative AI. I am u
 
 ## Status Snapshot
 
-*Checkpoint: December 5, 2026* — Phases 0–2 complete; Phase 3 (`L2_Cache` + `Sv32`) next.
+*Checkpoint: December 10, 2026* — Phases 0–3 complete; Phases 4–8 roadmap & workplans finalized (Phase 4 2-Wide OoO next).
 
-- **RTL**: single-core privileged `RV32IMFD` 5-stage SoC (`M`/`S`/`U` modes, precise traps, L1I/L1D, AXI4 interconnect, CLINT/PLIC/UART/GPIO/Timer/SPI, BootROM self-test).
-- **Docs**: 37/37 RTL units documented.
-- **Verification**: 13 units pass 10-seed black-box C++ DV, 3 proven formally, 27/27 system-sim runs pass.
-- **Physical**: Sky130 baseline at 100 MHz for `FPU`, `ALU`, `RV32M`, `L1I_Cache`, `L1D_Cache_64`, `RISCV_SoC_Top` with OpenRAM macros.
-- **Planned**: L2 + `Sv32`, out-of-order/superscalar, dual-core, USB, GPU.
+- **RTL**: single-core privileged `RV32IMFD` 5-stage SoC (`M`/`S`/`U` modes, precise traps, `Sv32` split I/D-TLB + hardware `Sv32_PTW`, zero-synonym VIPT `L1I`/`L1D`, 16 KB unified PIPT `L2_Cache` with OBL prefetcher, AXI4 interconnect, `CLINT`/`PLIC`/`UART`/`GPIO`/`Timer`/`SPI`, `BootROM` self-test).
+- **Docs**: 42/42 RTL units documented and compiled into `docs/RTL_Documentation.pdf`.
+- **Verification**: 16 units pass 10-seed black-box C++ DV, 3 proven formally (`sby`), 33/33 system-sim runs pass (`01`–`11_sv32_vm`).
+- **Physical**: Sky130 `100 MHz` baseline for `FPU` (`105.8 MHz`), `ALU`, `RV32M`, `L1I_Cache`, `L1D_Cache_64`, `TLB`, `Sv32_PTW`, `L2_Cache` (`135.6 MHz`), and 16-macro `RISCV_SoC_Top` (`11.20 mm²`) with OpenRAM macros.
+- **Planned**: 2-wide OoO (Phase 4), 2-way SMT (Phase 5), Dual/Quad-Core + Private L2/Shared L3 + `RV32A`/HTM + HyperRAM/RMII/ULPI (Phase 6), On-Die Hybrid GPU (Phase 7), and No-FPGA Verilator OS/GUI Emulation (Phase 8).
 
 ## Repository Map
 
@@ -47,9 +47,12 @@ This project is/was being developed using Google Gemini IE Generative AI. I am u
 | 0 | Single-core stabilization, OpenRAM SRAMs | Complete |
 | 1 | PPA optimization (`FPU`, `RV32M`, L1 caches) and Sky130 characterization | Complete |
 | 2 | Privileged architecture, interrupts, error handling, MMIO peripherals | Complete |
-| 3 | Unified L2 cache and `Sv32` virtual memory | Planned |
-| 4 | Out-of-order execution, branch prediction, superscalar | Planned |
-| 5 | Dual-core, multithreading, USB, GPU, full-SoC physical design | Planned |
+| 3 | Unified PIPT `L2_Cache` and `Sv32` VIPT virtual memory (TLBs + hardware PTW) | Complete |
+| 4 | 2-wide Out-of-Order execution, BTB/Gshare/RAS, non-blocking L1D MSHRs, leaf macro hardening | Planned |
+| 5 | 2-way Simultaneous Multithreading (SMT) + hardened 2-hart `RISCV_Core_Tile` | Planned |
+| 6 | Dual/Quad-Core, Private L2 + Scalable Shared L3, `RV32A` → Best-Effort HTM, HyperRAM, RMII Ethernet, ULPI USB | Planned |
+| 7 | On-Die Hybrid GPU on Shared L3 (2D blitter/DPI scanout + 4-lane SIMD/SIMT micro-shader) | Planned |
+| 8 | No-FPGA Verilator Emulation Ladder (Bare-Metal GUI → `xv6` SMP → Full Linux + Checkpointing) | Planned |
 
 Full checklists: [docs/ROADMAP.md](docs/ROADMAP.md).
 

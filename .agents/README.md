@@ -1,6 +1,7 @@
 # Agent Skills & Context (`.agents/`)
 
 - [`CONTEXT.md`](CONTEXT.md): live engineering context (active phase, Sky130 PPA baseline, memory/macro invariants, EDA gotchas). Designer sessions read it first; clean-room DV sessions must ignore it.
+- `plans/`: tracked architectural implementation workplans for Phases 0–8 (ignored by clean-room DV sessions).
 - `hooks.json` / `hooks/`: hard isolation hook enforcing black-box DV rules.
 - `skills/`: workspace skills described below.
 
