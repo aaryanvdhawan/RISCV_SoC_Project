@@ -11,13 +11,13 @@ Core sizing targets (locked for 4-wide throughput & `100 MHz` Sky130 timing clos
   - **Integer Execute Pool (`INT_ExecCluster`):**
     - **5× general `ALU`** (`ALU0`..`ALU4`, reusing `rtl/Execute/ALU.sv`: all 5 support general integer ALU ops; `ALU3` also resolves branches/jumps, `ALU4` also supports MUL/DIV launch or general INT).
     - **4× `RV32M`** (each a 2-cycle pipelined 33×33 MUL + 19-cycle SRT divider, hardened as a leaf macro stamped 4×) behind a 4-bit `muldiv_free[3:0]` mask + output skid/arbiter so all 4 `RV32M` units execute concurrently without exploding `PRF_INT` read ports.
-  - **Floating-Point Execute Pool (`FP_ExecCluster` — Replaces Serial `FPU.sv` Wrapper):**
-    - **3× `ACU_Core`**, **2× `FMA_Core`**, and **2× `DIV_SQRT_Core`** (7 concurrent multi-cycle FP subcores) behind an asymmetric **2-wide FP Issue Port** (`5R / 2W` on `PRF_FP`: Port 0 = `3R` for FMA/ACU/DIV; Port 1 = `2R` for ACU/DIV, exploiting the fact that only FMA needs `rs3`) and a 7-bit `subcore_free[6:0]` mask (`{div_free[1:0], fma_free[1:0], acu_free[2:0]}`).
+    - **Floating-Point Execute Pool (`FP_ExecCluster` — Replaces Serial `FPU.sv` Wrapper):**
+    - **3× `ACU_Core`**, **2× `FMA_Core`**, and **2× `DIV_SQRT_Core`** (7 concurrent multi-cycle FP subcores) behind an asymmetric **2-wide FP Issue Port** + dedicated LSU FP store read (`6R / 3W` on `PRF_FP`: Port 0 = `3R` for FMA/ACU/DIV; Port 1 = `2R` for ACU/DIV; Port 2 = `1R` for LSU FP store; `3W`: `2× FP_ExecCluster` + `1× L1D` FP load) and a 7-bit `subcore_free[6:0]` mask (`{div_free[1:0], fma_free[1:0], acu_free[2:0]}`).
 - **OoO Structures:**
-  - **64-entry ROB** (4-wide allocate, multi-port CDB completion mark, 4-wide in-order commit, 4-wide RVFI co-sim port).
-  - **96-entry Integer PRF** (`96 × 32b`, 7-bit `phys_reg_t`, 64 free regs = full 64-entry ROB utilization, 2-copy replicated bank structure to keep read-mux fanout at `100 MHz`, Phase 5 SMT-ready).
-  - **64-entry FP PRF** (`64 × 64b`, `5R / 2W`, parameterizable to 96 in Phase 5).
-  - **32-entry Speculative/Committed RAT** (INT & FP, `12R/4W` per file) with **4-slot branch checkpointing** and circular-FIFO Free Lists (4-wide pop / 4-wide reclaim).
+  - **64-entry ROB** (4-wide allocate, 9 specialized per-cluster completion ports [zero CDB stalls], 4-wide in-order commit, 4-wide RVFI co-sim port).
+  - **80-entry Integer PRF** (`PRF_INT.sv`: `80 × 32b`, 7-bit `phys_reg_t`, 48 free regs, 2-copy replicated `6R/7W` banks delivering `12R / 7W` peak bandwidth for `5× ALU` + `4× RV32M` + `LSU`).
+  - **64-entry FP PRF** (`PRF_FP.sv`: `64 × 64b`, 6-bit `fp_phys_reg_t`, 32 free regs, `6R / 3W` with dedicated LSU FP load/store ports, parameterizable to 96 in Phase 5).
+  - **32-entry Speculative/Committed RAT** (INT & FP, `12R/4W` per file) with **4-slot branch checkpointing** (stalls Rename if all 4 checkpoints are busy, guaranteeing 1-cycle mispredict recovery on every branch) and 64-slot circular-FIFO Free Lists with `arch_fl_head` for 1-cycle trap recovery.
   - **Distributed Issue Queues:** `IQ_INT` (20 entries, up to 4-wide dispatch, up to 5-wide issue to `5× ALU` + `4× RV32M`), `IQ_FP` (16 entries, up to 2-wide dispatch, 2-wide issue to `FP_ExecCluster`), `IQ_MEM` (12 entries, up to 2-wide dispatch, 1-wide issue to `LSQ`).
   - **16-entry Split LSQ** (8-entry Load Queue + 8-entry Store Queue with store-to-load forwarding and memory-order replay).
   - **4-entry Non-Blocking L1D MSHRs**.
@@ -123,17 +123,17 @@ flowchart TB
 ### Sub-Phase 4B: 4-Wide Register Renaming, 64-Entry ROB, Distributed Issue Queues, PRF & Upgraded Execute Pools
 
 #### [NEW] `rtl/Rename/RenameUnit.sv` (Stage 4: `RN`)
-- **Speculative RAT (`32` INT + `32` FP entries, `12R/4W`):** Maps 4× architectural `{rs1, rs2, rs3, rd}` to 7-bit INT (`p0–p95`, `x0` hardwired to `p0`) and 6-bit FP (`f0–f63`) physical register tags, with full **6-pair intra-bundle RAW/WAW bypass** (`0→1..3`, `1→2..3`, `2→3`).
-- **Branch Checkpoint Array (`4` snapshots):** Saves Speculative RAT + Free-List head pointers on branch/jump rename for **1-cycle branch mispredict recovery** without waiting for ROB drain.
+- **Speculative RAT (`32` INT + `32` FP entries, `12R/4W`):** Maps 4× architectural `{rs1, rs2, rs3, rd}` to 7-bit INT (`p0–p79`, `x0` hardwired to `p0`) and 6-bit FP (`f0–f63`) physical register tags, with full **6-pair intra-bundle RAW/WAW bypass** (`0→1..3`, `1→2..3`, `2→3`).
+- **Branch Checkpoint Array (`4` snapshots):** Saves Speculative RAT + Free-List head pointers on branch/jump rename for **1-cycle branch mispredict recovery** without waiting for ROB drain; stalls Rename cleanly if all 4 checkpoints are occupied.
 - **Architected RAT (`32` INT + `32` FP):** Updated strictly at 4-wide ROB commit; copied to Speculative RAT on precise traps (`ECALL`, page fault, `MRET`/`SRET`, `SFENCE.VMA`).
-- **Circular-FIFO Free Lists:** 96-entry INT (`64` initially free) and 64-entry FP (`32` initially free); 4-wide pop at `RN` (`head_ptr + popcount`), 4-wide reclaim at `CM`.
+- **Circular-FIFO Free Lists (64-slot power-of-2 FIFOs):** 80-entry INT (`48` initially free `p32..p79`) and 64-entry FP (`32` initially free `p32..p63`); 4-wide pop at `RN`, 4-wide reclaim + `arch_fl_head` advance at `CM` for leak-proof 1-cycle checkpoint and trap recovery.
 
 #### [NEW] `rtl/Commit/ROB.sv` (Stages 5 `DISP` & 10 `CM`)
-- **64-entry circular Reorder Buffer** (4-wide allocate, multi-port CDB completion mark, 4-wide in-order commit).
-- Per-entry fields: `{valid, ready, pc, rd_arch, prd_new, prd_old, is_fp, is_store, is_branch, is_csr, is_sys, exc_valid, exc_cause, exc_tval, fflags[4:0], br_mispred, br_target}`.
+- **64-entry circular Reorder Buffer** (4-wide allocate, 9 specialized per-cluster completion ports [`5× INT ALU`, `1× RV32M`, `2× FP`, `1× LSU`] with zero CDB stalls, 4-wide in-order commit).
+- Per-entry fields: `{valid, ready, pc, rd_arch, prd_new, prd_old, is_fp, is_store, is_branch, is_csr, is_sys, exc_valid, exc_cause, exc_tval, fflags[4:0], br_mispred, br_target, ckpt_id}`.
 - **Precise Single-Commit-Point Trap & CSR Serialization:** `CSR*`, `MRET`/`SRET`, `SFENCE.VMA`, `FENCE.I`, `WFI`, and uncacheable MMIO loads/stores only execute/commit at **ROB head** (`rob_head_idx`), preserving Phase 2/3 exact trap semantics (`mepc`/`sepc`, `mtval`/`stval`, `fflags` accumulation, `minstret` +0..+4 per cycle) and driving the 4-wide RVFI co-sim commit interface.
 
-#### [NEW] `rtl/Issue/IssueQueue.sv`, `rtl/Execute/PRF.sv`, `rtl/Execute/INT_ExecCluster.sv` & `rtl/Execute/FP_ExecCluster.sv`
+#### [NEW] `rtl/Issue/IssueQueue.sv`, `rtl/Execute/PRF_INT.sv`, `rtl/Execute/PRF_FP.sv`, `rtl/Execute/INT_ExecCluster.sv` & `rtl/Execute/FP_ExecCluster.sv`
 - **Why Merged-PRF beats Classic Tomasulo on Sky130:** Each `IssueQueue` stores only physical register tags + ready bits (`~28 b/entry`), reading `PRF_INT`/`PRF_FP` once in the dedicated `RR` stage after issue select.
 - **Parameterized `IssueQueue`** instantiated 3×:
   - `u_iq_int` (20 entries, up to 4-wide dispatch): issues up to **5 INT ops/cycle** across **`5× general ALU`** (`ALU0`..`ALU2` general INT, `ALU3` general INT + Branch/Jump, `ALU4` general INT + `4× RV32M` launch port gated by 4-bit `muldiv_free[3:0]`).

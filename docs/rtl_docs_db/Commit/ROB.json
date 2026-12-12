@@ -1,0 +1,586 @@
+{
+  "module_name": "ROB",
+  "unit_kind": "module",
+  "category": "Commit",
+  "source_file": "rtl/Commit/ROB.sv",
+  "file_sha256": "7b9b7b332fcedabcd2de294d888931126d998fc409b8a732f23ca7f5da5d3625",
+  "module_sha256": "4256fea130c06f49af9ecbbf560e15df53faddfdfb40e3fcc554433a5958acb6",
+  "last_updated": "2026-12-12 22:45 UTC",
+  "overview": "64-entry, 4-wide circular Reorder Buffer (Stages 5 DISP & 10 CM) providing out-of-order completion tracking across 9 specialized zero-stall per-cluster writeback ports (`5x INT ALU`, `1x RV32M`, `2x FP`, `1x LSU`), 1-cycle branch mispredict tail rollback, 4-wide in-order retirement with FP `fflags` accumulation, and single-commit-point serialization at ROB head for precise exceptions, async interrupts, memory-order replays, CSRs, system instructions, and uncacheable MMIO.",
+  "hierarchy": {
+    "instantiated_by": [],
+    "submodules": []
+  },
+  "parameters": [
+    {
+      "name": "DEPTH",
+      "kind": "parameter",
+      "type": "int",
+      "default": "64",
+      "description": "Power-of-2 ROB capacity (64 entries -> 6-bit index)"
+    },
+    {
+      "name": "IDX_W",
+      "kind": "localparam",
+      "type": "int",
+      "default": "$clog2(DEPTH)",
+      "description": "6 bits for DEPTH=64"
+    },
+    {
+      "name": "DEPTH_U7",
+      "kind": "localparam",
+      "type": "logic [6:0]",
+      "default": "DEPTH[6:0]",
+      "description": "7-bit unsigned representation of ROB capacity (`64`)."
+    },
+    {
+      "name": "ALLOC_TH",
+      "kind": "localparam",
+      "type": "logic [6:0]",
+      "default": "DEPTH_U7 - 7'd4",
+      "description": "Maximum registered occupancy (`60`) at which `alloc_ready` remains asserted."
+    }
+  ],
+  "custom_types": [],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock"
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Synchronous active-high reset"
+    },
+    {
+      "name": "alloc_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "Per-lane allocation request mask [3:0] (lane 0 oldest)"
+    },
+    {
+      "name": "alloc_ready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High when ROB has >= 4 free entries (registered-only)"
+    },
+    {
+      "name": "alloc_rob_idx",
+      "direction": "output",
+      "type": "logic",
+      "width": "[23:0]",
+      "description": "4 x 6-bit assigned ROB indices for each lane"
+    },
+    {
+      "name": "alloc_pc",
+      "direction": "input",
+      "type": "logic",
+      "width": "[127:0]",
+      "description": "4 x 32-bit instruction PCs"
+    },
+    {
+      "name": "alloc_rd_we",
+      "direction": "input",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "4 x 1-bit destination register write enables"
+    },
+    {
+      "name": "alloc_rd_is_fp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "4 x 1-bit destination domain (1=FP, 0=INT)"
+    },
+    {
+      "name": "alloc_rd_arch",
+      "direction": "input",
+      "type": "logic",
+      "width": "[19:0]",
+      "description": "4 x 5-bit architectural destination register indices"
+    },
+    {
+      "name": "alloc_prd_new",
+      "direction": "input",
+      "type": "logic",
+      "width": "[27:0]",
+      "description": "4 x 7-bit newly allocated physical rd tags"
+    },
+    {
+      "name": "alloc_prd_old",
+      "direction": "input",
+      "type": "logic",
+      "width": "[27:0]",
+      "description": "4 x 7-bit previous physical rd tags (for reclaim)"
+    },
+    {
+      "name": "alloc_is_store",
+      "direction": "input",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "4 x 1-bit store instruction flags"
+    },
+    {
+      "name": "alloc_is_branch",
+      "direction": "input",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "4 x 1-bit branch/jump instruction flags"
+    },
+    {
+      "name": "alloc_ckpt_id",
+      "direction": "input",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": "4 x 2-bit branch checkpoint slot IDs"
+    },
+    {
+      "name": "alloc_is_serial",
+      "direction": "input",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "4 x 1-bit head-serialized op flags (CSR/SYS/MMIO)"
+    },
+    {
+      "name": "alloc_exc_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "4 x 1-bit frontend/decode exception flags (marks ready=1)"
+    },
+    {
+      "name": "alloc_exc_cause",
+      "direction": "input",
+      "type": "logic",
+      "width": "[15:0]",
+      "description": "4 x 4-bit frontend/decode exception causes"
+    },
+    {
+      "name": "alloc_exc_tval",
+      "direction": "input",
+      "type": "logic",
+      "width": "[127:0]",
+      "description": "4 x 32-bit frontend/decode exception trap values"
+    },
+    {
+      "name": "wb_alu_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "[4:0]",
+      "description": "Completion strobes for ALU0..ALU4"
+    },
+    {
+      "name": "wb_alu_rob_idx",
+      "direction": "input",
+      "type": "logic",
+      "width": "[29:0]",
+      "description": "5 x 6-bit ROB indices for ALU0..ALU4"
+    },
+    {
+      "name": "wb_br_mispred",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Branch mispredict flag (qualified by wb_alu_valid[3])"
+    },
+    {
+      "name": "wb_br_target",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "Resolved branch redirect PC (qualified by wb_alu_valid[3])"
+    },
+    {
+      "name": "wb_br_exc_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Misaligned branch/jump target exception (cause 0)"
+    },
+    {
+      "name": "wb_br_exc_tval",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "Misaligned target address tval"
+    },
+    {
+      "name": "wb_muldiv_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Completion strobe from RV32M cluster"
+    },
+    {
+      "name": "wb_muldiv_rob_idx",
+      "direction": "input",
+      "type": "logic",
+      "width": "[5:0]",
+      "description": "ROB index of completing RV32M op"
+    },
+    {
+      "name": "wb_fp_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Completion strobes for FP CDB ports 0..1"
+    },
+    {
+      "name": "wb_fp_rob_idx",
+      "direction": "input",
+      "type": "logic",
+      "width": "[11:0]",
+      "description": "2 x 6-bit ROB indices for FP CDB ports 0..1"
+    },
+    {
+      "name": "wb_fp_fflags",
+      "direction": "input",
+      "type": "logic",
+      "width": "[9:0]",
+      "description": "2 x 5-bit IEEE-754 exception flags {NV,DZ,OF,UF,NX}"
+    },
+    {
+      "name": "wb_lsu_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Completion strobe from LSU"
+    },
+    {
+      "name": "wb_lsu_rob_idx",
+      "direction": "input",
+      "type": "logic",
+      "width": "[5:0]",
+      "description": "ROB index of completing memory op"
+    },
+    {
+      "name": "wb_lsu_exc_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Memory fault flag (page/access/misaligned)"
+    },
+    {
+      "name": "wb_lsu_exc_cause",
+      "direction": "input",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "Memory fault cause"
+    },
+    {
+      "name": "wb_lsu_exc_tval",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "Faulting virtual/physical address"
+    },
+    {
+      "name": "wb_lsu_replay",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Memory-order disambiguation replay flag"
+    },
+    {
+      "name": "head_serial_done",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "High when serialized head op (CSR/MMIO/SYS) is ready to retire"
+    },
+    {
+      "name": "head_serial_flush",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "High when retiring head op must flush younger ops (MRET/SFENCE/FENCE.I)"
+    },
+    {
+      "name": "head_serial_exc_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "High if serialized head op raised an exception (e.g., illegal CSR/ECALL)"
+    },
+    {
+      "name": "head_serial_exc_cause",
+      "direction": "input",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "Exception cause from serialized head op"
+    },
+    {
+      "name": "head_serial_exc_tval",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "Exception tval from serialized head op"
+    },
+    {
+      "name": "irq_pending",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-high architectural interrupt pending at ROB head"
+    },
+    {
+      "name": "irq_cause",
+      "direction": "input",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "Interrupt cause code (3=MSIP, 7=MTIP, 9=SEIP, 11=MEIP, etc.)"
+    },
+    {
+      "name": "comm_valid",
+      "direction": "output",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "Contiguous retiring lanes [3:0] (lane 0 oldest)"
+    },
+    {
+      "name": "comm_count",
+      "direction": "output",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "Number of instructions retiring this cycle [0..4]"
+    },
+    {
+      "name": "comm_rob_idx",
+      "direction": "output",
+      "type": "logic",
+      "width": "[23:0]",
+      "description": "4 x 6-bit retiring ROB indices"
+    },
+    {
+      "name": "comm_pc",
+      "direction": "output",
+      "type": "logic",
+      "width": "[127:0]",
+      "description": "4 x 32-bit retiring instruction PCs"
+    },
+    {
+      "name": "comm_rd_we",
+      "direction": "output",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "4 x 1-bit retiring rd write enables"
+    },
+    {
+      "name": "comm_rd_is_fp",
+      "direction": "output",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "4 x 1-bit retiring rd domain (1=FP, 0=INT)"
+    },
+    {
+      "name": "comm_rd_arch",
+      "direction": "output",
+      "type": "logic",
+      "width": "[19:0]",
+      "description": "4 x 5-bit retiring architectural rd indices"
+    },
+    {
+      "name": "comm_prd_new",
+      "direction": "output",
+      "type": "logic",
+      "width": "[27:0]",
+      "description": "4 x 7-bit retiring new physical rd tags"
+    },
+    {
+      "name": "comm_prd_old",
+      "direction": "output",
+      "type": "logic",
+      "width": "[27:0]",
+      "description": "4 x 7-bit retiring old physical rd tags"
+    },
+    {
+      "name": "comm_is_store",
+      "direction": "output",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "4 x 1-bit retiring store flags (releases SQ entries)"
+    },
+    {
+      "name": "comm_is_branch",
+      "direction": "output",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "4 x 1-bit retiring branch flags (trains committed BP history)"
+    },
+    {
+      "name": "comm_fflags",
+      "direction": "output",
+      "type": "logic",
+      "width": "[4:0]",
+      "description": "Bitwise-OR accumulated FP fflags across retiring FP lanes"
+    },
+    {
+      "name": "rob_head_idx",
+      "direction": "output",
+      "type": "logic",
+      "width": "[5:0]",
+      "description": "Current ROB head pointer [0..63]"
+    },
+    {
+      "name": "rob_head_valid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High when ROB head entry is valid"
+    },
+    {
+      "name": "rob_head_ready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High when ROB head entry is completed"
+    },
+    {
+      "name": "rob_head_is_serial",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High when ROB head entry requires serialized execution"
+    },
+    {
+      "name": "rob_head_pc",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "PC of current ROB head entry"
+    },
+    {
+      "name": "trap_flush_valid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High on precise exception or async IRQ at ROB head (flushes all)"
+    },
+    {
+      "name": "trap_is_irq",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "1 if trap_flush_valid is an async interrupt, 0 if sync exception"
+    },
+    {
+      "name": "trap_pc",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "Architectural faulting/interrupted PC (mepc/sepc)"
+    },
+    {
+      "name": "trap_cause",
+      "direction": "output",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "Trap cause code"
+    },
+    {
+      "name": "trap_tval",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "Trap value (mtval/stval)"
+    },
+    {
+      "name": "replay_flush_valid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High on memory-order replay at ROB head (re-fetches replay_pc)"
+    },
+    {
+      "name": "replay_pc",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "PC of load instruction triggering memory-order replay"
+    },
+    {
+      "name": "serial_flush_valid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High when lane 0 commits a serializing op with head_serial_flush=1"
+    },
+    {
+      "name": "br_flush_valid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High on EX branch mispredict (rolls back ROB tail & younger ops)"
+    },
+    {
+      "name": "br_flush_rob_idx",
+      "direction": "output",
+      "type": "logic",
+      "width": "[5:0]",
+      "description": "ROB index of the mispredicted branch (kept; younger squashed)"
+    },
+    {
+      "name": "br_flush_target",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "Correct redirect target PC for frontend"
+    },
+    {
+      "name": "br_flush_ckpt_id",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Checkpoint slot ID of the mispredicted branch"
+    },
+    {
+      "name": "rob_count",
+      "direction": "output",
+      "type": "logic",
+      "width": "[6:0]",
+      "description": "Current number of valid ROB entries [0..DEPTH]"
+    },
+    {
+      "name": "rob_empty",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High when ROB is empty (rob_count == 0)"
+    },
+    {
+      "name": "rob_full",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High when ROB is full (rob_count == DEPTH)"
+    }
+  ],
+  "state_machines": [],
+  "datapath_and_logic": [
+    {
+      "section": "4-Wide Masked Allocation & Registered Backpressure (DISP)",
+      "description": "Maintains circular pointers `head_q[5:0]`, `tail_q[5:0]`, and `count_q[6:0]` (`0..64`). Asserts `alloc_ready = (count_q <= DEPTH - 4)` purely from registered state. Compacts `alloc_valid[3:0]` via prefix popcount starting at `tail_q` and drives assigned indices on `alloc_rob_idx[k*6 +: 6]`. Allocation takes effect (`do_alloc`) when `alloc_valid != 0 && alloc_ready && !full_flush && !br_flush_valid`, writing all per-lane metadata, setting `mem_valid <= 1`, clearing `mem_fflags <= 0` and `mem_replay <= 0`, and initializing `mem_ready <= alloc_exc_valid[k]` (so frontend/decode faults immediately await trap delivery at ROB head)."
+    },
+    {
+      "section": "9 Specialized Per-Cluster Writeback Completion Ports (WB)",
+      "description": "Accepts concurrent completions from `5x INT ALU` (`wb_alu_valid[4:0]`), `1x RV32M` (`wb_muldiv_valid`), `2x FP` (`wb_fp_valid[1:0]`), and `1x LSU` (`wb_lsu_valid`). Each port updates `mem_ready[idx] <= 1` only when `mem_valid[idx] && !mem_ready[idx]` (guarding against stale or duplicate completions). ALU Port 3 (`wb_br_live = wb_alu_valid[3] && mem_valid[wb_br_idx] && !mem_ready[wb_br_idx]`) records misaligned target exception (`cause = 0`, `tval = wb_br_exc_tval`) when `wb_br_exc_valid == 1`, or triggers 1-cycle branch tail rollback (`br_flush_valid = !full_flush && wb_br_live && wb_br_mispred && !wb_br_exc_valid`). FP ports record `mem_fflags[idx] <= wb_fp_fflags[p*5 +: 5]`. LSU port records `mem_exc_valid/cause/tval` (when `wb_lsu_exc_valid == 1`) and `mem_replay[idx] <= wb_lsu_replay`."
+    },
+    {
+      "section": "4-Wide In-Order Commit, Head Serialization & Trap/Replay Priority (CM)",
+      "description": "Inspects `head_q` (`cm_idx[0]`) with strict priority when `mem_valid[head_q]`: (1) Async IRQ (`irq_pending == 1`): asserts `trap_flush_valid = 1`, `trap_is_irq = 1`, `trap_pc = mem_pc[head_q]`, `trap_cause = irq_cause`, `trap_tval = 0`, commits 0 lanes; (2) Sync Exception (`head_sync_exc = (mem_ready[head_q] && mem_exc_valid[head_q]) || (mem_is_serial[head_q] && head_serial_done && head_serial_exc_valid)`): asserts `trap_flush_valid = 1`, `trap_is_irq = 0`, `trap_pc = mem_pc[head_q]`, selecting stored `mem_exc_*` if `mem_exc_valid[head_q]` else `head_serial_exc_*`, commits 0 lanes; (3) Memory-Order Replay (`mem_ready[head_q] && mem_replay[head_q]`): asserts `replay_flush_valid = 1`, `replay_pc = mem_pc[head_q]`, commits 0 lanes; (4) Commit: Lane 0 retires when `mem_is_serial[head_q] ? head_serial_done : mem_ready[head_q]`. If Lane 0 is serialized (`mem_is_serial[head_q]`), Lanes 1..3 are blocked and `serial_flush_valid = comm_valid[0] && head_serial_flush`. Otherwise, Lanes 1..3 retire contiguously while `comm_valid[k-1] && mem_valid[idx] && mem_ready[idx] && !mem_is_serial[idx] && !mem_exc_valid[idx] && !mem_replay[idx]`. `comm_fflags` is the bitwise OR of `mem_fflags` across all retiring lanes with `mem_rd_is_fp == 1`."
+    },
+    {
+      "section": "Flush & 1-Cycle Branch Mispredict Tail Rollback",
+      "description": "On `reset` or `full_flush` (`trap_flush_valid || replay_flush_valid || serial_flush_valid`), clears `head_q`, `tail_q`, `count_q`, and all `mem_valid`/`mem_ready` bits to 0 (note: on `serial_flush_valid`, Lane 0's `comm_valid[0]` still fires on that cycle before the ROB clears). On `br_flush_valid` (lower priority than `full_flush`), older retiring lanes commit normally (`head_next = head_q + comm_count`), `wb_br_idx` and older completing entries retain their `mem_ready <= 1` updates, every slot `i` strictly younger than `wb_br_idx` (`(i - head_q) mod 64 > (wb_br_idx - head_q) mod 64`) clears `mem_valid <= 0` and `mem_ready <= 0`, `tail_q <= wb_br_idx + 1`, and `count_q <= {1'b0, (wb_br_idx - head_next) mod 64} + 7'd1` (exact across all 1..64 occupancies)."
+    }
+  ],
+  "documented_sha256": "4256fea130c06f49af9ecbbf560e15df53faddfdfb40e3fcc554433a5958acb6",
+  "detailed_operation": "ROB tracks up to 64 in-flight instructions in a circular FIFO (`head_q`, `tail_q`, `count_q`) with 4-wide allocation, 9 parallel per-cluster completion ports, and 4-wide in-order retirement. During allocation, `alloc_ready` is asserted purely from registered occupancy (`count_q <= 60`), compacting up to 4 incoming instructions starting at `tail_q` and immediately marking pre-flagged frontend exceptions (`alloc_exc_valid`) ready. During execution writeback, 5 INT ALU ports, 1 RV32M port, 2 FP ports (with `fflags`), and 1 LSU port (with memory faults and replay flag) mark valid, uncompleted ROB entries ready without structural arbitration stalls. At commit, ROB head enforces exact priority: async `irq_pending` > synchronous exception (stored or serialized head exception) > memory-order `replay` > normal/serialized retirement. Serialized instructions (`alloc_is_serial`) retire strictly alone in Lane 0 upon `head_serial_done` (optionally triggering `serial_flush_valid` via `head_serial_flush`); normal instructions retire up to 4/cycle contiguously, stopping before any unready, serialized, faulting, or replaying entry, and OR-accumulating retiring FP `fflags`. Any `full_flush` clears the entire ROB on the next clock edge, whereas a non-faulting EX branch mispredict on ALU Port 3 (`br_flush_valid`) keeps entries up to `wb_br_idx`, clears all strictly younger entries via 6-bit circular age comparison, rolls back `tail_q <= wb_br_idx + 1`, and recomputes `count_q` exactly."
+}

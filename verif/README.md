@@ -146,25 +146,28 @@ python3 .agents/skills/verilator-dv/scripts/dv_manager.py regress --all --num-se
 Every `dv_manager.py run` and `regress` merges per-seed event counters into **`verif/coverage_db.json`** and automatically refreshes the tables below. Both **Latest Run** (for immediate coverage-hole detection) and **Lifetime Cumulative** counts (persistent across the project) are tracked.
 
 <!-- COVERAGE:START -->
-*Last Updated:* `2026-12-12 22:33:56 UTC` *(auto-updated by `dv_manager.py` from `verif/coverage_db.json`)*
+*Last Updated:* `2026-12-12 22:51:42 UTC` *(auto-updated by `dv_manager.py` from `verif/coverage_db.json`)*
 
 ### Project-Wide Lifetime Totals
 
 | Metric | Cumulative Lifetime Count |
 | :--- | ---: |
-| **Total Regression Runs** | `95` |
-| **Total Seeds Executed** | `850` |
-| **Total Sequences Verified** | `413,692` |
-| **Total Simulation Cycles** | `6,353,333` |
+| **Total Regression Runs** | `103` |
+| **Total Seeds Executed** | `930` |
+| **Total Sequences Verified** | `491,216` |
+| **Total Simulation Cycles** | `6,432,206` |
 
 ### Per-Module Coverage & Event Counters
 
 | Stage | Module | Latest Seeds | Latest Bins (Goal Met / Total) | Latest Seqs | Lifetime Seeds | Lifetime Seqs | Lifetime Cycles | Holes |
 | :--- | :--- | :---: | :---: | ---: | ---: | ---: | ---: | :---: |
+| `Commit` | **`ROB`** | `10/10` | `59/59` (100%) | `18,500` | `20` | `36,185` | `36,552` | ✅ `0` |
 | `Execute` | **`ACU_Core`** | `10/10` | `20/20` (100%) | `14,378` | `30` | `43,480` | `113,842` | ✅ `0` |
 | `Execute` | **`DIV_SQRT_Core`** | `10/10` | `17/17` (100%) | `5,615` | `30` | `16,858` | `256,510` | ✅ `0` |
 | `Execute` | **`FMA_Core`** | `10/10` | `19/19` (100%) | `7,513` | `30` | `23,536` | `119,284` | ✅ `0` |
 | `Execute` | **`FPU`** | `10/10` | `12/12` (100%) | `3,134` | `30` | `9,134` | `78,527` | ✅ `0` |
+| `Execute` | **`PRF_FP`** | `10/10` | `42/42` (100%) | `8,488` | `20` | `16,155` | `16,595` | ✅ `0` |
+| `Execute` | **`PRF_INT`** | `10/10` | `134/134` (100%) | `7,333` | `20` | `14,070` | `14,532` | ✅ `0` |
 | `Execute` | **`RV32M`** | `10/10` | `11/11` (100%) | `5,980` | `31` | `18,249` | `122,620` | ✅ `0` |
 | `Fetch` | **`BranchPredictor`** | `10/10` | `58/58` (100%) | `12,395` | `20` | `24,961` | `25,990` | ✅ `0` |
 | `Fetch` | **`FetchBuffer`** | `1/1` | `67/67` (100%) | `1,398` | `11` | `15,644` | `15,677` | ✅ `0` |
@@ -173,6 +176,7 @@ Every `dv_manager.py run` and `regress` merges per-seed event counters into **`v
 | `Memory` | **`L2_Cache`** | `10/10` | `24/24` (100%) | `2,321` | `51` | `13,491` | `157,128` | ✅ `0` |
 | `Memory` | **`Sv32_PTW`** | `10/10` | `19/19` (100%) | `1,819` | `41` | `8,468` | `89,731` | ✅ `0` |
 | `Memory` | **`TLB`** | `10/10` | `29/29` (100%) | `9,539` | `31` | `31,462` | `32,528` | ✅ `0` |
+| `Rename` | **`RenameUnit`** | `10/10` | `36/36` (100%) | `5,962` | `20` | `11,114` | `11,194` | ✅ `0` |
 | `Top_Level` | **`CLINT_AXI`** | `10/10` | `6/6` (100%) | `3,160` | `31` | `13,445` | `24,795` | ✅ `0` |
 | `Top_Level` | **`CSR_File`** | `10/10` | `30/30` (100%) | `8,956` | `21` | `18,968` | `19,635` | ✅ `0` |
 | `Top_Level` | **`PLIC_AXI`** | `10/10` | `15/16` (94%) | `2,097` | `21` | `4,440` | `15,138` | ⚠️ `1` |
