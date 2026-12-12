@@ -1,0 +1,24 @@
+[tasks]
+bmc
+prove
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 20
+prove: mode prove
+prove: depth 15
+cover: mode cover
+cover: depth 25
+
+[engines]
+smtbmc z3
+
+[script]
+read -formal -DFORMAL CLINT_AXI.sv
+read -formal -DFORMAL CLINT_AXI_formal.sv
+prep -top CLINT_AXI_formal
+
+[files]
+rtl/Top_Level/CLINT_AXI.sv
+verif/formal/CLINT_AXI/CLINT_AXI_formal.sv

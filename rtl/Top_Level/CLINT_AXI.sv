@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ============================================================================
-// CLINT_AXI - RISC-V Core-Local Interruptor (AXI4-Lite / AXI4 Burst Slave)
+// CLINT_AXI_core - Flat-Port RISC-V Core-Local Interruptor (AXI4 Slave)
 // Address Map (64 KB window @ 0x0200_0000):
 //   +0x0000 : msip          (RW, bit 0 drives msip_irq)
 //   +0x4000 : mtimecmp[31:0]  (RW, reset 0xFFFF_FFFF)
@@ -9,18 +9,48 @@
 //   +0xBFF8 : mtime[31:0]     (RW, free-running 64-bit counter)
 //   +0xBFFC : mtime[63:32]    (RW, free-running 64-bit counter)
 // ============================================================================
-module CLINT_AXI #(
+module CLINT_AXI_core #(
     parameter int ADDR_WIDTH = 32,
     parameter int DATA_WIDTH = 32
 ) (
-    input  logic        clk,
-    input  logic        reset,
+    input  logic                      clk,
+    input  logic                      reset,
 
-    axi4_if.slave       bus,
+    // AXI4 Read Address Channel (AR)
+    input  logic [ADDR_WIDTH-1:0]     s_axi_araddr,
+    input  logic [7:0]                s_axi_arlen,
+    input  logic                      s_axi_arvalid,
+    output logic                      s_axi_arready,
 
-    output logic        msip_irq,
-    output logic        mtip_irq,
-    output logic [63:0] mtime_out
+    // AXI4 Read Data Channel (R)
+    output logic [DATA_WIDTH-1:0]     s_axi_rdata,
+    output logic                      s_axi_rlast,
+    output logic                      s_axi_rvalid,
+    input  logic                      s_axi_rready,
+    output logic [1:0]                s_axi_rresp,
+
+    // AXI4 Write Address Channel (AW)
+    input  logic [ADDR_WIDTH-1:0]     s_axi_awaddr,
+    input  logic [7:0]                s_axi_awlen,
+    input  logic                      s_axi_awvalid,
+    output logic                      s_axi_awready,
+
+    // AXI4 Write Data Channel (W)
+    input  logic [DATA_WIDTH-1:0]     s_axi_wdata,
+    input  logic                      s_axi_wlast,
+    input  logic                      s_axi_wvalid,
+    output logic                      s_axi_wready,
+    input  logic [(DATA_WIDTH/8)-1:0] s_axi_wstrb,
+
+    // AXI4 Write Response Channel (B)
+    output logic [1:0]                s_axi_bresp,
+    output logic                      s_axi_bvalid,
+    input  logic                      s_axi_bready,
+
+    // Interrupt & Time Outputs
+    output logic                      msip_irq,
+    output logic                      mtip_irq,
+    output logic [63:0]               mtime_out
 );
 
     // ------------------------------------------------------------------------
@@ -46,21 +76,21 @@ module CLINT_AXI #(
     logic [7:0]            r_len_q;
     logic [7:0]            r_beat_q;
 
-    assign bus.arready = (r_state == R_IDLE);
-    assign bus.rvalid  = (r_state == R_DATA);
-    assign bus.rlast   = (r_state == R_DATA) && (r_beat_q == r_len_q);
-    assign bus.rresp   = 2'b00; // OKAY
+    assign s_axi_arready = (r_state == R_IDLE);
+    assign s_axi_rvalid  = (r_state == R_DATA);
+    assign s_axi_rlast   = (r_state == R_DATA) && (r_beat_q == r_len_q);
+    assign s_axi_rresp   = 2'b00; // OKAY
 
     always_comb begin
-        bus.rdata = 32'h0;
+        s_axi_rdata = 32'h0;
         if (r_state == R_DATA) begin
             unique case (r_addr_q[15:2])
-                14'h0000: bus.rdata = {31'h0, msip_q};       // +0x0000
-                14'h1000: bus.rdata = mtimecmp_q[31:0];      // +0x4000
-                14'h1001: bus.rdata = mtimecmp_q[63:32];     // +0x4004
-                14'h2FFE: bus.rdata = mtime_q[31:0];         // +0xBFF8
-                14'h2FFF: bus.rdata = mtime_q[63:32];        // +0xBFFC
-                default:  bus.rdata = 32'h0;
+                14'h0000: s_axi_rdata = {31'h0, msip_q};       // +0x0000
+                14'h1000: s_axi_rdata = mtimecmp_q[31:0];      // +0x4000
+                14'h1001: s_axi_rdata = mtimecmp_q[63:32];     // +0x4004
+                14'h2FFE: s_axi_rdata = mtime_q[31:0];         // +0xBFF8
+                14'h2FFF: s_axi_rdata = mtime_q[63:32];        // +0xBFFC
+                default:  s_axi_rdata = 32'h0;
             endcase
         end
     end
@@ -73,10 +103,10 @@ module CLINT_AXI #(
 
     logic [ADDR_WIDTH-1:0] w_addr_q;
 
-    assign bus.awready = (w_state == W_IDLE);
-    assign bus.wready  = (w_state == W_DATA);
-    assign bus.bvalid  = (w_state == W_RESP);
-    assign bus.bresp   = 2'b00; // OKAY
+    assign s_axi_awready = (w_state == W_IDLE);
+    assign s_axi_wready  = (w_state == W_DATA);
+    assign s_axi_bvalid  = (w_state == W_RESP);
+    assign s_axi_bresp   = 2'b00; // OKAY
 
     // Byte-strobe merge helper
     function automatic logic [31:0] apply_wstrb(
@@ -84,18 +114,16 @@ module CLINT_AXI #(
         input logic [31:0] new_val,
         input logic [3:0]  strb
     );
-        logic [31:0] res;
-        res = old_val;
-        if (strb[0]) res[7:0]   = new_val[7:0];
-        if (strb[1]) res[15:8]  = new_val[15:8];
-        if (strb[2]) res[23:16] = new_val[23:16];
-        if (strb[3]) res[31:24] = new_val[31:24];
-        return res;
+        apply_wstrb = old_val;
+        if (strb[0]) apply_wstrb[7:0]   = new_val[7:0];
+        if (strb[1]) apply_wstrb[15:8]  = new_val[15:8];
+        if (strb[2]) apply_wstrb[23:16] = new_val[23:16];
+        if (strb[3]) apply_wstrb[31:24] = new_val[31:24];
     endfunction
 
     // Unused upper address / burst config bits
     logic _unused_clint;
-    assign _unused_clint = &{1'b0, r_addr_q[31:16], r_addr_q[1:0], w_addr_q[31:16], w_addr_q[1:0], bus.awlen};
+    assign _unused_clint = &{1'b0, r_addr_q[31:16], r_addr_q[1:0], w_addr_q[31:16], w_addr_q[1:0], s_axi_awlen};
 
     // ------------------------------------------------------------------------
     // Sequential State & Register Updates
@@ -120,15 +148,15 @@ module CLINT_AXI #(
             // Read FSM
             case (r_state)
                 R_IDLE: begin
-                    if (bus.arvalid && bus.arready) begin
-                        r_addr_q <= bus.araddr;
-                        r_len_q  <= bus.arlen;
+                    if (s_axi_arvalid && s_axi_arready) begin
+                        r_addr_q <= s_axi_araddr;
+                        r_len_q  <= s_axi_arlen;
                         r_beat_q <= 8'd0;
                         r_state  <= R_DATA;
                     end
                 end
                 R_DATA: begin
-                    if (bus.rvalid && bus.rready) begin
+                    if (s_axi_rvalid && s_axi_rready) begin
                         if (r_beat_q == r_len_q) begin
                             r_state <= R_IDLE;
                         end else begin
@@ -143,27 +171,27 @@ module CLINT_AXI #(
             // Write FSM
             case (w_state)
                 W_IDLE: begin
-                    if (bus.awvalid && bus.awready) begin
-                        w_addr_q <= bus.awaddr;
+                    if (s_axi_awvalid && s_axi_awready) begin
+                        w_addr_q <= s_axi_awaddr;
                         w_state  <= W_DATA;
                     end
                 end
                 W_DATA: begin
-                    if (bus.wvalid && bus.wready) begin
-                        if (|bus.wstrb) begin
+                    if (s_axi_wvalid && s_axi_wready) begin
+                        if (|s_axi_wstrb) begin
                             unique case (w_addr_q[15:2])
                                 14'h0000: begin
-                                    if (bus.wstrb[0]) msip_q <= bus.wdata[0];
+                                    if (s_axi_wstrb[0]) msip_q <= s_axi_wdata[0];
                                 end
-                                14'h1000: mtimecmp_q[31:0]  <= apply_wstrb(mtimecmp_q[31:0],  bus.wdata, bus.wstrb);
-                                14'h1001: mtimecmp_q[63:32] <= apply_wstrb(mtimecmp_q[63:32], bus.wdata, bus.wstrb);
-                                14'h2FFE: mtime_q[31:0]     <= apply_wstrb(next_mtime[31:0],  bus.wdata, bus.wstrb);
-                                14'h2FFF: mtime_q[63:32]    <= apply_wstrb(next_mtime[63:32], bus.wdata, bus.wstrb);
+                                14'h1000: mtimecmp_q[31:0]  <= apply_wstrb(mtimecmp_q[31:0],  s_axi_wdata, s_axi_wstrb);
+                                14'h1001: mtimecmp_q[63:32] <= apply_wstrb(mtimecmp_q[63:32], s_axi_wdata, s_axi_wstrb);
+                                14'h2FFE: mtime_q[31:0]     <= apply_wstrb(next_mtime[31:0],  s_axi_wdata, s_axi_wstrb);
+                                14'h2FFF: mtime_q[63:32]    <= apply_wstrb(next_mtime[63:32], s_axi_wdata, s_axi_wstrb);
                                 default: ;
                             endcase
                         end
 
-                        if (bus.wlast) begin
+                        if (s_axi_wlast) begin
                             w_state <= W_RESP;
                         end else begin
                             w_addr_q <= w_addr_q + 32'd4;
@@ -171,7 +199,7 @@ module CLINT_AXI #(
                     end
                 end
                 W_RESP: begin
-                    if (bus.bvalid && bus.bready) begin
+                    if (s_axi_bvalid && s_axi_bready) begin
                         w_state <= W_IDLE;
                     end
                 end
@@ -180,4 +208,111 @@ module CLINT_AXI #(
         end
     end
 
+`ifdef FORMAL
+    logic f_past_valid_core;
+    initial f_past_valid_core = 1'b0;
+
+    always @(posedge clk) begin
+        f_past_valid_core <= 1'b1;
+        if (!reset) begin
+            // 1. Combinational architectural invariants
+            assert(msip_irq  == msip_q);
+            assert(mtip_irq  == (mtime_q >= mtimecmp_q));
+            assert(mtime_out == mtime_q);
+            assert(s_axi_rresp == 2'b00);
+            assert(s_axi_bresp == 2'b00);
+            assert(w_state != 2'b11);
+
+            // 2. 1-step inductive transition invariants
+            if (f_past_valid_core && !$past(reset)) begin
+                // Without a write to mtime_lo/hi, mtime increments monotonically by 1
+                if (!$past((w_state == W_DATA) && s_axi_wvalid && s_axi_wready && (|s_axi_wstrb) &&
+                           ((w_addr_q[15:2] == 14'h2FFE) || (w_addr_q[15:2] == 14'h2FFF)))) begin
+                    assert(mtime_q == ($past(mtime_q) + 64'd1));
+                end
+
+                // Zero-strobe writes never mutate msip or mtimecmp
+                if ($past((w_state == W_DATA) && s_axi_wvalid && s_axi_wready && (s_axi_wstrb == 4'h0))) begin
+                    assert(msip_q     == $past(msip_q));
+                    assert(mtimecmp_q == $past(mtimecmp_q));
+                    assert(mtime_q    == ($past(mtime_q) + 64'd1));
+                end
+
+                // Byte-enable masking on mtimecmp_lo (+0x4000)
+                if ($past((w_state == W_DATA) && s_axi_wvalid && s_axi_wready && (w_addr_q[15:2] == 14'h1000))) begin
+                    assert(mtimecmp_q[31:0]  == apply_wstrb($past(mtimecmp_q[31:0]), $past(s_axi_wdata), $past(s_axi_wstrb)));
+                    assert(mtimecmp_q[63:32] == $past(mtimecmp_q[63:32]));
+                end
+
+                // Byte-enable masking on mtimecmp_hi (+0x4004)
+                if ($past((w_state == W_DATA) && s_axi_wvalid && s_axi_wready && (w_addr_q[15:2] == 14'h1001))) begin
+                    assert(mtimecmp_q[63:32] == apply_wstrb($past(mtimecmp_q[63:32]), $past(s_axi_wdata), $past(s_axi_wstrb)));
+                    assert(mtimecmp_q[31:0]  == $past(mtimecmp_q[31:0]));
+                end
+
+                // msip (+0x0000) only updates when wstrb[0] is asserted
+                if ($past((w_state == W_DATA) && s_axi_wvalid && s_axi_wready && (w_addr_q[15:2] == 14'h0000))) begin
+                    if ($past(s_axi_wstrb[0]))
+                        assert(msip_q == $past(s_axi_wdata[0]));
+                    else
+                        assert(msip_q == $past(msip_q));
+                end
+            end
+        end
+    end
+`endif
+
 endmodule
+
+`ifndef FORMAL
+// ============================================================================
+// CLINT_AXI - axi4_if.slave Wrapper around CLINT_AXI_core
+// ============================================================================
+module CLINT_AXI #(
+    parameter int ADDR_WIDTH = 32,
+    parameter int DATA_WIDTH = 32
+) (
+    input  logic        clk,
+    input  logic        reset,
+
+    axi4_if.slave       bus,
+
+    output logic        msip_irq,
+    output logic        mtip_irq,
+    output logic [63:0] mtime_out
+);
+
+    CLINT_AXI_core #(
+        .ADDR_WIDTH(ADDR_WIDTH),
+        .DATA_WIDTH(DATA_WIDTH)
+    ) u_core (
+        .clk           (clk),
+        .reset         (reset),
+        .s_axi_araddr  (bus.araddr),
+        .s_axi_arlen   (bus.arlen),
+        .s_axi_arvalid (bus.arvalid),
+        .s_axi_arready (bus.arready),
+        .s_axi_rdata   (bus.rdata),
+        .s_axi_rlast   (bus.rlast),
+        .s_axi_rvalid  (bus.rvalid),
+        .s_axi_rready  (bus.rready),
+        .s_axi_rresp   (bus.rresp),
+        .s_axi_awaddr  (bus.awaddr),
+        .s_axi_awlen   (bus.awlen),
+        .s_axi_awvalid (bus.awvalid),
+        .s_axi_awready (bus.awready),
+        .s_axi_wdata   (bus.wdata),
+        .s_axi_wlast   (bus.wlast),
+        .s_axi_wvalid  (bus.wvalid),
+        .s_axi_wready  (bus.wready),
+        .s_axi_wstrb   (bus.wstrb),
+        .s_axi_bresp   (bus.bresp),
+        .s_axi_bvalid  (bus.bvalid),
+        .s_axi_bready  (bus.bready),
+        .msip_irq      (msip_irq),
+        .mtip_irq      (mtip_irq),
+        .mtime_out     (mtime_out)
+    );
+
+endmodule
+`endif

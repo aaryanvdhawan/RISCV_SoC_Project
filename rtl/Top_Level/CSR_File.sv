@@ -655,4 +655,22 @@ module CSR_File #(
         end
     end
 
+`ifdef FORMAL
+    always @(posedge clk) begin
+        if (!reset) begin
+            assert(priv_mode_q   != 2'b10);
+            assert(mstatus_mpp_q != 2'b10);
+            assert(mepc_q[1:0]   == 2'b00);
+            assert(sepc_q[1:0]   == 2'b00);
+            assert((mtvec_q[1:0] == 2'b00) || (mtvec_q[1:0] == 2'b01));
+            assert((stvec_q[1:0] == 2'b00) || (stvec_q[1:0] == 2'b01));
+            assert((medeleg_q    & ~MEDELEG_MASK)   == 32'h0);
+            assert((mideleg_q    & ~MIDELEG_MASK)   == 32'h0);
+            assert((mie_q        & ~MIE_MASK)       == 32'h0);
+            assert((mcounteren_q & ~COUNTEREN_MASK) == 32'h0);
+            assert((scounteren_q & ~COUNTEREN_MASK) == 32'h0);
+        end
+    end
+`endif
+
 endmodule

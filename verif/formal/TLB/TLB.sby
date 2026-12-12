@@ -1,0 +1,39 @@
+[tasks]
+itlb_bmc
+itlb_prove
+itlb_cover
+dtlb_bmc
+dtlb_prove
+dtlb_cover
+
+[options]
+itlb_bmc: mode bmc
+itlb_bmc: depth 6
+itlb_prove: mode prove
+itlb_prove: depth 2
+itlb_cover: mode cover
+itlb_cover: depth 12
+dtlb_bmc: mode bmc
+dtlb_bmc: depth 6
+dtlb_prove: mode prove
+dtlb_prove: depth 2
+dtlb_cover: mode cover
+dtlb_cover: depth 12
+
+[engines]
+smtbmc z3
+
+[script]
+read -formal -DFORMAL TLB.sv
+read -formal -DFORMAL TLB_formal.sv
+itlb_bmc: chparam -set IS_ITLB 1 TLB_formal
+itlb_prove: chparam -set IS_ITLB 1 TLB_formal
+itlb_cover: chparam -set IS_ITLB 1 TLB_formal
+dtlb_bmc: chparam -set IS_ITLB 0 TLB_formal
+dtlb_prove: chparam -set IS_ITLB 0 TLB_formal
+dtlb_cover: chparam -set IS_ITLB 0 TLB_formal
+prep -top TLB_formal
+
+[files]
+rtl/Memory/TLB.sv
+verif/formal/TLB/TLB_formal.sv
