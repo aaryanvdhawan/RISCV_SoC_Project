@@ -30,15 +30,15 @@ Generators should inject malformed, illegal, or out-of-spec inputs from a weight
 1. **Documented Error / Fallback Response (`DOC_ERROR`)** (e.g., illegal CSR access -> `csr_illegal=1`, non-NaN-boxed SP float -> canonical `qNaN`, unmapped AXI address -> `DECERR`): **assert** the documented error/fallback signal and state-preservation invariants (no phantom register/cache mutation), masking any spec-defined don't-care data outputs so properly handled errors **pass**.
 2. **Undocumented / Pure GIGO Inputs (`PURE_GIGO`)** (reserved/invalid control encodings where the spec defines no error pin and output data is don't-care): **assert safety invariants only** (no FSM deadlock/hang, valid handshake completion/recovery, no state corruption on subsequent valid transactions) and treat undefined data output as a **don't-care pass** (logged as `GIGO-SAFE -> PASS` in `.trace`).
 
-### Shared `verif/common/` Header Library
-`dv_manager.py` compiles every testbench with `-std=c++17 -O2 -I verif/common`. Always reuse these header-only utilities rather than duplicating boilerplate:
+### Shared `verif/common/` Header Library (Reuse-First — Prioritize Completeness Over Boilerplate)
+`dv_manager.py` compiles every testbench with `-std=c++17 -O2 -I verif/common`. Always compose these header-only utilities instead of hand-rolling per-module AXI4 FSMs, random generators, or trace formatting — there is no rigid line-count cap, so prioritize thorough, complete verification of every documented feature and corner case while avoiding duplicated infrastructure:
 - `dv_harness.hpp` — `DvCliOptions`, `parse_dv_cli`, `SimContext<VDut>`, `print_dv_summary`, `fmt_hex32`/`64`/`seq_id`.
-- `trace_logger.hpp` — `CycleTraceLogger` (cycle-collapsed aligned `.trace` writer; zero I/O when disabled or `/dev/null`).
-- `dv_monitor.hpp` — Passive `const VDut*` monitors: `GenericHandshakeMonitor<VDut, InTx, OutTx, PinAdapter>` (multi-cycle/stalling blocks with pin-stability checks) and `SingleCycleMonitor<VDut, InTx, OutTx, PinAdapter>` (1-cycle non-stalling blocks like `CSR_File`).
+- `trace_logger.hpp` — `CycleTraceLogger` (cycle-collapsed `.trace` writer; zero I/O when disabled or `/dev/null`).
+- `dv_monitor.hpp` — Passive `const VDut*` monitors: `GenericHandshakeMonitor<VDut, InTx, OutTx, PinAdapter>` and `SingleCycleMonitor<VDut, InTx, OutTx, PinAdapter>`.
 - `dv_rand.hpp` — `DvRng`, `WeightedPicker<T>`, `NegPolicy`, `INT32_CORNERS`, `FP32_CORNERS`, `FP64_CORNERS`.
-- `dv_coverage.hpp` — `CoverageCollector` (black-box functional coverage event bins + `--cov-out` JSON export merged into `verif/coverage_db.json` and `verif/README.md`).
-- `fp_types.hpp` & `fp_golden.hpp` — RV32FD `FPU_Ctrl`/`FPU_RM`, 70-bit `fp_data_t` (`VlWide<3>`) `pack_fp_data_t`/`unpack_fp_data_t`, `UInt256`, `golden_round_unit`, `golden_acu_op`, `golden_fma_op`, `golden_div_op`, `golden_fpu_top`.
-- `axi4_dv.hpp` — `Axi4WaitProfile`, `Axi4SparseMemory` (byte-addressed 32b/64b + `.hex` loader), `Axi4ReadSlave32`, `Axi4Slave64`, `Axi4StabilityMonitor`.
+- `dv_coverage.hpp` — `CoverageCollector` (black-box functional coverage event bins + `--cov-out` JSON export).
+- `fp_types.hpp` & `fp_golden.hpp` — RV32FD `FPU_Ctrl`/`FPU_RM`, `pack_fp_data_t`/`unpack_fp_data_t`, `golden_round_unit`, `golden_acu_op`, `golden_fma_op`, `golden_div_op`, `golden_fpu_top`.
+- `axi4_dv.hpp` (v2) — `apply_wstrb32`/`64`, `Axi4WaitProfile`, `FaultRule`, `Axi4SparseMemory`, fault-injecting `Axi4ReadSlave32`/`Axi4Slave32`/`Axi4Slave64`, `Axi4Master32`/`Axi4Master64` BFMs, and `Axi4StabilityMonitor` (`AR`/`AW`/`W`/`R`/`B`).
 
 ### C. Driver (`<Module>_Driver`)
 - Pops the next transaction from the Generator when the DUT is ready to accept a new command (e.g., not in reset and not stalling/busy).

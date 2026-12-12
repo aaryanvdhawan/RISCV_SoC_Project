@@ -29,37 +29,14 @@ This skill operates as an independent **Black-Box Design Verification (DV) Engin
 
 ---
 
-## Mandatory Layered C++ Testbench Architecture
+## Lean Layered C++ Testbench Architecture (Reuse-First, Complete Verification)
 
-Every unit C++ testbench (`<ModuleName>_tb.cpp`) MUST implement the following transaction-based layered verification architecture where the Input and Output Monitors are passive pin-level observers (`const V<Module>_dv* dut`) with zero coupling to the Driver:
+Every unit C++ testbench (`<ModuleName>_tb.cpp`) MUST preserve **passive pin-level observation (`const V<Module>_dv* dut`)**, decoupled golden checking, and **thorough, complete verification** of all documented behaviors, corner cases, error/fault paths, and coverage bins. There is **no hard line-count cap** — never sacrifice verification completeness for brevity — instead, maximize reuse of `verif/common/` utilities (`Axi4Master32`/`Axi4Master64`, fault-injecting `Axi4ReadSlave32`/`Axi4Slave32`/`Axi4Slave64`, `apply_wstrb32/64`, `dv_harness.hpp`, `dv_rand.hpp`, `dv_coverage.hpp`, `fp_golden.hpp`, `trace_logger.hpp`) so testbench code stays focused on module-specific stimulus, golden models, and assertions rather than duplicated bus/harness plumbing:
 
-```mermaid
-flowchart LR
-    Gen["1. Generator<br/>(Directed + Seeded Random)"] -->|"Stimulus Queue"| Drv["2. Driver<br/>(Drives Input Pins)"]
-    Drv --> InPins(("DUT Input<br/>Pins"))
-    InPins --> DUT["Verilator DUT<br/>(V&lt;Module&gt;_dv)"]
-    InPins -->|"Observes Driven Inputs<br/>Cycle-by-Cycle"| InMon["3a. Input Monitor<br/>(Passive Pin Observer)"]
-    DUT --> OutPins(("DUT Output<br/>Pins"))
-    OutPins -->|"Observes DUT Outputs<br/>Cycle-by-Cycle"| OutMon["3b. Output Monitor<br/>(Passive Pin Observer)"]
-    InMon -->|"Cycle Input Log"| Trace["&lt;ModuleName&gt;.trace<br/>(Aligned Cycle-by-Cycle Trace)"]
-    OutMon -->|"Cycle Output Log"| Trace
-    InMon -->|"write_input(InTx)"| Chk["4. Checker / Scoreboard<br/>(Golden Reference Model)"]
-    OutMon -->|"write_output(OutTx)"| Chk
-```
-
-1. **Generator (`<Module>_Generator`)**:
-   - Generates a sequence of stimulus commands/inputs combining directed test vectors (every documented operation/encoding), boundary/corner cases, and seeded constrained-random sequences (`std::mt19937(seed)`).
-   - **Reproducible Seed Handling**: Every test run uses a 32-bit `seed`. If `--seed <val>` is not provided, a new random seed is generated and printed/logged to the `.trace` file; if `--seed <val>` is provided, the Generator reproduces the exact same sequence of instructions.
-2. **Driver (`<Module>_Driver`)**:
-   - Pulls stimulus items from the Generator, assigns a monotonically increasing **Sequence ID (`seq_id = 1, 2, 3, ...`)** to each driven instruction/operation, and drives the DUT's physical input pins (`dut-><port>`) according to the documented handshake/timing protocol (e.g., holding inputs while `busy`/`stall` is asserted).
-3. **Passive Input & Output Monitors (`<Module>_InMonitor`, `<Module>_OutMonitor`) + `.trace` File**:
-   - **Passive Pin-Level Observation**: Both `InMonitor` and `OutMonitor` take **only a `const V<Module>_dv* dut` pointer** (they must NEVER read internal state from the `Driver` or `Generator`).
-   - `InMonitor` samples the DUT's input pins (`dut-><in_port>`) on every cycle, detects transaction launches and stalls from the DUT handshake pins, reconstructs the input transaction (`InTx` with `seq_id` and `start_cycle`), verifies input pin stability during stalls, and calls `checker.write_input(in_tx)`.
-   - `OutMonitor` samples the DUT's output pins (`dut-><out_port>`) on every cycle, detects transaction completion on the DUT handshake pins, constructs `OutTx`, and calls `checker.write_output(out_tx)`.
-   - Together, they record events, inputs, outputs, `SeqID`, and verdict into `verif/<Stage>/<ModuleName>/<ModuleName>.trace` using **Cycle-Collapsed Trace** formatting: preserve every active event cycle (`LAUNCH`, `COMPLETE`, bus handshakes, and failures), collapse consecutive identical `RESET`/`IDLE`/`STALL` cycles into a single range row (e.g., `11..27 | ... | STALLED (17c)`), omit redundant `exp=` fields on `PASS` (always print full mismatch details on `FAIL`), use `-` for unused operands, and maintain **strict column alignment** (header and `---+---` divider padded to the exact character width of each data column).
-4. **Checker / Scoreboard (`<Module>_Checker`)**:
-   - Receives `write_input(InTx)` from `InMonitor` and `write_output(OutTx)` from `OutMonitor`.
-   - Evaluates an independent C++ golden reference model (derived strictly from the documentation) on each monitored input transaction and compares it against the monitored DUT outputs and cycle latency.
+1. **Generator**: Directed vector tables + corner pools (`dv::INT32_CORNERS`/`FP32_CORNERS`/`FP64_CORNERS`) + seeded constrained-random/GIGO sequences (`dv::DvRng(seed)` via `--seed <val>`).
+2. **Driver & BFMs**: Drives DUT input pins (`dut-><port>`) with monotonically increasing `seq_id`. Reuse `dv::axi4::Axi4Master32/64` and fault-injecting `Axi4ReadSlave32`/`Axi4Slave32`/`Axi4Slave64` instead of hand-rolling AXI4 channel FSMs.
+3. **Passive Pin Monitor (`const V<Module>_dv* dut`)**: Observes DUT input/output pins passively with zero coupling to Generator/Driver state, checks handshake/protocol stability (`Axi4StabilityMonitor`), and logs concise cycle-collapsed events via `dv::CycleTraceLogger` when `--io-trace` is enabled (no bespoke 100-line column formatters required).
+4. **Checker / Scoreboard**: Independent spec-derived golden reference model verifying functional outputs, error/fault propagation, and cycle latency against passively observed pin transactions.
 
 ---
 
