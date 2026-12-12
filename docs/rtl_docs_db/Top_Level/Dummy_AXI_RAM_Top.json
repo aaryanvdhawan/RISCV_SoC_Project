@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/RISCV_SoC_Top.sv",
-  "file_sha256": "724492971540351a1774ce1cfdb98e3a8d8abc9bfabfcc14a1da772dae7e5d5a",
+  "file_sha256": "4b8e6b943c76e6a091a56b6de7164652dbc46eaa57b1f6ffc09e2fbb35a4b5ee",
   "module_sha256": "ef88f01ab586b88ee9ac6b2637c5cad851688917b0e9355d687406f175a956b7",
-  "last_updated": "2026-12-09 03:32 UTC",
+  "last_updated": "2026-12-12 03:51 UTC",
   "overview": "Top-level simulation and synthesis wrapper around the 32 KB main memory model (Dummy_AXI_RAM). It exposes standard flat AXI4 slave signals instead of a SystemVerilog interface port so synthesis and elaboration tools can instantiate the memory cleanly.",
   "hierarchy": {
     "instantiated_by": [],
@@ -202,7 +202,6 @@
       "description": "AXI4 slave write response ready."
     }
   ],
-  "detailed_operation": "Dummy_AXI_RAM_Top instantiates an internal axi4_if interface (s_axi_bus) and binds its .slave modport to u_dummy_axi_ram (Dummy_AXI_RAM). All incoming master-driven AXI4 signals (AR, RREADY, AW, W, BREADY) and outgoing slave-driven responses (ARREADY, R, AWREADY, WREADY, B) are wired combinationally between the flat top-level ports and s_axi_bus with zero added cycle latency.",
   "state_machines": [],
   "datapath_and_logic": [
     {
@@ -210,5 +209,6 @@
       "description": "Continuously wires all incoming AXI4 master signals into `s_axi_bus` and exports all slave responses (`arready`, `rdata`, `rlast`, `rvalid`, `rresp`, `awready`, `wready`, `bresp`, `bvalid`) to flat top-level ports with zero added latency."
     }
   ],
-  "documented_sha256": "ef88f01ab586b88ee9ac6b2637c5cad851688917b0e9355d687406f175a956b7"
+  "documented_sha256": "ef88f01ab586b88ee9ac6b2637c5cad851688917b0e9355d687406f175a956b7",
+  "detailed_operation": "Dummy_AXI_RAM_Top instantiates an internal axi4_if interface (s_axi_bus) and binds its .slave modport to u_dummy_axi_ram (Dummy_AXI_RAM). All incoming master-driven AXI4 signals (AR, RREADY, AW, W, BREADY) and outgoing slave-driven responses (ARREADY, R, AWREADY, WREADY, B) are wired combinationally between the flat top-level ports and s_axi_bus with zero added cycle latency."
 }

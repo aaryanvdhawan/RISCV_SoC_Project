@@ -17,6 +17,7 @@ verif/formal/*/*/
 verif/formal/**/*.log
 verif/formal/**/status.sqlite
 .venv-cocotb/
+tests/build/
 obj_dir/
 scripts/__pycache__/
 setup.log

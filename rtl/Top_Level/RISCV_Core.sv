@@ -18,7 +18,32 @@ module RISCV_Core (
     axi4_if.master       ext_timer_bus,
     axi4_if.master       ext_spi_bus,
     axi4_if.master       ext_mainmem_bus
+`ifdef SIMULATION
+    ,
+    // Simulation-only RVFI-style Commit Port (zero synthesis overhead)
+    output logic         rvfi_valid,
+    output logic [3:0]   rvfi_hart_id,
+    output logic [63:0]  rvfi_order,
+    output logic [31:0]  rvfi_insn,
+    output logic         rvfi_trap,
+    output logic [31:0]  rvfi_trap_cause,
+    output logic [1:0]   rvfi_mode,
+    output logic [31:0]  rvfi_pc_rdata,
+    output logic [31:0]  rvfi_pc_wdata,
+    output logic [4:0]   rvfi_rd_addr,
+    output logic [63:0]  rvfi_rd_wdata,
+    output logic         rvfi_rd_is_fp,
+    output logic [31:0]  rvfi_mem_addr,
+    output logic [7:0]   rvfi_mem_rmask,
+    output logic [7:0]   rvfi_mem_wmask,
+    output logic [63:0]  rvfi_mem_rdata,
+    output logic [63:0]  rvfi_mem_wdata,
+    output logic [31:0]  rvfi_csr_mstatus,
+    output logic [4:0]   rvfi_csr_fflags,
+    output logic [31:0]  rvfi_csr_satp
+`endif
 );
+    localparam int RVFI_NRET = 1;
     localparam NOP = 32'h00000013; // ADDI x0, x0, 0
     // AXI4 Bus Instantiations 
     axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(32)) l1i_axi();
@@ -1110,6 +1135,11 @@ module RISCV_Core (
         .mstatus_tsr_out  (mstatus_tsr_csr),
         .mstatus_mprv_out (mstatus_mprv_csr),
         .mstatus_mpp_out  (mstatus_mpp_csr)
+`ifdef SIMULATION
+        ,
+        .rvfi_mstatus_out (rvfi_csr_mstatus),
+        .rvfi_fflags_out  (rvfi_csr_fflags)
+`endif
     );
 
 
@@ -1362,6 +1392,114 @@ module RISCV_Core (
             fpRegWrite_WB     <= trap_taken_MEM ? 1'b0 : fpRegWrite_MEM;
         end
     end
+
+`ifdef SIMULATION
+    // =========================================================================
+    // Simulation-Only RVFI Commit Port (1-cycle registered at MEM/WB boundary)
+    // =========================================================================
+    logic [31:0] rvfi_next_pc_MEM;
+    logic [63:0] rvfi_order_q;
+
+    always_ff @(posedge clk) begin
+        if (reset || flush_MEM) begin
+            rvfi_next_pc_MEM <= 32'h0;
+        end else if (!stall_MEM) begin
+            rvfi_next_pc_MEM <= PCSrc_EX ? pc_target_EX : pc_plus_4_EX;
+        end
+    end
+
+    logic        rvfi_fire_MEM;
+    logic [7:0]  rvfi_load_rmask_MEM;
+    logic [31:0] rvfi_pc_wdata_MEM;
+
+    assign rvfi_fire_MEM = !l1_stall && instr_valid_MEM;
+
+    always_comb begin
+        case (funct3_MEM)
+            3'b000, 3'b100: rvfi_load_rmask_MEM = 8'h01; // LB / LBU
+            3'b001, 3'b101: rvfi_load_rmask_MEM = 8'h03; // LH / LHU
+            3'b010:         rvfi_load_rmask_MEM = 8'h0F; // LW / FLW
+            3'b011:         rvfi_load_rmask_MEM = 8'hFF; // FLD
+            default:        rvfi_load_rmask_MEM = 8'h0F;
+        endcase
+    end
+
+    assign rvfi_pc_wdata_MEM = trap_taken_MEM  ? trap_target_pc_csr :
+                               mret_commit_MEM ? mepc_csr :
+                               sret_commit_MEM ? sepc_csr :
+                                                 rvfi_next_pc_MEM;
+
+    assign rvfi_hart_id = 4'd0;
+    assign rvfi_csr_satp = satp_csr;
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            rvfi_valid      <= 1'b0;
+            rvfi_order      <= 64'd0;
+            rvfi_order_q    <= 64'd0;
+            rvfi_insn       <= 32'h0;
+            rvfi_trap       <= 1'b0;
+            rvfi_trap_cause <= 32'h0;
+            rvfi_mode       <= 2'b11;
+            rvfi_pc_rdata   <= 32'h0;
+            rvfi_pc_wdata   <= 32'h0;
+            rvfi_rd_addr    <= 5'd0;
+            rvfi_rd_wdata   <= 64'h0;
+            rvfi_rd_is_fp   <= 1'b0;
+            rvfi_mem_addr   <= 32'h0;
+            rvfi_mem_rmask  <= 8'h0;
+            rvfi_mem_wmask  <= 8'h0;
+            rvfi_mem_rdata  <= 64'h0;
+            rvfi_mem_wdata  <= 64'h0;
+        end else if (rvfi_fire_MEM) begin
+            rvfi_valid      <= 1'b1;
+            rvfi_order      <= rvfi_order_q;
+            rvfi_order_q    <= rvfi_order_q + 64'd1;
+            rvfi_insn       <= instr_MEM;
+            rvfi_trap       <= trap_taken_MEM;
+            rvfi_trap_cause <= trap_taken_MEM ? {trap_is_irq_MEM, 27'b0, trap_cause_MEM} : 32'h0;
+            rvfi_mode       <= priv_mode_csr;
+            rvfi_pc_rdata   <= pc_MEM;
+            rvfi_pc_wdata   <= rvfi_pc_wdata_MEM;
+
+            if (!trap_taken_MEM && fpRegWrite_MEM) begin
+                rvfi_rd_addr  <= rd_MEM;
+                rvfi_rd_wdata <= fp_Result_MEM_next;
+                rvfi_rd_is_fp <= 1'b1;
+            end else if (!trap_taken_MEM && RegWrite_MEM && (rd_MEM != 5'd0)) begin
+                rvfi_rd_addr  <= rd_MEM;
+                rvfi_rd_wdata <= {32'h0, Result_MEM_next};
+                rvfi_rd_is_fp <= 1'b0;
+            end else begin
+                rvfi_rd_addr  <= 5'd0;
+                rvfi_rd_wdata <= 64'h0;
+                rvfi_rd_is_fp <= 1'b0;
+            end
+
+            if (!trap_taken_MEM && (ResultSrc_MEM == 3'b001)) begin
+                rvfi_mem_addr  <= alu_result_MEM;
+                rvfi_mem_rmask <= rvfi_load_rmask_MEM;
+                rvfi_mem_wmask <= 8'h0;
+                rvfi_mem_rdata <= fpRegWrite_MEM ? fp_load_data_MEM : {32'h0, int_load_data_MEM};
+                rvfi_mem_wdata <= 64'h0;
+            end else if (!trap_taken_MEM && MemWrite_MEM) begin
+                rvfi_mem_addr  <= alu_result_MEM;
+                rvfi_mem_rmask <= 8'h0;
+                rvfi_mem_wmask <= cpu_write_strb_MEM >> alu_result_MEM[2:0];
+                rvfi_mem_rdata <= 64'h0;
+                rvfi_mem_wdata <= Write_data_MEM >> {alu_result_MEM[2:0], 3'b000};
+            end else begin
+                rvfi_mem_addr  <= 32'h0;
+                rvfi_mem_rmask <= 8'h0;
+                rvfi_mem_wmask <= 8'h0;
+                rvfi_mem_rdata <= 64'h0;
+                rvfi_mem_wdata <= 64'h0;
+            end
+        end else begin
+            rvfi_valid <= 1'b0;
+        end
+    end
+`endif
 
     // Hazard Unit
     HazardUnit hazard_unit (

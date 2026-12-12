@@ -297,8 +297,10 @@ def parse_ports(port_block: str) -> List[Dict[str, str]]:
         else:
             cleaned_lines.append(line)
 
-    # Now split by top-level commas while tracking line numbers
+    # Strip simulation-only port blocks (`ifdef SIMULATION ... `endif) so
+    # synthesizable hardware documentation reflects the exact ASIC port list.
     joined = "\n".join(cleaned_lines)
+    joined = re.sub(r"`ifdef\s+SIMULATION\b.*?`endif", "", joined, flags=re.DOTALL)
     items = split_top_level_commas(joined)
 
     ports: List[Dict[str, str]] = []

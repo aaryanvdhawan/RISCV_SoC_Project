@@ -1,7 +1,24 @@
 # `.agents/CONTEXT.md` — RISC-V SoC Live Engineering Context & Routing Table
 
 > **Scope:** Designer, Architecture, and EDA Session Context (ICM Layer 1). **Clean-Room DV (`[CLEAN-ROOM-DV-SESSION]`) agents must ignore this file and `.agents/plans/`** and derive testbenches exclusively from `dv_manager.py spec <Module>` and `docs/rtl_docs_db/`.
-> **Last Updated:** 2026-12-10 (`main` — Phase 3 Complete; Phases 4–8 Roadmap & Workplans Finalized)
+> **Last Updated:** 2026-12-11 (`main` — Phase 3.5 Complete: 4-Tier Verification Pyramid Active; Phases 4–8 Roadmap Finalized)
+
+---
+
+## 0. Repository Map (Quick Navigation)
+
+| Folder / File | What's Inside | Details |
+| :--- | :--- | :--- |
+| `rtl/` | SystemVerilog sources by subsystem (`Top_Level`, `Fetch`, `Decode`, `Execute`, `Memory`, `Other`) | `rtl/README.md` |
+| `docs/` | Per-module RTL documentation JSON database (`docs/rtl_docs_db/`), compiled `docs/RTL_Documentation.pdf`, `docs/ROADMAP.md` | `docs/README.md` |
+| `verif/` | 4-Tier Verification Stack: SymbiYosys formal (`verif/formal/`), system-sim & in-repo `RV32IMFD`/`Sv32` ISS co-sim (`verif/System/`), lean C++ unit DV (`verif/common/`, `verif/<Stage>/<Module>/`), and Python `cocotb` (`verif/cocotb/`) | `verif/README.md`, `verif/formal/README.md` |
+| `tests/` | Modular `RV32IMFD` assembly ISA tests (`tests/isa/*.S`), Python assembler (`tests/asm_rv32.py`), seeded random `RV32IMFD` generator (`tests/gen_random_rv32.py`) | `tests/README.md` |
+| `Testbenches/` | Legacy standalone SystemVerilog testbenches | `Testbenches/README.md` |
+| `LibreLane/` | Sky130 RTL-to-GDSII runs, SDC constraints, and PPA baseline | `LibreLane/README.md` |
+| `OpenRAM/` | Sky130 SRAM macro configs, sky130 wrappers, generated macros | `OpenRAM/README.md` |
+| `scripts/` | `flow.py` backends (`run_verilator.py`, `run_sys_sim.py`, `run_sby.py`, `run_cocotb.py`, `run_librelane.py`, `run_openram.py`, `flow_utils.py`) | `scripts/README.md` |
+| `.agents/` | Agent skills (`sv-doc-gen`, `verilator-dv`), phase plans (`.agents/plans/`), hooks (`.agents/hooks/`), and this live context | `.agents/README.md` |
+| `flow.py`, `setup.sh`, `env.sh`, `sram_config.py` | Unified CLI (auto-sources `env.sh`), WSL/Linux toolchain installer (Verilator, LibreLane, OpenRAM, `.venv-cocotb`), environment script, example SRAM config | `scripts/README.md` |
 
 ---
 
@@ -16,7 +33,7 @@ We are executing a staged single-core progression before scaling to 2-Wide Out-o
 | **Step 2 (Phase 2 Privileged)** | `CSR_File` (`fcsr`, `mcycle`/`minstret`, M/S trap CSRs, `satp`), `M`/`S`/`U` modes, single-commit-point precise exceptions, `CLINT_AXI`/`PLIC_AXI` + `DECERR`, `UART_AXI`/`GPIO_AXI`/`Timer_AXI`/`SPI_AXI` | **Complete** | `.agents/plans/step2_phase2_privileged_csr_traps_plan.md` |
 | **Step 2.5 (Phase 2.5 Timing)** | `RISCV_SoC_Top` `100 MHz` timing closure (`L1D` registered `TAG_RESP`, CSR load-use stall, registered `ResultWB`/`fp_ResultWB_final` & `EX→IF` branch redirect, `2500×2400` grouped SRAM floorplan + SDC/pin-order) | **RTL Complete** *(83.4 MHz pre-resizer; Tier 2 signoff deferred)* | `.agents/plans/step2_5_phase2_5_100mhz_timing_closure_plan.md` |
 | **Step 3 (Phase 3 Memory)** | **3A:** Unified PIPT `L2_Cache` (16 KB 4-way, OpenRAM, OBL prefetcher) → **3B:** `Sv32` split I/D-TLB (`Svade`, 32-bit PA subset), Hardware 2-level `Sv32_PTW`, Zero-Synonym VIPT L1 tags | **Complete** | `.agents/plans/step3_phase3_l2_and_sv32_vm_plan.md` |
-| **Step 3.5 (Phase 3.5 DV Refactor)** | **3.5A:** Formal expansion (`CLINT_AXI`, `Timer_AXI`, `CSR_File`, `TLB`) + `PLIC_AXI` C++ retirement → **3.5B:** `verif/common/` v2 (`Axi4Master`, fault-injecting `Axi4Slave`) + lean cache/PTW C++ refactor + slim `verilator-dv` → **3.5C:** `cocotb` runner + `UART_AXI`/`SPI_AXI` migration → **3.5D:** `RISCV_Core` simulation-gated RVFI commit port + custom in-repo `RV32IMFD`/`Sv32` ISS Differential Co-Simulation + random `RV32IMFD` generator | **Planned** | `.agents/plans/step3_5_phase3_5_dv_architecture_refactor_plan.md` |
+| **Step 3.5 (Phase 3.5 DV Refactor)** | **3.5A:** Formal expansion (`CLINT_AXI`, `Timer_AXI`, `CSR_File`, `TLB`) + `PLIC_AXI` C++ retirement → **3.5B:** `verif/common/` v2 (`Axi4Master`, fault-injecting `Axi4Slave`) + lean cache/PTW C++ refactor + slim `verilator-dv` → **3.5C:** `cocotb` runner + `UART_AXI`/`SPI_AXI` migration → **3.5D:** `RISCV_Core` simulation-gated RVFI commit port + custom in-repo `RV32IMFD`/`Sv32` ISS Differential Co-Simulation + random `RV32IMFD` generator | **Complete** | `.agents/plans/step3_5_phase3_5_dv_architecture_refactor_plan.md` |
 | **Step 4 (Phase 4 OoO Core)** | **4A:** 128e BTB / 1024e Gshare / 8e RAS + 2-wide FetchBuffer → **4B:** 2-wide Merged-PRF OoO (32e ROB, 64e INT/FP PRF, RAT+4 ckpts, distributed IQs, `4× ALU` + `1× RV32M` + decomposed `FP_ExecCluster` [`3× ACU`, `2× FMA`, `1× DIV_SQRT`]) → **4C:** 16e Split LSQ + 4e Non-Blocking L1D MSHRs → **4D:** Sky130 Leaf Macro Hardening (`ACU_Core`, `FMA_Core`, `DIV_SQRT_Core`, `RV32M`, `L2_Cache`) | **Planned** | `.agents/plans/step4_phase4_ooo_superscalar_plan.md` |
 | **Step 5 (Phase 5 SMT)** | 2-way SMT on OoO core (`ICOUNT` fetch, dual-hart RAT/ROB/CSR/IRQs, hart-tagged shared 96e PRF/IQ/LSQ/TLB, 2-hart `CLINT`/`PLIC`, hardened `RISCV_Core_Tile` macro) | **Planned** | `.agents/plans/step5_phase5_smt_multithreading_plan.md` |
 | **Step 6 (Phase 6 Multi-Core & I/O)** | **6A:** Parameterized Dual/Quad-Core (`NUM_CORES=2..4`), Private L2 + Scalable 64 KB→128 KB+ Shared L3 Directory (MESI, back-inval, `RV32A`, reserved HTM hooks) → **6B:** Best-Effort HTM (`TSTART`/`TCOMMIT`/`TABORT`/`TTEST`) → **6C:** HyperRAM/PSRAM (12p DDR), 10/100 RMII Ethernet MAC, USB 2.0 ULPI Host (HIDs), APB bridge, 32-src/MSI `PLIC_AXI` | **Planned** | `.agents/plans/step6_phase6_multicore_l3_htm_io_plan.md` |
@@ -97,24 +114,37 @@ We are executing a staged single-core progression before scaling to 2-Wide Out-o
 
 ## 5. Verification & Documentation Status
 
-* **RTL Docs (`sv-doc-gen`):** All **42** Phase 3 modules (including `L2_Cache`, `TLB`, `Sv32_PTW`, VIPT `L1I_Cache`/`L1D_Cache_64`, `AXI_Interconnect`, `RISCV_Core`, `RISCV_SoC_Top`) documented & stamped in `docs/rtl_docs_db/` and compiled into `docs/RTL_Documentation.pdf`.
-* **Black-Box C++ DV (`verif/`, 10-seed PASS):** **16** units (`ACU_Core`, `DIV_SQRT_Core`, `FMA_Core`, `FPU`, `RV32M`, VIPT `L1I_Cache`, VIPT `L1D_Cache_64`, `L2_Cache`, `TLB`, `Sv32_PTW`, `CSR_File`, `CLINT_AXI`, `PLIC_AXI`, `UART_AXI`, `Timer_AXI`, `SPI_AXI`). Always invoke via `clean_dv_workflow.py` from designer sessions.
-* **Formal Verification (`verif/formal/<Module>/`, `sby` + `z3`):** `AXI_Interconnect` (updated for 3 masters + 64-bit `s_mainmem`), `PLIC_AXI`, and `GPIO_AXI`. Formal is an approved substitute for `verilator-dv` on control-, CSR-, arbiter-, and protocol-centric modules.
-* **System Simulation (`verif/System/RISCV_SoC_sim.cpp` + `tests/isa/*.S`):** **33/33 PASS** (`01`–`11_sv32_vm` across `fast`/`slow_wr`/`rand_bp` AXI4 profiles), verifying pipeline glue, privileged traps, CLINT/PLIC IRQs, UART/GPIO/Timer/SPI pin-level loopbacks, `L2_Cache` eviction & 8 KB AMAT benchmark (`62,812` cycles @ 40c DRAM latency), and full `Sv32` OS-style virtual memory (2-level walks, 4 MB superpages, VIPT synonym coherence, delegated Store Page Faults, and selective `SFENCE.VMA`).
-* **Verification Method Selection (Cost / Benefit Guide):**
-  | Method | Best Fit | Strengths | Costs / Blind Spots |
-  | :--- | :--- | :--- | :--- |
-  | **Formal (`verif/formal/<Module>/`, `sby`)** | Arbiters (`AXI_Interconnect`), interrupt controllers (`PLIC_AXI`), CSR privilege/trap rules (`CSR_File`), decode/hazard invariants (`ControlUnit`), TLB/coherency FSMs | Exhaustively proves all interleavings, mutual exclusion, `DECERR` completeness, and protocol stability in seconds; zero testbench boilerplate | Cannot run inside sandbox (`sby`/`z3` run locally via `env.sh`); 64-bit counters/timers (`CLINT_AXI`) or wide datapaths (`FPU`/`RV32M`) can bottleneck k-induction; doesn't check full register-map software ergonomics alone |
-  | **Clean-Room C++ DV (`verif/<Stage>/<Module>/`)** | Arithmetic/FP datapaths (`FPU`, `RV32M`), caches (`L1I`, `L1D`), counters/peripherals (`CLINT_AXI`, `UART`, `Timer`, `SPI`) | Runs in-sandbox with `verilator-dv`; golden C++ reference models catch subtle bit-exact/rounding/register-map bugs; tracks functional coverage (`coverage_db.json`) | Only samples constrained-random sequences; higher maintenance cost for control/arbiter corner cases |
-  | **Hybrid (Formal + C++ DV)** | Complex protocol + rich register/data modules when neither alone is a clear winner (e.g., `L2_Cache` coherency + data, `PTW`) | Formal proves safety/deadlock-freedom while C++ DV checks end-to-end data/register behavior | Highest engineering effort — reserve for modules with both non-trivial protocol state and rich datapath/register behavior |
-* **Quick Sanity Commands:**
+* **RTL Docs (`sv-doc-gen`):** All **42** Phase 3 modules documented & stamped in `docs/rtl_docs_db/` and compiled into `docs/RTL_Documentation.pdf`.
+* **4-Tier Verification Pyramid (Active from Step 3.5 Onward):**
+  1. **Tier 1 — Formal Verification (`verif/formal/<Module>/`, `./flow.py sby`):** **7** SymbiYosys suites (`AXI_Interconnect`, `PLIC_AXI`, `GPIO_AXI`, `CLINT_AXI`, `Timer_AXI`, `CSR_File`, `TLB`). Approved substitute for `verilator-dv` on control-, CSR-, arbiter-, timer-, and CAM-centric modules.
+  2. **Tier 2 — Differential Co-Simulation (`verif/System/rv32_iss.hpp` + `RISCV_SoC_sim.cpp`, `./flow.py sys-sim --cosim`):** Self-contained in-repo `RV32IMFD`+`Sv32` ISS checking `RISCV_Core`'s `` `ifdef SIMULATION `` RVFI commit port in lockstep. **33/33 PASS** on `tests/isa/*.S` (`fast`/`slow_wr`/`rand_bp`) + **10/10 PASS** (`50,822` retired instructions, `0` divergences) on seeded random `RV32IMFD` programs (`tests/gen_random_rv32.py`).
+  3. **Tier 3 — Lean Black-Box C++ DV (`verif/`, 10-seed PASS via `dv_manager.py`):** **9** datapath & cache/PTW units (`ACU_Core`, `DIV_SQRT_Core`, `FMA_Core`, `FPU`, `RV32M`, `L1I_Cache`, `L1D_Cache_64`, `L2_Cache`, `Sv32_PTW`) built on `verif/common/` v2. Always invoke via `clean_dv_workflow.py` from designer sessions.
+  4. **Tier 4 — Python `cocotb` + Verilator (`verif/cocotb/`, `./flow.py cocotb`):** `UART_AXI` (6/6) and `SPI_AXI` (5/5) using `cocotbext-axi` + continuous per-cycle AMBA AXI4 Section A3.2.1 stability monitor (`verif/cocotb/common/axi4_helpers.py`), installed in git-ignored `.venv-cocotb/`.
+* **DV Suite Capabilities & Simulation Commands:**
   ```bash
+  # 0. RTL Lint (zero errors; verifies synthesis port list without -DSIMULATION)
   ./flow.py verilator lint
-  CCACHE_DISABLE=1 ./flow.py verilator Testbenches/RISCV_Core_InOrder_tb.sv --no-vcd
-  ./flow.py sys-sim --all-modes
-  python3 .agents/skills/verilator-dv/scripts/dv_manager.py regress --all --num-seeds 10
-  # Locally (outside sandbox):
-  ./flow.py sby
+
+  # 1. Tier 1 — SymbiYosys Formal Verification (7 suites, run locally outside sandbox)
+  ./flow.py sby                              # all 7 suites (bmc + prove + cover)
+  ./flow.py sby CSR_File TLB                 # specific suite(s)
+
+  # 2. Tier 2 — System Simulation & In-Repo RV32IMFD+Sv32 ISS Differential Co-Sim (sandbox-safe)
+  ./flow.py sys-sim --all-modes              # 33/33 tohost runs (fast, slow_wr, rand_bp)
+  ./flow.py sys-sim --cosim --all-modes      # 33/33 lockstep RVFI <-> ISS co-sim runs
+  ./flow.py sys-sim --cosim --random 10 --max-cycles 200000   # 10 seeded random RV32IMFD programs (>=50k retired insns)
+  ./flow.py sys-sim tests/isa/11_sv32_vm.S --cosim --axi-mode rand_bp --vcd
+
+  # 3. Tier 3 — Lean Black-Box Unit C++ DV (9 datapath/cache/PTW units, sandbox-safe)
+  python3 .agents/skills/verilator-dv/scripts/dv_manager.py list
+  python3 .agents/skills/verilator-dv/scripts/dv_manager.py run L2_Cache --seed 0x20261114 --trace --io-trace
+  python3 .agents/skills/verilator-dv/scripts/dv_manager.py regress --all --num-seeds 10 --vcd-on-fail
+  python3 .agents/skills/verilator-dv/scripts/dv_manager.py coverage --holes
+
+  # 4. Tier 4 — Python cocotb + Verilator Peripheral Suites (auto-uses .venv-cocotb, sandbox-safe)
+  ./flow.py cocotb --list
+  ./flow.py cocotb                           # run UART_AXI + SPI_AXI with continuous AXI4 A3.2.1 monitor
+  ./flow.py cocotb UART_AXI --seed 0x12345678 --waves -k loopback
   ```
 
 > **Maintenance Rule:** Update this file at phase/milestone completions (new PPA baselines, completed steps, new macros/CSR/memory map invariants) so every fresh session starts with accurate ground truth.

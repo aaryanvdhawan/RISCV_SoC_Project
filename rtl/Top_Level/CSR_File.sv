@@ -79,6 +79,11 @@ module CSR_File #(
     output logic        mstatus_tsr_out, // mstatus.TSR (bit 22)
     output logic        mstatus_mprv_out,// mstatus.MPRV (bit 17)
     output logic [1:0]  mstatus_mpp_out  // mstatus.MPP (bits 12:11)
+`ifdef SIMULATION
+    ,
+    output logic [31:0] rvfi_mstatus_out,
+    output logic [4:0]  rvfi_fflags_out
+`endif
 );
 
     // =========================================================================
@@ -289,6 +294,10 @@ module CSR_File #(
     assign mstatus_tsr_out  = mstatus_tsr_q;
     assign mstatus_mprv_out = mstatus_mprv_q;
     assign mstatus_mpp_out  = mstatus_mpp_q;
+`ifdef SIMULATION
+    assign rvfi_mstatus_out = mstatus_val;
+    assign rvfi_fflags_out  = fflags_q;
+`endif
 
     // =========================================================================
     // CSR Combinational Read Mux & Existence / Illegal Check

@@ -58,6 +58,30 @@ module RISCV_SoC_Top #(
     output logic                  spi_mosi,
     input  logic                  spi_miso,
     output logic                  spi_cs_n
+`ifdef SIMULATION
+    ,
+    // Simulation-only RVFI-style Commit Port (zero synthesis overhead)
+    output logic                  rvfi_valid,
+    output logic [3:0]            rvfi_hart_id,
+    output logic [63:0]           rvfi_order,
+    output logic [31:0]           rvfi_insn,
+    output logic                  rvfi_trap,
+    output logic [31:0]           rvfi_trap_cause,
+    output logic [1:0]            rvfi_mode,
+    output logic [31:0]           rvfi_pc_rdata,
+    output logic [31:0]           rvfi_pc_wdata,
+    output logic [4:0]            rvfi_rd_addr,
+    output logic [63:0]           rvfi_rd_wdata,
+    output logic                  rvfi_rd_is_fp,
+    output logic [31:0]           rvfi_mem_addr,
+    output logic [7:0]            rvfi_mem_rmask,
+    output logic [7:0]            rvfi_mem_wmask,
+    output logic [63:0]           rvfi_mem_rdata,
+    output logic [63:0]           rvfi_mem_wdata,
+    output logic [31:0]           rvfi_csr_mstatus,
+    output logic [4:0]            rvfi_csr_fflags,
+    output logic [31:0]           rvfi_csr_satp
+`endif
 );
 
     axi4_if #(
@@ -290,6 +314,29 @@ module RISCV_SoC_Top #(
         .ext_timer_bus   (ext_timer_bus.master),
         .ext_spi_bus     (ext_spi_bus.master),
         .ext_mainmem_bus (core_mainmem_bus.master)
+`ifdef SIMULATION
+        ,
+        .rvfi_valid       (rvfi_valid),
+        .rvfi_hart_id     (rvfi_hart_id),
+        .rvfi_order       (rvfi_order),
+        .rvfi_insn        (rvfi_insn),
+        .rvfi_trap        (rvfi_trap),
+        .rvfi_trap_cause  (rvfi_trap_cause),
+        .rvfi_mode        (rvfi_mode),
+        .rvfi_pc_rdata    (rvfi_pc_rdata),
+        .rvfi_pc_wdata    (rvfi_pc_wdata),
+        .rvfi_rd_addr     (rvfi_rd_addr),
+        .rvfi_rd_wdata    (rvfi_rd_wdata),
+        .rvfi_rd_is_fp    (rvfi_rd_is_fp),
+        .rvfi_mem_addr    (rvfi_mem_addr),
+        .rvfi_mem_rmask   (rvfi_mem_rmask),
+        .rvfi_mem_wmask   (rvfi_mem_wmask),
+        .rvfi_mem_rdata   (rvfi_mem_rdata),
+        .rvfi_mem_wdata   (rvfi_mem_wdata),
+        .rvfi_csr_mstatus (rvfi_csr_mstatus),
+        .rvfi_csr_fflags  (rvfi_csr_fflags),
+        .rvfi_csr_satp    (rvfi_csr_satp)
+`endif
     );
 
 endmodule

@@ -18,6 +18,7 @@
 #include "VRISCV_SoC_Top.h"
 #include "axi4_dv.hpp"
 #include "dv_harness.hpp"
+#include "rv32_iss.hpp"
 
 namespace {
 
@@ -34,6 +35,7 @@ void print_usage(const char* prog) {
               << "  --seed <val>         PRNG seed for AXI backpressure (default: 0x20261203)\n"
               << "  --vcd | --trace      Enable VCD waveform dump\n"
               << "  --vcd-file <path>    VCD output path (default: verif/System/RISCV_SoC_sim.vcd)\n"
+              << "  --cosim              Enable lockstep RV32IMFD+Sv32 ISS differential co-simulation\n"
               << "  --no-axi-check       Disable Axi4StabilityMonitor\n";
 }
 
@@ -58,6 +60,7 @@ int main(int argc, char** argv) {
     uint32_t    seed        = 0x20261203U;
     int         dram_lat    = 0;
     bool        enable_vcd  = false;
+    bool        enable_cosim = false;
     bool        axi_check   = true;
     std::string vcd_path    = "verif/System/RISCV_SoC_sim.vcd";
     dv::axi4::AxiMode axi_mode = dv::axi4::AXI_FAST;
@@ -87,6 +90,8 @@ int main(int argc, char** argv) {
             enable_vcd = true;
         } else if ((arg == "--vcd-file" || arg == "--trace-file") && i + 1 < argc) {
             vcd_path = argv[++i];
+        } else if (arg == "--cosim") {
+            enable_cosim = true;
         } else if (arg == "--no-axi-check") {
             axi_check = false;
         } else {
@@ -107,14 +112,23 @@ int main(int argc, char** argv) {
 
     dv::axi4::Axi4Slave32 ram(seed);
     ram.read_latency_cycles = dram_lat;
+    dv::iss::Rv32Iss iss(1);
     if (!hex_path.empty()) {
         if (!ram.mem.load_hex_words32(hex_path, base_addr)) {
             std::cerr << "ERROR: Failed to load hex file: " << hex_path << "\n";
             return 2;
         }
+        if (enable_cosim && !iss.mem.load_hex_words32(hex_path, base_addr)) {
+            std::cerr << "ERROR: ISS failed to load hex file: " << hex_path << "\n";
+            return 2;
+        }
     } else {
         if (!ram.mem.load_bin(bin_path, base_addr)) {
             std::cerr << "ERROR: Failed to load bin file: " << bin_path << "\n";
+            return 2;
+        }
+        if (enable_cosim && !iss.mem.load_bin(bin_path, base_addr)) {
+            std::cerr << "ERROR: ISS failed to load bin file: " << bin_path << "\n";
             return 2;
         }
     }
@@ -150,8 +164,10 @@ int main(int argc, char** argv) {
     dut->start = 1;
 
     std::string axi_err;
-    uint64_t    axi_reads  = 0;
-    uint64_t    axi_writes = 0;
+    std::string cosim_err;
+    uint64_t    axi_reads     = 0;
+    uint64_t    axi_writes    = 0;
+    uint64_t    retired_insns = 0;
 
     while (sim.cycle < max_cycles) {
         dut->clk = 0;
@@ -185,7 +201,40 @@ int main(int argc, char** argv) {
         if (sim.tfp) sim.tfp->dump(sim.sim_time++);
         sim.cycle++;
 
+        if (enable_cosim && dut->rvfi_valid) {
+            dv::iss::RvfiCommit dut_c{};
+            dut_c.hart_id     = static_cast<uint8_t>(dut->rvfi_hart_id);
+            dut_c.order       = static_cast<uint64_t>(dut->rvfi_order);
+            dut_c.insn        = static_cast<uint32_t>(dut->rvfi_insn);
+            dut_c.trap        = (dut->rvfi_trap != 0);
+            dut_c.trap_cause  = static_cast<uint32_t>(dut->rvfi_trap_cause);
+            dut_c.mode        = static_cast<uint8_t>(dut->rvfi_mode);
+            dut_c.pc_rdata    = static_cast<uint32_t>(dut->rvfi_pc_rdata);
+            dut_c.pc_wdata    = static_cast<uint32_t>(dut->rvfi_pc_wdata);
+            dut_c.rd_addr     = static_cast<uint8_t>(dut->rvfi_rd_addr);
+            dut_c.rd_wdata    = static_cast<uint64_t>(dut->rvfi_rd_wdata);
+            dut_c.rd_is_fp    = (dut->rvfi_rd_is_fp != 0);
+            dut_c.mem_addr    = static_cast<uint32_t>(dut->rvfi_mem_addr);
+            dut_c.mem_rmask   = static_cast<uint8_t>(dut->rvfi_mem_rmask);
+            dut_c.mem_wmask   = static_cast<uint8_t>(dut->rvfi_mem_wmask);
+            dut_c.mem_rdata   = static_cast<uint64_t>(dut->rvfi_mem_rdata);
+            dut_c.mem_wdata   = static_cast<uint64_t>(dut->rvfi_mem_wdata);
+            dut_c.csr_mstatus = static_cast<uint32_t>(dut->rvfi_csr_mstatus);
+            dut_c.csr_fflags  = static_cast<uint8_t>(dut->rvfi_csr_fflags);
+            dut_c.csr_satp    = static_cast<uint32_t>(dut->rvfi_csr_satp);
+
+            dv::iss::RvfiCommit exp_c = iss.step(dut_c.hart_id, dut_c);
+            cosim_err = dv::iss::Rv32Iss::compare(sim.cycle, dut_c, exp_c);
+            if (!cosim_err.empty()) break;
+            retired_insns++;
+        }
+
         if (tohost_hit) break;
+    }
+
+    if (!cosim_err.empty()) {
+        std::cerr << "FAIL [COSIM] " << cosim_err << " (retired=" << retired_insns << ")\n";
+        return 1;
     }
 
     if (!axi_err.empty()) {
@@ -204,7 +253,9 @@ int main(int argc, char** argv) {
         std::cout << "PASS tohost=" << dv::fmt_hex32(tohost_val)
                   << " cycles=" << sim.cycle
                   << " axi_rd=" << axi_reads
-                  << " axi_wr=" << axi_writes << "\n";
+                  << " axi_wr=" << axi_writes;
+        if (enable_cosim) std::cout << " retired=" << retired_insns;
+        std::cout << "\n";
         return 0;
     }
 

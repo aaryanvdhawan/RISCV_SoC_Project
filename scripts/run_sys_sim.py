@@ -32,9 +32,14 @@ def build_sim(project_root: Path, enable_vcd: bool, rebuild: bool) -> Path:
     if sim_bin.is_file() and not rebuild:
         newest_src = max(
             cpp_src.stat().st_mtime,
+            (project_root / "verif" / "System" / "rv32_iss.hpp").stat().st_mtime,
             (common_inc / "axi4_dv.hpp").stat().st_mtime,
             (common_inc / "dv_harness.hpp").stat().st_mtime,
+            (common_inc / "fp_golden.hpp").stat().st_mtime,
             (project_root / "rtl" / "Top_Level" / "BootROM.sv").stat().st_mtime,
+            (project_root / "rtl" / "Top_Level" / "RISCV_Core.sv").stat().st_mtime,
+            (project_root / "rtl" / "Top_Level" / "RISCV_SoC_Top.sv").stat().st_mtime,
+            (project_root / "rtl" / "Top_Level" / "CSR_File.sv").stat().st_mtime,
         )
         if sim_bin.stat().st_mtime >= newest_src:
             return sim_bin
@@ -48,6 +53,7 @@ def build_sim(project_root: Path, enable_vcd: bool, rebuild: bool) -> Path:
         "-j",
         "0",
         "-DBOOT_TO_RAM",
+        "-DSIMULATION",
         "--trace",
         "-Wno-fatal",
         "-Wno-TIMESCALEMOD",
@@ -105,6 +111,12 @@ def main() -> int:
                     help="Run every test across all 3 AXI4 wait-state profiles (fast, slow_wr, rand_bp)")
     ap.add_argument("--max-cycles", type=int, default=100000, help="Watchdog cycle limit")
     ap.add_argument("--seed", default="0x20261203", help="PRNG seed for AXI backpressure")
+    ap.add_argument("--cosim", action="store_true",
+                    help="Enable lockstep RV32IMFD+Sv32 ISS differential co-simulation")
+    ap.add_argument("--random", type=int, default=0, metavar="N",
+                    help="Generate and run N seeded random RV32IMFD programs (via tests/gen_random_rv32.py)")
+    ap.add_argument("--random-insns", type=int, default=5200,
+                    help="Approximate instructions per generated random program (default: 5200)")
     ap.add_argument("--vcd", action="store_true", help="Enable VCD waveform dumping")
     ap.add_argument("--rebuild", action="store_true", help="Force rebuild of Verilator binary")
     args = ap.parse_args()
@@ -113,8 +125,38 @@ def main() -> int:
 
     if args.tests:
         targets = [Path(t) if Path(t).is_absolute() else (PROJECT_ROOT / t) for t in args.tests]
+    elif args.random > 0:
+        targets = []
     else:
         targets = sorted((PROJECT_ROOT / "tests" / "isa").glob("*.S"))
+
+    if args.random > 0:
+        gen_script = PROJECT_ROOT / "tests" / "gen_random_rv32.py"
+        rand_dir = PROJECT_ROOT / "tests" / "build" / "random"
+        rand_dir.mkdir(parents=True, exist_ok=True)
+        base_seed = int(str(args.seed), 0)
+        for idx in range(args.random):
+            rseed = (base_seed + idx * 0x10001) & 0xFFFFFFFF
+            out_s = rand_dir / f"rand_rv32imfd_{idx:02d}_0x{rseed:08x}.S"
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(gen_script),
+                    "--seed",
+                    hex(rseed),
+                    "--insns",
+                    str(args.random_insns),
+                    "-o",
+                    str(out_s),
+                ],
+                cwd=str(PROJECT_ROOT),
+                capture_output=True,
+                text=True,
+            )
+            if proc.returncode != 0:
+                print_error(f"Random program generation failed:\n{proc.stderr}\n{proc.stdout}")
+                return 1
+            targets.append(out_s)
 
     if not targets:
         print_error("No test files found.")
@@ -145,6 +187,8 @@ def main() -> int:
                 "--seed",
                 str(args.seed),
             ]
+            if args.cosim:
+                cmd.append("--cosim")
             if args.vcd:
                 vcd_out = PROJECT_ROOT / "verif" / "System" / f"{name}_{mode}.vcd"
                 cmd.extend(["--vcd", "--vcd-file", str(vcd_out)])

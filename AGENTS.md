@@ -15,10 +15,11 @@
 - `docs/` — Hardware specification & documentation database:
   - `docs/rtl_docs_db/<Stage>/<ModuleName>.json` — Per-module structured specification JSON
   - `docs/RTL_Documentation.pdf` — Compiled, bookmarked single-PDF hardware reference
-- `verif/` — Layered C++ Verilator Black-Box Design Verification (DV) testbenches & Formal Verification:
-  - `verif/common/` — Shared C++ DV helpers
-  - `verif/<Stage>/<ModuleName>/` — Per-module `<ModuleName>_tb.cpp`, `<ModuleName>.trace`, and `<ModuleName>_dv_report.md`
-  - `verif/formal/<ModuleName>/` — Per-module SymbiYosys formal verification suites (`<ModuleName>.sby` + `<ModuleName>_formal.sv`)
+- `verif/` — 4-Tier Hardware Verification Stack:
+  - `verif/formal/<ModuleName>/` — **Tier 1:** SymbiYosys formal verification suites (`./flow.py sby`)
+  - `verif/System/` — **Tier 2:** System simulation & custom in-repo `RV32IMFD`/`Sv32` ISS differential co-simulation (`rv32_iss.hpp`, `RISCV_SoC_sim.cpp`, `./flow.py sys-sim --cosim`)
+  - `verif/common/` & `verif/<Stage>/<ModuleName>/` — **Tier 3:** Lean C++ Verilator Black-Box DV testbenches for numeric datapaths & caches/PTW
+  - `verif/cocotb/` — **Tier 4:** Python `cocotb` + Verilator peripheral & I/O suites (`./flow.py cocotb`)
 - `.agents/skills/` — Specialized agent skills and Python CLI automation scripts
 - `.agents/CONTEXT.md` — **Live Engineering Context & Routing Table** (active phase, verified Sky130 PPA baseline, memory/macro invariants, and EDA gotchas; designer sessions should read this first on workspace entry; Clean-Room DV sessions must ignore it)
 
