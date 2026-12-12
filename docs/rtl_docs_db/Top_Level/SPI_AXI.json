@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/SPI_AXI.sv",
-  "file_sha256": "e4418ce441adc348512d8e37a783c9c51b0109024260d645034a29b413a7640f",
-  "module_sha256": "26e72f1866eec58f289330e66cd580f48fd293e23e7f73cded722a837976dee5",
-  "last_updated": "2026-12-06 04:15 UTC",
+  "file_sha256": "6b2d47de6add540beeacbf5b88503cc75f3300d6e5be5c22d77998b4a4e284d9",
+  "module_sha256": "427148080f299b5490fbcc1008d2ec90e1563a19ff7f7c26c8c623792c2ccc77",
+  "last_updated": "2026-12-12 03:39 UTC",
   "overview": "Provides a full-duplex Serial Peripheral Interface (SPI) master controller for communicating with external chips such as flash memory, sensors, or displays. Software configures the clock rate, SPI mode, chip select, and byte transfers over the system bus (AXI4 at 0x1003_0000 - 0x1003_FFFF), with an optional interrupt when a byte transfer completes.",
   "hierarchy": {
     "instantiated_by": [
@@ -110,7 +110,6 @@
       "description": "Interrupt request line sent to the PLIC when a transfer completes and interrupts are enabled."
     }
   ],
-  "detailed_operation": "Software accesses SPI_AXI over a 32-bit AXI4 slave interface supporting single-beat and INCR burst transfers with byte-level write strobes (writes with wstrb == 4'b0000 are ignored). The register map includes TXDATA (+0x00, writing while idle starts an 8-bit MSB-first transfer), RXDATA (+0x04, read-only last received byte; reading clears STATUS.rx_valid), STATUS (+0x08, exposing rx_valid, tx_empty, and busy), CTRL (+0x0C, configuring CPOL, CPHA, irq_en, and internal MOSI-to-MISO loopback), CLKDIV (+0x10, 16-bit half-period divider), and CS (+0x14, bit 0 drives active-low spi_cs_n).\n\nEach 8-bit transfer runs for 16 * (CLKDIV + 1) clock cycles in SPI_RUN, toggling spi_sclk every (CLKDIV + 1) cycles. Depending on CTRL.cpha, miso_in is sampled on the leading edge (CPHA=0) or trailing edge (CPHA=1) of spi_sclk. Upon completing bit 7, the received byte is latched into RXDATA, STATUS.rx_valid is set (taking priority over a same-cycle RXDATA read), and spi_irq asserts if CTRL.irq_en is set.",
   "state_machines": [
     {
       "name": "spi_state_t",
@@ -139,13 +138,13 @@
         {
           "name": "R_IDLE",
           "encoding": "0",
-          "behavior": "Asserts bus.arready=1; latches r_addr_q, r_len_q, and clears r_beat_q=0 on AR handshake.",
+          "behavior": "Asserts bus.arready=1; latches r_addr_q, r_len_q, clears r_beat_q=0, and registers bus.rdata (r_rdata_q) from the addressed register on AR handshake (pre-update value).",
           "transitions": "R_IDLE -> R_DATA on (bus.arvalid && bus.arready)."
         },
         {
           "name": "R_DATA",
           "encoding": "1",
-          "behavior": "Asserts bus.rvalid=1, bus.rresp=2'b00, bus.rlast=(r_beat_q==r_len_q). Reading RXDATA (+0x04) clears STATUS.rx_valid on (rvalid && rready) unless spi_done simultaneously sets it.",
+          "behavior": "Asserts bus.rvalid=1, bus.rresp=2'b00, bus.rlast=(r_beat_q==r_len_q), and holds registered r_rdata_q stable across rready=0 stalls (AXI4 A3.2.1 compliant). Reading RXDATA (+0x04) clears STATUS.rx_valid on (rvalid && rready) unless spi_done simultaneously sets it; on non-last beats, next-beat r_rdata_q is latched on the R handshake.",
           "transitions": "R_DATA -> R_IDLE on (bus.rvalid && bus.rready && bus.rlast); otherwise increments r_beat_q and r_addr_q+=4."
         }
       ]
@@ -190,5 +189,6 @@
       "description": "Writes with bus.wstrb == 4'b0000 are ignored without side effects."
     }
   ],
-  "documented_sha256": "26e72f1866eec58f289330e66cd580f48fd293e23e7f73cded722a837976dee5"
+  "documented_sha256": "427148080f299b5490fbcc1008d2ec90e1563a19ff7f7c26c8c623792c2ccc77",
+  "detailed_operation": "Software accesses SPI_AXI over a 32-bit AXI4 slave interface supporting single-beat and INCR burst transfers with byte-level write strobes (writes with wstrb == 4'b0000 are ignored). The register map includes TXDATA (+0x00, writing while idle starts an 8-bit MSB-first transfer), RXDATA (+0x04, read-only last received byte; reading clears STATUS.rx_valid), STATUS (+0x08, exposing rx_valid, tx_empty, and busy), CTRL (+0x0C, configuring CPOL, CPHA, irq_en, and internal MOSI-to-MISO loopback), CLKDIV (+0x10, 16-bit half-period divider), and CS (+0x14, bit 0 drives active-low spi_cs_n).\n\nEach 8-bit transfer runs for 16 * (CLKDIV + 1) clock cycles in SPI_RUN, toggling spi_sclk every (CLKDIV + 1) cycles. Depending on CTRL.cpha, miso_in is sampled on the leading edge (CPHA=0) or trailing edge (CPHA=1) of spi_sclk. Upon completing bit 7, the received byte is latched into RXDATA, STATUS.rx_valid is set (taking priority over a same-cycle RXDATA read), and spi_irq asserts if CTRL.irq_en is set."
 }

@@ -15,6 +15,9 @@ fi
 export PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$HOME/.local/bin:/usr/local/bin:$PATH"
 export PDK_ROOT="${PDK_ROOT:-/home/actualgem/pdk}"
 
+# cocotb Virtual Environment
+export COCOTB_VENV="${COCOTB_VENV:-/home/actualgem/RISCV_SoC_Project/.venv-cocotb}"
+
 # OpenRAM Configuration
 export OPENRAM_HOME="${OPENRAM_HOME:-/home/actualgem/.openram/compiler}"
 export OPENRAM_TECH="${OPENRAM_TECH:-/home/actualgem/.openram/technology}"
@@ -36,3 +39,8 @@ echo "  Verilator    = $(command -v verilator 2>/dev/null || echo 'not found')"
 echo "  Yosys        = $(command -v yosys 2>/dev/null || echo 'not found')"
 echo "  SymbiYosys   = $(command -v sby 2>/dev/null || echo 'not found')"
 echo "  LibreLane    = $(command -v librelane 2>/dev/null || echo 'not found')"
+if [ -x "$COCOTB_VENV/bin/python3" ]; then
+    echo "  cocotb       = $("$COCOTB_VENV/bin/python3" -c 'import cocotb; print(cocotb.__version__)' 2>/dev/null || echo 'broken') ($COCOTB_VENV)"
+else
+    echo "  cocotb       = not found"
+fi

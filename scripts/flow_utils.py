@@ -180,6 +180,11 @@ def setup_environment(
     os.environ["OPENRAM_HOME"] = openram_home
     os.environ["OPENRAM_TECH"] = openram_tech
 
+    # cocotb Virtual Environment
+    cocotb_venv = env.get("COCOTB_VENV", str(project_root / ".venv-cocotb"))
+    env["COCOTB_VENV"] = cocotb_venv
+    os.environ["COCOTB_VENV"] = cocotb_venv
+
     # Python Path (keep user site-packages out of PYTHONPATH so stdlib is never shadowed)
     python_paths = [str(project_root)]
     if include_openram_pythonpath:

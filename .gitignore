@@ -4,18 +4,22 @@ __pycache__/
 *.pyo
 *.pyd
 
-# LibreLane, OpenRAM, and Verilator automated run/build artifacts
+# LibreLane, OpenRAM, Verilator, and cocotb automated run/build artifacts
 LibreLane/**/test_run/
 OpenRAM/**/test_run/
 verif/**/build/
 verif/**/.archive/
+verif/cocotb/sim_build/
+verif/cocotb/results.xml
+verif/cocotb/*.vcd
+verif/cocotb/*.fst
 verif/formal/*/*/
 verif/formal/**/*.log
 verif/formal/**/status.sqlite
+.venv-cocotb/
 obj_dir/
 scripts/__pycache__/
 setup.log
 docs/Digital Design & Computer Architecture RISC-V Edition.pdf
 docs/lecture
-*.trace
 *.trace

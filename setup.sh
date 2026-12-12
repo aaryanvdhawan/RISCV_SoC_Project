@@ -6,7 +6,8 @@
 #   1. Verilator   (built from latest upstream release tag into /usr/local)
 #   2. LibreLane   (installed via Nix + FOSSi binary cache, full EDA toolchain)
 #   3. OpenRAM     (cloned into $HOME/.openram + Sky130 SRAM cell collateral)
-#   4. env.sh      (regenerated in the repository root)
+#   4. cocotb      (isolated Python venv in $REPO_ROOT/.venv-cocotb with cocotbext-axi & pytest)
+#   5. env.sh      (regenerated in the repository root)
 #
 # USAGE:
 #   ./setup.sh [OPTIONS]
@@ -388,6 +389,7 @@ if [[ "$SKIP_UNINSTALL" -eq 0 && "$ASSUME_YES" -eq 0 ]]; then
     fi
     echo "  - Pip EDA & OpenRAM packages (~/.local librelane/ciel/openram deps, pip cache)"
     echo "  - OpenRAM ($OPENRAM_DIR including .venv)"
+    echo "  - cocotb Python venv ($REPO_ROOT/.venv-cocotb & verif/cocotb/sim_build)"
     echo "  - Sky130 PDK ($PDK_ROOT, ~/.ciel, ~/.volare)"
     echo "  - Generated env.sh and smoke-test outputs (LibreLane/test_run/smoke_alu, OpenRAM/test_run/smoke_sram_1kb)"
     echo ""
@@ -483,8 +485,9 @@ except Exception:
         hash -r
     fi
 
-    # OpenRAM, PDK directories, and generated env/smoke-test outputs
+    # OpenRAM, cocotb venv, PDK directories, and generated env/smoke-test outputs
     rm -rf "$OPENRAM_DIR" "$PDK_ROOT" "$HOME/.ciel" "$HOME/.volare"
+    rm -rf "$REPO_ROOT/.venv-cocotb" "$REPO_ROOT/verif/cocotb/sim_build"
     rm -f "$REPO_ROOT/env.sh"
     rm -rf "$REPO_ROOT/LibreLane/test_run/smoke_alu" "$REPO_ROOT/OpenRAM/test_run/smoke_sram_1kb"
 
@@ -729,6 +732,21 @@ nix --extra-experimental-features 'nix-command flakes' develop "$OPENRAM_DIR" --
 
 success "OpenRAM installed at $OPENRAM_DIR"
 
+# Install cocotb + cocotbext-axi + pytest into an isolated repo-local virtual environment
+# (.venv-cocotb, git-ignored) so ./flow.py cocotb runs without polluting ~/.local.
+COCOTB_VENV="$REPO_ROOT/.venv-cocotb"
+if [[ "$SKIP_UNINSTALL" -eq 1 ]] && [[ -x "$COCOTB_VENV/bin/python3" ]] && \
+   "$COCOTB_VENV/bin/python3" -c "import cocotb, cocotbext.axi, pytest" >/dev/null 2>&1; then
+    info "Existing cocotb venv found at $COCOTB_VENV; skipping reinstall (--skip-uninstall)."
+else
+    info "Installing cocotb, cocotbext-axi, and pytest into $COCOTB_VENV..."
+    rm -rf "$COCOTB_VENV"
+    python3 -m venv "$COCOTB_VENV"
+    PIP_USER=0 PIP_CONFIG_FILE=/dev/null "$COCOTB_VENV/bin/python3" -m pip install --upgrade pip
+    PIP_USER=0 PIP_CONFIG_FILE=/dev/null "$COCOTB_VENV/bin/python3" -m pip install cocotb cocotbext-axi pytest
+fi
+success "cocotb installed: $("$COCOTB_VENV/bin/python3" -c 'import cocotb; print(cocotb.__version__)')"
+
 # ------------------------------------------------------------------------------
 # Step 6: Generate env.sh in Repository Root
 # ------------------------------------------------------------------------------
@@ -753,6 +771,9 @@ fi
 export PATH="\$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:\$HOME/.local/bin:/usr/local/bin:\$PATH"
 export PDK_ROOT="\${PDK_ROOT:-$PDK_ROOT}"
 
+# cocotb Virtual Environment
+export COCOTB_VENV="\${COCOTB_VENV:-$REPO_ROOT/.venv-cocotb}"
+
 # OpenRAM Configuration
 export OPENRAM_HOME="\${OPENRAM_HOME:-$OPENRAM_DIR/compiler}"
 export OPENRAM_TECH="\${OPENRAM_TECH:-$OPENRAM_DIR/technology}"
@@ -774,6 +795,11 @@ echo "  Verilator    = \$(command -v verilator 2>/dev/null || echo 'not found')"
 echo "  Yosys        = \$(command -v yosys 2>/dev/null || echo 'not found')"
 echo "  SymbiYosys   = \$(command -v sby 2>/dev/null || echo 'not found')"
 echo "  LibreLane    = \$(command -v librelane 2>/dev/null || echo 'not found')"
+if [ -x "\$COCOTB_VENV/bin/python3" ]; then
+    echo "  cocotb       = \$("\$COCOTB_VENV/bin/python3" -c 'import cocotb; print(cocotb.__version__)' 2>/dev/null || echo 'broken') (\$COCOTB_VENV)"
+else
+    echo "  cocotb       = not found"
+fi
 EOF
 chmod +x "$REPO_ROOT/env.sh"
 success "Generated $REPO_ROOT/env.sh"
@@ -791,6 +817,10 @@ if [[ "$SKIP_SMOKE" -eq 0 ]]; then
     # Confirm stdlib argparse is loaded rather than a ~/.local PyPI backport
     info "Checking Python stdlib argparse integrity..."
     python3 -c 'import argparse, yaml; p = argparse.__file__; assert ".local" not in p, f"Shadowed argparse: {p}"; print("  argparse:", p)'
+
+    # Confirm cocotb + cocotbext-axi import cleanly from .venv-cocotb
+    info "Checking cocotb environment..."
+    "$COCOTB_VENV/bin/python3" -c 'import cocotb, cocotbext.axi, pytest; print("  cocotb:", cocotb.__version__)'
 
     # Compile and simulate the RV32M black-box Verilator C++ testbench
     info "Smoke-testing Verilator DV (RV32M)..."

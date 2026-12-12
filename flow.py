@@ -17,6 +17,8 @@ Subcommands:
                                (scripts/run_sys_sim.py).
   sby | formal [suites...]     Run SymbiYosys (sby) formal verification suites with
                                compact live progress & mid-run failure alerts (scripts/run_sby.py).
+  cocotb [modules...] [opts]   Run Python cocotb + Verilator peripheral verification suites
+                               (scripts/run_cocotb.py).
   openram [opts]               Compile Sky130 SRAM macros via OpenRAM (scripts/run_openram.py).
   pathfinder [opts]            Generate .vscode/rtl.f, .slang/server.json, and
                                sv-pathfinder VS Code settings (alias: ide).
@@ -85,6 +87,7 @@ Usage:
   ./flow.py verilator <module|tb.sv> [options]      (simulate with VCD waveform dump, DV, or lint)
   ./flow.py sys-sim [tests...] [options]            (run .S/.hex system simulation via tohost)
   ./flow.py sby [suites...] [options]               (run SymbiYosys formal verification; alias: formal)
+  ./flow.py cocotb [modules...] [options]           (run Python cocotb + Verilator peripheral suites)
   ./flow.py openram <config.py> [options]           (compile Sky130 OpenRAM SRAM macro)
   ./flow.py pathfinder [options]                    (generate .vscode/rtl.f & sv-pathfinder config)
 
@@ -132,6 +135,7 @@ def main():
     verilator_script = SCRIPTS_DIR / "run_verilator.py"
     sys_sim_script = SCRIPTS_DIR / "run_sys_sim.py"
     sby_script = SCRIPTS_DIR / "run_sby.py"
+    cocotb_script = SCRIPTS_DIR / "run_cocotb.py"
     openram_script = SCRIPTS_DIR / "run_openram.py"
 
     if cmd == "librelane":
@@ -148,6 +152,9 @@ def main():
         sys.exit(proc.returncode)
     elif cmd in ("sby", "formal"):
         proc = subprocess.run([sys.executable, str(sby_script)] + args, env=env)
+        sys.exit(proc.returncode)
+    elif cmd == "cocotb":
+        proc = subprocess.run([sys.executable, str(cocotb_script)] + args, env=env)
         sys.exit(proc.returncode)
     elif cmd == "openram":
         proc = subprocess.run([sys.executable, str(openram_script)] + args, env=env)

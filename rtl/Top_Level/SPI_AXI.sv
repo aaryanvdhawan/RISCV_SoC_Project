@@ -73,26 +73,25 @@ module SPI_AXI #(
     logic [ADDR_WIDTH-1:0] r_addr_q;
     logic [7:0]            r_len_q;
     logic [7:0]            r_beat_q;
+    logic [31:0]           r_rdata_q;
 
     assign bus.arready = (r_state == R_IDLE);
     assign bus.rvalid  = (r_state == R_DATA);
     assign bus.rlast   = (r_state == R_DATA) && (r_beat_q == r_len_q);
     assign bus.rresp   = 2'b00; // OKAY
+    assign bus.rdata   = r_rdata_q;
 
-    always_comb begin
-        bus.rdata = 32'h0;
-        if (r_state == R_DATA) begin
-            unique case (r_addr_q[15:2])
-                14'h0000: bus.rdata = {24'h0, tx_data_q};
-                14'h0001: bus.rdata = {24'h0, rx_data_q};
-                14'h0002: bus.rdata = {29'h0, rx_valid_q, !spi_busy, spi_busy};
-                14'h0003: bus.rdata = {28'h0, ctrl_q};
-                14'h0004: bus.rdata = {16'h0, clkdiv_q};
-                14'h0005: bus.rdata = {31'h0, cs_q};
-                default:  bus.rdata = 32'h0;
-            endcase
-        end
-    end
+    function automatic logic [31:0] read_reg_comb(input logic [13:0] word_off);
+        unique case (word_off)
+            14'h0000: read_reg_comb = {24'h0, tx_data_q};
+            14'h0001: read_reg_comb = {24'h0, rx_data_q};
+            14'h0002: read_reg_comb = {29'h0, rx_valid_q, !spi_busy, spi_busy};
+            14'h0003: read_reg_comb = {28'h0, ctrl_q};
+            14'h0004: read_reg_comb = {16'h0, clkdiv_q};
+            14'h0005: read_reg_comb = {31'h0, cs_q};
+            default:  read_reg_comb = 32'h0;
+        endcase
+    endfunction
 
     // ------------------------------------------------------------------------
     // AXI4 Write Channel FSM (supports single-beat & INCR burst with wstrb)
@@ -129,6 +128,7 @@ module SPI_AXI #(
             r_addr_q     <= '0;
             r_len_q      <= 8'd0;
             r_beat_q     <= 8'd0;
+            r_rdata_q    <= 32'h0;
 
             w_state      <= W_IDLE;
             w_addr_q     <= '0;
@@ -193,10 +193,11 @@ module SPI_AXI #(
             case (r_state)
                 R_IDLE: begin
                     if (bus.arvalid && bus.arready) begin
-                        r_addr_q <= bus.araddr;
-                        r_len_q  <= bus.arlen;
-                        r_beat_q <= 8'd0;
-                        r_state  <= R_DATA;
+                        r_addr_q  <= bus.araddr;
+                        r_len_q   <= bus.arlen;
+                        r_beat_q  <= 8'd0;
+                        r_rdata_q <= read_reg_comb(bus.araddr[15:2]);
+                        r_state   <= R_DATA;
                     end
                 end
                 R_DATA: begin
@@ -204,8 +205,9 @@ module SPI_AXI #(
                         if (r_beat_q == r_len_q) begin
                             r_state <= R_IDLE;
                         end else begin
-                            r_beat_q <= r_beat_q + 8'd1;
-                            r_addr_q <= r_addr_q + 32'd4;
+                            r_beat_q  <= r_beat_q + 8'd1;
+                            r_addr_q  <= r_addr_q + 32'd4;
+                            r_rdata_q <= read_reg_comb(r_addr_q[15:2] + 14'd1);
                         end
                     end
                 end
