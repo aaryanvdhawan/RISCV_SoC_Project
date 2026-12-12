@@ -1,0 +1,288 @@
+{
+  "module_name": "FetchBuffer",
+  "unit_kind": "module",
+  "category": "Fetch",
+  "source_file": "rtl/Fetch/FetchBuffer.sv",
+  "file_sha256": "202034e401d277ab115b4d60bdad4e6aaeb585f7ba421a9e7038e56ffd31b160",
+  "module_sha256": "9306d722e67f3d49b0962bd6e10af96804ce367831b72327254a12fc337adbd0",
+  "last_updated": "2026-12-12 22:28 UTC",
+  "overview": "16-entry, 4-wide enqueue / 4-wide dequeue circular instruction fetch queue decoupling the IF1/IF2 speculative frontend (`L1I_Cache` + `BranchPredictor`) from the 4-wide Decode/Rename backend. Compacts masked 16-byte fetch packets into contiguous circular slots, preserves per-instruction PC, branch prediction metadata, GHR/RAS snapshots, and fetch exception state, guarantees loop-free backpressure via a registered `enq_ready` threshold (`count <= DEPTH - 4`), and supports 1-cycle synchronous `flush`.",
+  "hierarchy": {
+    "instantiated_by": [],
+    "submodules": []
+  },
+  "parameters": [
+    {
+      "name": "DEPTH",
+      "kind": "parameter",
+      "type": "int",
+      "default": "16",
+      "description": "Circular buffer depth (power of 2, >= 8)"
+    },
+    {
+      "name": "PTR_W",
+      "kind": "localparam",
+      "type": "int",
+      "default": "$clog2(DEPTH)",
+      "description": "4 bits for DEPTH=16"
+    },
+    {
+      "name": "DEPTH_U5",
+      "kind": "localparam",
+      "type": "logic [4:0]",
+      "default": "DEPTH[4:0]",
+      "description": "5-bit unsigned representation of buffer capacity `DEPTH`."
+    },
+    {
+      "name": "ENQ_THRESH",
+      "kind": "localparam",
+      "type": "logic [4:0]",
+      "default": "DEPTH_U5 - 5'd4",
+      "description": "Maximum registered occupancy (`DEPTH - 4`, i.e., 12 for DEPTH=16) at which `enq_ready` remains asserted."
+    }
+  ],
+  "custom_types": [],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock"
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Synchronous active-high reset"
+    },
+    {
+      "name": "flush",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Synchronous pipeline flush (branch mispredict / trap)"
+    },
+    {
+      "name": "enq_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "High when IF2 presents a valid fetch packet"
+    },
+    {
+      "name": "enq_mask",
+      "direction": "input",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "Per-slot validity mask [3:0] within 16B fetch line"
+    },
+    {
+      "name": "enq_pc_base",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "16-byte aligned fetch-block base PC (bits [3:0] ignored)"
+    },
+    {
+      "name": "enq_fetch_line",
+      "direction": "input",
+      "type": "logic",
+      "width": "[127:0]",
+      "description": "4 x 32-bit instructions {word3, word2, word1, word0}"
+    },
+    {
+      "name": "enq_pred_taken",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "High if a branch in this fetch block was predicted taken"
+    },
+    {
+      "name": "enq_pred_br_offset",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Slot offset [0..3] of predicted branch in fetch block"
+    },
+    {
+      "name": "enq_pred_br_type",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Predicted branch type (0=COND, 1=JAL, 2=CALL, 3=RET)"
+    },
+    {
+      "name": "enq_pred_target",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "Predicted branch target PC (applied to predicted branch slot)"
+    },
+    {
+      "name": "enq_ghr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[9:0]",
+      "description": "Pre-block speculative GHR snapshot"
+    },
+    {
+      "name": "enq_ras_tos",
+      "direction": "input",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "Pre-block speculative RAS top-of-stack pointer snapshot"
+    },
+    {
+      "name": "enq_ras_cnt",
+      "direction": "input",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "Pre-block speculative RAS count snapshot"
+    },
+    {
+      "name": "enq_exc_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "High on I-TLB page fault or L1I bus access fault"
+    },
+    {
+      "name": "enq_exc_cause",
+      "direction": "input",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "RISC-V fetch exception cause (1=access, 12=page fault)"
+    },
+    {
+      "name": "enq_ready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High when buffer has >= 4 free entries (registered-only)"
+    },
+    {
+      "name": "deq_valid",
+      "direction": "output",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "Contiguous lane validity mask (lane k valid iff count > k)"
+    },
+    {
+      "name": "deq_ready_cnt",
+      "direction": "input",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "Number of lanes [0..4] consumed by ID this cycle"
+    },
+    {
+      "name": "deq_pc",
+      "direction": "output",
+      "type": "logic",
+      "width": "[127:0]",
+      "description": "4 x 32-bit instruction PCs"
+    },
+    {
+      "name": "deq_instr",
+      "direction": "output",
+      "type": "logic",
+      "width": "[127:0]",
+      "description": "4 x 32-bit raw RISC-V instructions"
+    },
+    {
+      "name": "deq_pred_taken",
+      "direction": "output",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "4 x 1-bit per-instruction predicted-taken flags"
+    },
+    {
+      "name": "deq_pred_br_type",
+      "direction": "output",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": "4 x 2-bit per-instruction predicted branch types"
+    },
+    {
+      "name": "deq_pred_target",
+      "direction": "output",
+      "type": "logic",
+      "width": "[127:0]",
+      "description": "4 x 32-bit per-instruction predicted target (or pc+4)"
+    },
+    {
+      "name": "deq_ghr",
+      "direction": "output",
+      "type": "logic",
+      "width": "[39:0]",
+      "description": "4 x 10-bit pre-block GHR snapshots"
+    },
+    {
+      "name": "deq_ras_tos",
+      "direction": "output",
+      "type": "logic",
+      "width": "[11:0]",
+      "description": "4 x 3-bit pre-block RAS TOS snapshots"
+    },
+    {
+      "name": "deq_ras_cnt",
+      "direction": "output",
+      "type": "logic",
+      "width": "[15:0]",
+      "description": "4 x 4-bit pre-block RAS count snapshots"
+    },
+    {
+      "name": "deq_exc_valid",
+      "direction": "output",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "4 x 1-bit per-instruction fetch exception valid flags"
+    },
+    {
+      "name": "deq_exc_cause",
+      "direction": "output",
+      "type": "logic",
+      "width": "[15:0]",
+      "description": "4 x 4-bit per-instruction fetch exception causes"
+    },
+    {
+      "name": "fb_count",
+      "direction": "output",
+      "type": "logic",
+      "width": "[4:0]",
+      "description": "Current number of valid entries [0..DEPTH]"
+    },
+    {
+      "name": "fb_empty",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High when buffer is empty (fb_count == 0)"
+    },
+    {
+      "name": "fb_full",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High when buffer is completely full (fb_count == DEPTH)"
+    }
+  ],
+  "state_machines": [],
+  "datapath_and_logic": [
+    {
+      "section": "4-Wide Masked Compaction & Registered-Only Backpressure",
+      "description": "Asserts `enq_ready = (count_q <= DEPTH - 4)` purely from registered occupancy to prevent any combinational ready-valid loop with `BranchPredictor`. When `enq_valid && enq_ready && !flush`, computes per-slot prefix popcounts `slot_off[s] = popcount(enq_mask[s-1:0])` for `s in 0..3` and writes each valid slot (`enq_mask[s] == 1`) into circular index `(tail_q + slot_off[s]) mod DEPTH` with PC `{enq_pc_base[31:4], s[1:0], 2'b00}` and instruction `enq_fetch_line[s*32 +: 32]`. Only the slot matching `enq_pred_taken && (s == enq_pred_br_offset)` records `pred_taken = 1`, `pred_br_type = enq_pred_br_type`, and `pred_target = enq_pred_target`; all other valid slots record `pred_taken = 0`, `pred_br_type = 2'b00`, and `pred_target = slot_pc + 4`. All valid slots copy `enq_ghr`, `enq_ras_tos`, `enq_ras_cnt`, `enq_exc_valid`, and `enq_exc_valid ? enq_exc_cause : 4'b0`. `tail_q` advances by `popcount(enq_mask)`."
+    },
+    {
+      "section": "4-Wide Contiguous Dequeue & Clamped Consumption",
+      "description": "Reads circular entries `(head_q + k) mod DEPTH` for lanes `k in 0..3`. Lane `k` drives `deq_valid[k] = (count_q > k)`; invalid lanes output all zeros across every `deq_*` payload slice. On each non-flushed rising clock edge, `deq_ready_cnt` is clamped to `min(deq_ready_cnt, 4, count_q)` to compute `act_deq_cnt`, advancing `head_q <= head_q + act_deq_cnt` and updating `count_q <= count_q + act_enq_cnt - act_deq_cnt`. Simultaneous enqueue and dequeue operate safely on disjoint circular slots because `enq_ready` ensures at least 4 free slots before enqueue."
+    },
+    {
+      "section": "Synchronous Reset & Pipeline Flush",
+      "description": "Asserting either `reset` or `flush` clears `head_q`, `tail_q`, and `count_q` to `0` on the rising edge of `clk`, ignoring any concurrent `enq_valid` or `deq_ready_cnt` in that cycle. `fb_count = count_q`, `fb_empty = (count_q == 0)`, and `fb_full = (count_q == DEPTH)`."
+    }
+  ],
+  "documented_sha256": "9306d722e67f3d49b0962bd6e10af96804ce367831b72327254a12fc337adbd0",
+  "detailed_operation": "FetchBuffer implements a 16-entry circular FIFO with 4-wide masked enqueue and 4-wide contiguous dequeue. On reset or synchronous `flush`, `head_q`, `tail_q`, and `count_q` reset to zero, `fb_empty = 1`, `fb_full = 0`, `enq_ready = 1`, and `deq_valid = 4'b0000`. During normal operation (`!reset && !flush`), `enq_ready` is high whenever `count_q <= DEPTH - 4` (12 for `DEPTH=16`). When `enq_valid && enq_ready`, valid instruction slots selected by `enq_mask[3:0]` are compacted in ascending slot order (0 to 3) starting at `tail_q`, assigning each slot its exact word PC `{enq_pc_base[31:4], s[1:0], 2'b00}` and instruction word `enq_fetch_line[s*32 +: 32]`. Branch prediction taken/type/target metadata attaches strictly to the slot matching `enq_pred_taken && (s == enq_pred_br_offset)`, while non-taken/other slots store `pred_taken = 0`, `pred_br_type = 0`, and sequential fall-through `slot_pc + 4`. Pre-block GHR/RAS snapshots and fetch exception flags/causes propagate to all enqueued slots. On the dequeue side, lanes 0..3 present entries `head_q + 0..3` combinationally with `deq_valid[k] = (count_q > k)` (invalid lanes forced to zero), and `min(deq_ready_cnt, 4, count_q)` entries pop at each rising clock edge simultaneously with any accepted enqueue."
+}

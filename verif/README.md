@@ -146,16 +146,16 @@ python3 .agents/skills/verilator-dv/scripts/dv_manager.py regress --all --num-se
 Every `dv_manager.py run` and `regress` merges per-seed event counters into **`verif/coverage_db.json`** and automatically refreshes the tables below. Both **Latest Run** (for immediate coverage-hole detection) and **Lifetime Cumulative** counts (persistent across the project) are tracked.
 
 <!-- COVERAGE:START -->
-*Last Updated:* `2026-12-12 03:09:48 UTC` *(auto-updated by `dv_manager.py` from `verif/coverage_db.json`)*
+*Last Updated:* `2026-12-12 22:33:56 UTC` *(auto-updated by `dv_manager.py` from `verif/coverage_db.json`)*
 
 ### Project-Wide Lifetime Totals
 
 | Metric | Cumulative Lifetime Count |
 | :--- | ---: |
-| **Total Regression Runs** | `88` |
-| **Total Seeds Executed** | `798` |
-| **Total Sequences Verified** | `366,199` |
-| **Total Simulation Cycles** | `6,264,091` |
+| **Total Regression Runs** | `95` |
+| **Total Seeds Executed** | `850` |
+| **Total Sequences Verified** | `413,692` |
+| **Total Simulation Cycles** | `6,353,333` |
 
 ### Per-Module Coverage & Event Counters
 
@@ -166,7 +166,9 @@ Every `dv_manager.py run` and `regress` merges per-seed event counters into **`v
 | `Execute` | **`FMA_Core`** | `10/10` | `19/19` (100%) | `7,513` | `30` | `23,536` | `119,284` | ✅ `0` |
 | `Execute` | **`FPU`** | `10/10` | `12/12` (100%) | `3,134` | `30` | `9,134` | `78,527` | ✅ `0` |
 | `Execute` | **`RV32M`** | `10/10` | `11/11` (100%) | `5,980` | `31` | `18,249` | `122,620` | ✅ `0` |
-| `Fetch` | **`L1I_Cache`** | `10/10` | `15/16` (94%) | `2,751` | `153` | `44,881` | `314,628` | ⚠️ `1` |
+| `Fetch` | **`BranchPredictor`** | `10/10` | `58/58` (100%) | `12,395` | `20` | `24,961` | `25,990` | ✅ `0` |
+| `Fetch` | **`FetchBuffer`** | `1/1` | `67/67` (100%) | `1,398` | `11` | `15,644` | `15,677` | ✅ `0` |
+| `Fetch` | **`L1I_Cache`** | `10/10` | `19/19` (100%) | `3,269` | `174` | `51,769` | `362,203` | ✅ `0` |
 | `Memory` | **`L1D_Cache_64`** | `10/10` | `25/25` (100%) | `3,202` | `174` | `69,128` | `473,501` | ✅ `0` |
 | `Memory` | **`L2_Cache`** | `10/10` | `24/24` (100%) | `2,321` | `51` | `13,491` | `157,128` | ✅ `0` |
 | `Memory` | **`Sv32_PTW`** | `10/10` | `19/19` (100%) | `1,819` | `41` | `8,468` | `89,731` | ✅ `0` |
@@ -182,6 +184,5 @@ Every `dv_manager.py run` and `regress` merges per-seed event counters into **`v
 
 | Module | Event Bin | Hits / Goal |
 | :--- | :--- | :---: |
-| `L1I_Cache` | `cache/inv_on_allocate` | `0 / 1` |
 | `PLIC_AXI` | `reset/mid_flight` | `0 / 1` |
 <!-- COVERAGE:END -->

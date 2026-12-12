@@ -354,6 +354,7 @@ module RISCV_Core (
         .cpu_page_fault  (if_tlb_fault),
         .cpu_req_valid   (itlb_req_valid),
         .cache_inv_all   (fence_i_commit_MEM),
+        .cpu_fetch_line  (),
         .cpu_instr_out   (instr_IF),
         .cpu_stall       (l1i_stall),
         .cpu_bus_fault   (l1i_bus_fault),
