@@ -12,6 +12,10 @@
       {
         "parent_module": "FPU",
         "instance_name": "div_inst"
+      },
+      {
+        "parent_module": "FP_ExecCluster",
+        "instance_name": "u_div_core"
       }
     ],
     "submodules": []

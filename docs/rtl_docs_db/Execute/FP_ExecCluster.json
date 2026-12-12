@@ -1,0 +1,436 @@
+{
+  "module_name": "FP_ExecCluster",
+  "unit_kind": "module",
+  "category": "Execute",
+  "source_file": "rtl/Execute/FP_ExecCluster.sv",
+  "file_sha256": "3da7c5368762a99d7cbe6d26c52c4ff6d27c57ff741c926a6c0258dad221cda5",
+  "module_sha256": "828609dffc9bd7147d30e5db362fcb86c9a8d72e33599f1c254eef2da9cc9958",
+  "last_updated": "2026-12-12 23:08 UTC",
+  "overview": "Decomposed Out-of-Order Floating-Point Execution Cluster (Stage 8 EX -> Stage 9 WB) instantiating 3x `ACU_Core`, 2x `FMA_Core`, and 2x `DIV_SQRT_Core` (7 concurrent IEEE-754 RV32F/D subcores) behind an asymmetric 2-wide issue interface (Port 0: 3R FMA/ACU/DIV; Port 1: 2R ACU/DIV), independent per-subcore OoO shims (`FP_IDLE -> FP_LAUNCH -> FP_BUSY -> FP_SKID`) with branch-mask kill-on-completion, and a 7->2 fixed-priority FP CDB writeback arbiter (`DIV_SQRT > FMA > ACU`).",
+  "hierarchy": {
+    "instantiated_by": [],
+    "submodules": [
+      {
+        "module_type": "DIV_SQRT_Core",
+        "instance_name": "u_div_core",
+        "description": "2x IEEE-754 single/double precision division and square-root leaf macro instances (unified slots 0..1)."
+      },
+      {
+        "module_type": "FMA_Core",
+        "instance_name": "u_fma_core",
+        "description": "2x IEEE-754 single/double precision multiply and fused multiply-add leaf macro instances (unified slots 2..3)."
+      },
+      {
+        "module_type": "ACU_Core",
+        "instance_name": "u_acu_core",
+        "description": "3x IEEE-754 add/sub, sign-injection, min/max, compare, convert, move, and classify leaf macro instances (unified slots 4..6)."
+      }
+    ]
+  },
+  "parameters": [
+    {
+      "name": "NUM_ACU",
+      "kind": "localparam",
+      "type": "int",
+      "default": "3",
+      "description": "Number of ACU_Core subcore instances (unified slots 4..6)."
+    },
+    {
+      "name": "NUM_FMA",
+      "kind": "localparam",
+      "type": "int",
+      "default": "2",
+      "description": "Number of FMA_Core subcore instances (unified slots 2..3)."
+    },
+    {
+      "name": "NUM_DIV",
+      "kind": "localparam",
+      "type": "int",
+      "default": "2",
+      "description": "Number of DIV_SQRT_Core subcore instances (unified slots 0..1)."
+    },
+    {
+      "name": "NUM_SUB",
+      "kind": "localparam",
+      "type": "int",
+      "default": "7",
+      "description": "Total number of concurrent FP subcore slots (`NUM_DIV + NUM_FMA + NUM_ACU = 7`)."
+    }
+  ],
+  "custom_types": [
+    {
+      "name": "fp_data_t",
+      "kind": "struct",
+      "definition": "struct packed { logic sign; logic [10:0] exp; logic [52:0] frac; logic is_zero; logic is_sub; logic is_inf; logic is_nan; logic is_snan; }",
+      "description": "Unpacked IEEE-754 internal floating-point representation from `fp_pkg` (double-biased exponent, 53-bit significand, classification flags)."
+    },
+    {
+      "name": "fp_state_t",
+      "kind": "enum",
+      "definition": "enum logic [1:0] { FP_IDLE  = 2'b00, FP_LAUNCH = 2'b01, FP_BUSY  = 2'b10, FP_SKID  = 2'b11 }",
+      "description": "Per-subcore OoO shim FSM state (`FP_IDLE`, `FP_LAUNCH`, `FP_BUSY`, `FP_SKID`)."
+    }
+  ],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock"
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Synchronous active-high reset"
+    },
+    {
+      "name": "flush_all",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Full pipeline flush (trap / replay / serial)"
+    },
+    {
+      "name": "frm_in",
+      "direction": "input",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "Dynamic rounding mode from CSR fcsr.frm"
+    },
+    {
+      "name": "br_resolve_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "High when a checkpointed branch resolves"
+    },
+    {
+      "name": "br_resolve_mispred",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "1=squash in-flight ops matching ckpt_id, 0=clear bit"
+    },
+    {
+      "name": "br_resolve_ckpt_id",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Resolving branch checkpoint ID [0..3]"
+    },
+    {
+      "name": "p0_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Port 0 issue valid strobe"
+    },
+    {
+      "name": "p0_fpu_ctrl",
+      "direction": "input",
+      "type": "logic",
+      "width": "[4:0]",
+      "description": "FPUCtrl encoding (fp_pkg::FPU_*)"
+    },
+    {
+      "name": "p0_funct3",
+      "direction": "input",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "Instruction funct3 / static rm (3'b111=dynamic frm_in)"
+    },
+    {
+      "name": "p0_fmt",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "0=Single, 1=Double (dst fmt for FCVT.S.D/D.S)"
+    },
+    {
+      "name": "p0_rs2_subop",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "rs2[0]: 0=signed/S-src, 1=unsigned/D-src"
+    },
+    {
+      "name": "p0_opA",
+      "direction": "input",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": "64-bit FP operand A (NaN-boxed for Single)"
+    },
+    {
+      "name": "p0_opB",
+      "direction": "input",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": "64-bit FP operand B"
+    },
+    {
+      "name": "p0_opC",
+      "direction": "input",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": "64-bit FP operand C (FMA addend)"
+    },
+    {
+      "name": "p0_rs1_int",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "32-bit integer operand (FCVT.S/D.W(U), FMV.W.X)"
+    },
+    {
+      "name": "p0_prd",
+      "direction": "input",
+      "type": "logic",
+      "width": "[6:0]",
+      "description": "Destination physical tag (7b INT or zero-ext 6b FP)"
+    },
+    {
+      "name": "p0_rd_we",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Destination register write enable"
+    },
+    {
+      "name": "p0_rd_is_int",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "1 if result writes PRF_INT (FCMP/FCVT.W/FMV.X.W/FCLASS)"
+    },
+    {
+      "name": "p0_rob_idx",
+      "direction": "input",
+      "type": "logic",
+      "width": "[5:0]",
+      "description": "6-bit ROB index"
+    },
+    {
+      "name": "p0_bmask",
+      "direction": "input",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "4-bit speculative branch checkpoint mask"
+    },
+    {
+      "name": "p1_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Port 1 issue valid strobe"
+    },
+    {
+      "name": "p1_fpu_ctrl",
+      "direction": "input",
+      "type": "logic",
+      "width": "[4:0]",
+      "description": "FPUCtrl encoding (ACU or FDIV/FSQRT only)"
+    },
+    {
+      "name": "p1_funct3",
+      "direction": "input",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "Instruction funct3 / static rm (3'b111=dynamic frm_in)"
+    },
+    {
+      "name": "p1_fmt",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "0=Single, 1=Double (dst fmt for FCVT.S.D/D.S)"
+    },
+    {
+      "name": "p1_rs2_subop",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "rs2[0]: 0=signed/S-src, 1=unsigned/D-src"
+    },
+    {
+      "name": "p1_opA",
+      "direction": "input",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": "64-bit FP operand A (NaN-boxed for Single)"
+    },
+    {
+      "name": "p1_opB",
+      "direction": "input",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": "64-bit FP operand B"
+    },
+    {
+      "name": "p1_rs1_int",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "32-bit integer operand (FCVT.S/D.W(U), FMV.W.X)"
+    },
+    {
+      "name": "p1_prd",
+      "direction": "input",
+      "type": "logic",
+      "width": "[6:0]",
+      "description": "Destination physical tag (7b INT or zero-ext 6b FP)"
+    },
+    {
+      "name": "p1_rd_we",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Destination register write enable"
+    },
+    {
+      "name": "p1_rd_is_int",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "1 if result writes PRF_INT"
+    },
+    {
+      "name": "p1_rob_idx",
+      "direction": "input",
+      "type": "logic",
+      "width": "[5:0]",
+      "description": "6-bit ROB index"
+    },
+    {
+      "name": "p1_bmask",
+      "direction": "input",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "4-bit speculative branch checkpoint mask"
+    },
+    {
+      "name": "subcore_free",
+      "direction": "output",
+      "type": "logic",
+      "width": "[6:0]",
+      "description": "Free bitmask {div_free[1:0], fma_free[1:0], acu_free[2:0]}"
+    },
+    {
+      "name": "acu_free_cnt",
+      "direction": "output",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "Free ACU_Core count [0..3]"
+    },
+    {
+      "name": "fma_free_cnt",
+      "direction": "output",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "Free FMA_Core count [0..2]"
+    },
+    {
+      "name": "div_free_cnt",
+      "direction": "output",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "Free DIV_SQRT_Core count [0..2]"
+    },
+    {
+      "name": "wb_fp_valid",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Completion strobes for FP CDB ports 0..1"
+    },
+    {
+      "name": "wb_fp_data",
+      "direction": "output",
+      "type": "logic",
+      "width": "[127:0]",
+      "description": "2 x 64-bit results (low 32b used when rd_is_int=1)"
+    },
+    {
+      "name": "wb_fp_fflags",
+      "direction": "output",
+      "type": "logic",
+      "width": "[9:0]",
+      "description": "2 x 5-bit IEEE-754 flags {NV,DZ,OF,UF,NX}"
+    },
+    {
+      "name": "wb_fp_prd",
+      "direction": "output",
+      "type": "logic",
+      "width": "[13:0]",
+      "description": "2 x 7-bit destination physical register tags"
+    },
+    {
+      "name": "wb_fp_rd_we",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "2 x 1-bit destination register write enables"
+    },
+    {
+      "name": "wb_fp_rd_is_int",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "2 x 1-bit destination domain (1=PRF_INT, 0=PRF_FP)"
+    },
+    {
+      "name": "wb_fp_rob_idx",
+      "direction": "output",
+      "type": "logic",
+      "width": "[11:0]",
+      "description": "2 x 6-bit ROB indices"
+    }
+  ],
+  "state_machines": [
+    {
+      "name": "fp_state_t",
+      "state_enum": "enum logic [1:0] { FP_IDLE  = 2'b00, FP_LAUNCH = 2'b01, FP_BUSY  = 2'b10, FP_SKID  = 2'b11 }",
+      "summary": "4-state OoO shim FSM instantiated 7x across slots 0..6 (`DIV[0..1]`, `FMA[0..1]`, `ACU[0..2]`), registering unpacked IEEE-754 operands on launch, handling fast-path 1-cycle ACU completions and flush/branch kill-on-completion, and arbitrating for the 2-wide FP CDB.",
+      "states": [
+        {
+          "name": "FP_IDLE",
+          "encoding": "2'b00",
+          "behavior": "Reports `sub_free[s] = 1` (reflected in `subcore_free` and `*_free_cnt`). Awaits Port 0 or Port 1 launch selection.",
+          "transitions": "When `launch_from_p0[s] || launch_from_p1[s]`, latches unpacked `fp_data_t` operands, resolved rounding mode `rm`, control signals, and OoO sideband (`prd`, `rd_we`, `rd_is_int`, `rob_idx`, `bmask` cleared of `br_bit` on `br_clear_fire`), clears `sub_killed_q[s] <= 0`, and transitions to `FP_LAUNCH`."
+        },
+        {
+          "name": "FP_LAUNCH",
+          "encoding": "2'b01",
+          "behavior": "Asserts `sub_free[s] = 0` and drives `sub_start[s] = 1` for 1 cycle on the registered operands unless `flush_all || sub_squashed[s] || sub_killed_q[s]`.",
+          "transitions": "If flushed/squashed/killed, suppresses `start` and returns immediately to `FP_IDLE`; else if `sub_done[s] == 1` (1-cycle ACU fast-path ops such as FSGNJ/FMINMAX/FCMP/FMV/FCLASS), latches `sub_res_q`/`sub_fflags_q` and transitions to `FP_SKID`; else transitions to `FP_BUSY`."
+        },
+        {
+          "name": "FP_BUSY",
+          "encoding": "2'b10",
+          "behavior": "Asserts `sub_free[s] = 0` while waiting for the leaf subcore's `sub_done[s]`. On `flush_all || sub_squashed[s]`, sets `sub_killed_q[s] <= 1` (or returns directly to `FP_IDLE` if `sub_done[s]` fires simultaneously).",
+          "transitions": "When `sub_done[s] == 1`: if `sub_killed_q[s] || flush_all || sub_squashed[s]`, drops result and returns to `FP_IDLE`; otherwise latches `sub_res_q[s] <= sub_res[s]` and `sub_fflags_q[s] <= sub_fflags[s]` and transitions to `FP_SKID`."
+        },
+        {
+          "name": "FP_SKID",
+          "encoding": "2'b11",
+          "behavior": "Asserts `sub_free[s] = 0` and requests the 7->2 fixed-priority FP CDB arbiter unless flushed/squashed/killed. When granted on CDB port 0 or 1, combinational `wb_fp_*` outputs drive `sub_res_q[s]`, `sub_fflags_q[s]`, and sideband metadata.",
+          "transitions": "Returns to `FP_IDLE` on the next clock edge when `skid_grant_c0[s] || skid_grant_c1[s]` or on `flush_all || sub_squashed[s] || sub_killed_q[s]`; otherwise holds result safely in `FP_SKID`."
+        }
+      ]
+    }
+  ],
+  "datapath_and_logic": [
+    {
+      "section": "Asymmetric 2-Wide Dispatch, Classification & Unpacking",
+      "description": "Classifies valid non-flushed, non-squashed ops (`fpu_ctrl != FPU_INVALID = 5'b11111`): `FMA` class = `FPU_FMUL (5'b00010)` or `fpu_ctrl[4:2] == 3'b100` (`FPU_FMADD/FMSUB/FNMSUB/FNMADD`); `DIV` class = `FPU_FDIV (5'b00011)` or `FPU_FSQRT (5'b01011)`; `ACU` class = all other valid `FPU_*` encodings (`FADD=00000`, `FSUB=00001`, `FSGNJ=00100`, `FMINMAX=00101`, `FCVT_SD=01000`, `FCMP=10100`, `FCVT_F2I=11000`, `FCVT_I2F=11010`, `FMV_CLASS=11100`, `FMV_I2F=11110`). Port 0 allocates the lowest-indexed free subcore matching its class (`DIV[0..1]`, `FMA[0..1]`, or `ACU[0..2]`). Port 1 only launches `DIV` or `ACU` ops (ignoring `FMA` class), allocating the lowest-indexed free subcore NOT already claimed by Port 0 so two ACUs or two DIV_SQRTs can launch concurrently on the same cycle. Operands unpack via `fp_pkg::unpack_fp` (checking RISC-V single-precision NaN-boxing `raw[63:32] == 32'hFFFF_FFFF`, using `rs2_subop` as `opA` source format on `FPU_FCVT_SD`, and latching raw `opA[31:0]` for `FMV.X.W`); dynamic rounding mode `funct3 == 3'b111` resolves to `frm_in`."
+    },
+    {
+      "section": "Resource Availability Export & 7->2 Fixed-Priority FP CDB Arbiter",
+      "description": "Exports `subcore_free = {div_free[1:0], fma_free[1:0], acu_free[2:0]}` (where `div_free` = slots `0..1`, `fma_free` = slots `2..3`, `acu_free` = slots `4..6`) along with 3-bit counts `acu_free_cnt [0..3]`, `fma_free_cnt [0..2]`, and `div_free_cnt [0..2]`. Up to 2 valid, unsquashed `FP_SKID` slots retire per cycle onto `wb_fp_*[0]` and `wb_fp_*[1]` in strict priority order `Slot 0 (DIV0) > Slot 1 (DIV1) > Slot 2 (FMA0) > Slot 3 (FMA1) > Slot 4 (ACU0) > Slot 5 (ACU1) > Slot 6 (ACU2)`. Each CDB port carries `data[63:0]`, `fflags[4:0]`, `prd[6:0]`, `rd_we`, `rd_is_int` (1 when targeting `PRF_INT` for `FCMP`/`FCVT_F2I`/`FMV_X_W`/`FCLASS`), and `rob_idx[5:0]`."
+    }
+  ],
+  "documented_sha256": "828609dffc9bd7147d30e5db362fcb86c9a8d72e33599f1c254eef2da9cc9958",
+  "detailed_operation": "FP_ExecCluster replaces the serial `FPU.sv` wrapper with 7 concurrently operating IEEE-754 RV32F/D subcores (`2x DIV_SQRT_Core` in slots 0..1, `2x FMA_Core` in slots 2..3, `3x ACU_Core` in slots 4..6) behind an asymmetric 2-wide issue interface. Port 0 accepts any FP op (including 3-operand FMA/FMUL), while Port 1 accepts 2-operand ACU or DIV_SQRT ops and allocates disjoint free subcores when both ports target the same class simultaneously. Each launch unpacks IEEE-754 operands with RISC-V single-precision NaN-boxing via `fp_pkg::unpack_fp`, resolves dynamic rounding mode (`funct3 == 3'b111 -> frm_in`), and latches operands and OoO sideband metadata (`prd`, `rd_we`, `rd_is_int`, `rob_idx`, `bmask`) into the assigned subcore shim (`FP_IDLE -> FP_LAUNCH -> FP_BUSY -> FP_SKID`). Flushes (`flush_all`) and matching branch mispredicts (`br_resolve_mispred` matching `bmask`) immediately reclaim idle/launch/skid slots and set `killed_q` on busy slots so leaf subcores finish cleanly and drop their results. Up to 2 completed `FP_SKID` slots arbitrate per cycle onto the 2-wide `wb_fp_*` CDB in strict priority order `DIV[0..1] > FMA[0..1] > ACU[0..2]`."
+}

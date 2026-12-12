@@ -12,6 +12,10 @@
       {
         "parent_module": "FPU",
         "instance_name": "fma_inst"
+      },
+      {
+        "parent_module": "FP_ExecCluster",
+        "instance_name": "u_fma_core"
       }
     ],
     "submodules": []
