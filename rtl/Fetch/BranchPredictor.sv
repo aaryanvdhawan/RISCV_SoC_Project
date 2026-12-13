@@ -408,4 +408,36 @@ module BranchPredictor #(
         end
     end
 
+`ifdef FORMAL
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    logic f_prev_reset;
+    logic f_prev_trap;
+
+    always @(posedge clk) begin
+        f_past_valid <= 1'b1;
+        f_prev_reset <= reset;
+        f_prev_trap  <= trap_flush_valid;
+
+        if (!f_past_valid) begin
+            assume(reset == 1'b1);
+        end
+        if (!reset) begin
+            assert(spec_ras_cnt[0] <= RAS_CNT_MAX);
+            assert(comm_ras_cnt[0] <= RAS_CNT_MAX);
+            for (int c = 0; c < NUM_CKPTS; c++) begin
+                assert(ckpt_ras_cnt[0][c] <= RAS_CNT_MAX);
+            end
+            // Trap flush exact restoration from committed history
+            if (f_past_valid && f_prev_trap && !f_prev_reset) begin
+                assert(spec_ghr[0]     == comm_ghr[0]);
+                assert(spec_ras_tos[0] == comm_ras_tos[0]);
+                assert(spec_ras_cnt[0] == comm_ras_cnt[0]);
+            end
+            // Earliest-slot BTB priority cover when both ways match in same 16B fetch block
+            cover(w0_elig && w1_elig && (btb_offset[0][f_btb_idx] != btb_offset[1][f_btb_idx]));
+        end
+    end
+`endif
+
 endmodule

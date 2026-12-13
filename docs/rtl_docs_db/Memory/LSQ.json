@@ -1,0 +1,614 @@
+{
+  "module_name": "LSQ",
+  "unit_kind": "module",
+  "category": "Memory",
+  "source_file": "rtl/Memory/LSQ.sv",
+  "file_sha256": "bdafc32e6f05cb0a6e61bff6dca526d4c176b987fd2df61afb34a00bfe5e6af7",
+  "module_sha256": "2ec6d49da51e2f420bc4374bfe4df058cfbdc4f19cf15c9178d5ea42ae5288b7",
+  "last_updated": "2026-12-12 23:31 UTC",
+  "overview": "16-entry Split Load-Store Queue (`8 LQ + 8 SQ`) for the 4-wide, 10-stage Out-of-Order RV32IMFD core. Allocates up to 2 memory ops/cycle in program order, executes out-of-order AGU + alignment checks + external `u_dtlb` Sv32 translation, provides 1-cycle physical-address store-to-load forwarding with partial-overlap stall, detects speculative load-store memory-order violations for ROB-head replay while holding load ROB completion until older stores resolve, drains committed stores strictly in order via a 3-pointer SQ (`sq_head_q`, `sq_comm_q`, `sq_tail_q`), and serializes uncacheable MMIO at ROB head.",
+  "hierarchy": {
+    "instantiated_by": [],
+    "submodules": []
+  },
+  "parameters": [
+    {
+      "name": "LQ_DEPTH",
+      "kind": "parameter",
+      "type": "int",
+      "default": "8",
+      "description": "Power-of-2 Load Queue capacity (8 entries)"
+    },
+    {
+      "name": "SQ_DEPTH",
+      "kind": "parameter",
+      "type": "int",
+      "default": "8",
+      "description": "Power-of-2 Store Queue capacity (8 entries)"
+    },
+    {
+      "name": "LQ_IDX_W",
+      "kind": "localparam",
+      "type": "int",
+      "default": "$clog2(LQ_DEPTH)",
+      "description": "3 bits"
+    },
+    {
+      "name": "SQ_IDX_W",
+      "kind": "localparam",
+      "type": "int",
+      "default": "$clog2(SQ_DEPTH)",
+      "description": "3 bits"
+    },
+    {
+      "name": "LQ_DEPTH_U4",
+      "kind": "localparam",
+      "type": "logic [3:0]",
+      "default": "LQ_DEPTH[3:0]",
+      "description": "4-bit unsigned Load Queue capacity (`8`)."
+    },
+    {
+      "name": "SQ_DEPTH_U4",
+      "kind": "localparam",
+      "type": "logic [3:0]",
+      "default": "SQ_DEPTH[3:0]",
+      "description": "4-bit unsigned Store Queue capacity (`8`)."
+    },
+    {
+      "name": "LQ_ALLOC_TH",
+      "kind": "localparam",
+      "type": "logic [3:0]",
+      "default": "LQ_DEPTH_U4 - 4'd2",
+      "description": "Maximum LQ occupancy (`6`) at which `disp_ready` remains asserted."
+    },
+    {
+      "name": "SQ_ALLOC_TH",
+      "kind": "localparam",
+      "type": "logic [3:0]",
+      "default": "SQ_DEPTH_U4 - 4'd2",
+      "description": "Maximum SQ occupancy (`6`) at which `disp_ready` remains asserted."
+    },
+    {
+      "name": "EXC_LOAD_MISALIGN",
+      "kind": "localparam",
+      "type": "logic [3:0]",
+      "default": "4'd4",
+      "description": "RISC-V Load address misaligned exception cause (4)."
+    },
+    {
+      "name": "EXC_LOAD_ACCESS",
+      "kind": "localparam",
+      "type": "logic [3:0]",
+      "default": "4'd5",
+      "description": "RISC-V Load access fault exception cause (5)."
+    },
+    {
+      "name": "EXC_STORE_MISALIGN",
+      "kind": "localparam",
+      "type": "logic [3:0]",
+      "default": "4'd6",
+      "description": "RISC-V Store/AMO address misaligned exception cause (6)."
+    },
+    {
+      "name": "EXC_STORE_ACCESS",
+      "kind": "localparam",
+      "type": "logic [3:0]",
+      "default": "4'd7",
+      "description": "RISC-V Store/AMO access fault exception cause (7)."
+    },
+    {
+      "name": "EXC_LOAD_PAGE",
+      "kind": "localparam",
+      "type": "logic [3:0]",
+      "default": "4'd13",
+      "description": "RISC-V Load page fault exception cause (13)."
+    },
+    {
+      "name": "EXC_STORE_PAGE",
+      "kind": "localparam",
+      "type": "logic [3:0]",
+      "default": "4'd15",
+      "description": "RISC-V Store/AMO page fault exception cause (15)."
+    }
+  ],
+  "custom_types": [],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock"
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Synchronous active-high reset"
+    },
+    {
+      "name": "flush_all",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Full pipeline flush (squashes LQ + uncommitted SQ only)"
+    },
+    {
+      "name": "br_resolve_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "High when a checkpointed branch resolves"
+    },
+    {
+      "name": "br_resolve_mispred",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "1=squash matching LQ & uncommitted SQ entries, 0=clear bit"
+    },
+    {
+      "name": "br_resolve_ckpt_id",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Resolving branch checkpoint ID [0..3]"
+    },
+    {
+      "name": "disp_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Per-lane dispatch valid mask (lane 0 oldest)"
+    },
+    {
+      "name": "disp_is_store",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "1=allocate SQ entry, 0=allocate LQ entry"
+    },
+    {
+      "name": "disp_rob_idx",
+      "direction": "input",
+      "type": "logic",
+      "width": "[11:0]",
+      "description": "2 x 6-bit ROB indices"
+    },
+    {
+      "name": "disp_prd",
+      "direction": "input",
+      "type": "logic",
+      "width": "[13:0]",
+      "description": "2 x 7-bit destination physical tags (loads)"
+    },
+    {
+      "name": "disp_rd_we",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "2 x 1-bit destination write enables (loads)"
+    },
+    {
+      "name": "disp_rd_is_fp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "2 x 1-bit FP domain flags (FLW/FLD/FSW/FSD)"
+    },
+    {
+      "name": "disp_funct3",
+      "direction": "input",
+      "type": "logic",
+      "width": "[5:0]",
+      "description": "2 x 3-bit memory funct3 (LB/LH/LW/FLD/LBU/LHU/SB/SH/SW/FSD)"
+    },
+    {
+      "name": "disp_bmask",
+      "direction": "input",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": "2 x 4-bit speculative branch checkpoint masks"
+    },
+    {
+      "name": "disp_ready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Registered-only ready (LQ free >= 2 && SQ free >= 2)"
+    },
+    {
+      "name": "disp_lsq_idx",
+      "direction": "output",
+      "type": "logic",
+      "width": "[5:0]",
+      "description": "2 x 3-bit assigned LQ or SQ slot index per lane"
+    },
+    {
+      "name": "agu_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "High when an address-generation op arrives"
+    },
+    {
+      "name": "agu_is_store",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "1=SQ entry, 0=LQ entry"
+    },
+    {
+      "name": "agu_lsq_idx",
+      "direction": "input",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "Target LQ or SQ slot index [0..7]"
+    },
+    {
+      "name": "agu_base",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "Base virtual address (rs1)"
+    },
+    {
+      "name": "agu_imm",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "Sign-extended address offset"
+    },
+    {
+      "name": "agu_store_data",
+      "direction": "input",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": "Store data (rs2; low 32b INT or 64b FP)"
+    },
+    {
+      "name": "agu_ready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Low during D-TLB miss stall; high on accept/fault/idle"
+    },
+    {
+      "name": "dtlb_req_valid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High when querying u_dtlb for aligned AGU op"
+    },
+    {
+      "name": "dtlb_req_is_store",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "1=store permission check, 0=load permission check"
+    },
+    {
+      "name": "dtlb_req_va",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "32-bit effective virtual address"
+    },
+    {
+      "name": "dtlb_hit",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "1 when u_dtlb translation is valid (or Bare mode)"
+    },
+    {
+      "name": "dtlb_page_fault",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "1 on Sv32 page/permission/A/D fault"
+    },
+    {
+      "name": "dtlb_pa_ppn",
+      "direction": "input",
+      "type": "logic",
+      "width": "[19:0]",
+      "description": "Translated 20-bit physical page number PA[31:12]"
+    },
+    {
+      "name": "ptw_access_fault",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "1 on Sv32 PTW access fault (PPN[21:20]!=0 or bus error)"
+    },
+    {
+      "name": "dcache_req_valid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High when issuing a load or store to L1D_Cache_64"
+    },
+    {
+      "name": "dcache_req_is_store",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "1=store, 0=load"
+    },
+    {
+      "name": "dcache_req_uncacheable",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "1=uncacheable MMIO access (!PA[31])"
+    },
+    {
+      "name": "dcache_req_addr",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "32-bit physical address (virtual offset [11:0] == PA[11:0])"
+    },
+    {
+      "name": "dcache_req_pa_ppn",
+      "direction": "output",
+      "type": "logic",
+      "width": "[19:0]",
+      "description": "Physical page number PA[31:12]"
+    },
+    {
+      "name": "dcache_req_wstrb",
+      "direction": "output",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": "8-bit byte write strobe within 64-bit doubleword"
+    },
+    {
+      "name": "dcache_req_wdata",
+      "direction": "output",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": "64-bit lane-aligned store data"
+    },
+    {
+      "name": "dcache_req_lq_idx",
+      "direction": "output",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "LQ index tag for out-of-order load return"
+    },
+    {
+      "name": "dcache_req_ready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "High when L1D accepts the request this cycle"
+    },
+    {
+      "name": "dcache_resp_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "High when L1D returns a completed load or store"
+    },
+    {
+      "name": "dcache_resp_is_store",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "1=store completion, 0=load completion"
+    },
+    {
+      "name": "dcache_resp_lq_idx",
+      "direction": "input",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "Returning LQ index (when !dcache_resp_is_store)"
+    },
+    {
+      "name": "dcache_resp_rdata",
+      "direction": "input",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": "Returning 64-bit doubleword data (loads)"
+    },
+    {
+      "name": "dcache_resp_bus_fault",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "1 on AXI4 SLVERR/DECERR bus fault"
+    },
+    {
+      "name": "ld_wb_valid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High when a load produces data (SQ forward or L1D return)"
+    },
+    {
+      "name": "ld_wb_data",
+      "direction": "output",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": "Extracted, sign/zero-extended or NaN-boxed load data"
+    },
+    {
+      "name": "ld_wb_prd",
+      "direction": "output",
+      "type": "logic",
+      "width": "[6:0]",
+      "description": "Destination physical register tag"
+    },
+    {
+      "name": "ld_wb_rd_we",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "PRF write enable"
+    },
+    {
+      "name": "ld_wb_rd_is_fp",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "1=PRF_FP, 0=PRF_INT"
+    },
+    {
+      "name": "ld_wb_rob_idx",
+      "direction": "output",
+      "type": "logic",
+      "width": "[5:0]",
+      "description": "ROB index of returning load"
+    },
+    {
+      "name": "rob_wb_valid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Marks ROB entry ready (safe load, clean store, fault, or replay)"
+    },
+    {
+      "name": "rob_wb_rob_idx",
+      "direction": "output",
+      "type": "logic",
+      "width": "[5:0]",
+      "description": "Completing ROB index"
+    },
+    {
+      "name": "rob_wb_exc_valid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High on misaligned / page fault / access fault / MMIO bus fault"
+    },
+    {
+      "name": "rob_wb_exc_cause",
+      "direction": "output",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "RISC-V load/store exception cause (4,5,6,7,13,15)"
+    },
+    {
+      "name": "rob_wb_exc_tval",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "Faulting VA or PA"
+    },
+    {
+      "name": "rob_wb_replay",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High when speculative load aliased an older store"
+    },
+    {
+      "name": "rob_head_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "High when ROB head is valid"
+    },
+    {
+      "name": "rob_head_idx",
+      "direction": "input",
+      "type": "logic",
+      "width": "[5:0]",
+      "description": "Current ROB head pointer (gates uncacheable MMIO)"
+    },
+    {
+      "name": "head_mmio_done",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High when ROB-head serialized uncacheable MMIO completes"
+    },
+    {
+      "name": "head_mmio_exc_valid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High if ROB-head MMIO encountered an AXI bus fault"
+    },
+    {
+      "name": "head_mmio_exc_cause",
+      "direction": "output",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "Cause 5 (load) or 7 (store) on MMIO bus fault"
+    },
+    {
+      "name": "head_mmio_exc_tval",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "Faulting MMIO PA on bus fault"
+    },
+    {
+      "name": "comm_ld_cnt",
+      "direction": "input",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "Number of retiring loads [0..4] popped from LQ head"
+    },
+    {
+      "name": "comm_st_cnt",
+      "direction": "input",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "Number of retiring stores [0..4] advancing sq_comm_q"
+    },
+    {
+      "name": "lq_count",
+      "direction": "output",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "Current valid LQ occupancy [0..8]"
+    },
+    {
+      "name": "sq_count",
+      "direction": "output",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "Current valid SQ occupancy (committed + spec) [0..8]"
+    },
+    {
+      "name": "sq_comm_pending",
+      "direction": "output",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "Committed stores awaiting L1D drain [0..8]"
+    },
+    {
+      "name": "lsq_empty",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High when both LQ and SQ are completely empty"
+    }
+  ],
+  "state_machines": [],
+  "datapath_and_logic": [
+    {
+      "section": "2-Wide In-Order Dispatch & 3-Pointer Circular Queue Management",
+      "description": "Maintains 4-bit wrap-bit circular pointers for LQ (`lq_head_q`, `lq_tail_q`) and SQ (`sq_head_q`, `sq_comm_q`, `sq_tail_q`). `disp_ready = (lq_count <= 6) && (sq_count <= 6)` is purely registered. Up to 2 ops/cycle allocate into LQ or SQ in ascending lane order; each allocated load captures `lq_sq_tail_q <= cur_sq` (reflecting any older lane-0 store in the same bundle) so SQ entry `s` is strictly older than load `l` iff `((s - sq_head_q[2:0]) mod 8) < (lq_sq_tail_q[l] - sq_head_q)`. On `flush_all`, all LQ entries and only uncommitted SQ entries (`>= sq_comm_q`) are squashed while committed stores (`sq_head_q .. sq_comm_q - 1`) survive and finish draining. On `br_resolve_valid && br_resolve_mispred`, contiguous squashed suffixes are cleared from LQ and uncommitted SQ while committed stores remain untouched."
+    },
+    {
+      "section": "Out-of-Order AGU, Alignment, D-TLB Translation & Memory Disambiguation",
+      "description": "Computes `agu_va = agu_base + agu_imm`, checks natural alignment (`funct3[1:0]`: byte/half/word/doubleword -> causes 4/6), queries external `u_dtlb` (`agu_ready = 0` on D-TLB miss), and records `dtlb_page_fault` (causes 13/15) or `ptw_access_fault` (causes 5/7). Clean translations store `pa = {dtlb_pa_ppn, agu_va[11:0]}`, `uncacheable = !dtlb_pa_ppn[19]`, 8-bit `byte_mask`, and lane-aligned 64-bit `store_data`. When a store resolves cleanly, it checks all younger already-executed loads (`lq_executed_q[l] == 1`) for physical doubleword and byte-mask overlap (`(lq_pa[31:3] == agu_pa[31:3]) && ((lq_mask & agu_bmask8) != 0)`) and latches `lq_replay_q[l] <= 1` on any violation."
+    },
+    {
+      "section": "1-Cycle Store-to-Load Forwarding, Partial-Overlap Stall & ROB-Safe Completion",
+      "description": "For each LQ entry, scans older SQ entries from oldest (`sq_head_q`) to youngest (`lq_sq_tail_q - 1`). If the youngest older overlapping store covers all load bytes (`(sq_mask & lq_mask) == lq_mask`), `lq_sq_fwd_full` enables 1-cycle store-to-load forwarding directly onto `ld_wb_*` (extracting, sign/zero-extending, or NaN-boxing `FLW`) without touching L1D; if it only partially overlaps, `lq_sq_fwd_partial` stalls the load until the older store commits and drains. Loads write `ld_wb_*` (PRF/CDB wakeup) immediately on SQ forward or L1D load return, but withhold `rob_wb_valid` until either all older SQ entries have `sq_addr_valid == 1` (safe completion) or a violation/fault occurs (reporting `rob_wb_replay = 1` or `rob_wb_exc_valid = 1`)."
+    },
+    {
+      "section": "L1D Cache Arbitration, Committed Store Drain & Head-Serialized Uncacheable MMIO",
+      "description": "Arbitrates `dcache_req_*` with strict priority: (1) committed cacheable store draining at `sq_head_q` (`sq_head_q != sq_comm_q`); (2) ROB-head uncacheable MMIO store (`sq_head_q == sq_comm_q && rob_head_valid && sq_rob_idx == rob_head_idx`); (3) ROB-head uncacheable MMIO load (`sq_head_q == sq_comm_q && rob_head_valid && lq_rob_idx == rob_head_idx`); (4) oldest ready cacheable load with no SQ full/partial match. Uncacheable MMIO completion asserts `head_mmio_done` (with `head_mmio_exc_valid` and cause 5/7 on `dcache_resp_bus_fault`) for strictly-once ROB-head retirement."
+    }
+  ],
+  "documented_sha256": "2ec6d49da51e2f420bc4374bfe4df058cfbdc4f19cf15c9178d5ea42ae5288b7",
+  "detailed_operation": "LSQ implements an 8-entry Load Queue and 8-entry Store Queue with 4-bit wrap-bit circular pointers (`lq_head_q`, `lq_tail_q`, `sq_head_q`, `sq_comm_q`, `sq_tail_q`). Up to 2 memory instructions allocate per cycle in program order when `disp_ready` (`lq_count <= 6 && sq_count <= 6`), with each load recording `lq_sq_tail_q` to bound older stores. Out-of-order AGU requests check natural RISC-V alignment and query `u_dtlb` (stalling `agu_ready` during PTW walks); clean store resolutions check all younger speculatively executed loads for physical address and byte-mask overlap, triggering `lq_replay_q` on violations. A per-load CAM over older SQ entries provides 1-cycle full store-to-load forwarding when the youngest overlapping store covers all load bytes, stalls on partial overlap until store drain, and otherwise issues to `L1D_Cache_64`. Loads drive `ld_wb_*` immediately for zero-bubble PRF/CDB wakeup while holding `rob_wb_valid` until all older stores resolve or fault/replay. Committed stores drain in order from `sq_head_q` and survive `flush_all` and branch mispredicts; uncacheable MMIO loads and stores wait for `rob_head_idx` and empty committed SQ before executing strictly once."
+}

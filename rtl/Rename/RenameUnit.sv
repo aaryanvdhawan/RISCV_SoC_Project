@@ -384,8 +384,8 @@ module RenameUnit #(
             end
 
             for (int i = 0; i < FL_DEPTH; i++) begin
-                int_fl_mem[i] <= (i < INT_INIT_FREE) ? (INT_TAG_W'(32 + i)) : '0;
-                fp_fl_mem[i]  <= (i < FP_INIT_FREE)  ? (FP_TAG_W'(32 + i))  : '0;
+                int_fl_mem[i] <= (i < INT_INIT_FREE) ? (7'd32 + i[INT_TAG_W-1:0]) : '0;
+                fp_fl_mem[i]  <= (i < FP_INIT_FREE)  ? (6'd32 + i[FP_TAG_W-1:0])  : '0;
             end
 
             spec_int_fl_head_q <= '0;
@@ -500,5 +500,34 @@ module RenameUnit #(
             end
         end
     end
+
+`ifdef FORMAL
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    logic f_prev_reset;
+    logic f_prev_trap_flush;
+
+    always @(posedge clk) begin
+        f_past_valid      <= 1'b1;
+        f_prev_reset      <= reset;
+        f_prev_trap_flush <= trap_flush_valid;
+
+        if (f_past_valid && !reset) begin
+            // x0 hardwired zero invariant
+            assert(spec_int_rat[0] == 7'd0);
+            assert(arch_int_rat[0] == 7'd0);
+            // 1-cycle trap recovery syncs Spec RAT identically to Arch RAT
+            if (f_prev_trap_flush && !f_prev_reset) begin
+                assert(int_fl_free_cnt == 6'd48);
+                assert(fp_fl_free_cnt  == 6'd32);
+                assert(ckpt_busy_q     == 4'b0000);
+                for (int r = 0; r < 32; r++) begin
+                    assert(spec_int_rat[r] == arch_int_rat[r]);
+                    assert(spec_fp_rat[r]  == arch_fp_rat[r]);
+                end
+            end
+        end
+    end
+`endif
 
 endmodule

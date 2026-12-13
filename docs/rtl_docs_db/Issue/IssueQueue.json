@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Issue",
   "source_file": "rtl/Issue/IssueQueue.sv",
-  "file_sha256": "268f6d6aadb9f56d2d8e31e80e99a110b1f758b731f337d1bec9ce91d94779b5",
-  "module_sha256": "1fff9344a2f5a625014b615c5876df074a310d53db96e7d2b3cf03646ae068de",
-  "last_updated": "2026-12-12 23:08 UTC",
+  "file_sha256": "5eb0a39b46e562064c4a858b9b912b1ddedc7ade116bb99d5e8865bcf27af98a",
+  "module_sha256": "f3406207f6ed0c52641197feff429c6ca31b0521be1193a318993ef493949f1d",
+  "last_updated": "2026-12-12 23:31 UTC",
   "overview": "Parameterized Out-of-Order Merged-PRF Issue Queue (Stage 6: ISS) instantiated across the integer (`20e / 4D / 5I`), floating-point (`16e / 2D / 2I`), and memory (`12e / 2D / 1I`) clusters. Uses non-compacting storage with a `DEPTH x DEPTH` strict age matrix for oldest-first multi-port selection, domain-qualified (INT vs FP) 3-source wakeup across `NUM_WAKEUP` CDB ports with same-cycle wakeup-to-issue, 3-bit per-class resource availability gating (`fu_avail_cnt`), registered-only dispatch backpressure (`disp_ready`), and 4-bit branch checkpoint mask (`bmask`) partial squash.",
   "hierarchy": {
     "instantiated_by": [],
@@ -406,6 +406,6 @@
       "description": "On `reset || flush_all`, clears `valid_q`, ready bits, `bmask_q`, and `age_q` to 0 and forces `iss_valid = 0`. On `br_resolve_valid && br_resolve_mispred`, any resident entry `i` with `bmask_q[i][br_resolve_ckpt_id] == 1` is immediately masked out of issue selection (`entry_squashed[i] = 1`) and cleared (`valid_q[i] <= 0`) on the rising clock edge, while incoming dispatch is suppressed. On `br_resolve_valid && !br_resolve_mispred`, bit `br_resolve_ckpt_id` is cleared from `bmask_q` of all surviving resident entries, newly dispatched entries, and same-cycle issued `iss_bmask` outputs."
     }
   ],
-  "documented_sha256": "1fff9344a2f5a625014b615c5876df074a310d53db96e7d2b3cf03646ae068de",
+  "documented_sha256": "f3406207f6ed0c52641197feff429c6ca31b0521be1193a318993ef493949f1d",
   "detailed_operation": "IssueQueue holds up to `DEPTH` (default 20) renamed micro-ops in non-compacting slots with an exact `DEPTH x DEPTH` age matrix (`age_q[i][j] = 1` when entry `i` is strictly older than `j`). Up to `DISPATCH_W` (default 4) incoming ops allocate lowest-indexed free slots when `disp_ready` (`DEPTH - iq_count >= DISPATCH_W`), `!flush_all`, and no branch mispredict is active, snooping the `NUM_WAKEUP` (default 9) domain-qualified CDB wakeup ports on dispatch so no wakeups are missed. Every cycle, resident entries snoop the same wakeup bus and become immediately eligible for same-cycle issue once all three sources (`src1`, `src2`, `src3`) are ready, the entry is not squashed by `flush_all` or a matching `br_resolve_mispred`, its `port_mask[p]` permits port `p`, and its `fu_class` has non-zero remaining count in `fu_avail_cnt`. Ports `0 .. ISSUE_W-1` select sequentially, picking the strictly oldest eligible entry via `(elig & older_than[i]) == 0` and decrementing `rem_avail[fu_class]` after each selection. Issued and squashed slots clear `valid_q` on the next rising clock edge; correct branch resolutions clear bit `br_resolve_ckpt_id` from all resident, dispatched, and issued `bmask` fields."
 }

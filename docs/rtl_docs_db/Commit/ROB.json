@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Commit",
   "source_file": "rtl/Commit/ROB.sv",
-  "file_sha256": "7b9b7b332fcedabcd2de294d888931126d998fc409b8a732f23ca7f5da5d3625",
-  "module_sha256": "4256fea130c06f49af9ecbbf560e15df53faddfdfb40e3fcc554433a5958acb6",
-  "last_updated": "2026-12-12 22:45 UTC",
+  "file_sha256": "3d24d2307b51cfc28aa21b94770b0314fbc7c514641fb32bc2239a874ef1a405",
+  "module_sha256": "57bdecddd69f177fbc322e0094ba5b2b2b26db191b3239d79c153eb74986fd9f",
+  "last_updated": "2026-12-12 23:31 UTC",
   "overview": "64-entry, 4-wide circular Reorder Buffer (Stages 5 DISP & 10 CM) providing out-of-order completion tracking across 9 specialized zero-stall per-cluster writeback ports (`5x INT ALU`, `1x RV32M`, `2x FP`, `1x LSU`), 1-cycle branch mispredict tail rollback, 4-wide in-order retirement with FP `fflags` accumulation, and single-commit-point serialization at ROB head for precise exceptions, async interrupts, memory-order replays, CSRs, system instructions, and uncacheable MMIO.",
   "hierarchy": {
     "instantiated_by": [],
@@ -581,6 +581,6 @@
       "description": "On `reset` or `full_flush` (`trap_flush_valid || replay_flush_valid || serial_flush_valid`), clears `head_q`, `tail_q`, `count_q`, and all `mem_valid`/`mem_ready` bits to 0 (note: on `serial_flush_valid`, Lane 0's `comm_valid[0]` still fires on that cycle before the ROB clears). On `br_flush_valid` (lower priority than `full_flush`), older retiring lanes commit normally (`head_next = head_q + comm_count`), `wb_br_idx` and older completing entries retain their `mem_ready <= 1` updates, every slot `i` strictly younger than `wb_br_idx` (`(i - head_q) mod 64 > (wb_br_idx - head_q) mod 64`) clears `mem_valid <= 0` and `mem_ready <= 0`, `tail_q <= wb_br_idx + 1`, and `count_q <= {1'b0, (wb_br_idx - head_next) mod 64} + 7'd1` (exact across all 1..64 occupancies)."
     }
   ],
-  "documented_sha256": "4256fea130c06f49af9ecbbf560e15df53faddfdfb40e3fcc554433a5958acb6",
+  "documented_sha256": "57bdecddd69f177fbc322e0094ba5b2b2b26db191b3239d79c153eb74986fd9f",
   "detailed_operation": "ROB tracks up to 64 in-flight instructions in a circular FIFO (`head_q`, `tail_q`, `count_q`) with 4-wide allocation, 9 parallel per-cluster completion ports, and 4-wide in-order retirement. During allocation, `alloc_ready` is asserted purely from registered occupancy (`count_q <= 60`), compacting up to 4 incoming instructions starting at `tail_q` and immediately marking pre-flagged frontend exceptions (`alloc_exc_valid`) ready. During execution writeback, 5 INT ALU ports, 1 RV32M port, 2 FP ports (with `fflags`), and 1 LSU port (with memory faults and replay flag) mark valid, uncompleted ROB entries ready without structural arbitration stalls. At commit, ROB head enforces exact priority: async `irq_pending` > synchronous exception (stored or serialized head exception) > memory-order `replay` > normal/serialized retirement. Serialized instructions (`alloc_is_serial`) retire strictly alone in Lane 0 upon `head_serial_done` (optionally triggering `serial_flush_valid` via `head_serial_flush`); normal instructions retire up to 4/cycle contiguously, stopping before any unready, serialized, faulting, or replaying entry, and OR-accumulating retiring FP `fflags`. Any `full_flush` clears the entire ROB on the next clock edge, whereas a non-faulting EX branch mispredict on ALU Port 3 (`br_flush_valid`) keeps entries up to `wb_br_idx`, clears all strictly younger entries via 6-bit circular age comparison, rolls back `tail_q <= wb_br_idx + 1`, and recomputes `count_q` exactly."
 }

@@ -434,4 +434,43 @@ module IssueQueue #(
         end
     end
 
+`ifdef FORMAL
+    always @(posedge clk) begin
+        if (!reset) begin
+            // Strict total order on age_q across all valid entries (irreflexive, antisymmetric, transitive)
+            for (int i = 0; i < DEPTH; i++) begin
+                if (valid_q[i]) begin
+                    assert(!age_q[i][i]);
+                    for (int j = 0; j < DEPTH; j++) begin
+                        if (valid_q[j] && (i != j)) begin
+                            assert(age_q[i][j] ^ age_q[j][i]);
+                            for (int k = 0; k < DEPTH; k++) begin
+                                if (valid_q[k] && age_q[i][j] && age_q[j][k]) begin
+                                    assert(age_q[i][k]);
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            // Distinct slots selected across issue ports
+            if (ISSUE_W >= 2 && port_sel_valid[0] && port_sel_valid[1]) begin
+                assert(port_sel_idx[0] != port_sel_idx[1]);
+            end
+            // Oldest-first guarantee on Port 0
+            if (port_sel_valid[0]) begin
+                for (int j = 0; j < DEPTH; j++) begin
+                    if (valid_q[j] && !entry_squashed[j] &&
+                        src1_rdy_eff[j] && src2_rdy_eff[j] && src3_rdy_eff[j] &&
+                        port_mask_q[j][0] &&
+                        (fu_avail_cnt[fu_class_q[j]*3 +: 3] != 3'd0) &&
+                        (j[IDX_W-1:0] != port_sel_idx[0])) begin
+                        assert(age_q[port_sel_idx[0]][j]);
+                    end
+                end
+            end
+        end
+    end
+`endif
+
 endmodule

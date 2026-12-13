@@ -1,7 +1,7 @@
 # `.agents/CONTEXT.md` — RISC-V SoC Live Engineering Context & Routing Table
 
 > **Scope:** Designer, Architecture, and EDA Session Context (ICM Layer 1). **Clean-Room DV (`[CLEAN-ROOM-DV-SESSION]`) agents must ignore this file and `.agents/plans/`** and derive testbenches exclusively from `dv_manager.py spec <Module>` and `docs/rtl_docs_db/`.
-> **Last Updated:** 2026-12-12 (`main` — Phase 4A & 4B Complete: Frontend + Rename/ROB/PRF/IQ + INT/FP Exec Clusters Verified; Phase 4C Next)
+> **Last Updated:** 2026-12-12 (`main` — Phase 4A & 4B Complete + All 6 OoO Formal Suites Passing incl. `LSQ`; Phase 4C `L1D_Cache_64` MSHRs & Core Integration Next)
 
 ---
 
@@ -109,43 +109,46 @@ We are executing a staged single-core progression before scaling to 2-Wide Out-o
      - **Tier 2 (`--tier2` / `--full-opt` / `--signoff`):** Plugged-in 80W full-bore signoff (`--full`, all **9** PDK corners across all stages, `keep` hierarchy for future floorplanning, `ABC_BUFFERING` + `SYNTH_SIZING`, `PL_TIMING_DRIVEN`, `100%` TNS post-CTS & post-GRT resizer, `DRT/KLayout=16`, RAM-safe `STA_THREADS`). Auto-loads `LibreLane/constraints/<DesignName>.sdc` when present.
   3. **Sandbox Verilator Builds:** `ccache` fails on read-only `~/.cache` inside the sandbox; prefix standalone SV testbenches with `CCACHE_DISABLE=1` (`dv_manager.py` auto-handles this).
   4. **LibreLane Execution:** `librelane` and `PDK_ROOT` live in Nix/`~/pdk` outside the sandbox; generate/verify configs with `--dry-run` and hand exact commands to the user to run locally.
+  5. **SymbiYosys Multi-Port Arrays & k-Induction:** For queues, CAMs, RATs, and multi-port tables, add `memory_map` + `opt -fast` after `prep -top <Top>` and use `smtbmc bitwuzla` (eliminates SMT `Array` `store`/`select` blowup and false `$mem_v2` cell-level logic loops). Inside DUT `` `ifdef FORMAL `` blocks using `f_past_valid`, always add `if (!f_past_valid) assume(reset == 1'b1);` and gate pure state invariants on `if (!reset)` so k-induction (`prove`) cannot seed garbage step-0 state.
 
 ---
 
 ## 5. Verification & Documentation Status
 
 * **RTL Docs (`sv-doc-gen`):** All **42** Phase 3 modules documented & stamped in `docs/rtl_docs_db/` and compiled into `docs/RTL_Documentation.pdf`.
-* **4-Tier Verification Pyramid & Method-Selection Policy (Active from Step 3.5 / Phase 4 Onward):**
-  - **Highest-Coverage-First Rule:** Before creating any unit testbench, select the verification tier that delivers the highest coverage/ROI first rather than defaulting to C++ DV:
-    - **Formal First (Tier 1 — SymbiYosys):** Control-, queue-, CAM-, arbiter-, renaming-, commit-, and ordering-centric blocks (`CSR_File`, `TLB`, `RenameUnit`, `ROB`, `IssueQueue`, `LSQ`, `FetchBuffer`, etc.) where formal exhaustively proves conservation, ordering, and flush/rollback invariants.
-    - **C++ DV First (Tier 3 — Verilator Black-Box DV):** Wide arithmetic/IEEE-754 datapaths (`ALU`, `RV32M`, `ACU_Core`, `FMA_Core`, `DIV_SQRT_Core`, `INT_ExecCluster`, `FP_ExecCluster`, `PRF_*`) and SRAM/AXI cache engines (`L1I_Cache`, `L1D_Cache_64`, `L2_Cache`, `Sv32_PTW`) where data widths/multi-cycle arrays make SMT proofs intractable.
-    - **50/50 Hybrid Rule:** When a module sits on the boundary (roughly 50/50 value between Formal and C++ DV, e.g., `BranchPredictor` or `LSQ`), **discuss the costs and benefits of both with the user before creating testbenches**; retire redundant C++ testbenches once formal proofs supersede them.
-  1. **Tier 1 — Formal Verification (`verif/formal/<Module>/`, `./flow.py sby`):** **7** SymbiYosys suites (`AXI_Interconnect`, `PLIC_AXI`, `GPIO_AXI`, `CLINT_AXI`, `Timer_AXI`, `CSR_File`, `TLB`), expanding in Phase 4 to `RenameUnit`, `ROB`, `IssueQueue`, `LSQ`, and `FetchBuffer`. Approved substitute for `verilator-dv` on control-, CSR-, arbiter-, timer-, queue-, and CAM-centric modules.
-  2. **Tier 2 — Differential Co-Simulation (`verif/System/rv32_iss.hpp` + `RISCV_SoC_sim.cpp`, `./flow.py sys-sim --cosim`):** Self-contained in-repo `RV32IMFD`+`Sv32` ISS checking `RISCV_Core`'s `` `ifdef SIMULATION `` RVFI commit port in lockstep. **33/33 PASS** on `tests/isa/*.S` (`fast`/`slow_wr`/`rand_bp`) + **10/10 PASS** (`50,822` retired instructions, `0` divergences) on seeded random `RV32IMFD` programs (`tests/gen_random_rv32.py`).
-  3. **Tier 3 — Lean Black-Box C++ DV (`verif/`, 10-seed PASS via `dv_manager.py`):** **9** datapath & cache/PTW units (`ACU_Core`, `DIV_SQRT_Core`, `FMA_Core`, `FPU`, `RV32M`, `L1I_Cache`, `L1D_Cache_64`, `L2_Cache`, `Sv32_PTW`) built on `verif/common/` v2. Always invoke via `clean_dv_workflow.py` from designer sessions.
-  4. **Tier 4 — Python `cocotb` + Verilator (`verif/cocotb/`, `./flow.py cocotb`):** `UART_AXI` (6/6) and `SPI_AXI` (5/5) using `cocotbext-axi` + continuous per-cycle AMBA AXI4 Section A3.2.1 stability monitor (`verif/cocotb/common/axi4_helpers.py`), installed in git-ignored `.venv-cocotb/`.
+* **Verification Method Selection Policy (Coverage & Efficiency First — Not Preference-Based Tiering):**
+  - Do **not** rank or default to verification methods by preference; for every module/unit, select the method that delivers **the highest coverage while remaining efficient** for that block's structure:
+    - **SymbiYosys Formal (`verif/formal/`):** Highest coverage + efficiency for control-, queue-, CAM-, arbiter-, renaming-, commit-, and ordering-centric blocks (`AXI_Interconnect`, `PLIC_AXI`, `GPIO_AXI`, `CLINT_AXI`, `Timer_AXI`, `CSR_File`, `TLB`, `FetchBuffer`, `BranchPredictor`, `RenameUnit`, `ROB`, `IssueQueue`, `LSQ`) where exhaustive SMT proofs verify conservation, ordering, and rollback invariants across all reachable states.
+    - **Black-Box C++ Verilator DV (`verif/<Stage>/<Module>/`):** Highest coverage + efficiency for wide arithmetic/IEEE-754 datapaths, multi-port register files, and SRAM/AXI cache/PTW engines (`ACU_Core`, `DIV_SQRT_Core`, `FMA_Core`, `FPU`, `RV32M`, `INT_ExecCluster`, `FP_ExecCluster`, `PRF_INT`, `PRF_FP`, `L1I_Cache`, `L1D_Cache_64`, `L2_Cache`, `Sv32_PTW`) where bit-exact numerical widths or multi-cycle SRAM/AXI transactions make SMT intractable.
+    - **Python `cocotb` + Verilator (`verif/cocotb/`):** Highest coverage + efficiency for serial/packet I/O peripherals (`UART_AXI`, `SPI_AXI`, and future Phase 6–7 I/O).
+    - **System Simulation & ISS Co-Sim (`verif/System/`):** Lockstep architectural verification of full-core/SoC integration against `rv32_iss.hpp`.
+    - **Boundary & Retirement Rule:** When a module sits on the coverage/efficiency boundary between methods, discuss the trade-offs with the user before building testbenches; retire redundant C++ testbenches once formal proofs provide stronger coverage more efficiently (Phase 4 retired `FetchBuffer`, `BranchPredictor`, `RenameUnit`, `ROB`, and `IssueQueue` C++ TBs — 8,768 lines — after all 6 OoO formal suites passed 16/16).
+  1. **Formal Verification (`verif/formal/<Module>/`, `./flow.py sby`):** **13** SymbiYosys suites (`AXI_Interconnect`, `PLIC_AXI`, `GPIO_AXI`, `CLINT_AXI`, `Timer_AXI`, `CSR_File`, `TLB`, `FetchBuffer`, `BranchPredictor`, `RenameUnit`, `ROB`, `IssueQueue`, `LSQ`) — all PASS.
+  2. **Differential Co-Simulation (`verif/System/rv32_iss.hpp` + `RISCV_SoC_sim.cpp`, `./flow.py sys-sim --cosim`):** Self-contained in-repo `RV32IMFD`+`Sv32` ISS checking `RISCV_Core`'s `` `ifdef SIMULATION `` RVFI commit port in lockstep. **33/33 PASS** on `tests/isa/*.S` (`fast`/`slow_wr`/`rand_bp`) + **10/10 PASS** (`50,822` retired instructions, `0` divergences) on seeded random `RV32IMFD` programs (`tests/gen_random_rv32.py`).
+  3. **Black-Box C++ Unit DV (`verif/`, 10-seed PASS via `dv_manager.py`):** **13** datapath, PRF, and cache/PTW units (`ACU_Core`, `DIV_SQRT_Core`, `FMA_Core`, `FPU`, `RV32M`, `INT_ExecCluster`, `FP_ExecCluster`, `PRF_INT`, `PRF_FP`, `L1I_Cache`, `L1D_Cache_64`, `L2_Cache`, `Sv32_PTW`) built on `verif/common/` v2. Always invoke via `clean_dv_workflow.py` from designer sessions.
+  4. **Python `cocotb` + Verilator (`verif/cocotb/`, `./flow.py cocotb`):** `UART_AXI` (6/6) and `SPI_AXI` (5/5) using `cocotbext-axi` + continuous per-cycle AMBA AXI4 Section A3.2.1 stability monitor (`verif/cocotb/common/axi4_helpers.py`), installed in git-ignored `.venv-cocotb/`.
 * **DV Suite Capabilities & Simulation Commands:**
   ```bash
   # 0. RTL Lint (zero errors; verifies synthesis port list without -DSIMULATION)
   ./flow.py verilator lint
 
-  # 1. Tier 1 — SymbiYosys Formal Verification (7 suites, run locally outside sandbox)
-  ./flow.py sby                              # all 7 suites (bmc + prove + cover)
-  ./flow.py sby CSR_File TLB                 # specific suite(s)
+  # 1. SymbiYosys Formal Verification (13 suites, run locally outside sandbox)
+  ./flow.py sby                              # all 13 suites (bmc + prove + cover)
+  ./flow.py sby FetchBuffer ROB LSQ          # specific suite(s)
 
-  # 2. Tier 2 — System Simulation & In-Repo RV32IMFD+Sv32 ISS Differential Co-Sim (sandbox-safe)
+  # 2. System Simulation & In-Repo RV32IMFD+Sv32 ISS Differential Co-Sim (sandbox-safe)
   ./flow.py sys-sim --all-modes              # 33/33 tohost runs (fast, slow_wr, rand_bp)
   ./flow.py sys-sim --cosim --all-modes      # 33/33 lockstep RVFI <-> ISS co-sim runs
   ./flow.py sys-sim --cosim --random 10 --max-cycles 200000   # 10 seeded random RV32IMFD programs (>=50k retired insns)
   ./flow.py sys-sim tests/isa/11_sv32_vm.S --cosim --axi-mode rand_bp --vcd
 
-  # 3. Tier 3 — Lean Black-Box Unit C++ DV (9 datapath/cache/PTW units, sandbox-safe)
+  # 3. Black-Box Unit C++ DV (13 datapath/PRF/cache/PTW units, sandbox-safe)
   python3 .agents/skills/verilator-dv/scripts/dv_manager.py list
   python3 .agents/skills/verilator-dv/scripts/dv_manager.py run L2_Cache --seed 0x20261114 --trace --io-trace
   python3 .agents/skills/verilator-dv/scripts/dv_manager.py regress --all --num-seeds 10 --vcd-on-fail
   python3 .agents/skills/verilator-dv/scripts/dv_manager.py coverage --holes
 
-  # 4. Tier 4 — Python cocotb + Verilator Peripheral Suites (auto-uses .venv-cocotb, sandbox-safe)
+  # 4. Python cocotb + Verilator Peripheral Suites (auto-uses .venv-cocotb, sandbox-safe)
   ./flow.py cocotb --list
   ./flow.py cocotb                           # run UART_AXI + SPI_AXI with continuous AXI4 A3.2.1 monitor
   ./flow.py cocotb UART_AXI --seed 0x12345678 --waves -k loopback

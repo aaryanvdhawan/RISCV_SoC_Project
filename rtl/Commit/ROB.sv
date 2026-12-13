@@ -167,8 +167,9 @@ module ROB #(
     // 3. Branch Mispredict Early Flush Detection (EX Port 3)
     // ------------------------------------------------------------------------
     wire [IDX_W-1:0] wb_br_idx  = wb_alu_rob_idx[3*6 +: 6];
-    // Guard against stale/duplicate WB on already-completed or invalid entries
-    wire             wb_br_live = wb_alu_valid[3] && mem_valid[wb_br_idx] && !mem_ready[wb_br_idx];
+    // Guard against stale/duplicate WB on already-completed, invalid, or head-serialized entries
+    wire             wb_br_live = wb_alu_valid[3] && mem_valid[wb_br_idx] &&
+                                  !mem_ready[wb_br_idx] && !mem_is_serial[wb_br_idx];
 
     // ------------------------------------------------------------------------
     // 4. 4-Wide In-Order Commit, Trap, Replay & Serial Flush Decision (CM)
@@ -413,5 +414,39 @@ module ROB #(
             end
         end
     end
+
+`ifdef FORMAL
+    logic f_past_valid;
+    initial f_past_valid = 1'b0;
+    logic       f_prev_reset;
+    logic       f_prev_br_flush;
+    logic [5:0] f_prev_br_idx;
+
+    always @(posedge clk) begin
+        f_past_valid    <= 1'b1;
+        f_prev_reset    <= reset;
+        f_prev_br_flush <= br_flush_valid;
+        f_prev_br_idx   <= br_flush_rob_idx;
+
+        if (!f_past_valid) begin
+            assume(reset == 1'b1);
+        end
+        if (!reset) begin
+            assert(count_q <= DEPTH_U7);
+            assert(count_q[IDX_W-1:0] == (tail_q - head_q));
+            // Exact circular validity bitmap matches [head_q, head_q + count_q)
+            for (int i = 0; i < DEPTH; i++) begin
+                assert(mem_valid[i] == ({1'b0, (i[IDX_W-1:0] - head_q)} < count_q));
+            end
+            // Exact 1-cycle branch tail rollback verification
+            if (f_past_valid && f_prev_br_flush && !f_prev_reset) begin
+                assert(tail_q == (f_prev_br_idx + 6'd1));
+                assert(count_q >= 7'd1);
+                assert(mem_valid[f_prev_br_idx] == 1'b1);
+                assert(mem_ready[f_prev_br_idx] == 1'b1);
+            end
+        end
+    end
+`endif
 
 endmodule

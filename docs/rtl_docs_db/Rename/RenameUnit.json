@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Rename",
   "source_file": "rtl/Rename/RenameUnit.sv",
-  "file_sha256": "bb03a3e53c645c43876b2cd1b2804b5b995174b2b9681bcaf3ac7d0f15758279",
-  "module_sha256": "4c8aac4f6d442fbf377e390186f46a31c67920a37349f6bef6a38b1c4c45f2a9",
-  "last_updated": "2026-12-12 22:45 UTC",
+  "file_sha256": "f2212d7133a4c8dca1fb4165ad4c5382827ed3848bf16c0196d8b3b6c1727602",
+  "module_sha256": "b2f89aab64006a93b6df2129cef766c8d9c3abe03f8edd1c8025f9f108ba25d2",
+  "last_updated": "2026-12-12 23:31 UTC",
   "overview": "4-wide Out-of-Order register renaming unit (Stage 4: RN) implementing 32-entry INT (7-bit p0..p79) and FP (6-bit p0..p63) Speculative and Architected RATs, 6-pair intra-bundle RAW and WAW dependency bypass, 4-slot speculative branch checkpointing with older-checkpoint mask reclamation (stalling Rename when all 4 checkpoints are busy), and 64-slot circular-FIFO Free Lists (`48` initially free INT regs `p32..p79`, `32` initially free FP regs `p32..p63`) with `arch_fl_head` pointers for leak-proof 1-cycle branch mispredict and trap recovery.",
   "hierarchy": {
     "instantiated_by": [],
@@ -367,6 +367,6 @@
       "description": "On `reset`, both Speculative and Architected RATs map `r -> r` (`0..31`), INT Free List loads `p32..p79` at indices `0..47` (`spec/arch_head = 0`, `tail = 48`), FP Free List loads `p32..p63` at indices `0..31` (`spec/arch_head = 0`, `tail = 32`), and `ckpt_busy_q = 0`. Every cycle (`!reset`), `comm_valid[3:0]` updates `arch_int_rat`/`arch_fp_rat` in ascending lane order `0..3`, writes reclaimed `comm_prd_old` entries into `int_fl_mem`/`fp_fl_mem` starting at `fl_tail_q`, and advances both `fl_tail_q` and `arch_fl_head_q` by the committed write count. Speculative state updates with strict priority: (1) `trap_flush_valid`: copies `arch_*_rat_next` and `arch_*_fl_head_next` (including same-cycle commits) into speculative RAT/heads and clears `ckpt_busy_q <= 0`; (2) `br_resolve_valid && br_resolve_mispred`: restores speculative RAT and FL heads from `ckpt_*[br_resolve_ckpt_id]`, sets `ckpt_busy_q <= ckpt_older_mask[br_resolve_ckpt_id]` (preserving strictly older checkpoints while freeing the mispredicted branch and all younger checkpoints); (3) normal cycle: if `br_resolve_valid` (correct prediction), clears `br_resolve_ckpt_id` from `ckpt_busy_q` and all `ckpt_older_mask[*]`; if `rn_fire`, commits `int_rat_after[3]`/`fp_rat_after[3]`, `int_fl_head_after[3]`/`fp_fl_head_after[3]`, and newly allocated checkpoints."
     }
   ],
-  "documented_sha256": "4c8aac4f6d442fbf377e390186f46a31c67920a37349f6bef6a38b1c4c45f2a9",
+  "documented_sha256": "b2f89aab64006a93b6df2129cef766c8d9c3abe03f8edd1c8025f9f108ba25d2",
   "detailed_operation": "RenameUnit maps up to 4 decoded RV32IMFD instructions per cycle from architectural registers (`x0..x31`, `f0..f31`) to physical registers (`p0..p79` INT, `p0..p63` FP). On reset, architectural registers map 1:1 to `p0..p31`, while `p32..p79` (48 INT) and `p32..p63` (32 FP) populate 64-entry power-of-2 circular-FIFO Free Lists. During renaming, lanes 0..3 cascade combinationally so younger lanes observe older lanes' newly allocated `prd_new` for both source RAW reads and destination WAW `prd_old` chaining; INT writes to `x0` are suppressed (`p0` hardwired zero), whereas FP writes to `f0` allocate normally. Up to 4 branches in a single bundle allocate lowest-indexed free checkpoint slots from `ckpt_busy_q`, saving post-lane RAT and Free List heads (so `JAL`/`JALR` destination updates survive rollback) plus an `older_mask` tracking strictly older checkpoints; if insufficient Free List entries or checkpoints exist, `rn_ready` deasserts (`rn_out_valid = 4'b0`). At commit (`comm_valid[3:0]`), the Architected RAT updates in order, `comm_prd_old` returns to the Free List tail, and `arch_fl_head` advances in lockstep. On `trap_flush_valid`, speculative RAT and Free List heads restore from post-commit architectural state in 1 cycle; on `br_resolve_valid && br_resolve_mispred`, speculative state restores from `ckpt[br_resolve_ckpt_id]` and `ckpt_busy_q` resets to `ckpt_older_mask[br_resolve_ckpt_id]`."
 }

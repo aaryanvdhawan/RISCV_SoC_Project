@@ -180,4 +180,13 @@ module FetchBuffer #(
         end
     end
 
+`ifdef FORMAL
+    always @(posedge clk) begin
+        if (!reset) begin
+            assert(count_q <= DEPTH_U5);
+            assert(count_q[PTR_W-1:0] == (tail_q - head_q));
+        end
+    end
+`endif
+
 endmodule

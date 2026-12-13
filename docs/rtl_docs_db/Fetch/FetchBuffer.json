@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Fetch",
   "source_file": "rtl/Fetch/FetchBuffer.sv",
-  "file_sha256": "202034e401d277ab115b4d60bdad4e6aaeb585f7ba421a9e7038e56ffd31b160",
-  "module_sha256": "9306d722e67f3d49b0962bd6e10af96804ce367831b72327254a12fc337adbd0",
-  "last_updated": "2026-12-12 22:28 UTC",
+  "file_sha256": "202ee3cf4ccb7911d916425aa0b1a4013dffb1e9b2beb27f758f347f788ef7b8",
+  "module_sha256": "aeaa1230b0c3e310293024ac33ab315077eec84eaa4b15576a47663cf846d2ac",
+  "last_updated": "2026-12-12 23:31 UTC",
   "overview": "16-entry, 4-wide enqueue / 4-wide dequeue circular instruction fetch queue decoupling the IF1/IF2 speculative frontend (`L1I_Cache` + `BranchPredictor`) from the 4-wide Decode/Rename backend. Compacts masked 16-byte fetch packets into contiguous circular slots, preserves per-instruction PC, branch prediction metadata, GHR/RAS snapshots, and fetch exception state, guarantees loop-free backpressure via a registered `enq_ready` threshold (`count <= DEPTH - 4`), and supports 1-cycle synchronous `flush`.",
   "hierarchy": {
     "instantiated_by": [],
@@ -283,6 +283,6 @@
       "description": "Asserting either `reset` or `flush` clears `head_q`, `tail_q`, and `count_q` to `0` on the rising edge of `clk`, ignoring any concurrent `enq_valid` or `deq_ready_cnt` in that cycle. `fb_count = count_q`, `fb_empty = (count_q == 0)`, and `fb_full = (count_q == DEPTH)`."
     }
   ],
-  "documented_sha256": "9306d722e67f3d49b0962bd6e10af96804ce367831b72327254a12fc337adbd0",
+  "documented_sha256": "aeaa1230b0c3e310293024ac33ab315077eec84eaa4b15576a47663cf846d2ac",
   "detailed_operation": "FetchBuffer implements a 16-entry circular FIFO with 4-wide masked enqueue and 4-wide contiguous dequeue. On reset or synchronous `flush`, `head_q`, `tail_q`, and `count_q` reset to zero, `fb_empty = 1`, `fb_full = 0`, `enq_ready = 1`, and `deq_valid = 4'b0000`. During normal operation (`!reset && !flush`), `enq_ready` is high whenever `count_q <= DEPTH - 4` (12 for `DEPTH=16`). When `enq_valid && enq_ready`, valid instruction slots selected by `enq_mask[3:0]` are compacted in ascending slot order (0 to 3) starting at `tail_q`, assigning each slot its exact word PC `{enq_pc_base[31:4], s[1:0], 2'b00}` and instruction word `enq_fetch_line[s*32 +: 32]`. Branch prediction taken/type/target metadata attaches strictly to the slot matching `enq_pred_taken && (s == enq_pred_br_offset)`, while non-taken/other slots store `pred_taken = 0`, `pred_br_type = 0`, and sequential fall-through `slot_pc + 4`. Pre-block GHR/RAS snapshots and fetch exception flags/causes propagate to all enqueued slots. On the dequeue side, lanes 0..3 present entries `head_q + 0..3` combinationally with `deq_valid[k] = (count_q > k)` (invalid lanes forced to zero), and `min(deq_ready_cnt, 4, count_q)` entries pop at each rising clock edge simultaneously with any accepted enqueue."
 }

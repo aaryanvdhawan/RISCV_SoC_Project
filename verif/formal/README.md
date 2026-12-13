@@ -1,24 +1,40 @@
 # Formal Verification (`verif/formal/`)
 
-SymbiYosys (`sby` + `z3`) formal verification suites organized in per-unit folders (`verif/formal/<Module>/`).
+SymbiYosys (`sby` + `z3`/`bitwuzla`) formal verification suites organized in per-unit folders (`verif/formal/<Module>/`).
 
-## Suites
+We choose formal verification whenever it delivers the highest coverage and efficiency for a unit's structure — specifically control-, arbiter-, CSR-, timer-, CAM-, queue-, renaming-, commit-, and ordering-centric modules where exhaustive SMT proofs (`bmc`, `prove`, `cover`) outperform directed/random C++ simulation.
 
-| Suite | Target | Tasks | Status | Key Properties |
-| :--- | :--- | :--- | :---: | :--- |
-| `verif/formal/AXI_Interconnect/AXI_Interconnect.sby` | `rtl/Top_Level/AXI_Interconnect.sv` | `bmc`, `prove`, `cover` | **PASS** | No double-grant (AR/R/AW/W/B), `DECERR` (`2'b11`) on all unmapped & BootROM-write accesses across 8 slaves, address decode soundness, read-only protection |
-| `verif/formal/PLIC_AXI/PLIC_AXI.sby` | `rtl/Top_Level/PLIC_AXI.sv` | `bmc`, `prove`, `cover` | **PASS** | Gateway mutual exclusion (`!(pending && in_flight)`), claim ID bounds, enable/threshold masking, AXI4 `rdata`/`bresp` stability under stall |
-| `verif/formal/GPIO_AXI/GPIO_AXI.sby` | `rtl/Top_Level/GPIO_AXI.sv` | `bmc`, `prove`, `cover` | **PASS** | Reset clears outputs/IRQs, AXI4 channel mutual exclusion & `OKAY` response, zero-strobe write filtering, 2-FF input sync & W1C vs. edge race, RO `DATA_IN` |
+## Suites (13 Active — All PASS)
 
-## Running Locally (Outside Sandbox with Nix `sby` + `z3`)
+| Suite | Target | Solver | Tasks | Status | Key Properties |
+| :--- | :--- | :---: | :--- | :---: | :--- |
+| `AXI_Interconnect` | `rtl/Top_Level/AXI_Interconnect.sv` | `z3` | `bmc`, `prove`, `cover` | **PASS** | No double-grant (AR/R/AW/W/B), `DECERR` (`2'b11`) on all unmapped & BootROM-write accesses across 8 slaves, address decode soundness, read-only protection |
+| `PLIC_AXI` | `rtl/Top_Level/PLIC_AXI.sv` | `z3` | `bmc`, `prove`, `cover` | **PASS** | Gateway mutual exclusion (`!(pending && in_flight)`), claim ID bounds, enable/threshold masking, AXI4 `rdata`/`bresp` stability under stall |
+| `GPIO_AXI` | `rtl/Top_Level/GPIO_AXI.sv` | `z3` | `bmc`, `prove`, `cover` | **PASS** | Reset clears outputs/IRQs, AXI4 channel mutual exclusion & `OKAY` response, zero-strobe write filtering, 2-FF input sync & W1C vs. edge race, RO `DATA_IN` |
+| `CLINT_AXI` | `rtl/Top_Level/CLINT_AXI.sv` | `z3` | `bmc`, `prove`, `cover` | **PASS** | 64-bit `mtime` monotonicity, `msip`/`mtip` generation, AXI4 read/write strobe & alignment safety |
+| `Timer_AXI` | `rtl/Top_Level/Timer_AXI.sv` | `z3` | `bmc`, `prove`, `cover` | **PASS** | Counter/compare match, prescaler & auto-reload invariants, W1C IRQ clearing, AXI4 protocol safety |
+| `CSR_File` | `rtl/Top_Level/CSR_File.sv` | `z3` | `bmc`, `prove`, `cover` | **PASS** | Privilege-level access checks (`M`/`S`/`U`), `mstatus`/`sstatus` shadowing, `fcsr`/`frm`/`fflags` sync, trap/MRET/SRET state transitions |
+| `TLB` | `rtl/Memory/TLB.sv` | `z3` | `itlb_*`, `dtlb_*` (`bmc`/`prove`/`cover`) | **PASS** | Bare-mode bypass, 4 KB / 4 MB superpage match, ASID/Global (`G`) filtering, `Svade` permission/`A`/`D` checks (`SUM`/`MXR`/`MPRV`), all 4 `SFENCE.VMA` modes |
+| `FetchBuffer` | `rtl/Fetch/FetchBuffer.sv` | `bitwuzla` | `bmc`, `prove`, `cover` | **PASS** | Registered `enq_ready`, contiguous `deq_valid` & zeroed invalid lanes, exact count conservation across 4-wide masked enq/deq, flush clear, end-to-end arbitrary tracked-item data integrity |
+| `BranchPredictor` | `rtl/Fetch/BranchPredictor.sv` | `bitwuzla` | `bmc`, `prove`, `cover` | **PASS** | 4-wide `pred_valid_mask` clipping, earliest-slot 2-way BTB priority, never-taken miss non-allocation, immediate post-update hit/target, 1-cycle mispredict checkpoint & trap committed GHR/RAS recovery |
+| `RenameUnit` | `rtl/Rename/RenameUnit.sv` | `bitwuzla` | `bmc`, `cover` | **PASS** | Exact 80 INT / 64 FP physical register conservation (zero leaks) against shadow ROB, `x0 == p0`, 6-pair intra-bundle RAW/WAW bypass, nested checkpoint & 1-cycle trap recovery |
+| `ROB` | `rtl/Commit/ROB.sv` | `bitwuzla` | `bmc`, `prove`, `cover` | **PASS** | Full 64-entry circular bitmap invariant, head priority (`IRQ > Sync Exc > Replay > Commit`), flush mutual exclusion, head-only serialization, 1-cycle branch tail rollback |
+| `IssueQueue` | `rtl/Issue/IssueQueue.sv` | `bitwuzla` | `bmc`, `prove`, `cover` | **PASS** | `age_q` strict total order (irreflexive, antisymmetric, transitive), oldest-first multi-port pick, per-class FU resource-count gating, `bmask` squash & clear propagation |
+| `LSQ` | `rtl/Memory/LSQ.sv` | `bitwuzla` | `bmc`, `cover` | **PASS** | Circular LQ & 3-pointer SQ bitmap invariants, committed-store survival across `flush_all`/mispredict, store-to-load forwarding vs. partial-overlap stall, replay trigger, ROB-head MMIO serialization |
+
+## Authoring Tips (Multi-Port Arrays & k-Induction)
+
+- **Flatten small multi-port arrays:** For queues, CAMs, RATs, and multi-port tables, add `memory_map` and `opt -fast` after `prep -top <Top>` and use `smtbmc bitwuzla`. This avoids exponential SMT `Array` `store`/`select` splitting in `z3` and prevents false Yosys `write_smt2` `$mem_v2` cell-level logic loops.
+- **k-Induction (`prove`) pre-state sync:** Any `` `ifdef FORMAL `` block inside a DUT that tracks `f_past_valid` must include `if (!f_past_valid) assume(reset == 1'b1);` and gate pure state invariants on `if (!reset)` directly (reserving `f_past_valid` for 1-cycle `f_prev_*` transition assertions).
+
+## Running Locally (Outside Sandbox with Nix `sby` + `z3`/`bitwuzla`)
 
 ```bash
-./flow.py sby                                  # Run all formal suites
-./flow.py sby AXI_Interconnect GPIO_AXI        # Run specific suite(s)
+./flow.py sby                                  # Run all 13 formal suites
+./flow.py sby FetchBuffer IssueQueue ROB       # Run specific suite(s)
+./flow.py sby ROB BranchPredictor -t prove     # Run specific task(s)
 
 # Or invoke SymbiYosys directly:
 source env.sh
-sby -f verif/formal/AXI_Interconnect/AXI_Interconnect.sby
-sby -f verif/formal/PLIC_AXI/PLIC_AXI.sby
-sby -f verif/formal/GPIO_AXI/GPIO_AXI.sby
+sby -f verif/formal/ROB/ROB.sby
 ```

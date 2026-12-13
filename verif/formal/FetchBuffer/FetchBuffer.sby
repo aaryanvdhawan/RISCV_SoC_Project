@@ -1,0 +1,28 @@
+[tasks]
+bmc
+prove
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 8
+prove: mode prove
+prove: depth 2
+cover: mode cover
+cover: depth 8
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+read -formal -DFORMAL FetchBuffer.sv
+bmc: read -formal -DFORMAL -DBMC FetchBuffer_formal.sv
+prove: read -formal -DFORMAL FetchBuffer_formal.sv
+cover: read -formal -DFORMAL -DBMC FetchBuffer_formal.sv
+prep -top FetchBuffer_formal
+memory_map
+opt -fast
+
+[files]
+rtl/Fetch/FetchBuffer.sv
+verif/formal/FetchBuffer/FetchBuffer_formal.sv
