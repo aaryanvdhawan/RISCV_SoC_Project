@@ -9,6 +9,8 @@ SUBCOMMANDS & ARGUMENTS
 Subcommands:
   librelane <files...> [opts]  Invoke the LibreLane ASIC implementation flow
                                (forwards all arguments to scripts/run_librelane.py).
+  batch [mods...] [opts]       Run multiple LibreLane module flows in parallel with a
+                               live progress tracker & PPA table (scripts/run_librelane_batch.py).
   <verilog_file> [opts]        Shorthand: passing a .sv/.v file directly routes
                                to the 'librelane' subcommand automatically.
   verilator [opts]             Run Verilator simulation (VCD enabled by default),
@@ -64,6 +66,7 @@ EXAMPLE CLI USAGE
 ================================================================================
 """
 
+import shutil
 import sys
 import subprocess
 from pathlib import Path
@@ -83,6 +86,7 @@ RISC-V SoC ASIC Flow Manager
 ============================
 Usage:
   ./flow.py librelane <verilog_file(s)> [options]
+  ./flow.py batch [modules...] [--preset phase4] [-j 4] [options]  (parallel LibreLane dispatcher)
   ./flow.py <verilog_file> [options]                (shorthand for librelane)
   ./flow.py verilator <module|tb.sv> [options]      (simulate with VCD waveform dump, DV, or lint)
   ./flow.py sys-sim [tests...] [options]            (run .S/.hex system simulation via tohost)
@@ -123,6 +127,13 @@ LibreLane Examples:
 def main():
     env = setup_environment(PROJECT_ROOT)
 
+    # If the user's shell auto-activated .venv-cocotb, don't forward its python3
+    # (which lacks system/Nix packages like pyyaml) to subcommands.
+    cocotb_venv = Path(env.get("COCOTB_VENV", str(PROJECT_ROOT / ".venv-cocotb"))).resolve()
+    py_exe = sys.executable
+    if Path(sys.prefix).resolve() == cocotb_venv:
+        py_exe = shutil.which("python3", path=env.get("PATH", "")) or "/usr/bin/python3"
+
     if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
         print_help()
         sys.exit(0)
@@ -131,6 +142,7 @@ def main():
     args = sys.argv[2:]
 
     librelane_script = SCRIPTS_DIR / "run_librelane.py"
+    batch_script = SCRIPTS_DIR / "run_librelane_batch.py"
     pathfinder_script = SCRIPTS_DIR / "setup_sv_pathfinder.py"
     verilator_script = SCRIPTS_DIR / "run_verilator.py"
     sys_sim_script = SCRIPTS_DIR / "run_sys_sim.py"
@@ -139,29 +151,32 @@ def main():
     openram_script = SCRIPTS_DIR / "run_openram.py"
 
     if cmd == "librelane":
-        proc = subprocess.run([sys.executable, str(librelane_script)] + args, env=env)
+        proc = subprocess.run([py_exe, str(librelane_script)] + args, env=env)
+        sys.exit(proc.returncode)
+    elif cmd in ("batch", "parallel"):
+        proc = subprocess.run([py_exe, str(batch_script)] + args, env=env)
         sys.exit(proc.returncode)
     elif cmd in ("pathfinder", "ide"):
-        proc = subprocess.run([sys.executable, str(pathfinder_script)] + args, env=env)
+        proc = subprocess.run([py_exe, str(pathfinder_script)] + args, env=env)
         sys.exit(proc.returncode)
     elif cmd == "verilator":
-        proc = subprocess.run([sys.executable, str(verilator_script)] + args, env=env)
+        proc = subprocess.run([py_exe, str(verilator_script)] + args, env=env)
         sys.exit(proc.returncode)
     elif cmd == "sys-sim":
-        proc = subprocess.run([sys.executable, str(sys_sim_script)] + args, env=env)
+        proc = subprocess.run([py_exe, str(sys_sim_script)] + args, env=env)
         sys.exit(proc.returncode)
     elif cmd in ("sby", "formal"):
-        proc = subprocess.run([sys.executable, str(sby_script)] + args, env=env)
+        proc = subprocess.run([py_exe, str(sby_script)] + args, env=env)
         sys.exit(proc.returncode)
     elif cmd == "cocotb":
-        proc = subprocess.run([sys.executable, str(cocotb_script)] + args, env=env)
+        proc = subprocess.run([py_exe, str(cocotb_script)] + args, env=env)
         sys.exit(proc.returncode)
     elif cmd == "openram":
-        proc = subprocess.run([sys.executable, str(openram_script)] + args, env=env)
+        proc = subprocess.run([py_exe, str(openram_script)] + args, env=env)
         sys.exit(proc.returncode)
     elif cmd.endswith(".sv") or cmd.endswith(".v") or "/" in cmd or "\\" in cmd:
         # Shorthand: ./flow.py rtl/Execute/ALU.sv -> forwards directly to librelane
-        proc = subprocess.run([sys.executable, str(librelane_script), cmd] + args, env=env)
+        proc = subprocess.run([py_exe, str(librelane_script), cmd] + args, env=env)
         sys.exit(proc.returncode)
     else:
         print(f"Unknown subcommand or file: '{cmd}'")

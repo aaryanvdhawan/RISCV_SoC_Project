@@ -1,38 +1,39 @@
 `timescale 1ns/1ps
 // ============================================================================
-// PRF_INT.sv — 80-Entry, 32-Bit Integer Physical Register File (12R / 7W)
+// PRF_INT.sv — 80-Entry, 32-Bit Integer Physical Register File (16R / 10W)
 // ============================================================================
 // Stage 7 (RR) / Stage 9 (WB) integer operand storage for the 4-wide, 10-stage
 // Out-of-Order RV32IMFD core:
 //   - 80 x 32-bit entries (`p0` hardwired to 32'b0; `p1..p79` writable).
-//   - 2-copy replicated storage banks (`bank_a` serves read ports 0..5 for
-//     ALU0..ALU2; `bank_b` serves read ports 6..11 for ALU3..ALU4, RV32M launch,
-//     and LSU) to halve read-mux fanout for 100 MHz Sky130 timing closure.
-//   - 7 concurrent write ports (`ALU0..ALU4`, `RV32M` arbiter, `LSU` load).
+//   - 2-copy replicated storage banks (`bank_a` serves read ports 0..7;
+//     `bank_b` serves read ports 8..15) to halve read-mux fanout for 100 MHz
+//     Sky130 timing closure.
+//   - 16 combinational read ports (10x IQ_INT, 2x LSU, 2x FP_INT, 2x ROB serial)
+//     and 10 synchronous write ports (5x ALU, 1x RV32M, 2x FP->INT, 1x LSU, 1x CSR).
 //   - Same-cycle write-to-read bypass forwarding (highest write port index wins
 //     on same-cycle write address collision; writes to p0 or >= ENTRIES ignored).
 // ============================================================================
 
 module PRF_INT #(
     parameter int ENTRIES         = 80, // Physical integer register count (p0..p79)
-    parameter int NUM_READ_PORTS  = 12, // 5x ALU/RV32M (10R) + 1x LSU (2R)
-    parameter int NUM_WRITE_PORTS = 7   // 5x ALU + 1x RV32M + 1x LSU load
+    parameter int NUM_READ_PORTS  = 16, // 5x ALU/RV32M (10R) + LSU (2R) + FP_INT (2R) + ROB serial (2R)
+    parameter int NUM_WRITE_PORTS = 10  // 5x ALU + 1x RV32M + 2x FP->INT + 1x LSU load + 1x CSR
 ) (
     input  logic                             clk,   // System clock
     input  logic                             reset, // Synchronous active-high reset (clears p1..p79 to 0)
 
-    // --- 12 Combinational Read Ports (port r at [r*W +: W]) ---
-    input  logic [NUM_READ_PORTS*7-1:0]      raddr, // 12 x 7-bit physical register read addresses
-    output logic [NUM_READ_PORTS*32-1:0]     rdata, // 12 x 32-bit read data (with same-cycle WB bypass)
+    // --- 16 Combinational Read Ports (port r at [r*W +: W]) ---
+    input  logic [NUM_READ_PORTS*7-1:0]      raddr, // 16 x 7-bit physical register read addresses
+    output logic [NUM_READ_PORTS*32-1:0]     rdata, // 16 x 32-bit read data (with same-cycle WB bypass)
 
-    // --- 7 Synchronous Write Ports (port w at [w*W +: W]) ---
-    input  logic [NUM_WRITE_PORTS-1:0]       we,    // 7 x 1-bit write enables
-    input  logic [NUM_WRITE_PORTS*7-1:0]     waddr, // 7 x 7-bit physical register write addresses
-    input  logic [NUM_WRITE_PORTS*32-1:0]    wdata  // 7 x 32-bit write data
+    // --- 10 Synchronous Write Ports (port w at [w*W +: W]) ---
+    input  logic [NUM_WRITE_PORTS-1:0]       we,    // 10 x 1-bit write enables
+    input  logic [NUM_WRITE_PORTS*7-1:0]     waddr, // 10 x 7-bit physical register write addresses
+    input  logic [NUM_WRITE_PORTS*32-1:0]    wdata  // 10 x 32-bit write data
 );
 
     localparam int TAG_W  = 7;                    // 7-bit physical register tag width
-    localparam int BANK_B = NUM_READ_PORTS / 2;   // Split read ports evenly across replicated banks (6 + 6)
+    localparam int BANK_B = NUM_READ_PORTS / 2;   // Split read ports evenly across replicated banks (8 + 8)
 
     // Replicated register banks (both receive identical writes; p0 is hardwired 0)
     logic [31:0] bank_a [1:ENTRIES-1];

@@ -401,12 +401,15 @@ def _default_sram_floorplan(
       - sky130_sram_704b_1rw_88x64    : 675.420 x 244.675 um
     """
     if design_name in ("L1I_Cache", "L1I_Cache_PD"):
+        # Phase 4A 4 KB 128-bit VIPT L1I: 4x 1KB (64x128) data macros (541.88 x 324.82 um each)
         return (
-            [0.0, 0.0, 760.0, 560.0],
+            [0.0, 0.0, 1260.0, 1020.0],
             {
-                "sky130_sram_512b_1rw_32x128": {
-                    "gen_way[0].u_data_sram.u_sram_macro": {"location": [30.0, 320.0], "orientation": "N"},
-                    "gen_way[1].u_data_sram.u_sram_macro": {"location": [410.0, 320.0], "orientation": "N"},
+                "sky130_sram_1kbyte_1rw_64x128": {
+                    "gen_way[0].u_data_sram_lo.u_sram_macro": {"location": [40.0, 40.0], "orientation": "N"},
+                    "gen_way[0].u_data_sram_hi.u_sram_macro": {"location": [670.0, 40.0], "orientation": "N"},
+                    "gen_way[1].u_data_sram_lo.u_sram_macro": {"location": [40.0, 655.0], "orientation": "N"},
+                    "gen_way[1].u_data_sram_hi.u_sram_macro": {"location": [670.0, 655.0], "orientation": "N"},
                 }
             },
         )

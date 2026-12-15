@@ -27,7 +27,7 @@ module IssueQueue #(
     parameter int DEPTH      = 20, // Number of IQ entries (20=INT, 16=FP, 12=MEM)
     parameter int DISPATCH_W = 4,  // Max entries dispatched per cycle (4=INT, 2=FP/MEM)
     parameter int ISSUE_W    = 5,  // Max entries issued per cycle (5=INT, 2=FP, 1=MEM)
-    parameter int NUM_WAKEUP = 9,  // Number of CDB wakeup broadcast ports
+    parameter int NUM_WAKEUP = 10, // Number of CDB wakeup broadcast ports
     parameter int TAG_W      = 7,  // Physical register tag width (7b INT / zero-ext FP)
     parameter int PAYLOAD_W  = 32  // Opaque micro-op control payload width per entry
 ) (
