@@ -8,7 +8,12 @@
   "last_updated": "2026-12-12 23:08 UTC",
   "overview": "Decomposed Out-of-Order Floating-Point Execution Cluster (Stage 8 EX -> Stage 9 WB) instantiating 3x `ACU_Core`, 2x `FMA_Core`, and 2x `DIV_SQRT_Core` (7 concurrent IEEE-754 RV32F/D subcores) behind an asymmetric 2-wide issue interface (Port 0: 3R FMA/ACU/DIV; Port 1: 2R ACU/DIV), independent per-subcore OoO shims (`FP_IDLE -> FP_LAUNCH -> FP_BUSY -> FP_SKID`) with branch-mask kill-on-completion, and a 7->2 fixed-priority FP CDB writeback arbiter (`DIV_SQRT > FMA > ACU`).",
   "hierarchy": {
-    "instantiated_by": [],
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_Core",
+        "instance_name": "u_fp_exec"
+      }
+    ],
     "submodules": [
       {
         "module_type": "DIV_SQRT_Core",

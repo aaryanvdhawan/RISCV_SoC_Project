@@ -8,7 +8,12 @@
   "last_updated": "2026-12-12 22:45 UTC",
   "overview": "64-entry, 64-bit Floating-Point Physical Register File (`6R / 3W`) for Stage 7 (RR) and Stage 9 (WB) of the 4-wide, 10-stage OoO core. Stores full 64-bit IEEE-754 double / NaN-boxed single-precision operands across writable registers `p0..p63` (`f0` is writable, unlike INT `x0`), serving asymmetric 2-wide FP issue (`3R + 2R`) plus dedicated LSU FP store read (`1R`) and `2x FP_ExecCluster + 1x LSU FP load` write ports with same-cycle write-to-read bypass.",
   "hierarchy": {
-    "instantiated_by": [],
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_Core",
+        "instance_name": "u_prf_fp"
+      }
+    ],
     "submodules": []
   },
   "parameters": [

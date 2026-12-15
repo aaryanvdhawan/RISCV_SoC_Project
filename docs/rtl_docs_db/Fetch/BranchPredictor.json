@@ -8,7 +8,12 @@
   "last_updated": "2026-12-12 23:31 UTC",
   "overview": "4-wide fetch-block speculative branch predictor combining a 128-entry 2-way set-associative Branch Target Buffer (BTB, 64 sets x 2 ways with 1-bit PLRU), a 1024-entry Gshare Pattern History Table (256 rows x 4 slots x 2-bit saturating counters read in parallel with BTB), and an 8-entry circular Return Address Stack (RAS) per hart. Supports 1-cycle branch mispredict recovery via a 4-slot checkpoint table (or direct pre-branch state rollback) and precise trap recovery from committed GHR/RAS state, with `NUM_HARTS` parameterized for Phase 5 SMT.",
   "hierarchy": {
-    "instantiated_by": [],
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_Core",
+        "instance_name": "u_branch_predictor"
+      }
+    ],
     "submodules": []
   },
   "parameters": [

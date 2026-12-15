@@ -202,31 +202,40 @@ int main(int argc, char** argv) {
         sim.cycle++;
 
         if (enable_cosim && dut->rvfi_valid) {
-            dv::iss::RvfiCommit dut_c{};
-            dut_c.hart_id     = static_cast<uint8_t>(dut->rvfi_hart_id);
-            dut_c.order       = static_cast<uint64_t>(dut->rvfi_order);
-            dut_c.insn        = static_cast<uint32_t>(dut->rvfi_insn);
-            dut_c.trap        = (dut->rvfi_trap != 0);
-            dut_c.trap_cause  = static_cast<uint32_t>(dut->rvfi_trap_cause);
-            dut_c.mode        = static_cast<uint8_t>(dut->rvfi_mode);
-            dut_c.pc_rdata    = static_cast<uint32_t>(dut->rvfi_pc_rdata);
-            dut_c.pc_wdata    = static_cast<uint32_t>(dut->rvfi_pc_wdata);
-            dut_c.rd_addr     = static_cast<uint8_t>(dut->rvfi_rd_addr);
-            dut_c.rd_wdata    = static_cast<uint64_t>(dut->rvfi_rd_wdata);
-            dut_c.rd_is_fp    = (dut->rvfi_rd_is_fp != 0);
-            dut_c.mem_addr    = static_cast<uint32_t>(dut->rvfi_mem_addr);
-            dut_c.mem_rmask   = static_cast<uint8_t>(dut->rvfi_mem_rmask);
-            dut_c.mem_wmask   = static_cast<uint8_t>(dut->rvfi_mem_wmask);
-            dut_c.mem_rdata   = static_cast<uint64_t>(dut->rvfi_mem_rdata);
-            dut_c.mem_wdata   = static_cast<uint64_t>(dut->rvfi_mem_wdata);
-            dut_c.csr_mstatus = static_cast<uint32_t>(dut->rvfi_csr_mstatus);
-            dut_c.csr_fflags  = static_cast<uint8_t>(dut->rvfi_csr_fflags);
-            dut_c.csr_satp    = static_cast<uint32_t>(dut->rvfi_csr_satp);
+            constexpr int RVFI_NRET = 4;
+            for (int k = 0; k < RVFI_NRET; ++k) {
+                if (((dut->rvfi_valid >> k) & 1U) == 0U) continue;
+                dv::iss::RvfiCommit dut_c{};
+                dut_c.hart_id     = static_cast<uint8_t>((dut->rvfi_hart_id >> (k * 4)) & 0xFU);
+                dut_c.order       = (static_cast<uint64_t>(dut->rvfi_order[2 * k + 1]) << 32) |
+                                    static_cast<uint64_t>(dut->rvfi_order[2 * k]);
+                dut_c.insn        = static_cast<uint32_t>(dut->rvfi_insn[k]);
+                dut_c.trap        = (((dut->rvfi_trap >> k) & 1U) != 0U);
+                dut_c.trap_cause  = static_cast<uint32_t>(dut->rvfi_trap_cause[k]);
+                dut_c.mode        = static_cast<uint8_t>((dut->rvfi_mode >> (k * 2)) & 0x3U);
+                dut_c.pc_rdata    = static_cast<uint32_t>(dut->rvfi_pc_rdata[k]);
+                dut_c.pc_wdata    = static_cast<uint32_t>(dut->rvfi_pc_wdata[k]);
+                dut_c.rd_addr     = static_cast<uint8_t>((dut->rvfi_rd_addr >> (k * 5)) & 0x1FU);
+                dut_c.rd_wdata    = (static_cast<uint64_t>(dut->rvfi_rd_wdata[2 * k + 1]) << 32) |
+                                    static_cast<uint64_t>(dut->rvfi_rd_wdata[2 * k]);
+                dut_c.rd_is_fp    = (((dut->rvfi_rd_is_fp >> k) & 1U) != 0U);
+                dut_c.mem_addr    = static_cast<uint32_t>(dut->rvfi_mem_addr[k]);
+                dut_c.mem_rmask   = static_cast<uint8_t>((dut->rvfi_mem_rmask >> (k * 8)) & 0xFFU);
+                dut_c.mem_wmask   = static_cast<uint8_t>((dut->rvfi_mem_wmask >> (k * 8)) & 0xFFU);
+                dut_c.mem_rdata   = (static_cast<uint64_t>(dut->rvfi_mem_rdata[2 * k + 1]) << 32) |
+                                    static_cast<uint64_t>(dut->rvfi_mem_rdata[2 * k]);
+                dut_c.mem_wdata   = (static_cast<uint64_t>(dut->rvfi_mem_wdata[2 * k + 1]) << 32) |
+                                    static_cast<uint64_t>(dut->rvfi_mem_wdata[2 * k]);
+                dut_c.csr_mstatus = static_cast<uint32_t>(dut->rvfi_csr_mstatus[k]);
+                dut_c.csr_fflags  = static_cast<uint8_t>((dut->rvfi_csr_fflags >> (k * 5)) & 0x1FU);
+                dut_c.csr_satp    = static_cast<uint32_t>(dut->rvfi_csr_satp[k]);
 
-            dv::iss::RvfiCommit exp_c = iss.step(dut_c.hart_id, dut_c);
-            cosim_err = dv::iss::Rv32Iss::compare(sim.cycle, dut_c, exp_c);
+                dv::iss::RvfiCommit exp_c = iss.step(dut_c.hart_id, dut_c);
+                cosim_err = dv::iss::Rv32Iss::compare(sim.cycle, dut_c, exp_c);
+                if (!cosim_err.empty()) break;
+                retired_insns++;
+            }
             if (!cosim_err.empty()) break;
-            retired_insns++;
         }
 
         if (tohost_hit) break;

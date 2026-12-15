@@ -8,12 +8,7 @@
   "last_updated": "2026-12-06 04:15 UTC",
   "overview": "Top-level IEEE-754 Single-precision (RV32F) and Double-precision (RV32D) Floating-Point Unit in the processor's Execute (EX) stage. Unpacks and validates incoming 64-bit operands, resolves the rounding mode, and coordinates execution across three specialized sub-cores (ACU_Core, FMA_Core, and DIV_SQRT_Core) via a 4-state FSM while stalling the pipeline until results are ready.",
   "hierarchy": {
-    "instantiated_by": [
-      {
-        "parent_module": "RISCV_Core",
-        "instance_name": "fpu_unit"
-      }
-    ],
+    "instantiated_by": [],
     "submodules": [
       {
         "module_type": "ACU_Core",

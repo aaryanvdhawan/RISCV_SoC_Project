@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Memory",
   "source_file": "rtl/Memory/L2_Cache.sv",
-  "file_sha256": "67c1c2dc9723857997ef2fbc64fcb086f84a687d4c24d3478105409d0de9f620",
-  "module_sha256": "cf5998331154a85d81534aa85d0e85d83ef9dc7813bbf1928a0986393d964f37",
-  "last_updated": "2026-12-10 02:37 UTC",
+  "file_sha256": "4505366c1caf5e5a6e7c01e1f1176eb0ea1229565e8b31d51d47f5fab20f30ac",
+  "module_sha256": "59239058c269c79b7af3d13f14e10c6797253d3119582b485eaedcd7911389d4",
+  "last_updated": "2026-12-15 02:46 UTC",
   "overview": "16 KB 4-way set-associative Unified Physically-Indexed Physically-Tagged (PIPT) write-back L2 cache with OpenRAM-backed data and tag arrays, 3-bit tree-PLRU replacement, a decoupled 1-entry 128-bit dirty Victim Buffer with read priority and same-address coherency guard, an optional Hardware One-Block-Lookahead (OBL) Tagged Prefetcher clamped to 4 KB physical page boundaries, and a Phase 5 dual-core snoop invalidation hook. Exposes a 64-bit AXI4 slave port toward AXI_Interconnect and a parameterized 32-bit (default) or 64-bit AXI4 master port toward external main memory.",
   "hierarchy": {
     "instantiated_by": [
@@ -157,6 +157,13 @@
       "description": "Synchronous active-high reset; clears all valid/dirty/prefetched/PLRU metadata, victim buffer, and FSMs."
     },
     {
+      "name": "s_axi_arid",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Core-side AXI4 2-bit read transaction ID latched on AR handshake (supports L1D 4-entry MSHR tagging)."
+    },
+    {
       "name": "s_axi_araddr",
       "direction": "input",
       "type": "logic",
@@ -183,6 +190,13 @@
       "type": "logic",
       "width": "1",
       "description": "Core-side AXI4 read address ready; high in S_IDLE when no snoop invalidation is pending."
+    },
+    {
+      "name": "s_axi_rid",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Core-side AXI4 2-bit read response transaction ID echoing the latched s_axi_arid on R beats."
     },
     {
       "name": "s_axi_rdata",
@@ -645,5 +659,5 @@
       "description": "Dirty evictions are buffered in a 1-entry 128-bit Victim Buffer that drains over m_axi_aw/w/b concurrently with demand refills on m_axi_ar/r. A same-address coherency guard (vb_addr_conflict = vb_valid && vb_addr == req_line_addr) stalls S_MISS_PREP until the Victim Buffer finishes draining to DRAM, guaranteeing read-after-eviction consistency."
     }
   ],
-  "documented_sha256": "cf5998331154a85d81534aa85d0e85d83ef9dc7813bbf1928a0986393d964f37"
+  "documented_sha256": "59239058c269c79b7af3d13f14e10c6797253d3119582b485eaedcd7911389d4"
 }

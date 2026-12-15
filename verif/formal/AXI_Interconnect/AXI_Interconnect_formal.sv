@@ -26,6 +26,7 @@ module AXI_Interconnect_formal (
     input logic        ptw_rready,
 
     // Unconstrained Master L1D inputs (AR/R/AW/W/B)
+    input logic [1:0]  l1d_arid,
     input logic [31:0] l1d_araddr,
     input logic [7:0]  l1d_arlen,
     input logic        l1d_arvalid,
@@ -167,6 +168,8 @@ module AXI_Interconnect_formal (
 
     logic [31:0] s_mainmem_araddr, s_mainmem_awaddr;
     logic [63:0] s_mainmem_wdata;
+    logic [1:0]  m_l1d_rid;
+    logic [1:0]  s_mainmem_arid;
     logic [7:0]  s_mainmem_arlen, s_mainmem_awlen;
     logic [7:0]  s_mainmem_wstrb;
     logic        s_mainmem_arvalid, s_mainmem_rready, s_mainmem_awvalid, s_mainmem_wlast, s_mainmem_wvalid, s_mainmem_bready;
@@ -203,10 +206,12 @@ module AXI_Interconnect_formal (
         .m_ptw_bresp       (m_ptw_bresp),
         .m_ptw_bvalid      (m_ptw_bvalid),
 
+        .m_l1d_arid        (l1d_arid),
         .m_l1d_araddr      (l1d_araddr),
         .m_l1d_arlen       (l1d_arlen),
         .m_l1d_arvalid     (l1d_arvalid),
         .m_l1d_arready     (m_l1d_arready),
+        .m_l1d_rid         (m_l1d_rid),
         .m_l1d_rdata       (m_l1d_rdata),
         .m_l1d_rlast       (m_l1d_rlast),
         .m_l1d_rvalid      (m_l1d_rvalid),
@@ -375,10 +380,12 @@ module AXI_Interconnect_formal (
         .s_spi_bvalid      (spi_bvalid),
         .s_spi_bready      (s_spi_bready),
 
+        .s_mainmem_arid    (s_mainmem_arid),
         .s_mainmem_araddr  (s_mainmem_araddr),
         .s_mainmem_arlen   (s_mainmem_arlen),
         .s_mainmem_arvalid (s_mainmem_arvalid),
         .s_mainmem_arready (mainmem_arready),
+        .s_mainmem_rid     (s_mainmem_arid),
         .s_mainmem_rdata   (mainmem_rdata),
         .s_mainmem_rlast   (mainmem_rlast),
         .s_mainmem_rvalid  (mainmem_rvalid),

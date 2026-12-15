@@ -62,7 +62,7 @@ module CSR_File #(
     // -------------------------------------------------------------------------
     // Performance Counters & External Time
     // -------------------------------------------------------------------------
-    input  logic        instret_inc,     // Increment 64-bit minstret on retiring instruction
+    input  logic [2:0]  instret_inc,     // Number of retiring instructions [0..4] to add to 64-bit minstret
     input  logic        l1i_miss_inc,    // Increment 64-bit mhpmcounter3 on L1I cache miss
     input  logic        l1d_miss_inc,    // Increment 64-bit mhpmcounter4 on L1D cache miss
     input  logic [63:0] mtime_in,        // External 64-bit CLINT mtime (exposed via RO time/timeh)
@@ -529,7 +529,7 @@ module CSR_File #(
             //    (Overridden below if software explicitly writes the counter)
             // -----------------------------------------------------------------
             mcycle_q <= mcycle_q + 64'd1;
-            if (instret_inc)  minstret_q     <= minstret_q + 64'd1;
+            minstret_q <= minstret_q + {61'd0, instret_inc};
             if (l1i_miss_inc) mhpmcounter3_q <= mhpmcounter3_q + 64'd1;
             if (l1d_miss_inc) mhpmcounter4_q <= mhpmcounter4_q + 64'd1;
 

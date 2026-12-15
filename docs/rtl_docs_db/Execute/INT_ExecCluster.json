@@ -8,7 +8,12 @@
   "last_updated": "2026-12-12 23:08 UTC",
   "overview": "Integer Execution Cluster (Stage 8 EX -> Stage 9 WB) combining 5x general single-cycle `ALU` lanes (`ALU0..ALU4`, with Lane 3 resolving branches/jumps and Lane 4 sharing issue bandwidth with RV32M launches) and 4x concurrent multi-cycle `RV32M` multiply/divide leaf macros behind independent OoO shims (`MD_IDLE -> MD_LAUNCH -> MD_BUSY -> MD_SKID`) and a 4->1 fixed-priority RV32M CDB arbiter.",
   "hierarchy": {
-    "instantiated_by": [],
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_Core",
+        "instance_name": "u_int_exec"
+      }
+    ],
     "submodules": [
       {
         "module_type": "ALU",

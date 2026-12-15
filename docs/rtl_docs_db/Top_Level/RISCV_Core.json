@@ -3,10 +3,10 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/RISCV_Core.sv",
-  "file_sha256": "8cb06dc7ec62badf54cab2ba8e02b85c358c3cee6e2042c12cde37671622ad11",
-  "module_sha256": "6bde8b20bd1a05587aa70b8014b02a30c2b80dc3798e80c1affb0336653f1897",
-  "last_updated": "2026-12-12 03:51 UTC",
-  "overview": "5-stage pipelined RISC-V processor core (IF, ID, EX, MEM, WB) implementing the RV32IMFD instruction set with Machine, Supervisor, and User privilege modes. It integrates L1 instruction and 64-bit data caches, an on-chip Boot ROM, a Privileged v1.12 CSR/trap unit, full integer and floating-point forwarding, and an AXI4 crossbar connecting to system peripherals and external main memory.",
+  "file_sha256": "13bb41fbd5f10c69340ae78e9876486991ad8fe5f10f0ebe9f7d6ce366afd97d",
+  "module_sha256": "1aad17ea5ef142f3c3b0396a948321c4cefdfd5bd2320cf45184818886ee5ebf",
+  "last_updated": "2026-12-15 02:46 UTC",
+  "overview": "4-wide, 10-stage Out-of-Order (OoO) superscalar RISC-V processor core (IF1/IF2, ID, RN, DISP, ISS, RR, EX, WB, CM) implementing the RV32IMFD instruction set with Machine, Supervisor, and User privilege modes and Sv32 virtual memory. Integrates a Fetch-Block BranchPredictor (BTB/Gshare/RAS), 4 KB 128-bit VIPT L1I_Cache, 16-entry FetchBuffer, 4-wide RenameUnit with 4 branch checkpoints, 64-entry 9-WB ROB, distributed IssueQueues (INT 20e / FP 16e / MEM 12e), PRF_INT (80x32, 16R/10W) + PRF_FP (64x64, 6R/3W), INT_ExecCluster (5x ALU + 4x RV32M), FP_ExecCluster (3x ACU + 2x FMA + 2x DIV_SQRT), 16-entry Split LSQ, 4-entry non-blocking MSHR L1D_Cache_64, Sv32 split I/D-TLBs + hardware PTW, Privileged v1.12 CSR_File, BootROM_AXI, and 3-master AXI_Interconnect.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -41,6 +41,16 @@
         "description": "2-master (L1I, L1D) to 2-slave (BootROM, Main Memory) AXI4 interconnect and arbiter."
       },
       {
+        "module_type": "BootROM_AXI",
+        "instance_name": "boot_rom",
+        "description": "On-chip read-only AXI4 memory holding initial boot and self-test instructions at `0x0000_0000`."
+      },
+      {
+        "module_type": "BranchPredictor",
+        "instance_name": "u_branch_predictor",
+        "description": "4-wide fetch-block branch predictor (128-entry 2-way BTB, 1024-entry Gshare PHT, 8-entry RAS, 4-slot checkpoint recovery) predicting taken branches and per-slot validity masks in IF1."
+      },
+      {
         "module_type": "TLB",
         "instance_name": "u_itlb",
         "description": "16-entry fully-associative Sv32 Instruction TLB (IS_ITLB=1) translating pc_IF in parallel with VIPT L1I_Cache indexing."
@@ -48,62 +58,77 @@
       {
         "module_type": "L1I_Cache",
         "instance_name": "l1_icache_inst",
-        "description": "2-way set-associative L1 Instruction Cache fetching 32-bit instructions indexed by `pc_IF`."
+        "description": "4 KB 2-way 128-bit VIPT L1 Instruction Cache returning 4-instruction aligned fetch lines indexed by pc_IF."
       },
       {
-        "module_type": "BootROM_AXI",
-        "instance_name": "boot_rom",
-        "description": "On-chip read-only AXI4 memory holding initial boot and self-test instructions at `0x0000_0000`."
+        "module_type": "FetchBuffer",
+        "instance_name": "u_fetch_buffer",
+        "description": "16-entry 4-wide enqueue / 4-wide dequeue circular fetch queue decoupling IF2 from 4-wide ID."
       },
       {
         "module_type": "ControlUnit",
-        "instance_name": "control_unit",
-        "description": "Main opcode/funct7 decoder generating datapath mux selects, register write enables, and FP control signals."
+        "instance_name": "u_ctrl",
+        "description": "4x parallel RV32IMFD + Privileged instruction decoders in the ID stage."
       },
       {
         "module_type": "ALUControl",
-        "instance_name": "alu_control",
-        "description": "Secondary instruction decoder generating 5-bit `ALUCtrl` and `FPUCtrl` operation codes."
+        "instance_name": "u_alu_ctrl",
+        "description": "4x parallel ALU and FPU operation decoders in the ID stage."
       },
       {
         "module_type": "SignExtend",
-        "instance_name": "sign_extend",
-        "description": "Immediate extraction and sign-extension unit supporting I, S, B, J, and U instruction formats."
+        "instance_name": "u_sext",
+        "description": "4x parallel RISC-V immediate sign-extenders (I/S/B/J/U) in the ID stage."
       },
       {
-        "module_type": "RegFile",
-        "instance_name": "reg_file",
-        "description": "32x32-bit integer register file (`x0` hardwired to 0) with two asynchronous read ports and one synchronous write port."
+        "module_type": "RenameUnit",
+        "instance_name": "u_rename",
+        "description": "4-wide Speculative/Architected RAT (80 INT / 64 FP), 6-pair intra-bundle RAW/WAW bypass, 64-slot circular Free Lists, and 4-slot branch checkpoint recovery (Stage 4 RN)."
       },
       {
-        "module_type": "FP_RegFile",
-        "instance_name": "fp_reg_file",
-        "description": "32x64-bit floating-point register file (`f0`-`f31`) with three asynchronous read ports and one synchronous write port."
+        "module_type": "IssueQueue",
+        "instance_name": "u_iq_int",
+        "description": "20-entry, 4-wide dispatch, 5-wide age-ordered integer issue queue feeding ALU0..ALU4, Branch/Jump (Port 3), and 4x RV32M (Port 4)."
       },
       {
-        "module_type": "ALU",
-        "instance_name": "alu",
-        "description": "32-bit integer Arithmetic Logic Unit executing arithmetic, logical, shift, and comparison operations."
+        "module_type": "IssueQueue",
+        "instance_name": "u_iq_fp",
+        "description": "16-entry, 2-wide dispatch, 2-wide asymmetric floating-point issue queue feeding FP_ExecCluster (Port 0: FMA/ACU/DIV; Port 1: ACU/DIV)."
       },
       {
-        "module_type": "RV32M",
-        "instance_name": "rv32m_unit",
-        "description": "RV32M extension execution unit supporting single-cycle multiplication and multi-cycle radix-4 SRT division."
+        "module_type": "IssueQueue",
+        "instance_name": "u_iq_mem",
+        "description": "12-entry, 2-wide dispatch, 1-wide memory AGU issue queue feeding LSQ."
       },
       {
-        "module_type": "FPU",
-        "instance_name": "fpu_unit",
-        "description": "Top-level RV32F/RV32D IEEE-754 Floating-Point Unit dispatching to `ACU_Core`, `FMA_Core`, and `DIV_SQRT_Core` with boundary operand latching and `fcsr` flag accumulation."
+        "module_type": "PRF_INT",
+        "instance_name": "u_prf_int",
+        "description": "80x32-bit 2-copy replicated Integer Physical Register File configured with 16 read ports (10 INT + 2 MEM + 2 FP rs1_int + 2 ROB-head CSR/SFENCE) and 10 write ports."
       },
       {
-        "module_type": "CSR_File",
-        "instance_name": "csr_file",
-        "description": "RISC-V Privileged v1.12 CSR bank at the MEM single commit point managing M/S/U privilege modes, trap delegation/vectoring, MRET/SRET, real IEEE-754 fcsr/frm/fflags, Sv32 satp, interrupt priority, and 64-bit mcycle/minstret/HPM counters."
+        "module_type": "PRF_FP",
+        "instance_name": "u_prf_fp",
+        "description": "64x64-bit IEEE-754 Floating-Point Physical Register File configured with 6 read ports (5 FP issue + 1 LSU FP store) and 3 write ports."
+      },
+      {
+        "module_type": "INT_ExecCluster",
+        "instance_name": "u_int_exec",
+        "description": "Integer execution cluster combining 5x general ALUs (ALU3 resolves branches/jumps) and 4x concurrent RV32M leaf macros behind a 4->1 CDB skid arbiter."
+      },
+      {
+        "module_type": "FP_ExecCluster",
+        "instance_name": "u_fp_exec",
+        "description": "Decomposed OoO floating-point cluster combining 3x ACU_Core, 2x FMA_Core, and 2x DIV_SQRT_Core leaf macros behind a 2-wide asymmetric issue port and 7->2 CDB arbiter."
+      },
+      {
+        "module_type": "LSQ",
+        "instance_name": "u_lsq",
+        "description": "16-entry split Load-Store Queue (8 LQ + 8 SQ) providing OoO AGU/D-TLB lookup, 1-cycle store-to-load forwarding, memory-order replay, and ROB-gated store/MMIO retirement."
       },
       {
         "module_type": "TLB",
         "instance_name": "u_dtlb",
-        "description": "16-entry fully-associative Sv32 Data TLB (IS_ITLB=0) translating alu_result_MEM in parallel with VIPT L1D_Cache_64 indexing."
+        "description": "16-entry fully-associative Sv32 Data TLB (IS_ITLB=0) translating LSQ AGU effective virtual addresses."
       },
       {
         "module_type": "Sv32_PTW",
@@ -113,12 +138,17 @@
       {
         "module_type": "L1D_Cache_64",
         "instance_name": "l1_dcache_inst",
-        "description": "4KB 4-way set-associative write-back L1 Data Cache with 64-bit datapath and AXI4 burst interface."
+        "description": "4 KB 4-way write-back VIPT L1 Data Cache with 4-entry non-blocking MSHRs, 2-bit AXI4 ARID/RID tagging, and decoupled Victim Buffer."
       },
       {
-        "module_type": "HazardUnit",
-        "instance_name": "hazard_unit",
-        "description": "Pipeline hazard controller generating stage stall, pipeline flush, and integer/FP forwarding mux controls."
+        "module_type": "ROB",
+        "instance_name": "u_rob",
+        "description": "64-entry, 4-wide allocate / 4-wide in-order commit Reorder Buffer with 9 specialized WB completion ports, 1-cycle branch rollback, and single-commit-point precise trap/serial handling."
+      },
+      {
+        "module_type": "CSR_File",
+        "instance_name": "csr_file",
+        "description": "RISC-V Privileged v1.12 CSR bank committed at ROB head managing M/S/U privilege modes, trap delegation/vectoring, MRET/SRET, fcsr/frm/fflags, Sv32 satp, interrupt priority, and 64-bit counters (0..4 retired insns/cycle)."
       }
     ]
   },
@@ -127,18 +157,93 @@
       "name": "RVFI_NRET",
       "kind": "localparam",
       "type": "int",
-      "default": "1",
-      "description": "Number of retired instructions per cycle exposed on the simulation-only RVFI commit port (1 for in-order core; scales to 2 for Phase 4 OoO)."
+      "default": "4",
+      "description": "Number of retired instructions per cycle exposed on the simulation-only 4-wide RVFI commit port."
     },
     {
       "name": "NOP",
       "kind": "localparam",
-      "type": "implicit",
-      "default": "32'h00000013",
-      "description": "Canonical 32-bit RISC-V no-operation instruction (`addi x0, x0, 0` = `32'h0000_0013`) injected on pipeline reset and flush."
+      "type": "logic [31:0]",
+      "default": "32'h0000_0013",
+      "description": "Canonical 32-bit RISC-V no-operation instruction (`addi x0, x0, 0` = `32'h0000_0013`) injected on fetch faults and pipeline flush."
+    },
+    {
+      "name": "BR_COND",
+      "kind": "localparam",
+      "type": "logic [1:0]",
+      "default": "2'b00",
+      "description": "BranchPredictor branch-type encoding for conditional branches (BEQ..BGEU)."
+    },
+    {
+      "name": "BR_JAL",
+      "kind": "localparam",
+      "type": "logic [1:0]",
+      "default": "2'b01",
+      "description": "BranchPredictor branch-type encoding for non-call unconditional jumps (JAL / non-link JALR)."
+    },
+    {
+      "name": "BR_CALL",
+      "kind": "localparam",
+      "type": "logic [1:0]",
+      "default": "2'b10",
+      "description": "BranchPredictor branch-type encoding for function calls (JAL/JALR with rd in {x1, x5})."
+    },
+    {
+      "name": "BR_RET",
+      "kind": "localparam",
+      "type": "logic [1:0]",
+      "default": "2'b11",
+      "description": "BranchPredictor branch-type encoding for function returns (JALR with rs1 in {x1, x5} and rd == x0)."
+    },
+    {
+      "name": "IQ_INT_PW",
+      "kind": "localparam",
+      "type": "int",
+      "default": "$bits(iq_int_payload_t)",
+      "description": "Packed micro-op control payload bit width for u_iq_int."
+    },
+    {
+      "name": "IQ_FP_PW",
+      "kind": "localparam",
+      "type": "int",
+      "default": "$bits(iq_fp_payload_t)",
+      "description": "Packed micro-op control payload bit width for u_iq_fp."
+    },
+    {
+      "name": "IQ_MEM_PW",
+      "kind": "localparam",
+      "type": "int",
+      "default": "$bits(iq_mem_payload_t)",
+      "description": "Packed micro-op control payload bit width for u_iq_mem."
+    },
+    {
+      "name": "NUM_WAKEUP",
+      "kind": "localparam",
+      "type": "int",
+      "default": "10",
+      "description": "Total number of CDB wakeup broadcast ports (5 ALU + 1 RV32M + 2 FP + 1 LSU + 1 ROB-head CSR)."
     }
   ],
-  "custom_types": [],
+  "custom_types": [
+    {
+      "name": "iq_int_payload_t",
+      "kind": "struct",
+      "definition": "struct packed { logic [31:0] pc; logic [31:0] imm; logic [4:0] alu_op; logic alu_src; logic is_lui; logic is_auipc; logic is_muldiv; logic [2:0] funct3; logic br_en; logic br_is_jal; logic br_is_jalr; logic br_pred_taken; logic [31:0] br_pred_target; logic [1:0] br_ckpt_id; logic [1:0] br_type; logic [9:0] br_ghr; }",
+      "description": "Packed control and branch-prediction sideband payload stored per entry in u_iq_int."
+    },
+    {
+      "name": "iq_fp_payload_t",
+      "kind": "struct",
+      "definition": "struct packed { logic [4:0] fpu_ctrl; logic [2:0] funct3; logic fmt; logic rs2_subop; }",
+      "description": "Packed floating-point operation control payload stored per entry in u_iq_fp."
+    },
+    {
+      "name": "iq_mem_payload_t",
+      "kind": "struct",
+      "definition": "struct packed { logic is_store; logic [2:0] lsq_idx; logic [31:0] imm; }",
+      "description": "Packed load/store AGU control payload (store flag, LSQ slot index, immediate offset) stored per entry in u_iq_mem."
+    }
+  ],
   "ports": [
     {
       "name": "clk",
@@ -249,26 +354,22 @@
   "state_machines": [],
   "datapath_and_logic": [
     {
-      "section": "5-Stage Pipeline Architecture (IF, ID, EX, MEM, WB)",
-      "description": "Contains four synchronous inter-stage pipeline registers (IF/ID, ID/EX, EX/MEM, MEM/WB) with prioritized `reset`, `flush_*`, and `stall_*` controls. `PCSrc_EX` resolves conditional branches (`branch_EX && branch_taken_EX`) and unconditional jumps (`jump_EX`, selecting `{alu_result_EX[31:1], 1'b0}` for `JALR` and `pc_EX + imm_EX` for `JAL`/branches) in EX, immediately flushing IF/ID and ID/EX while registering `branch_redirect_q` / `branch_target_q` to drive `next_pc_IF` and `L1I_Cache.cpu_next_pc` cleanly from flops on the next cycle."
+      "section": "4-Wide Speculative Frontend (IF1/IF2 -> FetchBuffer -> ID)",
+      "description": "Combines BranchPredictor (128e BTB, 1024e Gshare, 8e RAS), u_itlb, 4 KB 128-bit VIPT L1I_Cache, and 16-entry FetchBuffer. Tracks active L1I AXI refills (`l1i_flush_in_flight_q`) to suppress stale wrong-path bus faults across redirects, enqueues single faulting slots on fetch exceptions while holding further fetch until flush, and truncates ID bundles to <=2 memory ops, <=2 FP ops, <=1 branch/jump, and stops after FENCE/SFENCE.VMA/FENCE.I barriers."
     },
     {
-      "section": "Integer & Floating-Point Forwarding Multiplexers",
-      "description": "3-to-1 forwarding muxes in EX select between register file outputs (`2'b00`), WB write-back data (`2'b01`), and MEM stage data (`2'b10`) for integer (`SR_A_EX`, `SR_B_EX`) and 64-bit FP (`SR_A_fp_EX`, `SR_B_fp_EX`, `SR_C_fp_EX`, forwarding `fp_ResultWB_final` from WB so both FPU results and `FLW`/`FLD` loads forward cleanly). `Forward_Data_MEM` multiplexes `alu_result_MEM`, `pc_plus_4_MEM` (JAL/JALR), `imm_MEM` (LUI), and `fpu_result_MEM[31:0]` (integer-destined FPU ops); CSR reads (`ResultSrc_EX == 3'b101`) are treated as 1-cycle load-use hazards via `HazardUnit.is_load_EX` so their registered `csr_rdata_WB` forwards cleanly from WB without a combinational `CSR_File -> EX` path."
+      "section": "4-Wide Register Renaming, Busy Tables & Dispatch (RN -> DISP)",
+      "description": "RenameUnit maps 4x architectural sources/destinations to 80 INT and 64 FP physical registers with 6-pair intra-bundle RAW/WAW bypass and 4 branch checkpoints (masking a branch's own checkpoint bit out of its bmask). DISP maintains 80-bit INT / 64-bit FP Busy Tables with intra-bundle RAW checking and 10-port CDB wakeup bypass, allocates into ROB, u_iq_int, u_iq_fp, u_iq_mem, and LSQ, and enforces a dispatch fence (`barrier_inflight_q`) behind in-flight FENCE/SFENCE.VMA/FENCE.I barriers."
     },
     {
-      "section": "64-Bit Store Lane Replication & MEM-Stage Load Extraction / Registered WB Results",
-      "description": "Generates an 8-bit write strobe (`cpu_write_strb_EX`) in EX and replicates store data across 64-bit lanes in EX/MEM (`SB`/`SH`/`SW`/`FSW`/`FSD`). In MEM, extracts the active 32-bit word/halfword/byte (`alu_result_MEM[2:0]`), NaN-boxes `FLW` (`{32'hFFFF_FFFF, load_word_MEM}`) while passing `FLD` through verbatim, and multiplexes the final integer (`Result_MEM_next`) and FP (`fp_Result_MEM_next`) write-back values directly into registered `ResultWB` and `fp_ResultWB_final` flops at MEM/WB so WB-to-EX forwarding sees pure flop outputs."
+      "section": "Distributed Issue, Merged PRF & Upgraded Execute Pools (ISS -> RR -> EX -> WB)",
+      "description": "Three age-ordered IssueQueues feed registered RR stages reading PRF_INT (16R/10W) and PRF_FP (6R/3W) with same-cycle CDB bypass. In-flight RR multi-cycle ops are subtracted from INT_ExecCluster.muldiv_free_cnt and FP_ExecCluster.{acu,fma,div}_free_cnt so IQs never over-issue; RR_MEM holds during D-TLB misses (`!lsq_agu_ready`)."
     },
     {
-      "section": "FPU Integration, Invalid-Encoding Gating & `fcsr` Stub",
-      "description": "Suppresses register write-back and FPU launch in ID/EX whenever `fpuOp_ID && (FPUCtrl_ID == 5'b11111)`. Instantiates `FPU` (`fpu_unit`) with `frm_csr` (default `3'b000` RNE) and accumulates `fflags_csr |= fpu_flags_EX` whenever `fpu_valid && !l1_stall`."
-    },
-    {
-      "section": "Memory Subsystem Integration",
-      "description": "Combines `l1i_stall` and `l1d_stall` into `l1_stall` to freeze pipeline stages during cache misses. Routes instruction fetches (`L1I_Cache`) and data accesses (`L1D_Cache_64`) through `AXI_Interconnect` to `BootROM_AXI` (`0x0000_0000`) or `ext_mainmem_bus` (`0x8000_0000`)."
+      "section": "Non-Blocking Memory, In-Flight Replay Guard & Head-Serialized Commit (MEM / CM)",
+      "description": "Connects LSQ, u_dtlb, Sv32_PTW (with speculative D-TLB walk abort), and 4-MSHR L1D_Cache_64. Includes a 1-entry `mmio_st_wb_pend_q` bridge forwarding ROB-head uncacheable MMIO store completions to ROB without modifying formal-verified LSQ.sv, stale-MSHR load-tag collision masking (`l1d_ld_stale_q`), in-flight L1D load-vs-store replay detection (`ld_inflight_replay_q`), and L1D AXI write-drain gating for FENCE/SFENCE.VMA/FENCE.I. Simulation-gated 4-wide RVFI commit logic outputs packed 4-lane architectural traces with per-lane prefix-OR fflags."
     }
   ],
-  "documented_sha256": "6bde8b20bd1a05587aa70b8014b02a30c2b80dc3798e80c1affb0336653f1897",
-  "detailed_operation": "RISCV_Core sequences instructions through five synchronous pipeline stages (IF, ID, EX, MEM, WB) controlled by HazardUnit. In IF, pc_IF (reset to 0x0000_0000) fetches 32-bit instructions from L1I_Cache; ID decodes opcodes via ControlUnit/ALUControl, sign-extends immediates, and reads the 32x32 integer (RegFile) and 32x64 floating-point (FP_RegFile) register files. EX performs integer/FP forwarding, executes ALU, RV32M (multiplier/SRT divider), and IEEE-754 FPU (ACU/FMA/DIV_SQRT) operations, and resolves branches/jumps (PCSrc_EX).\n\nMEM serves as the single architectural commit point: L1D_Cache_64 handles 64-bit-laned cached loads/stores, while CSR_File evaluates CSR accesses, interrupts, and traps, driving trap_flush_MEM on exceptions, MRET/SRET, or serialized system instructions. WB extracts loaded words/bytes, NaN-boxes single-precision FLW results, and writes back to RegFile or FP_RegFile. On-chip BootROM_AXI (0x0000_0000) and external AXI4 masters (CLINT, PLIC, UART, GPIO, Timer, SPI, and Main Memory) are accessed through AXI_Interconnect, with L1I/L1D cache misses freezing the pipeline via l1_stall."
+  "detailed_operation": "RISCV_Core implements a 4-wide, 10-stage Out-of-Order RV32IMFD+Sv32 processor while preserving all Phase 2/3 top-level synthesizable ports and AXI4/BootROM fabric. IF1/IF2 fetches aligned 128-bit instruction blocks from VIPT L1I_Cache with parallel BranchPredictor and u_itlb lookup into a 16-entry FetchBuffer. ID decodes up to 4 instructions per cycle and truncates bundles to match downstream cluster dispatch widths (<=2 MEM, <=2 FP, <=1 branch). RN renames through RenameUnit with 4-slot 1-cycle branch mispredict recovery; DISP allocates ROB, distributed IssueQueues, and Split LSQ while updating PRF Busy Tables.\n\nISS selects oldest-ready ops into registered RR stages reading PRF_INT (16R/10W) and PRF_FP (6R/3W), driving INT_ExecCluster (5x ALU + 4x RV32M), FP_ExecCluster (3x ACU + 2x FMA + 2x DIV_SQRT), and LSQ+u_dtlb+L1D_Cache_64 (4 MSHRs). Completion broadcasts on a 10-port CDB wakeup bus and 9 ROB writeback ports. ROB commits up to 4 instructions/cycle in program order, serializing CSR*/ECALL/MRET/SRET/WFI/SFENCE.VMA/FENCE.I/FENCE and uncacheable MMIO strictly at ROB head to guarantee exact RISC-V privileged trap semantics and 4-wide RVFI co-simulation lockstep.",
+  "documented_sha256": "1aad17ea5ef142f3c3b0396a948321c4cefdfd5bd2320cf45184818886ee5ebf"
 }

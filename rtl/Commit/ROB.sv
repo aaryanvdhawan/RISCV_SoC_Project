@@ -242,7 +242,7 @@ module ROB #(
             comm_prd_old[k*7 +: 7]  = comm_valid[k] ? mem_prd_old[cm_idx[k]]   : 7'd0;
             comm_is_store[k]        = comm_valid[k] ? mem_is_store[cm_idx[k]]  : 1'b0;
             comm_is_branch[k]       = comm_valid[k] ? mem_is_branch[cm_idx[k]] : 1'b0;
-            if (comm_valid[k] && mem_rd_is_fp[cm_idx[k]]) begin
+            if (comm_valid[k]) begin
                 comm_fflags = comm_fflags | mem_fflags[cm_idx[k]];
             end
         end

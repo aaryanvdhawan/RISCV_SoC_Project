@@ -8,12 +8,7 @@
   "last_updated": "2026-12-06 04:15 UTC",
   "overview": "32-entry by 32-bit general-purpose integer register file (`x0`-`x31`) serving the Decode and Write-Back stages of the processor. It provides two combinational read ports with same-cycle write-through forwarding and one synchronous write port, while keeping register `x0` permanently hardwired to zero.",
   "hierarchy": {
-    "instantiated_by": [
-      {
-        "parent_module": "RISCV_Core",
-        "instance_name": "reg_file"
-      }
-    ],
+    "instantiated_by": [],
     "submodules": []
   },
   "parameters": [

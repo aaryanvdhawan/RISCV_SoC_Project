@@ -8,7 +8,12 @@
   "last_updated": "2026-12-12 23:31 UTC",
   "overview": "4-wide Out-of-Order register renaming unit (Stage 4: RN) implementing 32-entry INT (7-bit p0..p79) and FP (6-bit p0..p63) Speculative and Architected RATs, 6-pair intra-bundle RAW and WAW dependency bypass, 4-slot speculative branch checkpointing with older-checkpoint mask reclamation (stalling Rename when all 4 checkpoints are busy), and 64-slot circular-FIFO Free Lists (`48` initially free INT regs `p32..p79`, `32` initially free FP regs `p32..p63`) with `arch_fl_head` pointers for leak-proof 1-cycle branch mispredict and trap recovery.",
   "hierarchy": {
-    "instantiated_by": [],
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_Core",
+        "instance_name": "u_rename"
+      }
+    ],
     "submodules": []
   },
   "parameters": [

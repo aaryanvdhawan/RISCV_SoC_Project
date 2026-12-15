@@ -33,11 +33,13 @@ module L2_Cache #(
     // ------------------------------------------------------------------------
     // Core-Side AXI4 Slave Interface (64-bit from AXI_Interconnect)
     // ------------------------------------------------------------------------
+    input  logic [1:0]                  s_axi_arid,
     input  logic [ADDR_WIDTH-1:0]       s_axi_araddr,
     input  logic [7:0]                  s_axi_arlen,
     input  logic                        s_axi_arvalid,
     output logic                        s_axi_arready,
 
+    output logic [1:0]                  s_axi_rid,
     output logic [S_DATA_WIDTH-1:0]     s_axi_rdata,
     output logic [1:0]                  s_axi_rresp,
     output logic                        s_axi_rlast,
@@ -153,6 +155,7 @@ module L2_Cache #(
     logic [INDEX_BITS-1:0] req_set;
     logic                  req_word_off;    // addr[3]: 0 = lower 64b, 1 = upper 64b
     logic [7:0]            req_len;         // 0 = 1 beat, 1 = 2 beats
+    logic [1:0]            req_arid;
     logic                  req_is_write;
     logic                  req_is_prefetch;
     logic                  req_is_snoop;
@@ -423,6 +426,7 @@ module L2_Cache #(
 
     wire   resp_bank_sel     = req_word_off ^ r_beat_cnt;
     assign s_axi_rvalid      = (state == S_R_RESP);
+    assign s_axi_rid         = req_arid;
     assign s_axi_rdata       = resp_bank_sel ? resp_line[127:64] : resp_line[63:0];
     assign s_axi_rresp       = resp_err;
     assign s_axi_rlast       = (state == S_R_RESP) && (r_beat_cnt == req_len[0]);
@@ -576,6 +580,7 @@ module L2_Cache #(
                         req_is_snoop    <= 1'b1;
                         state           <= S_TAG_CHECK;
                     end else if (s_axi_arvalid) begin
+                        req_arid        <= s_axi_arid;
                         req_tag         <= s_axi_araddr[ADDR_WIDTH-1 : OFFSET_BITS+INDEX_BITS];
                         req_set         <= s_axi_araddr[OFFSET_BITS +: INDEX_BITS];
                         req_word_off    <= s_axi_araddr[3];

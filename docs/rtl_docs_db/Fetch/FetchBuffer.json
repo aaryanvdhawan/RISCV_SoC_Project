@@ -8,7 +8,12 @@
   "last_updated": "2026-12-12 23:31 UTC",
   "overview": "16-entry, 4-wide enqueue / 4-wide dequeue circular instruction fetch queue decoupling the IF1/IF2 speculative frontend (`L1I_Cache` + `BranchPredictor`) from the 4-wide Decode/Rename backend. Compacts masked 16-byte fetch packets into contiguous circular slots, preserves per-instruction PC, branch prediction metadata, GHR/RAS snapshots, and fetch exception state, guarantees loop-free backpressure via a registered `enq_ready` threshold (`count <= DEPTH - 4`), and supports 1-cycle synchronous `flush`.",
   "hierarchy": {
-    "instantiated_by": [],
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_Core",
+        "instance_name": "u_fetch_buffer"
+      }
+    ],
     "submodules": []
   },
   "parameters": [

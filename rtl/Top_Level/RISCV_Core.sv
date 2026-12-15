@@ -1,5 +1,24 @@
 `timescale 1ns/1ps
-module RISCV_Core (
+// ============================================================================
+// RISCV_Core.sv — 4-Wide, 10-Stage Out-of-Order Superscalar RV32IMFD+Sv32 Core
+// ============================================================================
+// Phase 4C.2 Integration:
+//   Stage 1  (IF1)  : PC Gen + BranchPredictor (BTB/Gshare/RAS) + u_itlb + L1I Lookahead
+//   Stage 2  (IF2)  : 4 KB 128-bit VIPT L1I_Cache + 16-Entry FetchBuffer Enqueue
+//   Stage 3  (ID)   : 4-Wide RV32IMFD+Priv Decode & Bundle Truncation
+//   Stage 4  (RN)   : 4-Wide Speculative/Arch RAT + Free Lists + 4x Branch Checkpoints
+//   Stage 5  (DISP) : 4-Wide ROB / 3x IssueQueue / Split LSQ Allocation + PRF Busy Tables
+//   Stage 6  (ISS)  : Distributed Age-Ordered Issue (5-wide INT, 2-wide FP, 1-wide MEM)
+//   Stage 7  (RR)   : PRF_INT (80x32, 16R/10W) + PRF_FP (64x64, 6R/3W) + CDB Bypass
+//   Stage 8  (EX)   : INT_ExecCluster (5x ALU + 4x RV32M) | FP_ExecCluster (3 ACU + 2 FMA + 2 DIV)
+//                     | LSQ AGU + u_dtlb + Sv32_PTW + 4-MSHR L1D_Cache_64
+//   Stage 9  (WB)   : 10-Port CDB Wakeup / PRF Write / 9-Port ROB Completion
+//   Stage 10 (CM)   : 4-Wide In-Order ROB Commit, Head-Serialized CSR/SYS/MMIO & 4-Wide RVFI
+// ============================================================================
+
+module RISCV_Core
+    import fp_pkg::*;
+(
     input  logic         clk,
     input  logic         reset,
     input  logic         start,
@@ -10,7 +29,7 @@ module RISCV_Core (
     input  logic         meip_irq,  // Machine external interrupt pending (PLIC)
     input  logic         seip_irq,  // Supervisor external interrupt pending (PLIC)
     input  logic [63:0]  mtime_in,  // 64-bit CLINT mtime for RO time/timeh CSRs
-    
+
     axi4_if.master       ext_clint_bus,
     axi4_if.master       ext_plic_bus,
     axi4_if.master       ext_uart_bus,
@@ -20,38 +39,87 @@ module RISCV_Core (
     axi4_if.master       ext_mainmem_bus
 `ifdef SIMULATION
     ,
-    // Simulation-only RVFI-style Commit Port (zero synthesis overhead)
-    output logic         rvfi_valid,
-    output logic [3:0]   rvfi_hart_id,
-    output logic [63:0]  rvfi_order,
-    output logic [31:0]  rvfi_insn,
-    output logic         rvfi_trap,
-    output logic [31:0]  rvfi_trap_cause,
-    output logic [1:0]   rvfi_mode,
-    output logic [31:0]  rvfi_pc_rdata,
-    output logic [31:0]  rvfi_pc_wdata,
-    output logic [4:0]   rvfi_rd_addr,
-    output logic [63:0]  rvfi_rd_wdata,
-    output logic         rvfi_rd_is_fp,
-    output logic [31:0]  rvfi_mem_addr,
-    output logic [7:0]   rvfi_mem_rmask,
-    output logic [7:0]   rvfi_mem_wmask,
-    output logic [63:0]  rvfi_mem_rdata,
-    output logic [63:0]  rvfi_mem_wdata,
-    output logic [31:0]  rvfi_csr_mstatus,
-    output logic [4:0]   rvfi_csr_fflags,
-    output logic [31:0]  rvfi_csr_satp
+    // Simulation-only 4-Wide RVFI Commit Port (zero synthesis overhead; lane k at [k*W +: W])
+    output logic [3:0]   rvfi_valid,
+    output logic [15:0]  rvfi_hart_id,
+    output logic [255:0] rvfi_order,
+    output logic [127:0] rvfi_insn,
+    output logic [3:0]   rvfi_trap,
+    output logic [127:0] rvfi_trap_cause,
+    output logic [7:0]   rvfi_mode,
+    output logic [127:0] rvfi_pc_rdata,
+    output logic [127:0] rvfi_pc_wdata,
+    output logic [19:0]  rvfi_rd_addr,
+    output logic [255:0] rvfi_rd_wdata,
+    output logic [3:0]   rvfi_rd_is_fp,
+    output logic [127:0] rvfi_mem_addr,
+    output logic [31:0]  rvfi_mem_rmask,
+    output logic [31:0]  rvfi_mem_wmask,
+    output logic [255:0] rvfi_mem_rdata,
+    output logic [255:0] rvfi_mem_wdata,
+    output logic [127:0] rvfi_csr_mstatus,
+    output logic [19:0]  rvfi_csr_fflags,
+    output logic [127:0] rvfi_csr_satp
 `endif
 );
-    localparam int RVFI_NRET = 1;
-    localparam NOP = 32'h00000013; // ADDI x0, x0, 0
-    // AXI4 Bus Instantiations 
+
+    localparam int          RVFI_NRET = 4;
+    localparam logic [31:0] NOP       = 32'h0000_0013; // ADDI x0, x0, 0
+
+    // Branch type encodings (matching BranchPredictor.sv)
+    localparam logic [1:0] BR_COND = 2'b00;
+    localparam logic [1:0] BR_JAL  = 2'b01;
+    localparam logic [1:0] BR_CALL = 2'b10;
+    localparam logic [1:0] BR_RET  = 2'b11;
+
+    // Issue Queue micro-op payload structs
+    typedef struct packed {
+        logic [31:0] pc;
+        logic [31:0] imm;
+        logic [4:0]  alu_op;
+        logic        alu_src;
+        logic        is_lui;
+        logic        is_auipc;
+        logic        is_muldiv;
+        logic [2:0]  funct3;
+        logic        br_en;
+        logic        br_is_jal;
+        logic        br_is_jalr;
+        logic        br_pred_taken;
+        logic [31:0] br_pred_target;
+        logic [1:0]  br_ckpt_id;
+        logic [1:0]  br_type;
+        logic [9:0]  br_ghr;
+    } iq_int_payload_t;
+
+    typedef struct packed {
+        logic [4:0] fpu_ctrl;
+        logic [2:0] funct3;
+        logic       fmt;
+        logic       rs2_subop;
+    } iq_fp_payload_t;
+
+    typedef struct packed {
+        logic        is_store;
+        logic [2:0]  lsq_idx;
+        logic [31:0] imm;
+    } iq_mem_payload_t;
+
+    localparam int IQ_INT_PW = $bits(iq_int_payload_t);
+    localparam int IQ_FP_PW  = $bits(iq_fp_payload_t);
+    localparam int IQ_MEM_PW = $bits(iq_mem_payload_t);
+
+    // =========================================================================
+    // 0. Internal AXI4 Buses, BootROM & Interconnect (Preserved Top-Level Fabric)
+    // =========================================================================
     axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(32)) l1i_axi();
     axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(32)) ptw_axi();
     axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(64)) l1d_axi();
     axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(32)) bootrom_axi();
 
-    // Tie off unused write channels of read-only Sv32_PTW AXI4 master
+    // Tie off unused write channels & arid of read-only L1I / Sv32_PTW AXI4 masters
+    assign l1i_axi.arid    = 2'd0;
+    assign ptw_axi.arid    = 2'd0;
     assign ptw_axi.awaddr  = 32'h0;
     assign ptw_axi.awlen   = 8'd0;
     assign ptw_axi.awsize  = 3'b010;
@@ -62,206 +130,94 @@ module RISCV_Core (
     assign ptw_axi.wlast   = 1'b0;
     assign ptw_axi.wvalid  = 1'b0;
     assign ptw_axi.bready  = 1'b1;
-    
-    logic [31:0] pc_IF, 
-                 pc_ID, 
-                 pc_EX,
-                 pc_MEM,
-                 
-                 pc_plus_4_IF, 
-                 pc_plus_4_ID, 
-                 pc_plus_4_EX, 
-                 pc_plus_4_MEM, 
-                 
-                 pc_target_EX;
-    
-    logic [31:0] instr_IF, 
-                 instr_ID,
-                 instr_EX,
-                 instr_MEM;
-    
-    logic [6:0]  opcode, opcode_EX;
-    
-    logic [4:0]  rd_ID, rs1_ID, rs2_ID, rs3_ID,
-                 rd_EX, rs1_EX, rs2_EX, rs3_EX,
-                 rd_MEM,
-                 rd_WB;
 
-    logic [2:0]  funct3_EX, funct3_MEM;
+    AXI_Interconnect bus_matrix_inst (
+        .clk       (clk),
+        .reset     (reset),
+        .m_l1i     (l1i_axi),
+        .m_ptw     (ptw_axi),
+        .m_l1d     (l1d_axi),
+        .s_bootrom (bootrom_axi),
+        .s_clint   (ext_clint_bus),
+        .s_plic    (ext_plic_bus),
+        .s_uart    (ext_uart_bus),
+        .s_gpio    (ext_gpio_bus),
+        .s_timer   (ext_timer_bus),
+        .s_spi     (ext_spi_bus),
+        .s_mainmem (ext_mainmem_bus)
+    );
 
-    logic [31:0] imm_ID, 
-                 imm_EX,
-                 imm_MEM;
-    
-    logic [31:0] rs1_data_ID, rs2_data_ID, 
-                 rs1_data_EX, rs2_data_EX;
-    
-    logic [31:0] alu_result_EX, 
-                 alu_result_MEM;
-    
-    logic        RegWrite_ID, MemWrite_ID, branch_ID, aluSrc_ID, jump_ID,
-                 RegWrite_EX, MemWrite_EX, branch_EX, aluSrc_EX, jump_EX, zero_EX,
-                 RegWrite_MEM, MemWrite_MEM,
-                 RegWrite_WB;
+    BootROM_AXI boot_rom (
+        .clk   (clk),
+        .reset (reset),
+        .bus   (bootrom_axi.slave)
+    );
 
-    logic [2:0]  ResultSrc_ID, 
-                 ResultSrc_EX, 
-                 ResultSrc_MEM;
+    // =========================================================================
+    // 1. Forward-Declared Control, Redirect, CSR & Writeback Wires
+    // =========================================================================
+    // ROB flush / commit signals
+    logic        rob_trap_flush_valid;
+    logic        rob_trap_is_irq;
+    logic [31:0] rob_trap_pc;
+    logic [3:0]  rob_trap_cause;
+    logic [31:0] rob_trap_tval;
+    logic        rob_replay_flush_valid;
+    logic [31:0] rob_replay_pc;
+    logic        rob_serial_flush_valid;
+    logic        rob_br_flush_valid;
+    logic [5:0]  rob_br_flush_rob_idx;
+    logic [31:0] rob_br_flush_target;
+    logic [1:0]  rob_br_flush_ckpt_id;
 
-    logic [1:0]  aluOp_ID;
-    
-    logic [4:0]  ALUCtrl_ID, ALUCtrl_EX;
-    logic [4:0]  FPUCtrl_ID, FPUCtrl_EX;
+    logic        full_flush;
+    logic [31:0] full_flush_target;
 
-    logic [31:0] SR_A_EX, SR_B_EX, 
-                 
-                 ResultWB;
+    // Global branch resolution broadcast (consistent across all OoO units)
+    logic        br_resolve_valid;
+    logic        br_resolve_mispred;
+    logic [1:0]  br_resolve_ckpt_id;
+    logic        br_mispred_fire;
+    logic        br_clear_fire;
+    logic [3:0]  br_bit;
 
-    logic [63:0] Write_data_MEM, ReadData_MEM_raw, ReadData_MEM;
-    logic        uc_done_q, uc_fault_hold_q;
-    logic [63:0] uc_rdata_hold_q;
-
-    logic [31:0] OperandA, OperandB; 
-
-    logic [2:0]  funct3, ImmSrc_ID;
-    logic [6:0]  funct7, funct7_EX;
-                 
-                 
-    
-    // Hazard Unit Signals
-    logic        stall_IF, stall_ID, stall_EX, stall_MEM, stall_WB, flush_ID, flush_EX, flush_MEM;
-    logic        busy_EX, fpu_stall; // Multi-cycle EX stall signals
-    logic        l1i_stall, l1d_stall, l1_stall; 
-    logic [1:0]  forwardA_EX, forwardB_EX;
-    logic        lt_unsigned_EX; // New signal for unsigned comparison result from ALU
-    logic        lt_signed_EX; // New signal for signed comparison result from ALU
-    logic branch_taken_EX;
-    logic [7:0] cpu_write_strb_MEM; // Pipeline register for write strobe
-    logic [63:0] fpu_result_MEM; // Pipeline register for FPU result
-    logic fpRegWrite_WB; // Pipeline register for FPU reg write enable in WB
-    logic [1:0] forwardA_fp_EX, forwardB_fp_EX, forwardC_fp_EX; // Forwarding control for FPU operands
-
-    // Privileged / Exception / CSR Pipeline Signals
-    logic        instr_valid_ID, instr_valid_EX, instr_valid_MEM;
-    logic        exc_valid_ID,   exc_valid_EX,   exc_valid_MEM;
-    logic [3:0]  exc_cause_ID,   exc_cause_EX,   exc_cause_MEM;
-    logic [31:0] exc_tval_ID,    exc_tval_EX,    exc_tval_MEM;
-
-    logic        csr_op_valid_EX, csr_use_imm_EX, csr_we_EX;
-    logic [1:0]  csr_cmd_EX;
-    logic [11:0] csr_addr_EX;
-    logic        sys_ecall_EX, sys_mret_EX, sys_sret_EX, sys_wfi_EX, sys_sfence_vma_EX, sys_fence_i_EX;
-
-    logic        csr_op_valid_MEM, csr_we_MEM;
-    logic [1:0]  csr_cmd_MEM;
-    logic [11:0] csr_addr_MEM;
-    logic [31:0] csr_wdata_MEM;
-    logic        sys_ecall_MEM, sys_mret_MEM, sys_sret_MEM, sys_wfi_MEM, sys_sfence_vma_MEM, sys_fence_i_MEM;
-
-    logic        fpu_valid_MEM;
-    logic [4:0]  fpu_flags_MEM;
-
-    logic [31:0] csr_rdata_MEM;
+    // CSR_File outputs
+    logic [31:0] csr_rdata_csr;
     logic        csr_illegal_csr;
-    logic [31:0] trap_target_pc_csr, mepc_csr, sepc_csr;
+    logic [31:0] trap_target_pc_csr;
     logic        trap_to_smode_csr;
-    logic        irq_pending_csr, irq_to_smode_csr;
+    logic [31:0] mepc_csr;
+    logic [31:0] sepc_csr;
+    logic        irq_pending_csr;
     logic [3:0]  irq_cause_csr;
+    logic        irq_to_smode_csr;
     logic [2:0]  frm_csr;
     logic [1:0]  priv_mode_csr;
     logic [31:0] satp_csr;
-    logic        mstatus_sum_csr, mstatus_mxr_csr, mstatus_tvm_csr, mstatus_tw_csr, mstatus_tsr_csr, mstatus_mprv_csr;
+    logic        mstatus_sum_csr;
+    logic        mstatus_mxr_csr;
+    logic        mstatus_tvm_csr;
+    logic        mstatus_tw_csr;
+    logic        mstatus_tsr_csr;
+    logic        mstatus_mprv_csr;
     logic [1:0]  mstatus_mpp_csr;
+`ifdef SIMULATION
+    logic [31:0] csr_rvfi_mstatus_out;
+    logic [4:0]  csr_rvfi_fflags_out;
+`endif
 
-    logic        trap_taken_MEM, trap_is_irq_MEM, trap_flush_MEM;
-    logic [3:0]  trap_cause_MEM;
-    logic [31:0] trap_tval_MEM, redirect_pc_MEM;
-    logic        mret_commit_MEM, sret_commit_MEM, fence_i_commit_MEM, sfence_vma_commit_MEM, csr_commit_MEM;
-    logic        fpu_fflags_we_MEM, instret_inc_MEM;
+    // Commit / head-serial control strobes
+    logic        head_mret_commit;
+    logic        head_sret_commit;
+    logic        head_sfence_commit;
+    logic        head_fence_i_commit;
+    logic        head_csr_commit;
+    logic        head_sfence_rs1_zero;
+    logic        head_sfence_rs2_zero;
+    logic [31:0] head_sfence_vaddr;
+    logic [8:0]  head_sfence_asid;
 
-    
-
-    AXI_Interconnect bus_matrix_inst (
-        .clk        (clk),
-        .reset      (reset),
-        
-        // Masters (The L1 Caches & Sv32 PTW)
-        .m_l1i      (l1i_axi),
-        .m_ptw      (ptw_axi),
-        .m_l1d      (l1d_axi),
-        
-        // Slaves (Memory & Peripheral targets)
-        .s_bootrom  (bootrom_axi),     // Connect to BootROM module
-        .s_clint    (ext_clint_bus),   // Exits Core to CLINT_AXI
-        .s_plic     (ext_plic_bus),    // Exits Core to PLIC_AXI
-        .s_uart     (ext_uart_bus),    // Exits Core to UART_AXI
-        .s_gpio     (ext_gpio_bus),    // Exits Core to GPIO_AXI
-        .s_timer    (ext_timer_bus),   // Exits Core to Timer_AXI
-        .s_spi      (ext_spi_bus),     // Exits Core to SPI_AXI
-        .s_mainmem  (ext_mainmem_bus)  // Exits Core to MainMem / RAM
-    );
-
-    // IF Stage
-    assign pc_plus_4_IF = pc_IF + 32'd4;
-
-    // logic pc_redirect;
-    // assign pc_redirect = (branch_EX && take_branch) || jump_EX;
-    logic PCSrc_EX_raw, PCSrc_EX, branch_misalign_EX;
-    assign PCSrc_EX_raw       = (branch_EX && branch_taken_EX) || jump_EX;
-    assign branch_misalign_EX = PCSrc_EX_raw && (pc_target_EX[1:0] != 2'b00);
-    assign PCSrc_EX           = PCSrc_EX_raw && !branch_misalign_EX && !exc_valid_EX;
-
-    // Registered EX -> IF branch/jump redirect (breaks WB/MEM/EX -> ALU -> next_pc_IF -> L1I_Cache path)
-    logic        branch_redirect_q;
-    logic [31:0] branch_target_q;
-    always_ff @(posedge clk) begin
-        if (reset) begin
-            branch_redirect_q <= 1'b0;
-            branch_target_q   <= 32'h0;
-        end else if (trap_flush_MEM) begin
-            branch_redirect_q <= 1'b0;
-        end else if (start) begin
-            if (branch_redirect_q) begin
-                branch_redirect_q <= 1'b0;
-            end else if (PCSrc_EX && !l1_stall && !busy_EX && !fpu_stall) begin
-                branch_redirect_q <= 1'b1;
-                branch_target_q   <= pc_target_EX;
-            end
-        end
-    end
-
-    // PC Next-State Lookahead (shared by PC register and L1I_Cache synchronous SRAM)
-    logic [31:0] next_pc_IF;
-    always_comb begin
-        next_pc_IF = pc_IF;
-        if (start) begin
-            if (trap_flush_MEM) begin
-                next_pc_IF = redirect_pc_MEM;
-            end
-            else if (branch_redirect_q) begin
-                next_pc_IF = branch_target_q;
-            end
-            else if (!stall_IF) begin
-                next_pc_IF = pc_plus_4_IF;
-            end
-        end
-    end
-
-    // PC Register
-    always_ff @(posedge clk) begin
-        if (reset) begin
-            pc_IF <= 32'h0;
-        end
-        else begin
-            pc_IF <= next_pc_IF;
-        end
-    end
-
-    logic l1i_bus_fault, l1i_miss_pulse;
-    logic l1d_bus_fault_raw, l1d_bus_fault, l1d_miss_pulse;
-    assign l1_stall = l1i_stall || l1d_stall;
-
-    // Sv32 Virtual Memory Wires (Split I-TLB & D-TLB + Shared Hardware Sv32_PTW)
+    // Shared Sv32_PTW wires
     logic        itlb_hit, itlb_miss, itlb_page_fault;
     logic [19:0] itlb_pa_ppn;
     logic        dtlb_hit, dtlb_miss, dtlb_page_fault;
@@ -275,33 +231,214 @@ module RISCV_Core (
     logic        ptw_refill_r, ptw_refill_w, ptw_refill_x, ptw_refill_u, ptw_refill_a, ptw_refill_d;
     logic        ptw_busy;
 
-    // Hold latches for 1-cycle PTW fault pulses when IF or MEM is concurrently stalled
-    logic        if_ptw_pf_hold_q, if_ptw_af_hold_q;
-    logic        mem_ptw_pf_hold_q, mem_ptw_af_hold_q;
+    // Branch resolution WB & commit sidebands for BranchPredictor
+    logic        wb_br_valid;
+    logic        wb_br_taken;
+    logic        wb_br_mispred;
+    logic [31:0] wb_br_target;
+    logic [31:0] wb_br_pc;
+    logic [1:0]  wb_br_ckpt_id;
+    logic        wb_br_exc_valid;
+    logic [31:0] wb_br_exc_tval;
+    logic [1:0]  wb_br_type_q;
+    logic [9:0]  wb_br_ghr_q;
 
-    // SFENCE.VMA operands latched into MEM stage
-    logic [31:0] sfence_vaddr_MEM;
-    logic [8:0]  sfence_asid_MEM;
-    wire         sfence_rs1_zero_MEM = (instr_MEM[19:15] == 5'd0);
-    wire         sfence_rs2_zero_MEM = (instr_MEM[24:20] == 5'd0);
+    logic        bp_ckpt_save_en;
+    logic [1:0]  bp_ckpt_save_id;
+    logic [9:0]  bp_ckpt_save_ghr;
+    logic [2:0]  bp_ckpt_save_ras_tos;
+    logic [3:0]  bp_ckpt_save_ras_cnt;
 
+    logic        bp_comm_valid;
+    logic [1:0]  bp_comm_br_type;
+    logic        bp_comm_taken;
+
+    // =========================================================================
+    // 2. Stages 1 & 2 (IF1 / IF2): BranchPredictor + u_itlb + L1I_Cache + FetchBuffer
+    // =========================================================================
+    logic [31:0]  pc_IF;
+    logic [31:0]  next_pc_IF;
+    logic         if_exc_hold_q;
+    logic         if_ptw_pf_hold_q;
+    logic         if_ptw_af_hold_q;
+    logic         if_l1i_af_hold_q;
+
+    // Track L1I_Cache AXI refill lifecycle to suppress stale wrong-path bus faults
+    logic         l1i_refill_busy_q;
+    logic         l1i_alloc_cycle_q;
+    logic         l1i_flush_in_flight_q;
+
+    logic [127:0] l1i_fetch_line;
+    logic [31:0]  l1i_instr_out_unused;
+    logic         l1i_stall;
+    logic         l1i_bus_fault;
+    logic         l1i_miss_pulse;
+
+    logic         bp_pred_btb_hit;
+    logic         bp_pred_taken;
+    logic [1:0]   bp_pred_br_offset;
+    logic [1:0]   bp_pred_br_type;
+    logic [31:0]  bp_pred_target;
+    logic [3:0]   bp_pred_valid_mask;
+    logic [9:0]   bp_pred_ghr_out;
+    logic [2:0]   bp_pred_ras_tos_out;
+    logic [3:0]   bp_pred_ras_cnt_out;
+
+    logic         fb_enq_ready;
+    logic [3:0]   fb_deq_valid;
+    logic [2:0]   fb_deq_ready_cnt;
+    logic [127:0] fb_deq_pc;
+    logic [127:0] fb_deq_instr;
+    logic [3:0]   fb_deq_pred_taken;
+    logic [7:0]   fb_deq_pred_br_type;
+    logic [127:0] fb_deq_pred_target;
+    logic [39:0]  fb_deq_ghr;
+    logic [11:0]  fb_deq_ras_tos;
+    logic [15:0]  fb_deq_ras_cnt;
+    logic [3:0]   fb_deq_exc_valid;
+    logic [15:0]  fb_deq_exc_cause;
+    logic [4:0]   fb_count;
+    logic         fb_empty;
+    logic         fb_full;
+
+    wire if_redirect        = full_flush || rob_br_flush_valid;
+    wire if_active          = start && !if_exc_hold_q;
+    wire l1i_in_flight      = l1i_refill_busy_q || l1i_alloc_cycle_q;
+    wire l1i_bus_fault_eff  = l1i_bus_fault && !l1i_flush_in_flight_q;
+    wire l1i_stale_alloc    = l1i_alloc_cycle_q && l1i_flush_in_flight_q;
+
+    wire if_page_fault      = itlb_page_fault || ptw_itlb_page_fault || if_ptw_pf_hold_q;
+    wire if_access_fault    = l1i_bus_fault_eff || if_l1i_af_hold_q ||
+                              ptw_itlb_access_fault || if_ptw_af_hold_q;
+    wire if_tlb_fault       = if_page_fault || ptw_itlb_access_fault || if_ptw_af_hold_q;
+    wire if_exc_valid       = if_active && !l1i_stale_alloc &&
+                              ((pc_IF[1:0] != 2'b00) || if_page_fault || if_access_fault);
+    wire [3:0] if_exc_cause = (pc_IF[1:0] != 2'b00) ? 4'd0  :
+                              if_page_fault         ? 4'd12 : 4'd1;
+
+    wire itlb_req_valid     = if_active && (pc_IF[1:0] == 2'b00);
+    wire if_fetch_ok        = if_active && !if_exc_valid && !l1i_stall && !l1i_in_flight &&
+                              itlb_hit && fb_enq_ready && !if_redirect;
+    wire if_exc_enq_ok      = if_exc_valid && fb_enq_ready && !if_redirect;
+    wire fb_enq_valid       = if_fetch_ok || if_exc_enq_ok;
+
+    // L1I_Cache in-flight refill & stale-flush tracking
     always_ff @(posedge clk) begin
         if (reset) begin
-            if_ptw_pf_hold_q <= 1'b0;
-            if_ptw_af_hold_q <= 1'b0;
-        end else if (trap_flush_MEM || branch_redirect_q || !stall_IF) begin
-            if_ptw_pf_hold_q <= 1'b0;
-            if_ptw_af_hold_q <= 1'b0;
+            l1i_refill_busy_q     <= 1'b0;
+            l1i_alloc_cycle_q     <= 1'b0;
+            l1i_flush_in_flight_q <= 1'b0;
         end else begin
-            if (ptw_itlb_page_fault)   if_ptw_pf_hold_q <= 1'b1;
-            if (ptw_itlb_access_fault) if_ptw_af_hold_q <= 1'b1;
+            // Track exact L1I_Cache FSM: COMPARE --(miss)--> AXI_AR/R --(rlast)--> ALLOCATE --> COMPARE
+            l1i_alloc_cycle_q <= 1'b0;
+            if (l1i_miss_pulse) begin
+                l1i_refill_busy_q <= 1'b1;
+            end else if (l1i_refill_busy_q && l1i_axi.rvalid && l1i_axi.rready && l1i_axi.rlast) begin
+                l1i_refill_busy_q <= 1'b0;
+                l1i_alloc_cycle_q <= 1'b1;
+            end
+
+            // Suppress stale fault/data if redirected while an L1I refill is starting or active
+            if (if_redirect && (l1i_miss_pulse || l1i_refill_busy_q)) begin
+                l1i_flush_in_flight_q <= 1'b1;
+            end else if (l1i_alloc_cycle_q) begin
+                l1i_flush_in_flight_q <= 1'b0;
+            end
         end
     end
 
-    wire if_page_fault   = itlb_page_fault || ptw_itlb_page_fault || if_ptw_pf_hold_q;
-    wire if_access_fault = l1i_bus_fault   || ptw_itlb_access_fault || if_ptw_af_hold_q;
-    wire if_tlb_fault    = if_page_fault   || ptw_itlb_access_fault || if_ptw_af_hold_q;
-    wire itlb_req_valid  = start && (pc_IF[1:0] == 2'b00);
+    // Hold fetch after enqueuing a faulting slot; hold 1-cycle PTW/L1I fault pulses if FB full
+    always_ff @(posedge clk) begin
+        if (reset || if_redirect) begin
+            if_exc_hold_q    <= 1'b0;
+            if_ptw_pf_hold_q <= 1'b0;
+            if_ptw_af_hold_q <= 1'b0;
+            if_l1i_af_hold_q <= 1'b0;
+        end else begin
+            if (if_exc_enq_ok) begin
+                if_exc_hold_q    <= 1'b1;
+                if_ptw_pf_hold_q <= 1'b0;
+                if_ptw_af_hold_q <= 1'b0;
+                if_l1i_af_hold_q <= 1'b0;
+            end else if (if_fetch_ok) begin
+                if_ptw_pf_hold_q <= 1'b0;
+                if_ptw_af_hold_q <= 1'b0;
+                if_l1i_af_hold_q <= 1'b0;
+            end else begin
+                if (ptw_itlb_page_fault)   if_ptw_pf_hold_q <= 1'b1;
+                if (ptw_itlb_access_fault) if_ptw_af_hold_q <= 1'b1;
+                if (l1i_bus_fault_eff)     if_l1i_af_hold_q <= 1'b1;
+            end
+        end
+    end
+
+    // Next-PC lookahead (shared by PC register and L1I_Cache lookahead SRAM)
+    always_comb begin
+        next_pc_IF = pc_IF;
+        if (full_flush) begin
+            next_pc_IF = full_flush_target;
+        end else if (rob_br_flush_valid) begin
+            next_pc_IF = rob_br_flush_target;
+        end else if (if_fetch_ok) begin
+            next_pc_IF = bp_pred_target;
+        end
+    end
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            pc_IF <= 32'h0000_0000;
+        end else begin
+            pc_IF <= next_pc_IF;
+        end
+    end
+
+    BranchPredictor #(
+        .NUM_HARTS   (1),
+        .BTB_SETS    (64),
+        .GSHARE_ROWS (256),
+        .RAS_DEPTH   (8),
+        .NUM_CKPTS   (4)
+    ) u_branch_predictor (
+        .clk               (clk),
+        .reset             (reset),
+        .fetch_valid       (if_active && !if_exc_valid),
+        .fetch_advance     (if_fetch_ok),
+        .fetch_hart        (1'b0),
+        .fetch_pc          (pc_IF),
+        .pred_btb_hit      (bp_pred_btb_hit),
+        .pred_taken        (bp_pred_taken),
+        .pred_br_offset    (bp_pred_br_offset),
+        .pred_br_type      (bp_pred_br_type),
+        .pred_target       (bp_pred_target),
+        .pred_valid_mask   (bp_pred_valid_mask),
+        .pred_ghr_out      (bp_pred_ghr_out),
+        .pred_ras_tos_out  (bp_pred_ras_tos_out),
+        .pred_ras_cnt_out  (bp_pred_ras_cnt_out),
+        .ckpt_save_en      (bp_ckpt_save_en),
+        .ckpt_save_id      (bp_ckpt_save_id),
+        .ckpt_save_hart    (1'b0),
+        .ckpt_save_ghr     (bp_ckpt_save_ghr),
+        .ckpt_save_ras_tos (bp_ckpt_save_ras_tos),
+        .ckpt_save_ras_cnt (bp_ckpt_save_ras_cnt),
+        .upd_valid         (!full_flush && wb_br_valid && !wb_br_exc_valid),
+        .upd_hart          (1'b0),
+        .upd_pc            (wb_br_pc),
+        .upd_target        (wb_br_target),
+        .upd_br_type       (wb_br_type_q),
+        .upd_taken         (wb_br_taken),
+        .upd_mispred       (rob_br_flush_valid),
+        .upd_use_ckpt      (1'b1),
+        .upd_ckpt_id       (wb_br_ckpt_id),
+        .upd_ghr           (wb_br_ghr_q),
+        .upd_ras_tos       (3'd0),
+        .upd_ras_cnt       (4'd0),
+        .comm_valid        (bp_comm_valid),
+        .comm_hart         (1'b0),
+        .comm_br_type      (bp_comm_br_type),
+        .comm_taken        (bp_comm_taken),
+        .trap_flush_valid  (full_flush),
+        .trap_flush_hart   (1'b0)
+    );
 
     TLB #(
         .ENTRIES (16),
@@ -322,7 +459,7 @@ module RISCV_Core (
         .tlb_miss         (itlb_miss),
         .pa_ppn           (itlb_pa_ppn),
         .page_fault       (itlb_page_fault),
-        .refill_valid     (ptw_itlb_refill_valid),
+        .refill_valid     (ptw_itlb_refill_valid && !head_sfence_commit && !full_flush),
         .refill_vpn       (ptw_refill_vpn),
         .refill_asid      (ptw_refill_asid),
         .refill_ppn       (ptw_refill_ppn),
@@ -334,845 +471,2185 @@ module RISCV_Core (
         .refill_u         (ptw_refill_u),
         .refill_a         (ptw_refill_a),
         .refill_d         (ptw_refill_d),
-        .sfence_valid     (sfence_vma_commit_MEM),
-        .sfence_rs1_zero  (sfence_rs1_zero_MEM),
-        .sfence_rs2_zero  (sfence_rs2_zero_MEM),
-        .sfence_vaddr     (sfence_vaddr_MEM),
-        .sfence_asid      (sfence_asid_MEM)
+        .sfence_valid     (head_sfence_commit),
+        .sfence_rs1_zero  (head_sfence_rs1_zero),
+        .sfence_rs2_zero  (head_sfence_rs2_zero),
+        .sfence_vaddr     (head_sfence_vaddr),
+        .sfence_asid      (head_sfence_asid)
     );
 
-    // --- 1. L1 Instruction Cache (Zero-Synonym VIPT) ---
     L1I_Cache l1_icache_inst (
         .clk             (clk),
         .reset           (reset),
-        
-        // CPU Interface (Virtual Index + Physical PPN Tag)
         .cpu_pc          (pc_IF),
         .cpu_next_pc     (next_pc_IF),
         .cpu_pa_ppn      (itlb_pa_ppn),
         .cpu_tlb_hit     (itlb_hit),
         .cpu_page_fault  (if_tlb_fault),
         .cpu_req_valid   (itlb_req_valid),
-        .cache_inv_all   (fence_i_commit_MEM),
-        .cpu_fetch_line  (),
-        .cpu_instr_out   (instr_IF),
+        .cache_inv_all   (head_fence_i_commit),
+        .cpu_fetch_line  (l1i_fetch_line),
+        .cpu_instr_out   (l1i_instr_out_unused),
         .cpu_stall       (l1i_stall),
         .cpu_bus_fault   (l1i_bus_fault),
         .perf_miss_pulse (l1i_miss_pulse),
-
-        // AXI4 Interface (Mapping flat ports to SV Interface)
-        .m_axi_araddr   (l1i_axi.araddr),
-        .m_axi_arlen    (l1i_axi.arlen),
-        .m_axi_arvalid  (l1i_axi.arvalid),
-        .m_axi_arready  (l1i_axi.arready),
-        
-        .m_axi_rdata    (l1i_axi.rdata),
-        .m_axi_rresp    (l1i_axi.rresp),
-        .m_axi_rlast    (l1i_axi.rlast),
-        .m_axi_rvalid   (l1i_axi.rvalid),
-        .m_axi_rready   (l1i_axi.rready),
-
-        .m_axi_arsize   (l1i_axi.arsize),
-        .m_axi_arburst  (l1i_axi.arburst)
+        .m_axi_araddr    (l1i_axi.araddr),
+        .m_axi_arlen     (l1i_axi.arlen),
+        .m_axi_arvalid   (l1i_axi.arvalid),
+        .m_axi_arready   (l1i_axi.arready),
+        .m_axi_rdata     (l1i_axi.rdata),
+        .m_axi_rresp     (l1i_axi.rresp),
+        .m_axi_rlast     (l1i_axi.rlast),
+        .m_axi_rvalid    (l1i_axi.rvalid),
+        .m_axi_rready    (l1i_axi.rready),
+        .m_axi_arsize    (l1i_axi.arsize),
+        .m_axi_arburst   (l1i_axi.arburst)
     );
 
-    // --- 3. The Boot ROM ---
-    BootROM_AXI boot_rom (
-        .clk(clk),
-        .reset(reset),
-        .bus(bootrom_axi.slave)
+    FetchBuffer #(
+        .DEPTH (16)
+    ) u_fetch_buffer (
+        .clk                (clk),
+        .reset              (reset),
+        .flush              (if_redirect),
+        .enq_valid          (fb_enq_valid),
+        .enq_mask           (if_exc_valid ? (4'b0001 << pc_IF[3:2]) : bp_pred_valid_mask),
+        .enq_pc_base        (pc_IF),
+        .enq_fetch_line     (if_exc_valid ? {4{NOP}} : l1i_fetch_line),
+        .enq_pred_taken     (if_exc_valid ? 1'b0 : bp_pred_taken),
+        .enq_pred_br_offset (bp_pred_br_offset),
+        .enq_pred_br_type   (bp_pred_br_type),
+        .enq_pred_target    (bp_pred_target),
+        .enq_ghr            (bp_pred_ghr_out),
+        .enq_ras_tos        (bp_pred_ras_tos_out),
+        .enq_ras_cnt        (bp_pred_ras_cnt_out),
+        .enq_exc_valid      (if_exc_valid),
+        .enq_exc_cause      (if_exc_cause),
+        .enq_ready          (fb_enq_ready),
+        .deq_valid          (fb_deq_valid),
+        .deq_ready_cnt      (fb_deq_ready_cnt),
+        .deq_pc             (fb_deq_pc),
+        .deq_instr          (fb_deq_instr),
+        .deq_pred_taken     (fb_deq_pred_taken),
+        .deq_pred_br_type   (fb_deq_pred_br_type),
+        .deq_pred_target    (fb_deq_pred_target),
+        .deq_ghr            (fb_deq_ghr),
+        .deq_ras_tos        (fb_deq_ras_tos),
+        .deq_ras_cnt        (fb_deq_ras_cnt),
+        .deq_exc_valid      (fb_deq_exc_valid),
+        .deq_exc_cause      (fb_deq_exc_cause),
+        .fb_count           (fb_count),
+        .fb_empty           (fb_empty),
+        .fb_full            (fb_full)
     );
 
-    // IF-stage exception detection (PC Misalign 0 > Instr Page Fault 12 > Instr Access Fault 1)
-    logic        if_exc_valid;
-    logic [3:0]  if_exc_cause;
-    logic [31:0] if_exc_tval;
-    assign if_exc_valid = (pc_IF[1:0] != 2'b00) || if_page_fault || if_access_fault;
-    assign if_exc_cause = (pc_IF[1:0] != 2'b00) ? 4'd0  :
-                          if_page_fault         ? 4'd12 : 4'd1;
-    assign if_exc_tval  = pc_IF;
+    // =========================================================================
+    // 3. Stage 3 (ID): 4-Wide Decode & Bundle Truncation
+    // =========================================================================
+    logic [31:0] id_pc           [0:3];
+    logic [31:0] id_instr        [0:3];
+    logic [6:0]  id_opcode       [0:3];
+    logic [4:0]  id_rd           [0:3];
+    logic [2:0]  id_funct3       [0:3];
+    logic [4:0]  id_rs1          [0:3];
+    logic [4:0]  id_rs2          [0:3];
+    logic [4:0]  id_rs3          [0:3];
+    logic [6:0]  id_funct7       [0:3];
+    logic [31:0] id_imm          [0:3];
 
-    // IF/ID Pipeline Register
-    always_ff @(posedge clk) begin
-        if (reset) begin
-            pc_ID          <= 32'h0;
-            pc_plus_4_ID   <= 32'h0;
-            instr_ID       <= NOP;
-            instr_valid_ID <= 1'b0;
-            exc_valid_ID   <= 1'b0;
-            exc_cause_ID   <= 4'd0;
-            exc_tval_ID    <= 32'h0;
-        end 
-        else if (flush_ID || branch_redirect_q) begin
-            pc_ID          <= 32'h0;
-            pc_plus_4_ID   <= 32'h0;
-            instr_ID       <= NOP;
-            instr_valid_ID <= 1'b0;
-            exc_valid_ID   <= 1'b0;
-            exc_cause_ID   <= 4'd0;
-            exc_tval_ID    <= 32'h0;
-        end 
-        else if (stall_ID) begin
-            // Do Nothing - Hold current values
-        end 
-        else begin
-            pc_ID          <= pc_IF;
-            pc_plus_4_ID   <= pc_plus_4_IF;
-            instr_ID       <= if_exc_valid ? NOP : instr_IF;
-            instr_valid_ID <= start;
-            exc_valid_ID   <= start && if_exc_valid;
-            exc_cause_ID   <= if_exc_cause;
-            exc_tval_ID    <= if_exc_tval;
+    logic [3:0]  id_regWrite;
+    logic [3:0]  id_memWrite;
+    logic [3:0]  id_branch;
+    logic [1:0]  id_aluOp        [0:3];
+    logic [3:0]  id_aluSrc;
+    logic [2:0]  id_ImmSrc       [0:3];
+    logic [2:0]  id_ResultSrc    [0:3];
+    logic [3:0]  id_jump;
+    logic [3:0]  id_FpRegWrite;
+    logic [3:0]  id_fpuOp;
+    logic [3:0]  id_fpPrecision;
+    logic [3:0]  id_uses_int_rs1;
+    logic [3:0]  id_uses_int_rs2;
+    logic [3:0]  id_uses_fp_rs1;
+    logic [3:0]  id_uses_fp_rs2;
+    logic [3:0]  id_uses_fp_rs3;
+    logic [3:0]  id_csr_op_valid;
+    logic [1:0]  id_csr_cmd      [0:3];
+    logic [3:0]  id_csr_use_imm;
+    logic [3:0]  id_csr_we;
+    logic [3:0]  id_sys_ecall;
+    logic [3:0]  id_sys_ebreak;
+    logic [3:0]  id_sys_mret;
+    logic [3:0]  id_sys_sret;
+    logic [3:0]  id_sys_wfi;
+    logic [3:0]  id_sys_sfence_vma;
+    logic [3:0]  id_sys_fence_i;
+    logic [3:0]  id_illegal_instr;
+
+    logic [4:0]  id_ALUCtrl      [0:3];
+    logic [4:0]  id_FPUCtrl      [0:3];
+
+    logic [3:0]  id_exc_valid;
+    logic [3:0]  id_exc_cause    [0:3];
+    logic [31:0] id_exc_tval     [0:3];
+
+    logic [3:0]  id_valid_fpu_op;
+    logic [3:0]  id_is_load;
+    logic [3:0]  id_is_store;
+    logic [3:0]  id_is_mem;
+    logic [3:0]  id_is_fp_op;
+    logic [3:0]  id_is_branch;
+    logic [3:0]  id_is_fence;
+    logic [3:0]  id_is_serial_op;
+    logic [3:0]  id_btb_false_pos;
+    logic [3:0]  id_is_serial;
+    logic [3:0]  id_is_int_op;
+    logic [3:0]  id_is_muldiv;
+    logic [3:0]  id_is_lui;
+    logic [3:0]  id_is_auipc;
+    logic [3:0]  id_is_jal;
+    logic [3:0]  id_is_jalr;
+    logic [1:0]  id_br_type      [0:3];
+
+    genvar g_id;
+    generate
+        for (g_id = 0; g_id < 4; g_id++) begin : gen_id_lane
+            assign id_pc[g_id]     = fb_deq_pc[g_id*32 +: 32];
+            assign id_instr[g_id]  = fb_deq_instr[g_id*32 +: 32];
+            assign id_opcode[g_id] = id_instr[g_id][6:0];
+            assign id_rd[g_id]     = id_instr[g_id][11:7];
+            assign id_funct3[g_id] = id_instr[g_id][14:12];
+            assign id_rs1[g_id]    = id_instr[g_id][19:15];
+            assign id_rs2[g_id]    = id_instr[g_id][24:20];
+            assign id_funct7[g_id] = id_instr[g_id][31:25];
+            assign id_rs3[g_id]    = id_instr[g_id][31:27];
+
+            ControlUnit u_ctrl (
+                .opcode         (id_opcode[g_id]),
+                .funct7         (id_funct7[g_id]),
+                .funct3         (id_funct3[g_id]),
+                .rs1            (id_rs1[g_id]),
+                .rs2            (id_rs2[g_id]),
+                .rd             (id_rd[g_id]),
+                .funct12        (id_instr[g_id][31:20]),
+                .regWrite       (id_regWrite[g_id]),
+                .memWrite       (id_memWrite[g_id]),
+                .branch         (id_branch[g_id]),
+                .aluOp          (id_aluOp[g_id]),
+                .aluSrc         (id_aluSrc[g_id]),
+                .ImmSrc         (id_ImmSrc[g_id]),
+                .ResultSrc      (id_ResultSrc[g_id]),
+                .jump           (id_jump[g_id]),
+                .FpRegWrite     (id_FpRegWrite[g_id]),
+                .fpuOp          (id_fpuOp[g_id]),
+                .fpPrecision    (id_fpPrecision[g_id]),
+                .uses_int_rs1   (id_uses_int_rs1[g_id]),
+                .uses_int_rs2   (id_uses_int_rs2[g_id]),
+                .uses_fp_rs1    (id_uses_fp_rs1[g_id]),
+                .uses_fp_rs2    (id_uses_fp_rs2[g_id]),
+                .uses_fp_rs3    (id_uses_fp_rs3[g_id]),
+                .csr_op_valid   (id_csr_op_valid[g_id]),
+                .csr_cmd        (id_csr_cmd[g_id]),
+                .csr_use_imm    (id_csr_use_imm[g_id]),
+                .csr_we         (id_csr_we[g_id]),
+                .sys_ecall      (id_sys_ecall[g_id]),
+                .sys_ebreak     (id_sys_ebreak[g_id]),
+                .sys_mret       (id_sys_mret[g_id]),
+                .sys_sret       (id_sys_sret[g_id]),
+                .sys_wfi        (id_sys_wfi[g_id]),
+                .sys_sfence_vma (id_sys_sfence_vma[g_id]),
+                .sys_fence_i    (id_sys_fence_i[g_id]),
+                .illegal_instr  (id_illegal_instr[g_id])
+            );
+
+            ALUControl u_alu_ctrl (
+                .funct7  (id_funct7[g_id]),
+                .funct3  (id_funct3[g_id]),
+                .ALUOp   (id_aluOp[g_id]),
+                .opcode  (id_opcode[g_id]),
+                .fpuOp   (id_fpuOp[g_id]),
+                .ALUCtrl (id_ALUCtrl[g_id]),
+                .FPUCtrl (id_FPUCtrl[g_id])
+            );
+
+            SignExtend u_sext (
+                .instr   (id_instr[g_id][31:7]),
+                .ImmSrc  (id_ImmSrc[g_id]),
+                .imm_out (id_imm[g_id])
+            );
+
+            assign id_valid_fpu_op[g_id] = id_fpuOp[g_id] && (id_FPUCtrl[g_id] != FPU_INVALID);
+
+            always_comb begin
+                if (fb_deq_exc_valid[g_id]) begin
+                    id_exc_valid[g_id] = 1'b1;
+                    id_exc_cause[g_id] = fb_deq_exc_cause[g_id*4 +: 4];
+                    id_exc_tval[g_id]  = id_pc[g_id];
+                end else if (id_illegal_instr[g_id] || (id_fpuOp[g_id] && !id_valid_fpu_op[g_id])) begin
+                    id_exc_valid[g_id] = 1'b1;
+                    id_exc_cause[g_id] = 4'd2; // Illegal Instruction
+                    id_exc_tval[g_id]  = id_instr[g_id];
+                end else if (id_sys_ebreak[g_id]) begin
+                    id_exc_valid[g_id] = 1'b1;
+                    id_exc_cause[g_id] = 4'd3; // Breakpoint
+                    id_exc_tval[g_id]  = id_pc[g_id];
+                end else begin
+                    id_exc_valid[g_id] = 1'b0;
+                    id_exc_cause[g_id] = 4'd0;
+                    id_exc_tval[g_id]  = 32'h0;
+                end
+            end
+
+            assign id_is_load[g_id]      = !id_exc_valid[g_id] && (id_ResultSrc[g_id] == 3'b001);
+            assign id_is_store[g_id]     = !id_exc_valid[g_id] && id_memWrite[g_id];
+            assign id_is_mem[g_id]       = id_is_load[g_id] || id_is_store[g_id];
+            assign id_is_fp_op[g_id]     = !id_exc_valid[g_id] && id_valid_fpu_op[g_id];
+            assign id_is_branch[g_id]    = !id_exc_valid[g_id] && (id_branch[g_id] || id_jump[g_id]);
+            assign id_is_fence[g_id]     = !id_exc_valid[g_id] && (id_opcode[g_id] == 7'b0001111) && (id_funct3[g_id] == 3'b000);
+            assign id_is_serial_op[g_id] = !id_exc_valid[g_id] && (
+                                            id_csr_op_valid[g_id]   || id_sys_ecall[g_id] ||
+                                            id_sys_mret[g_id]       || id_sys_sret[g_id]  ||
+                                            id_sys_wfi[g_id]        || id_sys_sfence_vma[g_id] ||
+                                            id_sys_fence_i[g_id]    || id_is_fence[g_id]);
+            assign id_btb_false_pos[g_id]= !id_exc_valid[g_id] && !id_is_branch[g_id] && fb_deq_pred_taken[g_id];
+            assign id_is_serial[g_id]    = id_is_serial_op[g_id] || id_btb_false_pos[g_id];
+            assign id_is_int_op[g_id]    = !id_exc_valid[g_id] && !id_is_mem[g_id] &&
+                                           !id_is_fp_op[g_id]  && !id_is_serial_op[g_id];
+            assign id_is_muldiv[g_id]    = id_is_int_op[g_id] && (id_opcode[g_id] == 7'b0110011) &&
+                                           (id_funct7[g_id] == 7'b0000001);
+            assign id_is_lui[g_id]       = (id_opcode[g_id] == 7'b0110111);
+            assign id_is_auipc[g_id]     = (id_opcode[g_id] == 7'b0010111);
+            assign id_is_jal[g_id]       = (id_opcode[g_id] == 7'b1101111);
+            assign id_is_jalr[g_id]      = (id_opcode[g_id] == 7'b1100111);
+
+            always_comb begin
+                logic rd_link, rs1_link;
+                rd_link  = (id_rd[g_id]  == 5'd1) || (id_rd[g_id]  == 5'd5);
+                rs1_link = (id_rs1[g_id] == 5'd1) || (id_rs1[g_id] == 5'd5);
+                if (id_branch[g_id]) begin
+                    id_br_type[g_id] = BR_COND;
+                end else if (id_is_jal[g_id]) begin
+                    id_br_type[g_id] = rd_link ? BR_CALL : BR_JAL;
+                end else if (id_is_jalr[g_id]) begin
+                    if (rd_link)                            id_br_type[g_id] = BR_CALL;
+                    else if (rs1_link && id_rd[g_id] == 5'd0) id_br_type[g_id] = BR_RET;
+                    else                                    id_br_type[g_id] = BR_JAL;
+                end else begin
+                    id_br_type[g_id] = BR_COND;
+                end
+            end
+        end
+    endgenerate
+
+    // Truncate FetchBuffer dequeue count so every bundle has:
+    //   <= 2 mem ops, <= 2 FP ops, <= 1 branch/jump, and stops after any memory/icache barrier
+    logic [3:0] id_bundle_valid;
+    logic [2:0] id_bundle_cnt;
+    always_comb begin
+        logic [2:0] m_cnt, f_cnt, b_cnt;
+        logic       stop;
+        m_cnt           = 3'd0;
+        f_cnt           = 3'd0;
+        b_cnt           = 3'd0;
+        stop            = 1'b0;
+        id_bundle_valid = 4'b0000;
+        id_bundle_cnt   = 3'd0;
+        for (int k = 0; k < 4; k++) begin
+            if (!stop && fb_deq_valid[k]) begin
+                if ((m_cnt + {2'b00, id_is_mem[k]}    <= 3'd2) &&
+                    (f_cnt + {2'b00, id_is_fp_op[k]}  <= 3'd2) &&
+                    (b_cnt + {2'b00, id_is_branch[k]} <= 3'd1)) begin
+                    id_bundle_valid[k] = 1'b1;
+                    id_bundle_cnt      = id_bundle_cnt + 3'd1;
+                    m_cnt = m_cnt + {2'b00, id_is_mem[k]};
+                    f_cnt = f_cnt + {2'b00, id_is_fp_op[k]};
+                    b_cnt = b_cnt + {2'b00, id_is_branch[k]};
+                    if (id_is_fence[k] || id_sys_sfence_vma[k] || id_sys_fence_i[k]) begin
+                        stop = 1'b1;
+                    end
+                end else begin
+                    stop = 1'b1;
+                end
+            end else begin
+                stop = 1'b1;
+            end
         end
     end
 
-    // ID Stage
-    assign opcode   = instr_ID[6:0];
-    assign rd_ID    = instr_ID[11:7];
-    assign funct3   = instr_ID[14:12];
-    assign rs1_ID   = instr_ID[19:15];
-    assign rs2_ID   = instr_ID[24:20];
-    assign funct7   = instr_ID[31:25];
-    assign rs3_ID   = instr_ID[31:27]; // For future R4-type instructions (e.g., FPU)
-     
+    // =========================================================================
+    // 4. ID -> RN Pipeline Register & Stage 4 (RN): 4-Wide RenameUnit
+    // =========================================================================
+    logic [3:0]  rn_valid_q;
+    logic [31:0] rn_pc_q            [0:3];
+    logic [31:0] rn_instr_q         [0:3];
+    logic [31:0] rn_imm_q           [0:3];
+    logic [4:0]  rn_rs1_arch_q      [0:3];
+    logic [4:0]  rn_rs2_arch_q      [0:3];
+    logic [4:0]  rn_rs3_arch_q      [0:3];
+    logic [4:0]  rn_rd_arch_q       [0:3];
+    logic [2:0]  rn_funct3_q        [0:3];
+    logic [4:0]  rn_alu_op_q        [0:3];
+    logic [4:0]  rn_fpu_ctrl_q      [0:3];
+    logic [3:0]  rn_alu_src_q;
+    logic [3:0]  rn_fp_prec_q;
+    logic [3:0]  rn_uses_rs1_q;
+    logic [3:0]  rn_uses_rs2_q;
+    logic [3:0]  rn_uses_rs3_q;
+    logic [3:0]  rn_rs1_is_fp_q;
+    logic [3:0]  rn_rs2_is_fp_q;
+    logic [3:0]  rn_rd_we_q;
+    logic [3:0]  rn_rd_is_fp_q;
+    logic [3:0]  rn_is_load_q;
+    logic [3:0]  rn_is_store_q;
+    logic [3:0]  rn_is_mem_q;
+    logic [3:0]  rn_is_fp_op_q;
+    logic [3:0]  rn_is_int_op_q;
+    logic [3:0]  rn_is_branch_q;
+    logic [3:0]  rn_is_muldiv_q;
+    logic [3:0]  rn_is_lui_q;
+    logic [3:0]  rn_is_auipc_q;
+    logic [3:0]  rn_is_jal_q;
+    logic [3:0]  rn_is_jalr_q;
+    logic [1:0]  rn_br_type_q       [0:3];
+    logic [3:0]  rn_pred_taken_q;
+    logic [31:0] rn_pred_target_q   [0:3];
+    logic [9:0]  rn_ghr_q           [0:3];
+    logic [2:0]  rn_ras_tos_q       [0:3];
+    logic [3:0]  rn_ras_cnt_q       [0:3];
+    logic [3:0]  rn_is_serial_op_q;
+    logic [3:0]  rn_btb_false_pos_q;
+    logic [3:0]  rn_is_serial_q;
+    logic [3:0]  rn_is_csr_q;
+    logic [1:0]  rn_csr_cmd_q       [0:3];
+    logic [3:0]  rn_csr_use_imm_q;
+    logic [3:0]  rn_csr_we_q;
+    logic [3:0]  rn_is_ecall_q;
+    logic [3:0]  rn_is_mret_q;
+    logic [3:0]  rn_is_sret_q;
+    logic [3:0]  rn_is_wfi_q;
+    logic [3:0]  rn_is_sfence_q;
+    logic [3:0]  rn_is_fence_i_q;
+    logic [3:0]  rn_is_fence_q;
+    logic [3:0]  rn_exc_valid_q;
+    logic [3:0]  rn_exc_cause_q     [0:3];
+    logic [31:0] rn_exc_tval_q      [0:3];
 
-    // Control Unit
-    logic FpRegWrite_ID, fpuOp_ID, fpPrecision_ID;
-    logic uses_int_rs1_ID, uses_int_rs2_ID, uses_fp_rs1_ID, uses_fp_rs2_ID, uses_fp_rs3_ID;
-    logic        csr_op_valid_ID, csr_use_imm_ID, csr_we_ID;
-    logic [1:0]  csr_cmd_ID;
-    logic        sys_ecall_ID, sys_ebreak_ID, sys_mret_ID, sys_sret_ID, sys_wfi_ID;
-    logic        sys_sfence_vma_ID, sys_fence_i_ID, illegal_instr_ID;
-    ControlUnit control_unit (
-        .opcode(opcode),
-        .funct7(funct7),
-        .funct3(funct3),
-        .rs1(rs1_ID),
-        .rs2(rs2_ID),
-        .rd(rd_ID),
-        .funct12(instr_ID[31:20]),
-        .regWrite(RegWrite_ID),
-        .memWrite(MemWrite_ID),
-        .branch(branch_ID),
-        .aluOp(aluOp_ID),
-        .aluSrc(aluSrc_ID),
-        .ImmSrc(ImmSrc_ID),
-        .ResultSrc(ResultSrc_ID),
-        .jump(jump_ID),
-        .FpRegWrite(FpRegWrite_ID),
-        .fpuOp(fpuOp_ID),
-        .fpPrecision(fpPrecision_ID),
-        .uses_int_rs1(uses_int_rs1_ID),
-        .uses_int_rs2(uses_int_rs2_ID),
-        .uses_fp_rs1(uses_fp_rs1_ID),
-        .uses_fp_rs2(uses_fp_rs2_ID),
-        .uses_fp_rs3(uses_fp_rs3_ID),
-        .csr_op_valid(csr_op_valid_ID),
-        .csr_cmd(csr_cmd_ID),
-        .csr_use_imm(csr_use_imm_ID),
-        .csr_we(csr_we_ID),
-        .sys_ecall(sys_ecall_ID),
-        .sys_ebreak(sys_ebreak_ID),
-        .sys_mret(sys_mret_ID),
-        .sys_sret(sys_sret_ID),
-        .sys_wfi(sys_wfi_ID),
-        .sys_sfence_vma(sys_sfence_vma_ID),
-        .sys_fence_i(sys_fence_i_ID),
-        .illegal_instr(illegal_instr_ID)
+    logic        rn_ready;
+    logic [3:0]  rn_out_valid;
+    logic [27:0] rn_prs1;
+    logic [27:0] rn_prs2;
+    logic [23:0] rn_prs3;
+    logic [27:0] rn_prd_new;
+    logic [27:0] rn_prd_old;
+    logic [3:0]  rn_alloc_rd;
+    logic [7:0]  rn_ckpt_id;
+    logic [15:0] rn_ckpt_mask;
+    logic        rn_stall_fl_empty;
+    logic        rn_stall_ckpt_full;
+    logic [5:0]  rn_int_fl_free_cnt;
+    logic [5:0]  rn_fp_fl_free_cnt;
+    logic [3:0]  rn_ckpt_busy_out;
+
+    logic        rn_disp_can_accept;
+    wire         id_rn_can_accept = (rn_valid_q == 4'b0000) || rn_ready;
+    wire         id_advance       = (id_bundle_valid != 4'b0000) && id_rn_can_accept &&
+                                    !full_flush && !br_mispred_fire;
+    assign       fb_deq_ready_cnt = id_advance ? id_bundle_cnt : 3'd0;
+
+    always_ff @(posedge clk) begin
+        if (reset || full_flush || br_mispred_fire) begin
+            rn_valid_q <= 4'b0000;
+        end else if (id_rn_can_accept) begin
+            rn_valid_q <= id_advance ? id_bundle_valid : 4'b0000;
+            for (int k = 0; k < 4; k++) begin
+                if (id_advance && id_bundle_valid[k]) begin
+                    rn_pc_q[k]           <= id_pc[k];
+                    rn_instr_q[k]        <= id_instr[k];
+                    rn_imm_q[k]          <= id_imm[k];
+                    rn_rs1_arch_q[k]     <= id_rs1[k];
+                    rn_rs2_arch_q[k]     <= id_rs2[k];
+                    rn_rs3_arch_q[k]     <= id_rs3[k];
+                    rn_rd_arch_q[k]      <= id_rd[k];
+                    rn_funct3_q[k]       <= id_funct3[k];
+                    rn_alu_op_q[k]       <= id_ALUCtrl[k];
+                    rn_fpu_ctrl_q[k]     <= id_FPUCtrl[k];
+                    rn_alu_src_q[k]      <= id_aluSrc[k];
+                    rn_fp_prec_q[k]      <= id_fpPrecision[k];
+                    rn_uses_rs1_q[k]     <= id_uses_int_rs1[k] || id_uses_fp_rs1[k];
+                    rn_uses_rs2_q[k]     <= id_uses_int_rs2[k] || id_uses_fp_rs2[k];
+                    rn_uses_rs3_q[k]     <= id_uses_fp_rs3[k];
+                    rn_rs1_is_fp_q[k]    <= id_uses_fp_rs1[k];
+                    rn_rs2_is_fp_q[k]    <= id_uses_fp_rs2[k];
+                    rn_rd_we_q[k]        <= !id_exc_valid[k] && (id_regWrite[k] || id_FpRegWrite[k]);
+                    rn_rd_is_fp_q[k]     <= !id_exc_valid[k] && id_FpRegWrite[k];
+                    rn_is_load_q[k]      <= id_is_load[k];
+                    rn_is_store_q[k]     <= id_is_store[k];
+                    rn_is_mem_q[k]       <= id_is_mem[k];
+                    rn_is_fp_op_q[k]     <= id_is_fp_op[k];
+                    rn_is_int_op_q[k]    <= id_is_int_op[k];
+                    rn_is_branch_q[k]    <= id_is_branch[k];
+                    rn_is_muldiv_q[k]    <= id_is_muldiv[k];
+                    rn_is_lui_q[k]       <= id_is_lui[k];
+                    rn_is_auipc_q[k]     <= id_is_auipc[k];
+                    rn_is_jal_q[k]       <= id_is_jal[k];
+                    rn_is_jalr_q[k]      <= id_is_jalr[k];
+                    rn_br_type_q[k]      <= id_br_type[k];
+                    rn_pred_taken_q[k]   <= fb_deq_pred_taken[k];
+                    rn_pred_target_q[k]  <= fb_deq_pred_target[k*32 +: 32];
+                    rn_ghr_q[k]          <= fb_deq_ghr[k*10 +: 10];
+                    rn_ras_tos_q[k]      <= fb_deq_ras_tos[k*3 +: 3];
+                    rn_ras_cnt_q[k]      <= fb_deq_ras_cnt[k*4 +: 4];
+                    rn_is_serial_op_q[k] <= id_is_serial_op[k];
+                    rn_btb_false_pos_q[k]<= id_btb_false_pos[k];
+                    rn_is_serial_q[k]    <= id_is_serial[k];
+                    rn_is_csr_q[k]       <= !id_exc_valid[k] && id_csr_op_valid[k];
+                    rn_csr_cmd_q[k]      <= id_csr_cmd[k];
+                    rn_csr_use_imm_q[k]  <= id_csr_use_imm[k];
+                    rn_csr_we_q[k]       <= id_csr_we[k];
+                    rn_is_ecall_q[k]     <= !id_exc_valid[k] && id_sys_ecall[k];
+                    rn_is_mret_q[k]      <= !id_exc_valid[k] && id_sys_mret[k];
+                    rn_is_sret_q[k]      <= !id_exc_valid[k] && id_sys_sret[k];
+                    rn_is_wfi_q[k]       <= !id_exc_valid[k] && id_sys_wfi[k];
+                    rn_is_sfence_q[k]    <= !id_exc_valid[k] && id_sys_sfence_vma[k];
+                    rn_is_fence_i_q[k]   <= !id_exc_valid[k] && id_sys_fence_i[k];
+                    rn_is_fence_q[k]     <= id_is_fence[k];
+                    rn_exc_valid_q[k]    <= id_exc_valid[k];
+                    rn_exc_cause_q[k]    <= id_exc_cause[k];
+                    rn_exc_tval_q[k]     <= id_exc_tval[k];
+                end
+            end
+        end
+    end
+
+    // Pack architectural register indices for RenameUnit
+    wire [19:0] rn_rs1_arch_pk = {rn_rs1_arch_q[3], rn_rs1_arch_q[2], rn_rs1_arch_q[1], rn_rs1_arch_q[0]};
+    wire [19:0] rn_rs2_arch_pk = {rn_rs2_arch_q[3], rn_rs2_arch_q[2], rn_rs2_arch_q[1], rn_rs2_arch_q[0]};
+    wire [19:0] rn_rs3_arch_pk = {rn_rs3_arch_q[3], rn_rs3_arch_q[2], rn_rs3_arch_q[1], rn_rs3_arch_q[0]};
+    wire [19:0] rn_rd_arch_pk  = {rn_rd_arch_q[3],  rn_rd_arch_q[2],  rn_rd_arch_q[1],  rn_rd_arch_q[0]};
+
+    // ROB commit wires feeding RenameUnit (declared before u_rename)
+    logic [3:0]   rob_comm_valid;
+    logic [2:0]   rob_comm_count;
+    logic [23:0]  rob_comm_rob_idx;
+    logic [127:0] rob_comm_pc;
+    logic [3:0]   rob_comm_rd_we;
+    logic [3:0]   rob_comm_rd_is_fp;
+    logic [19:0]  rob_comm_rd_arch;
+    logic [27:0]  rob_comm_prd_new;
+    logic [27:0]  rob_comm_prd_old;
+    logic [3:0]   rob_comm_is_store;
+    logic [3:0]   rob_comm_is_branch;
+    logic [4:0]   rob_comm_fflags;
+
+    RenameUnit #(
+        .INT_PRF_ENTRIES (80),
+        .FP_PRF_ENTRIES  (64),
+        .FL_DEPTH        (64),
+        .NUM_CKPTS       (4)
+    ) u_rename (
+        .clk                (clk),
+        .reset              (reset),
+        .rn_valid           (rn_valid_q),
+        .rn_disp_ready      (rn_disp_can_accept),
+        .rn_rs1_arch        (rn_rs1_arch_pk),
+        .rn_rs2_arch        (rn_rs2_arch_pk),
+        .rn_rs3_arch        (rn_rs3_arch_pk),
+        .rn_rd_arch         (rn_rd_arch_pk),
+        .rn_rs1_is_fp       (rn_rs1_is_fp_q),
+        .rn_rs2_is_fp       (rn_rs2_is_fp_q),
+        .rn_rs3_valid       (rn_uses_rs3_q),
+        .rn_rd_we           (rn_rd_we_q),
+        .rn_rd_is_fp        (rn_rd_is_fp_q),
+        .rn_is_branch       (rn_is_branch_q),
+        .rn_ready           (rn_ready),
+        .rn_out_valid       (rn_out_valid),
+        .rn_prs1            (rn_prs1),
+        .rn_prs2            (rn_prs2),
+        .rn_prs3            (rn_prs3),
+        .rn_prd_new         (rn_prd_new),
+        .rn_prd_old         (rn_prd_old),
+        .rn_alloc_rd        (rn_alloc_rd),
+        .rn_ckpt_id         (rn_ckpt_id),
+        .rn_ckpt_mask       (rn_ckpt_mask),
+        .br_resolve_valid   (br_resolve_valid),
+        .br_resolve_mispred (br_resolve_mispred),
+        .br_resolve_ckpt_id (br_resolve_ckpt_id),
+        .comm_valid         (rob_comm_valid),
+        .comm_rd_we         (rob_comm_rd_we),
+        .comm_rd_is_fp      (rob_comm_rd_is_fp),
+        .comm_rd_arch       (rob_comm_rd_arch),
+        .comm_prd_new       (rob_comm_prd_new),
+        .comm_prd_old       (rob_comm_prd_old),
+        .trap_flush_valid   (full_flush),
+        .stall_fl_empty     (rn_stall_fl_empty),
+        .stall_ckpt_full    (rn_stall_ckpt_full),
+        .int_fl_free_cnt    (rn_int_fl_free_cnt),
+        .fp_fl_free_cnt     (rn_fp_fl_free_cnt),
+        .ckpt_busy_out      (rn_ckpt_busy_out)
     );
-    // Stage 2.4 unused CSR/VM hook outputs (connected to Step 3 Sv32 TLB/PTW)
-    logic _unused_csr_hooks;
-    assign _unused_csr_hooks = &{1'b0, trap_to_smode_csr, irq_to_smode_csr, ptw_busy};
 
-    // ALU Control
-    ALUControl alu_control (
-        .funct7(funct7),
-        .funct3(funct3),
-        .ALUOp(aluOp_ID),
-        .opcode(opcode),
-        .fpuOp(fpuOp_ID),
-        .ALUCtrl(ALUCtrl_ID),
-        .FPUCtrl(FPUCtrl_ID)
-    );
-
-    // Suppress register writeback & execution if an OP-FP / FMA encoding is invalid
-    logic valid_fpu_op_ID;
-    assign valid_fpu_op_ID = fpuOp_ID && (FPUCtrl_ID != 5'b11111);
-
-    // ID-stage exception aggregation (earliest exception wins)
-    logic        id_exc_valid;
-    logic [3:0]  id_exc_cause;
-    logic [31:0] id_exc_tval;
+    // BranchPredictor 1-port checkpoint save (guaranteed <= 1 branch per bundle)
     always_comb begin
-        if (exc_valid_ID) begin
-            id_exc_valid = 1'b1;
-            id_exc_cause = exc_cause_ID;
-            id_exc_tval  = exc_tval_ID;
-        end else if (instr_valid_ID && (illegal_instr_ID || (fpuOp_ID && !valid_fpu_op_ID))) begin
-            id_exc_valid = 1'b1;
-            id_exc_cause = 4'd2; // Illegal Instruction
-            id_exc_tval  = instr_ID;
-        end else if (instr_valid_ID && sys_ebreak_ID) begin
-            id_exc_valid = 1'b1;
-            id_exc_cause = 4'd3; // Breakpoint
-            id_exc_tval  = pc_ID;
+        bp_ckpt_save_en      = 1'b0;
+        bp_ckpt_save_id      = 2'd0;
+        bp_ckpt_save_ghr     = 10'd0;
+        bp_ckpt_save_ras_tos = 3'd0;
+        bp_ckpt_save_ras_cnt = 4'd0;
+        for (int k = 0; k < 4; k++) begin
+            if (rn_out_valid[k] && rn_is_branch_q[k]) begin
+                bp_ckpt_save_en      = 1'b1;
+                bp_ckpt_save_id      = rn_ckpt_id[k*2 +: 2];
+                bp_ckpt_save_ghr     = rn_ghr_q[k];
+                bp_ckpt_save_ras_tos = rn_ras_tos_q[k];
+                bp_ckpt_save_ras_cnt = rn_ras_cnt_q[k];
+            end
+        end
+    end
+
+    // =========================================================================
+    // 5. RN -> DISP Pipeline Register & Stage 5 (DISP): Busy Tables + Allocation
+    // =========================================================================
+    logic [3:0]  disp_valid_q;
+    logic [31:0] disp_pc_q            [0:3];
+    logic [31:0] disp_instr_q         [0:3];
+    logic [31:0] disp_imm_q           [0:3];
+    logic [4:0]  disp_rs2_arch_q      [0:3];
+    logic [4:0]  disp_rd_arch_q       [0:3];
+    logic [2:0]  disp_funct3_q        [0:3];
+    logic [4:0]  disp_alu_op_q        [0:3];
+    logic [4:0]  disp_fpu_ctrl_q      [0:3];
+    logic [3:0]  disp_alu_src_q;
+    logic [3:0]  disp_fp_prec_q;
+    logic [3:0]  disp_uses_rs1_q;
+    logic [3:0]  disp_uses_rs2_q;
+    logic [3:0]  disp_uses_rs3_q;
+    logic [3:0]  disp_rs1_is_fp_q;
+    logic [3:0]  disp_rs2_is_fp_q;
+    logic [3:0]  disp_rd_is_fp_q;
+    logic [6:0]  disp_prs1_q          [0:3];
+    logic [6:0]  disp_prs2_q          [0:3];
+    logic [5:0]  disp_prs3_q          [0:3];
+    logic [6:0]  disp_prd_new_q       [0:3];
+    logic [6:0]  disp_prd_old_q       [0:3];
+    logic [3:0]  disp_alloc_rd_q;
+    logic [1:0]  disp_ckpt_id_q       [0:3];
+    logic [3:0]  disp_bmask_q         [0:3];
+    logic [3:0]  disp_is_load_q;
+    logic [3:0]  disp_is_store_q;
+    logic [3:0]  disp_is_mem_q;
+    logic [3:0]  disp_is_fp_op_q;
+    logic [3:0]  disp_is_int_op_q;
+    logic [3:0]  disp_is_branch_q;
+    logic [3:0]  disp_is_muldiv_q;
+    logic [3:0]  disp_is_lui_q;
+    logic [3:0]  disp_is_auipc_q;
+    logic [3:0]  disp_is_jal_q;
+    logic [3:0]  disp_is_jalr_q;
+    logic [1:0]  disp_br_type_q       [0:3];
+    logic [3:0]  disp_pred_taken_q;
+    logic [31:0] disp_pred_target_q   [0:3];
+    logic [9:0]  disp_ghr_q           [0:3];
+    logic [3:0]  disp_is_serial_op_q;
+    logic [3:0]  disp_btb_false_pos_q;
+    logic [3:0]  disp_is_serial_q;
+    logic [3:0]  disp_is_csr_q;
+    logic [1:0]  disp_csr_cmd_q       [0:3];
+    logic [3:0]  disp_csr_use_imm_q;
+    logic [3:0]  disp_csr_we_q;
+    logic [3:0]  disp_is_ecall_q;
+    logic [3:0]  disp_is_mret_q;
+    logic [3:0]  disp_is_sret_q;
+    logic [3:0]  disp_is_wfi_q;
+    logic [3:0]  disp_is_sfence_q;
+    logic [3:0]  disp_is_fence_i_q;
+    logic [3:0]  disp_is_fence_q;
+    logic [3:0]  disp_exc_valid_q;
+    logic [3:0]  disp_exc_cause_q     [0:3];
+    logic [31:0] disp_exc_tval_q      [0:3];
+
+    // Downstream DISP readiness (all pure registered signals + barrier dispatch fence)
+    logic       rob_alloc_ready;
+    logic       iq_int_disp_ready;
+    logic       iq_fp_disp_ready;
+    logic       iq_mem_disp_ready;
+    logic       lsq_disp_ready;
+    logic       barrier_inflight_q;
+    logic [3:0] barrier_bmask_q;
+
+    wire disp_all_ready     = !barrier_inflight_q && rob_alloc_ready && iq_int_disp_ready &&
+                              iq_fp_disp_ready && iq_mem_disp_ready && lsq_disp_ready;
+    assign rn_disp_can_accept = (disp_valid_q == 4'b0000) || disp_all_ready;
+    wire disp_fire          = (disp_valid_q != 4'b0000) && disp_all_ready &&
+                              !full_flush && !br_mispred_fire;
+
+    // Hold younger dispatches behind in-flight FENCE / SFENCE.VMA / FENCE.I barriers
+    always_ff @(posedge clk) begin
+        if (reset || full_flush) begin
+            barrier_inflight_q <= 1'b0;
+            barrier_bmask_q    <= 4'b0000;
+        end else if (br_mispred_fire && barrier_inflight_q && ((barrier_bmask_q & br_bit) != 4'b0000)) begin
+            barrier_inflight_q <= 1'b0;
+            barrier_bmask_q    <= 4'b0000;
         end else begin
-            id_exc_valid = 1'b0;
-            id_exc_cause = 4'd0;
-            id_exc_tval  = 32'h0;
+            if (br_clear_fire && barrier_inflight_q) begin
+                barrier_bmask_q <= barrier_bmask_q & ~br_bit;
+            end
+            if (disp_fire) begin
+                for (int k = 0; k < 4; k++) begin
+                    if (disp_valid_q[k] && (disp_is_fence_q[k] || disp_is_sfence_q[k] || disp_is_fence_i_q[k])) begin
+                        barrier_inflight_q <= 1'b1;
+                        barrier_bmask_q    <= br_clear_fire ? (disp_bmask_q[k] & ~br_bit) : disp_bmask_q[k];
+                    end
+                end
+            end
         end
     end
 
-    // Sign Extend
-    SignExtend sign_extend (
-        .instr(instr_ID[31:7]),
-        .ImmSrc(ImmSrc_ID),
-        .imm_out(imm_ID)
-    );
+    // Mask out a branch's own checkpoint bit from its own bmask (only strictly older branches remain)
+    logic [3:0] rn_lane_bmask [0:3];
+    always_comb begin
+        logic [3:0] raw_bm;
+        logic [3:0] self_bit;
+        for (int k = 0; k < 4; k++) begin
+            raw_bm   = rn_ckpt_mask[k*4 +: 4];
+            self_bit = 4'b0001 << rn_ckpt_id[k*2 +: 2];
+            rn_lane_bmask[k] = rn_is_branch_q[k] ? (raw_bm & ~self_bit) : raw_bm;
+            if (br_clear_fire) begin
+                rn_lane_bmask[k] = rn_lane_bmask[k] & ~br_bit;
+            end
+        end
+    end
 
-    // Register File
-    RegFile reg_file (
-        .clk(clk),
-        .reset(reset),
-        .rs1_addr(rs1_ID),
-        .rs2_addr(rs2_ID),
-        .rd_addr(rd_WB),
-        .rd_data(ResultWB),
-        .rd_we(RegWrite_WB),
-        .rs1_data(rs1_data_ID),
-        .rs2_data(rs2_data_ID)
-    );
-
-    logic [63:0] fpu_rs1_data_ID, fpu_rs2_data_ID, fpu_rs3_data_ID;
-    logic [63:0] fp_ResultWB_final;
-
-    FP_RegFile fp_reg_file (
-        .clk(clk),
-        .reset(reset),
-        .rs1_addr(rs1_ID),
-        .rs2_addr(rs2_ID),
-        .rs3_addr(rs3_ID),
-        .rd_addr(rd_WB),
-        .rd_data(fp_ResultWB_final),
-        .we(fpRegWrite_WB),
-        .rs1_data(fpu_rs1_data_ID),
-        .rs2_data(fpu_rs2_data_ID),
-        .rs3_data(fpu_rs3_data_ID)
-    );
-
-    // --- EX Stage Floating-Point Wires ---
-    logic        fpRegWrite_EX;
-    logic        fpuOp_EX;
-    logic        fpPrecision_EX; // 0 = Single, 1 = Double
-    logic [63:0] rs1_data_fp_EX;
-    logic [63:0] rs2_data_fp_EX;
-    logic [63:0] rs3_data_fp_EX;
-    // ID/EX Pipeline Register
     always_ff @(posedge clk) begin
-        if (reset) begin
-            pc_EX           <= 32'h0;
-            pc_plus_4_EX    <= 32'h0;
-            rd_EX           <= 5'h0;
-            rs1_EX          <= 5'h0;
-            rs2_EX          <= 5'h0;
-            rs3_EX          <= 5'h0;
-            imm_EX          <= 32'h0;
-            rs1_data_EX     <= 32'h0;
-            rs2_data_EX     <= 32'h0;
-            RegWrite_EX     <= 1'b0;
-            MemWrite_EX     <= 1'b0;
-            branch_EX       <= 1'b0;
-            aluSrc_EX       <= 1'b0;
-            jump_EX         <= 1'b0;
-            ALUCtrl_EX      <= 5'b00000;
-            FPUCtrl_EX      <= 5'b11111;
-            ResultSrc_EX    <= 3'b000;
-            funct3_EX       <= 3'b000;
-            opcode_EX       <= 7'b0000000;
-            funct7_EX       <= 7'b0000000;
-            // FPU/FP Register Pipeline
-            fpRegWrite_EX     <= 1'b0;
-            fpuOp_EX          <= 1'b0;
-            rs1_data_fp_EX    <= 64'h0;
-            rs2_data_fp_EX    <= 64'h0;
-            rs3_data_fp_EX    <= 64'h0;
-            fpPrecision_EX    <= 1'b0;
-            // Privileged / Exception / CSR Pipeline
-            instr_EX          <= NOP;
-            instr_valid_EX    <= 1'b0;
-            exc_valid_EX      <= 1'b0;
-            exc_cause_EX      <= 4'd0;
-            exc_tval_EX       <= 32'h0;
-            csr_op_valid_EX   <= 1'b0;
-            csr_cmd_EX        <= 2'b00;
-            csr_use_imm_EX    <= 1'b0;
-            csr_we_EX         <= 1'b0;
-            csr_addr_EX       <= 12'h0;
-            sys_ecall_EX      <= 1'b0;
-            sys_mret_EX       <= 1'b0;
-            sys_sret_EX       <= 1'b0;
-            sys_wfi_EX        <= 1'b0;
-            sys_sfence_vma_EX <= 1'b0;
-            sys_fence_i_EX    <= 1'b0;
-        end
-        else if (flush_EX) begin
-            pc_EX             <= 32'h0;
-            pc_plus_4_EX      <= 32'h0;
-            rd_EX             <= 5'h0;
-            rs1_EX            <= 5'h0;
-            rs2_EX            <= 5'h0;
-            rs3_EX            <= 5'h0;
-            imm_EX            <= 32'h0;
-            rs1_data_EX       <= 32'h0;
-            rs2_data_EX       <= 32'h0;
-            RegWrite_EX       <= 1'b0;
-            MemWrite_EX       <= 1'b0;
-            branch_EX         <= 1'b0;
-            aluSrc_EX         <= 1'b0;
-            jump_EX           <= 1'b0;
-            ALUCtrl_EX        <= 5'b00000;
-            FPUCtrl_EX        <= 5'b11111;
-            ResultSrc_EX      <= 3'b000;
-            funct3_EX         <= 3'b000;
-            opcode_EX         <= 7'b0000000;
-            funct7_EX         <= 7'b0000000;
-            // FPU/FP Register Pipeline
-            fpRegWrite_EX     <= 1'b0;
-            fpuOp_EX          <= 1'b0;
-            rs1_data_fp_EX    <= 64'h0;
-            rs2_data_fp_EX    <= 64'h0;
-            rs3_data_fp_EX    <= 64'h0;
-            fpPrecision_EX    <= 1'b0;
-            // Privileged / Exception / CSR Pipeline
-            instr_EX          <= NOP;
-            instr_valid_EX    <= 1'b0;
-            exc_valid_EX      <= 1'b0;
-            exc_cause_EX      <= 4'd0;
-            exc_tval_EX       <= 32'h0;
-            csr_op_valid_EX   <= 1'b0;
-            csr_cmd_EX        <= 2'b00;
-            csr_use_imm_EX    <= 1'b0;
-            csr_we_EX         <= 1'b0;
-            csr_addr_EX       <= 12'h0;
-            sys_ecall_EX      <= 1'b0;
-            sys_mret_EX       <= 1'b0;
-            sys_sret_EX       <= 1'b0;
-            sys_wfi_EX        <= 1'b0;
-            sys_sfence_vma_EX <= 1'b0;
-            sys_fence_i_EX    <= 1'b0;
-        end
-        else if (stall_EX) begin
-            // Do nothing - hold current values
-        end
-        else begin
-            pc_EX             <= pc_ID;
-            pc_plus_4_EX      <= pc_plus_4_ID;
-            rd_EX             <= rd_ID;
-            rs1_EX            <= rs1_ID;
-            rs2_EX            <= rs2_ID;
-            rs3_EX            <= rs3_ID;
-            imm_EX            <= imm_ID;
-            rs1_data_EX       <= rs1_data_ID;
-            rs2_data_EX       <= rs2_data_ID;
-            RegWrite_EX       <= id_exc_valid ? 1'b0 : (fpuOp_ID ? (valid_fpu_op_ID && RegWrite_ID) : RegWrite_ID);
-            MemWrite_EX       <= id_exc_valid ? 1'b0 : MemWrite_ID;
-            branch_EX         <= id_exc_valid ? 1'b0 : branch_ID;
-            aluSrc_EX         <= aluSrc_ID;
-            jump_EX           <= id_exc_valid ? 1'b0 : jump_ID;
-            ALUCtrl_EX        <= ALUCtrl_ID;
-            FPUCtrl_EX        <= (!id_exc_valid && valid_fpu_op_ID) ? FPUCtrl_ID : 5'b11111;
-            ResultSrc_EX      <= id_exc_valid ? 3'b000 : ResultSrc_ID;
-            funct3_EX         <= funct3;
-            opcode_EX         <= opcode;
-            funct7_EX         <= funct7;
-            // FPU/FP Register Pipeline
-            fpRegWrite_EX     <= id_exc_valid ? 1'b0 : (fpuOp_ID ? (valid_fpu_op_ID && FpRegWrite_ID) : FpRegWrite_ID);
-            fpuOp_EX          <= !id_exc_valid && valid_fpu_op_ID;
-            rs1_data_fp_EX    <= fpu_rs1_data_ID;
-            rs2_data_fp_EX    <= fpu_rs2_data_ID;
-            rs3_data_fp_EX    <= fpu_rs3_data_ID;
-            fpPrecision_EX    <= fpPrecision_ID;
-            // Privileged / Exception / CSR Pipeline
-            instr_EX          <= instr_ID;
-            instr_valid_EX    <= instr_valid_ID;
-            exc_valid_EX      <= id_exc_valid;
-            exc_cause_EX      <= id_exc_cause;
-            exc_tval_EX       <= id_exc_tval;
-            csr_op_valid_EX   <= !id_exc_valid && csr_op_valid_ID;
-            csr_cmd_EX        <= csr_cmd_ID;
-            csr_use_imm_EX    <= csr_use_imm_ID;
-            csr_we_EX         <= csr_we_ID;
-            csr_addr_EX       <= instr_ID[31:20];
-            sys_ecall_EX      <= !id_exc_valid && sys_ecall_ID;
-            sys_mret_EX       <= !id_exc_valid && sys_mret_ID;
-            sys_sret_EX       <= !id_exc_valid && sys_sret_ID;
-            sys_wfi_EX        <= !id_exc_valid && sys_wfi_ID;
-            sys_sfence_vma_EX <= !id_exc_valid && sys_sfence_vma_ID;
-            sys_fence_i_EX    <= !id_exc_valid && sys_fence_i_ID;
-        end
-    end
-
-    // EX Stage
-    
-    // Branch/Jump Target Calculation
-    // JALR (7'b1100111) sets PC = (rs1 + imm) & ~1 via alu_result_EX; Branches and JAL set PC = pc_EX + imm_EX
-    assign pc_target_EX = (opcode_EX == 7'b1100111) ? {alu_result_EX[31:1], 1'b0} : (pc_EX + imm_EX);
-
-    // MEM Stage
-    logic [31:0] Forward_Data_MEM;
-
-    // Forwarding Muxes
-    always_comb begin
-        case (forwardA_EX)
-            2'b00: SR_A_EX   = rs1_data_EX; // No forwarding
-            2'b01: SR_A_EX   = ResultWB;    // Forward from WB stage
-            2'b10: SR_A_EX   = Forward_Data_MEM; // Forward from MEM stage
-            default: SR_A_EX = rs1_data_EX;
-        endcase
-
-        case (forwardB_EX)
-            2'b00: SR_B_EX   = rs2_data_EX; // No forwarding
-            2'b01: SR_B_EX   = ResultWB;    // Forward from WB stage
-            2'b10: SR_B_EX   = Forward_Data_MEM; // Forward from MEM stage
-            default: SR_B_EX = rs2_data_EX; 
-        endcase
-    end
-
-    // ALU Operand A/B Muxes (AUIPC uses pc_EX as OperandA)
-    assign OperandA = (opcode_EX == 7'b0010111) ? pc_EX : SR_A_EX;
-    assign OperandB = aluSrc_EX ? imm_EX : SR_B_EX;
-
-    // ALU
-    ALU alu (
-        .a(OperandA),
-        .b(OperandB),
-        .alu_op(ALUCtrl_EX),
-        .result(alu_result_EX),
-        .lt_signed(lt_signed_EX),
-        .lt_unsigned(lt_unsigned_EX),
-        .zero(zero_EX)
-    );
-
-    // RV32M Instruction Detection
-    logic is_rv32m_instr_EX;
-    assign is_rv32m_instr_EX = (opcode_EX == 7'b0110011) && (funct7_EX == 7'b0000001);
-
-    // -RV32M Start
-    logic m_ext_start; 
-    logic m_ext_valid;
-    assign m_ext_start = (opcode_EX == 7'b0110011 && funct7_EX == 7'b0000001);
-
-    logic [31:0] m_ext_result_EX;
-    // RV32M Unit Instantiation - Multiplication/Divison/Remainder
-    RV32M rv32m_unit (
-        .clk(clk),
-        .reset(reset),
-        .start(m_ext_start),     
-        .funct3(funct3_EX),
-        .rs1(OperandA),
-        .rs2(OperandB),
-        .result(m_ext_result_EX),
-        .busy(busy_EX),
-        .valid(m_ext_valid)
-    );
-
-    // FPU Forwarding Muxes
-    logic [63:0] SR_A_fp_EX, SR_B_fp_EX, SR_C_fp_EX;
-    always_comb begin
-        case (forwardA_fp_EX)
-            2'b00: SR_A_fp_EX = rs1_data_fp_EX;    // No forwarding
-            2'b01: SR_A_fp_EX = fp_ResultWB_final; // Forward from WB stage (FPU or FLW/FLD)
-            2'b10: SR_A_fp_EX = fpu_result_MEM;    // Forward from MEM stage
-            default: SR_A_fp_EX = rs1_data_fp_EX;
-        endcase
-
-        case (forwardB_fp_EX)
-            2'b00: SR_B_fp_EX = rs2_data_fp_EX;    // No forwarding
-            2'b01: SR_B_fp_EX = fp_ResultWB_final; // Forward from WB stage (FPU or FLW/FLD)
-            2'b10: SR_B_fp_EX = fpu_result_MEM;    // Forward from MEM stage
-            default: SR_B_fp_EX = rs2_data_fp_EX;
-        endcase
-
-        case (forwardC_fp_EX)
-            2'b00: SR_C_fp_EX = rs3_data_fp_EX;    // No forwarding
-            2'b01: SR_C_fp_EX = fp_ResultWB_final; // Forward from WB stage (FPU or FLW/FLD)
-            2'b10: SR_C_fp_EX = fpu_result_MEM;    // Forward from MEM stage
-            default: SR_C_fp_EX = rs3_data_fp_EX;
-        endcase
-    end
-
-    // FPU Instantiation (frm_csr driven by CSR_File; fflags accumulated on non-trapping MEM commit)
-    logic [63:0] fpu_result_EX;
-    logic        fpu_valid;
-    logic [4:0]  fpu_flags_EX;
-
-    FPU fpu_unit (
-        .clk          (clk),
-        .reset        (reset),
-        .SR_A_fp_EX   (SR_A_fp_EX),
-        .SR_B_fp_EX   (SR_B_fp_EX),
-        .SR_C_fp_EX   (SR_C_fp_EX),
-        .rs1_int_EX   (SR_A_EX),
-        .FPUCtrl      (FPUCtrl_EX),
-        .Funct3_EX    (funct3_EX),
-        .fmt_EX       (fpPrecision_EX),
-        .rs2_subop_EX (rs2_EX[0]),
-        .frm_in       (frm_csr),
-        .stall_mem    (l1_stall),
-        .fpu_result_EX(fpu_result_EX),
-        .fpu_stall    (fpu_stall),
-        .fpu_valid    (fpu_valid),
-        .fpu_flags_EX (fpu_flags_EX)
-    );
-
-    // Execute Stage: ALU + RV32M Result Mux
-    logic [31:0] final_execute_result;
-    assign final_execute_result = (is_rv32m_instr_EX && m_ext_valid) ? m_ext_result_EX : alu_result_EX;
-    
-    logic [7:0] cpu_write_strb_EX; // Expanded to 8 bits for 64-bit data bus
-    always_comb begin
-        cpu_write_strb_EX = 8'b00000000; // Default to zero when not writing
-        if (MemWrite_EX) begin
-            case (funct3_EX)
-                3'b000: begin // SB (Store Byte)
-                    // Shifts a single byte enable (1) to one of 8 slots
-                    cpu_write_strb_EX = 8'b0000_0001 << alu_result_EX[2:0];
+        if (reset || full_flush || br_mispred_fire) begin
+            disp_valid_q <= 4'b0000;
+            for (int k = 0; k < 4; k++) disp_bmask_q[k] <= 4'b0000;
+        end else if (rn_disp_can_accept) begin
+            disp_valid_q <= rn_out_valid;
+            for (int k = 0; k < 4; k++) begin
+                if (rn_out_valid[k]) begin
+                    disp_pc_q[k]            <= rn_pc_q[k];
+                    disp_instr_q[k]         <= rn_instr_q[k];
+                    disp_imm_q[k]           <= rn_imm_q[k];
+                    disp_rs2_arch_q[k]      <= rn_rs2_arch_q[k];
+                    disp_rd_arch_q[k]       <= rn_rd_arch_q[k];
+                    disp_funct3_q[k]        <= rn_funct3_q[k];
+                    disp_alu_op_q[k]        <= rn_alu_op_q[k];
+                    disp_fpu_ctrl_q[k]      <= rn_fpu_ctrl_q[k];
+                    disp_alu_src_q[k]       <= rn_alu_src_q[k];
+                    disp_fp_prec_q[k]       <= rn_fp_prec_q[k];
+                    disp_uses_rs1_q[k]      <= rn_uses_rs1_q[k];
+                    disp_uses_rs2_q[k]      <= rn_uses_rs2_q[k];
+                    disp_uses_rs3_q[k]      <= rn_uses_rs3_q[k];
+                    disp_rs1_is_fp_q[k]     <= rn_rs1_is_fp_q[k];
+                    disp_rs2_is_fp_q[k]     <= rn_rs2_is_fp_q[k];
+                    disp_rd_is_fp_q[k]      <= rn_rd_is_fp_q[k];
+                    disp_prs1_q[k]          <= rn_prs1[k*7 +: 7];
+                    disp_prs2_q[k]          <= rn_prs2[k*7 +: 7];
+                    disp_prs3_q[k]          <= rn_prs3[k*6 +: 6];
+                    disp_prd_new_q[k]       <= rn_prd_new[k*7 +: 7];
+                    disp_prd_old_q[k]       <= rn_prd_old[k*7 +: 7];
+                    disp_alloc_rd_q[k]      <= rn_alloc_rd[k];
+                    disp_ckpt_id_q[k]       <= rn_ckpt_id[k*2 +: 2];
+                    disp_bmask_q[k]         <= rn_lane_bmask[k];
+                    disp_is_load_q[k]       <= rn_is_load_q[k];
+                    disp_is_store_q[k]      <= rn_is_store_q[k];
+                    disp_is_mem_q[k]        <= rn_is_mem_q[k];
+                    disp_is_fp_op_q[k]      <= rn_is_fp_op_q[k];
+                    disp_is_int_op_q[k]     <= rn_is_int_op_q[k];
+                    disp_is_branch_q[k]     <= rn_is_branch_q[k];
+                    disp_is_muldiv_q[k]     <= rn_is_muldiv_q[k];
+                    disp_is_lui_q[k]        <= rn_is_lui_q[k];
+                    disp_is_auipc_q[k]      <= rn_is_auipc_q[k];
+                    disp_is_jal_q[k]        <= rn_is_jal_q[k];
+                    disp_is_jalr_q[k]       <= rn_is_jalr_q[k];
+                    disp_br_type_q[k]       <= rn_br_type_q[k];
+                    disp_pred_taken_q[k]    <= rn_pred_taken_q[k];
+                    disp_pred_target_q[k]   <= rn_pred_target_q[k];
+                    disp_ghr_q[k]           <= rn_ghr_q[k];
+                    disp_is_serial_op_q[k]  <= rn_is_serial_op_q[k];
+                    disp_btb_false_pos_q[k] <= rn_btb_false_pos_q[k];
+                    disp_is_serial_q[k]     <= rn_is_serial_q[k];
+                    disp_is_csr_q[k]        <= rn_is_csr_q[k];
+                    disp_csr_cmd_q[k]       <= rn_csr_cmd_q[k];
+                    disp_csr_use_imm_q[k]   <= rn_csr_use_imm_q[k];
+                    disp_csr_we_q[k]        <= rn_csr_we_q[k];
+                    disp_is_ecall_q[k]      <= rn_is_ecall_q[k];
+                    disp_is_mret_q[k]       <= rn_is_mret_q[k];
+                    disp_is_sret_q[k]       <= rn_is_sret_q[k];
+                    disp_is_wfi_q[k]        <= rn_is_wfi_q[k];
+                    disp_is_sfence_q[k]     <= rn_is_sfence_q[k];
+                    disp_is_fence_i_q[k]    <= rn_is_fence_i_q[k];
+                    disp_is_fence_q[k]      <= rn_is_fence_q[k];
+                    disp_exc_valid_q[k]     <= rn_exc_valid_q[k];
+                    disp_exc_cause_q[k]     <= rn_exc_cause_q[k];
+                    disp_exc_tval_q[k]      <= rn_exc_tval_q[k];
                 end
-                3'b001: begin // SH (Store Halfword)
-                    // Shifts a 2-byte enable (3) to slots 0, 2, 4, or 6
-                    cpu_write_strb_EX = 8'b0000_0011 << {alu_result_EX[2:1], 1'b0};
-                end
-                3'b010: begin // SW / FSW (Store Word / Float Single)
-                    // Shifts a 4-byte enable (15) to lower (0) or upper (4) half
-                    cpu_write_strb_EX = 8'b0000_1111 << {alu_result_EX[2], 2'b00};
-                end
-                3'b011: begin // SD / FSD (Store Double / Float Double)
-                    // Asserts all 8 bytes for a full 64-bit store
-                    cpu_write_strb_EX = 8'b1111_1111;
-                end
-                default: cpu_write_strb_EX = 8'b1111_1111;
-            endcase
-        end
-    end
-    
-    
-    always_comb begin
-        case (funct3_EX)
-            3'b000:  branch_taken_EX = zero_EX;          // BEQ
-            3'b001:  branch_taken_EX = !zero_EX;         // BNE
-            3'b100:  branch_taken_EX = lt_signed_EX;     // BLT
-            3'b101:  branch_taken_EX = !lt_signed_EX;    // BGE
-            3'b110:  branch_taken_EX = lt_unsigned_EX;   // BLTU
-            3'b111:  branch_taken_EX = !lt_unsigned_EX;  // BGEU
-            default: branch_taken_EX = 1'b0;
-        endcase
-    end
-
-    // EX-stage CSR write operand & Load/Store/Branch Misaligned Exception Check
-    logic [31:0] csr_wdata_EX;
-    assign csr_wdata_EX = csr_use_imm_EX ? {27'b0, rs1_EX} : SR_A_EX;
-
-    logic is_load_EX, addr_misalign_EX;
-    assign is_load_EX = (ResultSrc_EX == 3'b001);
-    always_comb begin
-        addr_misalign_EX = 1'b0;
-        if (is_load_EX || MemWrite_EX) begin
-            case (funct3_EX)
-                3'b001, 3'b101: addr_misalign_EX = (alu_result_EX[0] != 1'b0);       // LH / LHU / SH
-                3'b010:         addr_misalign_EX = (alu_result_EX[1:0] != 2'b00);    // LW / SW / FLW / FSW
-                3'b011:         addr_misalign_EX = (alu_result_EX[2:0] != 3'b000);   // FLD / FSD
-                default:        addr_misalign_EX = 1'b0;
-            endcase
+            end
+        end else if (br_clear_fire) begin
+            // Stalled in DISP: still clear resolved branch checkpoint bit
+            for (int k = 0; k < 4; k++) begin
+                disp_bmask_q[k] <= disp_bmask_q[k] & ~br_bit;
+            end
         end
     end
 
-    logic        ex_exc_valid;
-    logic [3:0]  ex_exc_cause;
-    logic [31:0] ex_exc_tval;
-    always_comb begin
-        if (exc_valid_EX) begin
-            ex_exc_valid = 1'b1;
-            ex_exc_cause = exc_cause_EX;
-            ex_exc_tval  = exc_tval_EX;
-        end else if (instr_valid_EX && branch_misalign_EX) begin
-            ex_exc_valid = 1'b1;
-            ex_exc_cause = 4'd0; // Instruction Address Misaligned
-            ex_exc_tval  = pc_target_EX;
-        end else if (instr_valid_EX && addr_misalign_EX) begin
-            ex_exc_valid = 1'b1;
-            ex_exc_cause = MemWrite_EX ? 4'd6 : 4'd4; // Store / Load Address Misaligned
-            ex_exc_tval  = alu_result_EX;
+    // --- 10-Port CDB Wakeup Bus (declared here for Busy Table & IQs) ---
+    localparam int NUM_WAKEUP = 10;
+    logic [NUM_WAKEUP-1:0]   wakeup_valid;
+    logic [NUM_WAKEUP-1:0]   wakeup_is_fp;
+    logic [NUM_WAKEUP*7-1:0] wakeup_tag;
+
+    // --- PRF Busy Tables (80 INT, 64 FP; p0 always ready) ---
+    logic [79:0] busy_int_q;
+    logic [63:0] busy_fp_q;
+
+    always_ff @(posedge clk) begin
+        if (reset || full_flush) begin
+            busy_int_q <= 80'b0;
+            busy_fp_q  <= 64'b0;
         end else begin
-            ex_exc_valid = 1'b0;
-            ex_exc_cause = 4'd0;
-            ex_exc_tval  = 32'h0;
+            // Clear busy bits on CDB wakeup broadcast
+            for (int w = 0; w < NUM_WAKEUP; w++) begin
+                if (wakeup_valid[w]) begin
+                    if (wakeup_is_fp[w]) begin
+                        busy_fp_q[wakeup_tag[w*7 +: 6]] <= 1'b0;
+                    end else if (wakeup_tag[w*7 +: 7] != 7'd0) begin
+                        busy_int_q[wakeup_tag[w*7 +: 7]] <= 1'b0;
+                    end
+                end
+            end
+
+            // Set busy bits on DISP allocation (preserved across br_mispred_fire for older ops)
+            if (disp_fire) begin
+                for (int k = 0; k < 4; k++) begin
+                    if (disp_valid_q[k] && disp_alloc_rd_q[k] && !disp_exc_valid_q[k]) begin
+                        if (disp_rd_is_fp_q[k]) begin
+                            busy_fp_q[disp_prd_new_q[k][5:0]] <= 1'b1;
+                        end else if (disp_prd_new_q[k] != 7'd0) begin
+                            busy_int_q[disp_prd_new_q[k]] <= 1'b1;
+                        end
+                    end
+                end
+            end
+
+            busy_int_q[0] <= 1'b0; // p0 (x0) always ready
         end
     end
 
-    // EX/MEM Pipeline Register
-    logic fpRegWrite_MEM; // Pipeline register for FPU reg write enable in MEM stage
-    always_ff @(posedge clk) begin
-        if (reset || flush_MEM) begin
-            pc_MEM             <= 32'h0;
-            instr_MEM          <= NOP;
-            instr_valid_MEM    <= 1'b0;
-            exc_valid_MEM      <= 1'b0;
-            exc_cause_MEM      <= 4'd0;
-            exc_tval_MEM       <= 32'h0;
-            RegWrite_MEM       <= 1'b0;
-            MemWrite_MEM       <= 1'b0;
-            ResultSrc_MEM      <= 3'b000;
-            rd_MEM             <= 5'd0;
-            funct3_MEM         <= 3'b000;
-            alu_result_MEM     <= 32'h0;
-            Write_data_MEM     <= 64'h0;
-            pc_plus_4_MEM      <= 32'h0;
-            imm_MEM            <= 32'h0;
-            cpu_write_strb_MEM <= 8'h00;
-            fpu_result_MEM     <= 64'h0;
-            fpRegWrite_MEM     <= 1'b0;
-            fpu_valid_MEM      <= 1'b0;
-            fpu_flags_MEM      <= 5'b0;
-            csr_op_valid_MEM   <= 1'b0;
-            csr_cmd_MEM        <= 2'b00;
-            csr_we_MEM         <= 1'b0;
-            csr_addr_MEM       <= 12'h0;
-            csr_wdata_MEM      <= 32'h0;
-            sys_ecall_MEM      <= 1'b0;
-            sys_mret_MEM       <= 1'b0;
-            sys_sret_MEM       <= 1'b0;
-            sys_wfi_MEM        <= 1'b0;
-            sys_sfence_vma_MEM <= 1'b0;
-            sys_fence_i_MEM    <= 1'b0;
-            sfence_vaddr_MEM   <= 32'h0;
-            sfence_asid_MEM    <= 9'h0;
-        end
-        else if (stall_MEM) begin
-            // Freeze everything. In physical hardware, this prevents
-            // the control lines to the L1D Cache from "glitching"
-            // while the AXI bus is busy.
-        end
-        else begin
-            pc_MEM             <= pc_EX;
-            instr_MEM          <= instr_EX;
-            instr_valid_MEM    <= instr_valid_EX;
-            exc_valid_MEM      <= ex_exc_valid;
-            exc_cause_MEM      <= ex_exc_cause;
-            exc_tval_MEM       <= ex_exc_tval;
-            pc_plus_4_MEM      <= pc_plus_4_EX;
-            rd_MEM             <= rd_EX;
-            funct3_MEM         <= funct3_EX;
-            alu_result_MEM     <= final_execute_result;
-            RegWrite_MEM       <= ex_exc_valid ? 1'b0 : RegWrite_EX;
-            MemWrite_MEM       <= ex_exc_valid ? 1'b0 : MemWrite_EX;
-            ResultSrc_MEM      <= ex_exc_valid ? 3'b000 : ResultSrc_EX;
-            imm_MEM            <= imm_EX;
-            cpu_write_strb_MEM <= cpu_write_strb_EX;
-            fpu_result_MEM     <= fpu_result_EX;
-            fpRegWrite_MEM     <= ex_exc_valid ? 1'b0 : fpRegWrite_EX;
-            fpu_valid_MEM      <= !ex_exc_valid && fpu_valid;
-            fpu_flags_MEM      <= fpu_flags_EX;
-            csr_op_valid_MEM   <= !ex_exc_valid && csr_op_valid_EX;
-            csr_cmd_MEM        <= csr_cmd_EX;
-            csr_we_MEM         <= csr_we_EX;
-            csr_addr_MEM       <= csr_addr_EX;
-            csr_wdata_MEM      <= csr_wdata_EX;
-            sys_ecall_MEM      <= !ex_exc_valid && sys_ecall_EX;
-            sys_mret_MEM       <= !ex_exc_valid && sys_mret_EX;
-            sys_sret_MEM       <= !ex_exc_valid && sys_sret_EX;
-            sys_wfi_MEM        <= !ex_exc_valid && sys_wfi_EX;
-            sys_sfence_vma_MEM <= !ex_exc_valid && sys_sfence_vma_EX;
-            sys_fence_i_MEM    <= !ex_exc_valid && sys_fence_i_EX;
-            sfence_vaddr_MEM   <= SR_A_EX;
-            sfence_asid_MEM    <= SR_B_EX[8:0];
+    // Compute initial source readiness in DISP (with intra-bundle RAW + same-cycle CDB bypass)
+    logic [3:0] disp_src1_rdy;
+    logic [3:0] disp_src2_rdy;
+    logic [3:0] disp_src3_rdy;
 
-            // Zero-delay lane replication so 64-bit L1D_Cache_64 byte strobes select the exact lane
-            if (opcode_EX == 7'b0100111) begin // STORE-FP (FSW / FSD)
-                Write_data_MEM <= (funct3_EX == 3'b010) ? {SR_B_fp_EX[31:0], SR_B_fp_EX[31:0]} : SR_B_fp_EX;
-            end else begin // Integer Store (SB / SH / SW)
-                case (funct3_EX)
-                    3'b000:  Write_data_MEM <= {8{SR_B_EX[7:0]}};
-                    3'b001:  Write_data_MEM <= {4{SR_B_EX[15:0]}};
-                    default: Write_data_MEM <= {SR_B_EX, SR_B_EX};
-                endcase
+    always_comb begin
+        logic       raw1, raw2, raw3;
+        logic       wu1, wu2, wu3;
+        logic       b1, b2, b3;
+        logic [6:0] s1, s2, s3;
+        logic [6:0] wtag;
+
+        for (int k = 0; k < 4; k++) begin
+            s1   = disp_prs1_q[k];
+            s2   = disp_prs2_q[k];
+            s3   = {1'b0, disp_prs3_q[k]};
+            raw1 = 1'b0;
+            raw2 = 1'b0;
+            raw3 = 1'b0;
+
+            for (int j = 0; j < k; j++) begin
+                if (disp_valid_q[j] && disp_alloc_rd_q[j] && !disp_exc_valid_q[j]) begin
+                    if ((disp_rd_is_fp_q[j] == disp_rs1_is_fp_q[k]) && (disp_prd_new_q[j] == s1)) raw1 = 1'b1;
+                    if ((disp_rd_is_fp_q[j] == disp_rs2_is_fp_q[k]) && (disp_prd_new_q[j] == s2)) raw2 = 1'b1;
+                    if ( disp_rd_is_fp_q[j]                         && (disp_prd_new_q[j] == s3)) raw3 = 1'b1;
+                end
+            end
+
+            wu1 = 1'b0;
+            wu2 = 1'b0;
+            wu3 = 1'b0;
+            for (int w = 0; w < NUM_WAKEUP; w++) begin
+                wtag = wakeup_tag[w*7 +: 7];
+                if (wakeup_valid[w]) begin
+                    if ((wakeup_is_fp[w] == disp_rs1_is_fp_q[k]) && (wtag == s1)) wu1 = 1'b1;
+                    if ((wakeup_is_fp[w] == disp_rs2_is_fp_q[k]) && (wtag == s2)) wu2 = 1'b1;
+                    if ( wakeup_is_fp[w]                         && (wtag == s3)) wu3 = 1'b1;
+                end
+            end
+
+            b1 = disp_rs1_is_fp_q[k] ? busy_fp_q[s1[5:0]] : busy_int_q[s1];
+            b2 = disp_rs2_is_fp_q[k] ? busy_fp_q[s2[5:0]] : busy_int_q[s2];
+            b3 = busy_fp_q[disp_prs3_q[k]];
+
+            if (!disp_uses_rs1_q[k] || (!disp_rs1_is_fp_q[k] && s1 == 7'd0)) disp_src1_rdy[k] = 1'b1;
+            else if (raw1)                                                   disp_src1_rdy[k] = 1'b0;
+            else                                                             disp_src1_rdy[k] = !b1 || wu1;
+
+            if (!disp_uses_rs2_q[k] || (!disp_rs2_is_fp_q[k] && s2 == 7'd0)) disp_src2_rdy[k] = 1'b1;
+            else if (raw2)                                                   disp_src2_rdy[k] = 1'b0;
+            else                                                             disp_src2_rdy[k] = !b2 || wu2;
+
+            if (!disp_uses_rs3_q[k]) disp_src3_rdy[k] = 1'b1;
+            else if (raw3)           disp_src3_rdy[k] = 1'b0;
+            else                     disp_src3_rdy[k] = !b3 || wu3;
+        end
+    end
+
+    // --- ROB Allocation & Writeback Wires ---
+    logic [23:0]  rob_alloc_rob_idx;
+    logic [5:0]   rob_head_idx;
+    logic         rob_head_valid;
+    logic         rob_head_ready;
+    logic         rob_head_is_serial;
+    logic [31:0]  rob_head_pc;
+    logic [6:0]   rob_count;
+    logic         rob_empty;
+    logic         rob_full;
+
+    // Pack 4-wide ROB allocation inputs
+    logic [127:0] rob_alloc_pc_pk;
+    logic [19:0]  rob_alloc_rd_arch_pk;
+    logic [27:0]  rob_alloc_prd_new_pk;
+    logic [27:0]  rob_alloc_prd_old_pk;
+    logic [7:0]   rob_alloc_ckpt_id_pk;
+    logic [15:0]  rob_alloc_exc_cause_pk;
+    logic [127:0] rob_alloc_exc_tval_pk;
+
+    always_comb begin
+        for (int k = 0; k < 4; k++) begin
+            rob_alloc_pc_pk[k*32 +: 32]        = disp_pc_q[k];
+            rob_alloc_rd_arch_pk[k*5 +: 5]     = disp_rd_arch_q[k];
+            rob_alloc_prd_new_pk[k*7 +: 7]     = disp_prd_new_q[k];
+            rob_alloc_prd_old_pk[k*7 +: 7]     = disp_prd_old_q[k];
+            rob_alloc_ckpt_id_pk[k*2 +: 2]     = disp_ckpt_id_q[k];
+            rob_alloc_exc_cause_pk[k*4 +: 4]   = disp_exc_cause_q[k];
+            rob_alloc_exc_tval_pk[k*32 +: 32]  = disp_exc_tval_q[k];
+        end
+    end
+
+    // =========================================================================
+    // 6. Compaction into IQ_INT (4-wide), IQ_FP (2-wide), IQ_MEM & LSQ (2-wide)
+    // =========================================================================
+    // --- A. IQ_INT (4-wide direct lane mapping) ---
+    logic [3:0]               iq_int_disp_valid;
+    logic [23:0]              iq_int_disp_rob_idx;
+    logic [27:0]              iq_int_disp_prd;
+    logic [3:0]               iq_int_disp_rd_we;
+    logic [27:0]              iq_int_disp_src1_tag;
+    logic [3:0]               iq_int_disp_src1_rdy;
+    logic [27:0]              iq_int_disp_src2_tag;
+    logic [3:0]               iq_int_disp_src2_rdy;
+    logic [19:0]              iq_int_disp_port_mask;
+    logic [7:0]               iq_int_disp_fu_class;
+    logic [15:0]              iq_int_disp_bmask;
+    logic [4*IQ_INT_PW-1:0]   iq_int_disp_payload;
+
+    always_comb begin
+        iq_int_payload_t pl;
+        iq_int_disp_valid     = 4'b0000;
+        iq_int_disp_rob_idx   = '0;
+        iq_int_disp_prd       = '0;
+        iq_int_disp_rd_we     = 4'b0000;
+        iq_int_disp_src1_tag  = '0;
+        iq_int_disp_src1_rdy  = 4'b1111;
+        iq_int_disp_src2_tag  = '0;
+        iq_int_disp_src2_rdy  = 4'b1111;
+        iq_int_disp_port_mask = '0;
+        iq_int_disp_fu_class  = '0;
+        iq_int_disp_bmask     = '0;
+        iq_int_disp_payload   = '0;
+
+        for (int k = 0; k < 4; k++) begin
+            iq_int_disp_valid[k]       = disp_fire && disp_valid_q[k] && disp_is_int_op_q[k];
+            iq_int_disp_rob_idx[k*6 +: 6] = rob_alloc_rob_idx[k*6 +: 6];
+            iq_int_disp_prd[k*7 +: 7]  = disp_prd_new_q[k];
+            iq_int_disp_rd_we[k]       = disp_alloc_rd_q[k];
+            iq_int_disp_src1_tag[k*7 +: 7] = disp_prs1_q[k];
+            iq_int_disp_src1_rdy[k]    = disp_src1_rdy[k];
+            iq_int_disp_src2_tag[k*7 +: 7] = disp_prs2_q[k];
+            iq_int_disp_src2_rdy[k]    = disp_src2_rdy[k];
+            iq_int_disp_bmask[k*4 +: 4] = disp_bmask_q[k];
+
+            if (disp_is_branch_q[k]) begin
+                iq_int_disp_port_mask[k*5 +: 5] = 5'b01000; // Port 3 (ALU3/Branch)
+                iq_int_disp_fu_class[k*2 +: 2]  = 2'd1;
+            end else if (disp_is_muldiv_q[k]) begin
+                iq_int_disp_port_mask[k*5 +: 5] = 5'b10000; // Port 4 (RV32M launch)
+                iq_int_disp_fu_class[k*2 +: 2]  = 2'd2;
+            end else begin
+                iq_int_disp_port_mask[k*5 +: 5] = 5'b11111; // Any of ALU0..ALU4
+                iq_int_disp_fu_class[k*2 +: 2]  = 2'd0;
+            end
+
+            pl                = '0;
+            pl.pc             = disp_pc_q[k];
+            pl.imm            = disp_imm_q[k];
+            pl.alu_op         = disp_alu_op_q[k];
+            pl.alu_src        = disp_alu_src_q[k];
+            pl.is_lui         = disp_is_lui_q[k];
+            pl.is_auipc       = disp_is_auipc_q[k];
+            pl.is_muldiv      = disp_is_muldiv_q[k];
+            pl.funct3         = disp_funct3_q[k];
+            pl.br_en          = disp_is_branch_q[k];
+            pl.br_is_jal      = disp_is_jal_q[k];
+            pl.br_is_jalr     = disp_is_jalr_q[k];
+            pl.br_pred_taken  = disp_pred_taken_q[k];
+            pl.br_pred_target = disp_pred_target_q[k];
+            pl.br_ckpt_id     = disp_ckpt_id_q[k];
+            pl.br_type        = disp_br_type_q[k];
+            pl.br_ghr         = disp_ghr_q[k];
+            iq_int_disp_payload[k*IQ_INT_PW +: IQ_INT_PW] = pl;
+        end
+    end
+
+    // --- B. IQ_FP (compact <= 2 FP lanes from disp_q[0..3]) ---
+    logic [1:0]             iq_fp_disp_valid;
+    logic [11:0]            iq_fp_disp_rob_idx;
+    logic [13:0]            iq_fp_disp_prd;
+    logic [1:0]             iq_fp_disp_rd_we;
+    logic [1:0]             iq_fp_disp_rd_is_fp;
+    logic [13:0]            iq_fp_disp_src1_tag;
+    logic [1:0]             iq_fp_disp_src1_is_fp;
+    logic [1:0]             iq_fp_disp_src1_rdy;
+    logic [13:0]            iq_fp_disp_src2_tag;
+    logic [1:0]             iq_fp_disp_src2_is_fp;
+    logic [1:0]             iq_fp_disp_src2_rdy;
+    logic [13:0]            iq_fp_disp_src3_tag;
+    logic [1:0]             iq_fp_disp_src3_rdy;
+    logic [3:0]             iq_fp_disp_port_mask;
+    logic [3:0]             iq_fp_disp_fu_class;
+    logic [7:0]             iq_fp_disp_bmask;
+    logic [2*IQ_FP_PW-1:0]  iq_fp_disp_payload;
+
+    always_comb begin
+        logic [1:0]     fp_slot;
+        logic           is_fma_op, is_div_op;
+        iq_fp_payload_t fpl;
+
+        fp_slot               = 2'd0;
+        is_fma_op             = 1'b0;
+        is_div_op             = 1'b0;
+        fpl                   = '0;
+        iq_fp_disp_valid      = 2'b00;
+        iq_fp_disp_rob_idx    = '0;
+        iq_fp_disp_prd        = '0;
+        iq_fp_disp_rd_we      = 2'b00;
+        iq_fp_disp_rd_is_fp   = 2'b00;
+        iq_fp_disp_src1_tag   = '0;
+        iq_fp_disp_src1_is_fp = 2'b00;
+        iq_fp_disp_src1_rdy   = 2'b11;
+        iq_fp_disp_src2_tag   = '0;
+        iq_fp_disp_src2_is_fp = 2'b00;
+        iq_fp_disp_src2_rdy   = 2'b11;
+        iq_fp_disp_src3_tag   = '0;
+        iq_fp_disp_src3_rdy   = 2'b11;
+        iq_fp_disp_port_mask  = '0;
+        iq_fp_disp_fu_class   = '0;
+        iq_fp_disp_bmask      = '0;
+        iq_fp_disp_payload    = '0;
+
+        for (int k = 0; k < 4; k++) begin
+            if (disp_fire && disp_valid_q[k] && disp_is_fp_op_q[k] && (fp_slot < 2'd2)) begin
+                is_fma_op = (disp_fpu_ctrl_q[k] == FPU_FMUL) || (disp_fpu_ctrl_q[k][4:2] == 3'b100);
+                is_div_op = (disp_fpu_ctrl_q[k] == FPU_FDIV) || (disp_fpu_ctrl_q[k] == FPU_FSQRT);
+
+                iq_fp_disp_valid[fp_slot[0]]            = 1'b1;
+                iq_fp_disp_rob_idx[fp_slot[0]*6 +: 6]   = rob_alloc_rob_idx[k*6 +: 6];
+                iq_fp_disp_prd[fp_slot[0]*7 +: 7]       = disp_prd_new_q[k];
+                iq_fp_disp_rd_we[fp_slot[0]]            = disp_alloc_rd_q[k];
+                iq_fp_disp_rd_is_fp[fp_slot[0]]         = disp_rd_is_fp_q[k];
+                iq_fp_disp_src1_tag[fp_slot[0]*7 +: 7]  = disp_prs1_q[k];
+                iq_fp_disp_src1_is_fp[fp_slot[0]]       = disp_rs1_is_fp_q[k];
+                iq_fp_disp_src1_rdy[fp_slot[0]]         = disp_src1_rdy[k];
+                iq_fp_disp_src2_tag[fp_slot[0]*7 +: 7]  = disp_prs2_q[k];
+                iq_fp_disp_src2_is_fp[fp_slot[0]]       = disp_rs2_is_fp_q[k];
+                iq_fp_disp_src2_rdy[fp_slot[0]]         = disp_src2_rdy[k];
+                iq_fp_disp_src3_tag[fp_slot[0]*7 +: 7]  = {1'b0, disp_prs3_q[k]};
+                iq_fp_disp_src3_rdy[fp_slot[0]]         = disp_src3_rdy[k];
+                iq_fp_disp_bmask[fp_slot[0]*4 +: 4]     = disp_bmask_q[k];
+
+                if (is_fma_op) begin
+                    // FMA/FMUL must launch on Port 0 only (3R port)
+                    iq_fp_disp_port_mask[fp_slot[0]*2 +: 2] = 2'b01;
+                    iq_fp_disp_fu_class[fp_slot[0]*2 +: 2]  = 2'd1;
+                end else if (is_div_op) begin
+                    iq_fp_disp_port_mask[fp_slot[0]*2 +: 2] = 2'b11;
+                    iq_fp_disp_fu_class[fp_slot[0]*2 +: 2]  = 2'd2;
+                end else begin
+                    iq_fp_disp_port_mask[fp_slot[0]*2 +: 2] = 2'b11;
+                    iq_fp_disp_fu_class[fp_slot[0]*2 +: 2]  = 2'd0;
+                end
+
+                fpl           = '0;
+                fpl.fpu_ctrl  = disp_fpu_ctrl_q[k];
+                fpl.funct3    = disp_funct3_q[k];
+                fpl.fmt       = disp_fp_prec_q[k];
+                fpl.rs2_subop = disp_rs2_arch_q[k][0];
+                iq_fp_disp_payload[fp_slot[0]*IQ_FP_PW +: IQ_FP_PW] = fpl;
+
+                fp_slot = fp_slot + 2'd1;
+            end
+        end
+    end
+
+    // --- C. LSQ & IQ_MEM (compact <= 2 memory lanes from disp_q[0..3]) ---
+    logic [1:0]              lsq_disp_valid;
+    logic [1:0]              lsq_disp_is_store;
+    logic [11:0]             lsq_disp_rob_idx;
+    logic [13:0]             lsq_disp_prd;
+    logic [1:0]              lsq_disp_rd_we;
+    logic [1:0]              lsq_disp_rd_is_fp;
+    logic [5:0]              lsq_disp_funct3;
+    logic [7:0]              lsq_disp_bmask;
+    logic [5:0]              lsq_disp_idx;
+
+    logic [13:0]             iq_mem_disp_src1_tag;
+    logic [1:0]              iq_mem_disp_src1_rdy;
+    logic [13:0]             iq_mem_disp_src2_tag;
+    logic [1:0]              iq_mem_disp_src2_is_fp;
+    logic [1:0]              iq_mem_disp_src2_rdy;
+    logic [31:0]             iq_mem_disp_imm [0:1];
+    logic [2*IQ_MEM_PW-1:0]  iq_mem_disp_payload;
+
+    always_comb begin
+        logic [1:0] mem_slot;
+        mem_slot               = 2'd0;
+        lsq_disp_valid         = 2'b00;
+        lsq_disp_is_store      = 2'b00;
+        lsq_disp_rob_idx       = '0;
+        lsq_disp_prd           = '0;
+        lsq_disp_rd_we         = 2'b00;
+        lsq_disp_rd_is_fp      = 2'b00;
+        lsq_disp_funct3        = '0;
+        lsq_disp_bmask         = '0;
+        iq_mem_disp_src1_tag   = '0;
+        iq_mem_disp_src1_rdy   = 2'b11;
+        iq_mem_disp_src2_tag   = '0;
+        iq_mem_disp_src2_is_fp = 2'b00;
+        iq_mem_disp_src2_rdy   = 2'b11;
+        iq_mem_disp_imm[0]     = 32'h0;
+        iq_mem_disp_imm[1]     = 32'h0;
+
+        for (int k = 0; k < 4; k++) begin
+            if (disp_fire && disp_valid_q[k] && disp_is_mem_q[k] && (mem_slot < 2'd2)) begin
+                lsq_disp_valid[mem_slot[0]]            = 1'b1;
+                lsq_disp_is_store[mem_slot[0]]         = disp_is_store_q[k];
+                lsq_disp_rob_idx[mem_slot[0]*6 +: 6]   = rob_alloc_rob_idx[k*6 +: 6];
+                lsq_disp_prd[mem_slot[0]*7 +: 7]       = disp_prd_new_q[k];
+                lsq_disp_rd_we[mem_slot[0]]            = disp_alloc_rd_q[k];
+                lsq_disp_rd_is_fp[mem_slot[0]]         = disp_is_store_q[k] ? disp_rs2_is_fp_q[k] : disp_rd_is_fp_q[k];
+                lsq_disp_funct3[mem_slot[0]*3 +: 3]    = disp_funct3_q[k];
+                lsq_disp_bmask[mem_slot[0]*4 +: 4]     = disp_bmask_q[k];
+
+                iq_mem_disp_src1_tag[mem_slot[0]*7 +: 7] = disp_prs1_q[k];
+                iq_mem_disp_src1_rdy[mem_slot[0]]        = disp_src1_rdy[k];
+                iq_mem_disp_src2_tag[mem_slot[0]*7 +: 7] = disp_prs2_q[k];
+                iq_mem_disp_src2_is_fp[mem_slot[0]]      = disp_rs2_is_fp_q[k];
+                iq_mem_disp_src2_rdy[mem_slot[0]]        = disp_src2_rdy[k];
+                iq_mem_disp_imm[mem_slot[0]]             = disp_imm_q[k];
+
+                mem_slot = mem_slot + 2'd1;
             end
         end
     end
 
     always_comb begin
-        case (ResultSrc_MEM)
-            3'b010:  Forward_Data_MEM = pc_plus_4_MEM;        // JAL/JALR
-            3'b011:  Forward_Data_MEM = imm_MEM;              // LUI
-            3'b100:  Forward_Data_MEM = fpu_result_MEM[31:0]; // Int-destined FPU op (Option 3A)
-            // 3'b101 (CSR read) stalls 1 cycle via is_load_EX and forwards from csr_rdata_WB in WB
-            default: Forward_Data_MEM = alu_result_MEM;       // ALU result (covers 000, 001, 101)
-        endcase
+        iq_mem_payload_t mpl;
+        for (int m = 0; m < 2; m++) begin
+            mpl          = '0;
+            mpl.is_store = lsq_disp_is_store[m];
+            mpl.lsq_idx  = lsq_disp_idx[m*3 +: 3];
+            mpl.imm      = iq_mem_disp_imm[m];
+            iq_mem_disp_payload[m*IQ_MEM_PW +: IQ_MEM_PW] = mpl;
+        end
     end
 
     // =========================================================================
-    // MEM Stage: Single Architectural Commit & Precise Trap Point + CSR_File
+    // 7. Stage 6 (ISS): Distributed Issue Queues (INT 20e, FP 16e, MEM 12e)
     // =========================================================================
-    logic priv_illegal_MEM;
-    assign priv_illegal_MEM = instr_valid_MEM && !exc_valid_MEM && (
-        (sys_mret_MEM       && (priv_mode_csr != 2'b11)) ||
-        (sys_sret_MEM       && ((priv_mode_csr == 2'b00) || (priv_mode_csr == 2'b01 && mstatus_tsr_csr))) ||
-        (sys_sfence_vma_MEM && ((priv_mode_csr == 2'b00) || (priv_mode_csr == 2'b01 && mstatus_tvm_csr))) ||
-        (sys_wfi_MEM        && (priv_mode_csr != 2'b11) && mstatus_tw_csr) ||
-        (csr_op_valid_MEM   && csr_illegal_csr)
+    // INT IQ outputs
+    logic [4:0]               iq_int_iss_valid;
+    logic [29:0]              iq_int_iss_rob_idx;
+    logic [34:0]              iq_int_iss_prd;
+    logic [4:0]               iq_int_iss_rd_we;
+    logic [4:0]               iq_int_iss_rd_is_fp_unused;
+    logic [34:0]              iq_int_iss_src1_tag;
+    logic [4:0]               iq_int_iss_src1_is_fp_unused;
+    logic [34:0]              iq_int_iss_src2_tag;
+    logic [4:0]               iq_int_iss_src2_is_fp_unused;
+    logic [34:0]              iq_int_iss_src3_tag_unused;
+    logic [9:0]               iq_int_iss_fu_class_unused;
+    logic [19:0]              iq_int_iss_bmask;
+    logic [5*IQ_INT_PW-1:0]   iq_int_iss_payload;
+    logic [5:0]               iq_int_count;
+    logic                     iq_int_empty, iq_int_full;
+
+    // FP IQ outputs
+    logic [1:0]               iq_fp_iss_valid;
+    logic [11:0]              iq_fp_iss_rob_idx;
+    logic [13:0]              iq_fp_iss_prd;
+    logic [1:0]               iq_fp_iss_rd_we;
+    logic [1:0]               iq_fp_iss_rd_is_fp;
+    logic [13:0]              iq_fp_iss_src1_tag;
+    logic [1:0]               iq_fp_iss_src1_is_fp_unused;
+    logic [13:0]              iq_fp_iss_src2_tag;
+    logic [1:0]               iq_fp_iss_src2_is_fp_unused;
+    logic [13:0]              iq_fp_iss_src3_tag;
+    logic [3:0]               iq_fp_iss_fu_class_unused;
+    logic [7:0]               iq_fp_iss_bmask;
+    logic [2*IQ_FP_PW-1:0]    iq_fp_iss_payload;
+    logic [5:0]               iq_fp_count;
+    logic                     iq_fp_empty, iq_fp_full;
+
+    // MEM IQ outputs
+    logic [0:0]               iq_mem_iss_valid;
+    logic [5:0]               iq_mem_iss_rob_idx;
+    logic [6:0]               iq_mem_iss_prd_unused;
+    logic [0:0]               iq_mem_iss_rd_we_unused;
+    logic [0:0]               iq_mem_iss_rd_is_fp_unused;
+    logic [6:0]               iq_mem_iss_src1_tag;
+    logic [0:0]               iq_mem_iss_src1_is_fp_unused;
+    logic [6:0]               iq_mem_iss_src2_tag;
+    logic [0:0]               iq_mem_iss_src2_is_fp;
+    logic [6:0]               iq_mem_iss_src3_tag_unused;
+    logic [1:0]               iq_mem_iss_fu_class_unused;
+    logic [3:0]               iq_mem_iss_bmask;
+    logic [IQ_MEM_PW-1:0]     iq_mem_iss_payload;
+    logic [5:0]               iq_mem_count;
+    logic                     iq_mem_empty, iq_mem_full;
+
+    // Resource availability counts (adjusted for ops in-flight in RR stage)
+    logic [2:0] eff_muldiv_free;
+    logic [2:0] eff_acu_free;
+    logic [2:0] eff_fma_free;
+    logic [2:0] eff_div_free;
+    logic       rr_mem_hold;
+
+    IssueQueue #(
+        .DEPTH      (20),
+        .DISPATCH_W (4),
+        .ISSUE_W    (5),
+        .NUM_WAKEUP (NUM_WAKEUP),
+        .TAG_W      (7),
+        .PAYLOAD_W  (IQ_INT_PW)
+    ) u_iq_int (
+        .clk                (clk),
+        .reset              (reset),
+        .flush_all          (full_flush),
+        .br_resolve_valid   (br_resolve_valid),
+        .br_resolve_mispred (br_resolve_mispred),
+        .br_resolve_ckpt_id (br_resolve_ckpt_id),
+        .fu_avail_cnt       ({3'd0, eff_muldiv_free, 3'd1, 3'd5}),
+        .wakeup_valid       (wakeup_valid),
+        .wakeup_is_fp       (wakeup_is_fp),
+        .wakeup_tag         (wakeup_tag),
+        .disp_valid         (iq_int_disp_valid),
+        .disp_ready         (iq_int_disp_ready),
+        .disp_rob_idx       (iq_int_disp_rob_idx),
+        .disp_prd           (iq_int_disp_prd),
+        .disp_rd_we         (iq_int_disp_rd_we),
+        .disp_rd_is_fp      (4'b0000),
+        .disp_src1_tag      (iq_int_disp_src1_tag),
+        .disp_src1_is_fp    (4'b0000),
+        .disp_src1_rdy      (iq_int_disp_src1_rdy),
+        .disp_src2_tag      (iq_int_disp_src2_tag),
+        .disp_src2_is_fp    (4'b0000),
+        .disp_src2_rdy      (iq_int_disp_src2_rdy),
+        .disp_src3_tag      (28'd0),
+        .disp_src3_rdy      (4'b1111),
+        .disp_port_mask     (iq_int_disp_port_mask),
+        .disp_fu_class      (iq_int_disp_fu_class),
+        .disp_bmask         (iq_int_disp_bmask),
+        .disp_payload       (iq_int_disp_payload),
+        .iss_valid          (iq_int_iss_valid),
+        .iss_rob_idx        (iq_int_iss_rob_idx),
+        .iss_prd            (iq_int_iss_prd),
+        .iss_rd_we          (iq_int_iss_rd_we),
+        .iss_rd_is_fp       (iq_int_iss_rd_is_fp_unused),
+        .iss_src1_tag       (iq_int_iss_src1_tag),
+        .iss_src1_is_fp     (iq_int_iss_src1_is_fp_unused),
+        .iss_src2_tag       (iq_int_iss_src2_tag),
+        .iss_src2_is_fp     (iq_int_iss_src2_is_fp_unused),
+        .iss_src3_tag       (iq_int_iss_src3_tag_unused),
+        .iss_fu_class       (iq_int_iss_fu_class_unused),
+        .iss_bmask          (iq_int_iss_bmask),
+        .iss_payload        (iq_int_iss_payload),
+        .iq_count           (iq_int_count),
+        .iq_empty           (iq_int_empty),
+        .iq_full            (iq_int_full)
     );
 
-    logic        sync_exc_MEM;
-    logic [3:0]  sync_exc_cause_MEM;
-    logic [31:0] sync_exc_tval_MEM;
-    wire mem_page_fault   = dtlb_page_fault || ptw_dtlb_page_fault || mem_ptw_pf_hold_q;
-    wire mem_access_fault = l1d_bus_fault   || ptw_dtlb_access_fault || mem_ptw_af_hold_q;
-    wire mem_tlb_fault    = mem_page_fault  || ptw_dtlb_access_fault || mem_ptw_af_hold_q;
+    IssueQueue #(
+        .DEPTH      (16),
+        .DISPATCH_W (2),
+        .ISSUE_W    (2),
+        .NUM_WAKEUP (NUM_WAKEUP),
+        .TAG_W      (7),
+        .PAYLOAD_W  (IQ_FP_PW)
+    ) u_iq_fp (
+        .clk                (clk),
+        .reset              (reset),
+        .flush_all          (full_flush),
+        .br_resolve_valid   (br_resolve_valid),
+        .br_resolve_mispred (br_resolve_mispred),
+        .br_resolve_ckpt_id (br_resolve_ckpt_id),
+        .fu_avail_cnt       ({3'd0, eff_div_free, eff_fma_free, eff_acu_free}),
+        .wakeup_valid       (wakeup_valid),
+        .wakeup_is_fp       (wakeup_is_fp),
+        .wakeup_tag         (wakeup_tag),
+        .disp_valid         (iq_fp_disp_valid),
+        .disp_ready         (iq_fp_disp_ready),
+        .disp_rob_idx       (iq_fp_disp_rob_idx),
+        .disp_prd           (iq_fp_disp_prd),
+        .disp_rd_we         (iq_fp_disp_rd_we),
+        .disp_rd_is_fp      (iq_fp_disp_rd_is_fp),
+        .disp_src1_tag      (iq_fp_disp_src1_tag),
+        .disp_src1_is_fp    (iq_fp_disp_src1_is_fp),
+        .disp_src1_rdy      (iq_fp_disp_src1_rdy),
+        .disp_src2_tag      (iq_fp_disp_src2_tag),
+        .disp_src2_is_fp    (iq_fp_disp_src2_is_fp),
+        .disp_src2_rdy      (iq_fp_disp_src2_rdy),
+        .disp_src3_tag      (iq_fp_disp_src3_tag),
+        .disp_src3_rdy      (iq_fp_disp_src3_rdy),
+        .disp_port_mask     (iq_fp_disp_port_mask),
+        .disp_fu_class      (iq_fp_disp_fu_class),
+        .disp_bmask         (iq_fp_disp_bmask),
+        .disp_payload       (iq_fp_disp_payload),
+        .iss_valid          (iq_fp_iss_valid),
+        .iss_rob_idx        (iq_fp_iss_rob_idx),
+        .iss_prd            (iq_fp_iss_prd),
+        .iss_rd_we          (iq_fp_iss_rd_we),
+        .iss_rd_is_fp       (iq_fp_iss_rd_is_fp),
+        .iss_src1_tag       (iq_fp_iss_src1_tag),
+        .iss_src1_is_fp     (iq_fp_iss_src1_is_fp_unused),
+        .iss_src2_tag       (iq_fp_iss_src2_tag),
+        .iss_src2_is_fp     (iq_fp_iss_src2_is_fp_unused),
+        .iss_src3_tag       (iq_fp_iss_src3_tag),
+        .iss_fu_class       (iq_fp_iss_fu_class_unused),
+        .iss_bmask          (iq_fp_iss_bmask),
+        .iss_payload        (iq_fp_iss_payload),
+        .iq_count           (iq_fp_count),
+        .iq_empty           (iq_fp_empty),
+        .iq_full            (iq_fp_full)
+    );
+
+    IssueQueue #(
+        .DEPTH      (12),
+        .DISPATCH_W (2),
+        .ISSUE_W    (1),
+        .NUM_WAKEUP (NUM_WAKEUP),
+        .TAG_W      (7),
+        .PAYLOAD_W  (IQ_MEM_PW)
+    ) u_iq_mem (
+        .clk                (clk),
+        .reset              (reset),
+        .flush_all          (full_flush),
+        .br_resolve_valid   (br_resolve_valid),
+        .br_resolve_mispred (br_resolve_mispred),
+        .br_resolve_ckpt_id (br_resolve_ckpt_id),
+        .fu_avail_cnt       ({9'd0, rr_mem_hold ? 3'd0 : 3'd1}),
+        .wakeup_valid       (wakeup_valid),
+        .wakeup_is_fp       (wakeup_is_fp),
+        .wakeup_tag         (wakeup_tag),
+        .disp_valid         (lsq_disp_valid),
+        .disp_ready         (iq_mem_disp_ready),
+        .disp_rob_idx       (lsq_disp_rob_idx),
+        .disp_prd           (lsq_disp_prd),
+        .disp_rd_we         (lsq_disp_rd_we),
+        .disp_rd_is_fp      (lsq_disp_rd_is_fp),
+        .disp_src1_tag      (iq_mem_disp_src1_tag),
+        .disp_src1_is_fp    (2'b00),
+        .disp_src1_rdy      (iq_mem_disp_src1_rdy),
+        .disp_src2_tag      (iq_mem_disp_src2_tag),
+        .disp_src2_is_fp    (iq_mem_disp_src2_is_fp),
+        .disp_src2_rdy      (iq_mem_disp_src2_rdy),
+        .disp_src3_tag      (14'd0),
+        .disp_src3_rdy      (2'b11),
+        .disp_port_mask     (2'b11),
+        .disp_fu_class      (4'b0000),
+        .disp_bmask         (lsq_disp_bmask),
+        .disp_payload       (iq_mem_disp_payload),
+        .iss_valid          (iq_mem_iss_valid),
+        .iss_rob_idx        (iq_mem_iss_rob_idx),
+        .iss_prd            (iq_mem_iss_prd_unused),
+        .iss_rd_we          (iq_mem_iss_rd_we_unused),
+        .iss_rd_is_fp       (iq_mem_iss_rd_is_fp_unused),
+        .iss_src1_tag       (iq_mem_iss_src1_tag),
+        .iss_src1_is_fp     (iq_mem_iss_src1_is_fp_unused),
+        .iss_src2_tag       (iq_mem_iss_src2_tag),
+        .iss_src2_is_fp     (iq_mem_iss_src2_is_fp),
+        .iss_src3_tag       (iq_mem_iss_src3_tag_unused),
+        .iss_fu_class       (iq_mem_iss_fu_class_unused),
+        .iss_bmask          (iq_mem_iss_bmask),
+        .iss_payload        (iq_mem_iss_payload),
+        .iq_count           (iq_mem_count),
+        .iq_empty           (iq_mem_empty),
+        .iq_full            (iq_mem_full)
+    );
+
+    // =========================================================================
+    // 8. Stage 7 (RR): Physical Register Files (PRF_INT 16R/10W, PRF_FP 6R/3W)
+    // =========================================================================
+    logic [6:0] rob_serial_prs1_q [0:63];
+    logic [6:0] rob_serial_prs2_q [0:63];
+
+    // Execution Cluster & LSU Writeback Signals (wired to PRF + CDB Wakeup + ROB)
+    logic [4:0]   wb_alu_valid;
+    logic [159:0] wb_alu_data;
+    logic [34:0]  wb_alu_prd;
+    logic [4:0]   wb_alu_rd_we;
+    logic [29:0]  wb_alu_rob_idx;
+
+    logic         wb_muldiv_valid;
+    logic [31:0]  wb_muldiv_data;
+    logic [6:0]   wb_muldiv_prd;
+    logic         wb_muldiv_rd_we;
+    logic [5:0]   wb_muldiv_rob_idx;
+
+    logic [1:0]   wb_fp_valid;
+    logic [127:0] wb_fp_data;
+    logic [9:0]   wb_fp_fflags;
+    logic [13:0]  wb_fp_prd;
+    logic [1:0]   wb_fp_rd_we;
+    logic [1:0]   wb_fp_rd_is_int;
+    logic [11:0]  wb_fp_rob_idx;
+
+    logic         lsq_ld_wb_valid;
+    logic [63:0]  lsq_ld_wb_data;
+    logic [6:0]   lsq_ld_wb_prd;
+    logic         lsq_ld_wb_rd_we;
+    logic         lsq_ld_wb_rd_is_fp;
+    logic [5:0]   lsq_ld_wb_rob_idx;
+
+    // PRF_INT 16R / 10W
+    logic [16*7-1:0]  prf_int_raddr;
+    logic [16*32-1:0] prf_int_rdata;
+    logic [9:0]       prf_int_we;
+    logic [10*7-1:0]  prf_int_waddr;
+    logic [10*32-1:0] prf_int_wdata;
 
     always_comb begin
-        sync_exc_MEM       = 1'b0;
-        sync_exc_cause_MEM = 4'd0;
-        sync_exc_tval_MEM  = 32'h0;
-        if (instr_valid_MEM) begin
-            if (exc_valid_MEM) begin
-                sync_exc_MEM       = 1'b1;
-                sync_exc_cause_MEM = exc_cause_MEM;
-                sync_exc_tval_MEM  = exc_tval_MEM;
-            end else if (priv_illegal_MEM) begin
-                sync_exc_MEM       = 1'b1;
-                sync_exc_cause_MEM = 4'd2; // Illegal Instruction (CSR/Priv violation)
-                sync_exc_tval_MEM  = instr_MEM;
-            end else if (sys_ecall_MEM) begin
-                sync_exc_MEM       = 1'b1;
-                sync_exc_cause_MEM = (priv_mode_csr == 2'b11) ? 4'd11 :
-                                     (priv_mode_csr == 2'b01) ? 4'd9  : 4'd8;
-                sync_exc_tval_MEM  = 32'h0;
-            end else if (mem_page_fault) begin
-                sync_exc_MEM       = 1'b1;
-                sync_exc_cause_MEM = MemWrite_MEM ? 4'd15 : 4'd13; // Store / Load Page Fault
-                sync_exc_tval_MEM  = alu_result_MEM;
-            end else if (mem_access_fault) begin
-                sync_exc_MEM       = 1'b1;
-                sync_exc_cause_MEM = MemWrite_MEM ? 4'd7 : 4'd5; // Store / Load Access Fault
-                sync_exc_tval_MEM  = alu_result_MEM;
+        // Ports 0..9: IQ_INT issue ports 0..4 (rs1, rs2)
+        for (int p = 0; p < 5; p++) begin
+            prf_int_raddr[(2*p)*7 +: 7]     = iq_int_iss_src1_tag[p*7 +: 7];
+            prf_int_raddr[(2*p + 1)*7 +: 7] = iq_int_iss_src2_tag[p*7 +: 7];
+        end
+        // Ports 10..11: IQ_MEM base (rs1) & INT store data (rs2)
+        prf_int_raddr[10*7 +: 7] = iq_mem_iss_src1_tag;
+        prf_int_raddr[11*7 +: 7] = iq_mem_iss_src2_tag;
+        // Ports 12..13: IQ_FP port 0 & port 1 rs1_int
+        prf_int_raddr[12*7 +: 7] = iq_fp_iss_src1_tag[6:0];
+        prf_int_raddr[13*7 +: 7] = iq_fp_iss_src1_tag[13:7];
+        // Ports 14..15: ROB-head serialized CSR/SFENCE.VMA operands
+        prf_int_raddr[14*7 +: 7] = rob_serial_prs1_q[rob_head_idx];
+        prf_int_raddr[15*7 +: 7] = rob_serial_prs2_q[rob_head_idx];
+
+        // Write Ports 0..4: ALU0..ALU4
+        for (int p = 0; p < 5; p++) begin
+            prf_int_we[p]             = wb_alu_valid[p] && wb_alu_rd_we[p];
+            prf_int_waddr[p*7 +: 7]   = wb_alu_prd[p*7 +: 7];
+            prf_int_wdata[p*32 +: 32] = wb_alu_data[p*32 +: 32];
+        end
+        // Write Port 5: RV32M
+        prf_int_we[5]           = wb_muldiv_valid && wb_muldiv_rd_we;
+        prf_int_waddr[5*7 +: 7] = wb_muldiv_prd;
+        prf_int_wdata[5*32 +: 32] = wb_muldiv_data;
+        // Write Port 6: LSU INT load
+        prf_int_we[6]           = lsq_ld_wb_valid && lsq_ld_wb_rd_we && !lsq_ld_wb_rd_is_fp;
+        prf_int_waddr[6*7 +: 7] = lsq_ld_wb_prd;
+        prf_int_wdata[6*32 +: 32] = lsq_ld_wb_data[31:0];
+        // Write Ports 7..8: FP-to-INT (FCMP/FCVT.W/FMV.X.W/FCLASS)
+        for (int c = 0; c < 2; c++) begin
+            prf_int_we[7 + c]             = wb_fp_valid[c] && wb_fp_rd_we[c] && wb_fp_rd_is_int[c];
+            prf_int_waddr[(7 + c)*7 +: 7] = wb_fp_prd[c*7 +: 7];
+            prf_int_wdata[(7 + c)*32 +: 32] = wb_fp_data[c*64 +: 32];
+        end
+        // Write Port 9: ROB-head CSR commit
+        prf_int_we[9]           = head_csr_commit && rob_comm_rd_we[0] && (rob_comm_rd_arch[4:0] != 5'd0);
+        prf_int_waddr[9*7 +: 7] = rob_comm_prd_new[6:0];
+        prf_int_wdata[9*32 +: 32] = csr_rdata_csr;
+    end
+
+    PRF_INT #(
+        .ENTRIES         (80),
+        .NUM_READ_PORTS  (16),
+        .NUM_WRITE_PORTS (10)
+    ) u_prf_int (
+        .clk   (clk),
+        .reset (reset),
+        .raddr (prf_int_raddr),
+        .rdata (prf_int_rdata),
+        .we    (prf_int_we),
+        .waddr (prf_int_waddr),
+        .wdata (prf_int_wdata)
+    );
+
+    wire [31:0] prf_head_rs1_data = prf_int_rdata[14*32 +: 32];
+    wire [31:0] prf_head_rs2_data = prf_int_rdata[15*32 +: 32];
+
+    // PRF_FP 6R / 3W
+    logic [6*6-1:0]  prf_fp_raddr;
+    logic [6*64-1:0] prf_fp_rdata;
+    logic [2:0]      prf_fp_we;
+    logic [3*6-1:0]  prf_fp_waddr;
+    logic [3*64-1:0] prf_fp_wdata;
+
+    always_comb begin
+        // Ports 0..2: IQ_FP Port 0 (rs1, rs2, rs3)
+        prf_fp_raddr[0*6 +: 6] = iq_fp_iss_src1_tag[5:0];
+        prf_fp_raddr[1*6 +: 6] = iq_fp_iss_src2_tag[5:0];
+        prf_fp_raddr[2*6 +: 6] = iq_fp_iss_src3_tag[5:0];
+        // Ports 3..4: IQ_FP Port 1 (rs1, rs2)
+        prf_fp_raddr[3*6 +: 6] = iq_fp_iss_src1_tag[7 +: 6];
+        prf_fp_raddr[4*6 +: 6] = iq_fp_iss_src2_tag[7 +: 6];
+        // Port 5: IQ_MEM FP store data (rs2)
+        prf_fp_raddr[5*6 +: 6] = iq_mem_iss_src2_tag[5:0];
+
+        // Write Ports 0..1: FP_ExecCluster FP-to-FP
+        for (int c = 0; c < 2; c++) begin
+            prf_fp_we[c]             = wb_fp_valid[c] && wb_fp_rd_we[c] && !wb_fp_rd_is_int[c];
+            prf_fp_waddr[c*6 +: 6]   = wb_fp_prd[c*7 +: 6];
+            prf_fp_wdata[c*64 +: 64] = wb_fp_data[c*64 +: 64];
+        end
+        // Write Port 2: LSU FP load
+        prf_fp_we[2]           = lsq_ld_wb_valid && lsq_ld_wb_rd_we && lsq_ld_wb_rd_is_fp;
+        prf_fp_waddr[2*6 +: 6] = lsq_ld_wb_prd[5:0];
+        prf_fp_wdata[2*64 +: 64] = lsq_ld_wb_data;
+    end
+
+    PRF_FP #(
+        .ENTRIES         (64),
+        .NUM_READ_PORTS  (6),
+        .NUM_WRITE_PORTS (3)
+    ) u_prf_fp (
+        .clk   (clk),
+        .reset (reset),
+        .raddr (prf_fp_raddr),
+        .rdata (prf_fp_rdata),
+        .we    (prf_fp_we),
+        .waddr (prf_fp_waddr),
+        .wdata (prf_fp_wdata)
+    );
+
+    // 10-Port CDB Wakeup Broadcast Bus (5 ALU + 1 RV32M + 2 FP + 1 LSU + 1 CSR)
+    always_comb begin
+        for (int p = 0; p < 5; p++) begin
+            wakeup_valid[p]       = wb_alu_valid[p] && wb_alu_rd_we[p] && (wb_alu_prd[p*7 +: 7] != 7'd0);
+            wakeup_is_fp[p]       = 1'b0;
+            wakeup_tag[p*7 +: 7]  = wb_alu_prd[p*7 +: 7];
+        end
+        wakeup_valid[5]       = wb_muldiv_valid && wb_muldiv_rd_we && (wb_muldiv_prd != 7'd0);
+        wakeup_is_fp[5]       = 1'b0;
+        wakeup_tag[5*7 +: 7]  = wb_muldiv_prd;
+
+        for (int c = 0; c < 2; c++) begin
+            wakeup_valid[6 + c]           = wb_fp_valid[c] && wb_fp_rd_we[c] &&
+                                            (!wb_fp_rd_is_int[c] || (wb_fp_prd[c*7 +: 7] != 7'd0));
+            wakeup_is_fp[6 + c]           = !wb_fp_rd_is_int[c];
+            wakeup_tag[(6 + c)*7 +: 7]    = wb_fp_prd[c*7 +: 7];
+        end
+
+        wakeup_valid[8]       = lsq_ld_wb_valid && lsq_ld_wb_rd_we &&
+                                (lsq_ld_wb_rd_is_fp || (lsq_ld_wb_prd != 7'd0));
+        wakeup_is_fp[8]       = lsq_ld_wb_rd_is_fp;
+        wakeup_tag[8*7 +: 7]  = lsq_ld_wb_prd;
+
+        wakeup_valid[9]       = head_csr_commit && rob_comm_rd_we[0] && (rob_comm_rd_arch[4:0] != 5'd0);
+        wakeup_is_fp[9]       = 1'b0;
+        wakeup_tag[9*7 +: 7]  = rob_comm_prd_new[6:0];
+    end
+
+    // =========================================================================
+    // 9. RR -> EX Pipeline Registers (INT[0..4], FP[0..1], MEM[0])
+    // =========================================================================
+    // --- A. RR_INT[0..4] ---
+    logic [4:0]   rr_int_valid_q;
+    logic [24:0]  rr_int_alu_op_q;
+    logic [159:0] rr_int_alu_a_q;
+    logic [159:0] rr_int_alu_b_q;
+    logic [34:0]  rr_int_prd_q;
+    logic [4:0]   rr_int_rd_we_q;
+    logic [29:0]  rr_int_rob_idx_q;
+    logic [19:0]  rr_int_bmask_q;
+
+    // Port 3 Branch sideband in RR
+    logic         rr_br_en_q;
+    logic         rr_br_is_jal_q;
+    logic         rr_br_is_jalr_q;
+    logic [2:0]   rr_br_funct3_q;
+    logic [31:0]  rr_br_pc_q;
+    logic [31:0]  rr_br_imm_q;
+    logic         rr_br_pred_taken_q;
+    logic [31:0]  rr_br_pred_target_q;
+    logic [1:0]   rr_br_ckpt_id_q;
+    logic [1:0]   rr_br_type_q;
+    logic [9:0]   rr_br_ghr_q;
+
+    // Port 4 RV32M sideband in RR
+    logic         rr_muldiv_launch_q;
+    logic [2:0]   rr_muldiv_funct3_q;
+
+    always_ff @(posedge clk) begin
+        if (reset || full_flush) begin
+            rr_int_valid_q     <= 5'b00000;
+            rr_br_en_q         <= 1'b0;
+            rr_muldiv_launch_q <= 1'b0;
+            rr_int_bmask_q     <= 20'd0;
+        end else begin
+            for (int p = 0; p < 5; p++) begin
+                iq_int_payload_t pl;
+                logic [31:0]     rs1_v, rs2_v;
+                pl    = iq_int_iss_payload[p*IQ_INT_PW +: IQ_INT_PW];
+                rs1_v = prf_int_rdata[(2*p)*32 +: 32];
+                rs2_v = prf_int_rdata[(2*p + 1)*32 +: 32];
+
+                rr_int_valid_q[p] <= iq_int_iss_valid[p];
+                if (iq_int_iss_valid[p]) begin
+                    rr_int_alu_op_q[p*5 +: 5]    <= pl.alu_op;
+                    rr_int_alu_a_q[p*32 +: 32]   <= pl.is_auipc ? pl.pc :
+                                                    pl.is_lui   ? 32'd0 : rs1_v;
+                    rr_int_alu_b_q[p*32 +: 32]   <= pl.alu_src  ? pl.imm : rs2_v;
+                    rr_int_prd_q[p*7 +: 7]       <= iq_int_iss_prd[p*7 +: 7];
+                    rr_int_rd_we_q[p]            <= iq_int_iss_rd_we[p];
+                    rr_int_rob_idx_q[p*6 +: 6]   <= iq_int_iss_rob_idx[p*6 +: 6];
+                    rr_int_bmask_q[p*4 +: 4]     <= iq_int_iss_bmask[p*4 +: 4];
+
+                    if (p == 3) begin
+                        rr_br_en_q          <= pl.br_en;
+                        rr_br_is_jal_q      <= pl.br_is_jal;
+                        rr_br_is_jalr_q     <= pl.br_is_jalr;
+                        rr_br_funct3_q      <= pl.funct3;
+                        rr_br_pc_q          <= pl.pc;
+                        rr_br_imm_q         <= pl.imm;
+                        rr_br_pred_taken_q  <= pl.br_pred_taken;
+                        rr_br_pred_target_q <= pl.br_pred_target;
+                        rr_br_ckpt_id_q     <= pl.br_ckpt_id;
+                        rr_br_type_q        <= pl.br_type;
+                        rr_br_ghr_q         <= pl.br_ghr;
+                    end
+                    if (p == 4) begin
+                        rr_muldiv_launch_q  <= pl.is_muldiv;
+                        rr_muldiv_funct3_q  <= pl.funct3;
+                    end
+                end else begin
+                    if (p == 3) rr_br_en_q         <= 1'b0;
+                    if (p == 4) rr_muldiv_launch_q <= 1'b0;
+                end
             end
         end
     end
 
-    logic irq_take_MEM;
-    // Do not interrupt a Load/Store that has already executed its memory/MMIO access in MEM
-    assign irq_take_MEM    = irq_pending_csr && instr_valid_MEM && !l1_stall && !sync_exc_MEM && !MemWrite_MEM && (ResultSrc_MEM != 3'b001);
-    assign trap_taken_MEM  = !l1_stall && (irq_take_MEM || sync_exc_MEM);
-    assign trap_is_irq_MEM = irq_take_MEM;
-    assign trap_cause_MEM  = irq_take_MEM ? irq_cause_csr : sync_exc_cause_MEM;
-    assign trap_tval_MEM   = irq_take_MEM ? 32'h0 : sync_exc_tval_MEM;
-
-    assign mret_commit_MEM       = !l1_stall && !trap_taken_MEM && instr_valid_MEM && sys_mret_MEM && !priv_illegal_MEM;
-    assign sret_commit_MEM       = !l1_stall && !trap_taken_MEM && instr_valid_MEM && sys_sret_MEM && !priv_illegal_MEM;
-    assign fence_i_commit_MEM    = !l1_stall && !trap_taken_MEM && instr_valid_MEM && sys_fence_i_MEM;
-    assign sfence_vma_commit_MEM = !l1_stall && !trap_taken_MEM && instr_valid_MEM && sys_sfence_vma_MEM && !priv_illegal_MEM;
-    assign csr_commit_MEM        = !l1_stall && !trap_taken_MEM && instr_valid_MEM && csr_op_valid_MEM && !csr_illegal_csr;
-    assign fpu_fflags_we_MEM     = !l1_stall && !trap_taken_MEM && instr_valid_MEM && fpu_valid_MEM;
-    assign instret_inc_MEM       = !l1_stall && !trap_taken_MEM && instr_valid_MEM;
-
-    logic csr_serialize_MEM;
-    assign csr_serialize_MEM = csr_commit_MEM && csr_we_MEM && (
-        (csr_addr_MEM == 12'h002) || // frm
-        (csr_addr_MEM == 12'h003) || // fcsr
-        (csr_addr_MEM == 12'h100) || // sstatus
-        (csr_addr_MEM == 12'h180) || // satp
-        (csr_addr_MEM == 12'h300)    // mstatus
-    );
-
-    assign trap_flush_MEM  = trap_taken_MEM || mret_commit_MEM || sret_commit_MEM ||
-                             fence_i_commit_MEM || sfence_vma_commit_MEM || csr_serialize_MEM;
-
-    assign redirect_pc_MEM = trap_taken_MEM  ? trap_target_pc_csr :
-                             mret_commit_MEM ? mepc_csr :
-                             sret_commit_MEM ? sepc_csr :
-                                               pc_plus_4_MEM;
-
-    CSR_File csr_file (
-        .clk              (clk),
-        .reset            (reset),
-        .csr_addr         (csr_addr_MEM),
-        .csr_req          (instr_valid_MEM && !exc_valid_MEM && csr_op_valid_MEM),
-        .csr_we           (csr_we_MEM),
-        .csr_cmd          (csr_cmd_MEM),
-        .csr_wdata        (csr_wdata_MEM),
-        .csr_commit       (csr_commit_MEM),
-        .csr_rdata        (csr_rdata_MEM),
-        .csr_illegal      (csr_illegal_csr),
-        .trap_valid       (trap_taken_MEM),
-        .trap_is_irq      (trap_is_irq_MEM),
-        .trap_cause       (trap_cause_MEM),
-        .trap_pc          (pc_MEM),
-        .trap_tval        (trap_tval_MEM),
-        .mret_valid       (mret_commit_MEM),
-        .sret_valid       (sret_commit_MEM),
-        .trap_target_pc   (trap_target_pc_csr),
-        .trap_to_smode    (trap_to_smode_csr),
-        .mepc_out         (mepc_csr),
-        .sepc_out         (sepc_csr),
-        .msip_irq         (msip_irq),
-        .mtip_irq         (mtip_irq),
-        .meip_irq         (meip_irq),
-        .seip_irq         (seip_irq),
-        .irq_pending      (irq_pending_csr),
-        .irq_cause        (irq_cause_csr),
-        .irq_to_smode     (irq_to_smode_csr),
-        .fpu_fflags_we    (fpu_fflags_we_MEM),
-        .fpu_fflags_in    (fpu_flags_MEM),
-        .frm_out          (frm_csr),
-        .instret_inc      (instret_inc_MEM),
-        .l1i_miss_inc     (l1i_miss_pulse),
-        .l1d_miss_inc     (l1d_miss_pulse),
-        .mtime_in         (mtime_in),
-        .priv_mode_out    (priv_mode_csr),
-        .satp_out         (satp_csr),
-        .mstatus_sum_out  (mstatus_sum_csr),
-        .mstatus_mxr_out  (mstatus_mxr_csr),
-        .mstatus_tvm_out  (mstatus_tvm_csr),
-        .mstatus_tw_out   (mstatus_tw_csr),
-        .mstatus_tsr_out  (mstatus_tsr_csr),
-        .mstatus_mprv_out (mstatus_mprv_csr),
-        .mstatus_mpp_out  (mstatus_mpp_csr)
-`ifdef SIMULATION
-        ,
-        .rvfi_mstatus_out (rvfi_csr_mstatus),
-        .rvfi_fflags_out  (rvfi_csr_fflags)
-`endif
-    );
-
-
-    // =========================================================================
-    // MEM Stage: D-TLB, Shared Sv32_PTW, Uncacheable Hold Latch & VIPT L1D_Cache_64
-    // =========================================================================
-    wire dtlb_req_valid = (ResultSrc_MEM == 3'b001 || MemWrite_MEM) && !uc_done_q &&
-                          instr_valid_MEM && !exc_valid_MEM;
+    // --- B. RR_FP[0..1] ---
+    logic [1:0]  rr_fp_valid_q;
+    logic [4:0]  rr_fp_ctrl_q      [0:1];
+    logic [2:0]  rr_fp_funct3_q    [0:1];
+    logic [1:0]  rr_fp_fmt_q;
+    logic [1:0]  rr_fp_rs2_subop_q;
+    logic [63:0] rr_fp_opA_q       [0:1];
+    logic [63:0] rr_fp_opB_q       [0:1];
+    logic [63:0] rr_fp_opC_q;
+    logic [31:0] rr_fp_rs1_int_q   [0:1];
+    logic [6:0]  rr_fp_prd_q       [0:1];
+    logic [1:0]  rr_fp_rd_we_q;
+    logic [1:0]  rr_fp_rd_is_int_q;
+    logic [5:0]  rr_fp_rob_idx_q   [0:1];
+    logic [3:0]  rr_fp_bmask_q     [0:1];
 
     always_ff @(posedge clk) begin
-        if (reset) begin
-            mem_ptw_pf_hold_q <= 1'b0;
-            mem_ptw_af_hold_q <= 1'b0;
-        end else if (!stall_MEM) begin
-            mem_ptw_pf_hold_q <= 1'b0;
-            mem_ptw_af_hold_q <= 1'b0;
+        if (reset || full_flush) begin
+            rr_fp_valid_q    <= 2'b00;
+            rr_fp_bmask_q[0] <= 4'b0000;
+            rr_fp_bmask_q[1] <= 4'b0000;
         end else begin
-            if (ptw_dtlb_page_fault)   mem_ptw_pf_hold_q <= 1'b1;
-            if (ptw_dtlb_access_fault) mem_ptw_af_hold_q <= 1'b1;
+            for (int c = 0; c < 2; c++) begin
+                iq_fp_payload_t fpl;
+                fpl = iq_fp_iss_payload[c*IQ_FP_PW +: IQ_FP_PW];
+                rr_fp_valid_q[c] <= iq_fp_iss_valid[c];
+                if (iq_fp_iss_valid[c]) begin
+                    rr_fp_ctrl_q[c]      <= fpl.fpu_ctrl;
+                    rr_fp_funct3_q[c]    <= fpl.funct3;
+                    rr_fp_fmt_q[c]       <= fpl.fmt;
+                    rr_fp_rs2_subop_q[c] <= fpl.rs2_subop;
+                    rr_fp_prd_q[c]       <= iq_fp_iss_prd[c*7 +: 7];
+                    rr_fp_rd_we_q[c]     <= iq_fp_iss_rd_we[c];
+                    rr_fp_rd_is_int_q[c] <= !iq_fp_iss_rd_is_fp[c];
+                    rr_fp_rob_idx_q[c]   <= iq_fp_iss_rob_idx[c*6 +: 6];
+                    rr_fp_bmask_q[c]     <= iq_fp_iss_bmask[c*4 +: 4];
+                    rr_fp_rs1_int_q[c]   <= prf_int_rdata[(12 + c)*32 +: 32];
+                    if (c == 0) begin
+                        rr_fp_opA_q[0] <= prf_fp_rdata[0*64 +: 64];
+                        rr_fp_opB_q[0] <= prf_fp_rdata[1*64 +: 64];
+                        rr_fp_opC_q    <= prf_fp_rdata[2*64 +: 64];
+                    end else begin
+                        rr_fp_opA_q[1] <= prf_fp_rdata[3*64 +: 64];
+                        rr_fp_opB_q[1] <= prf_fp_rdata[4*64 +: 64];
+                    end
+                end
+            end
         end
     end
 
-    
+    // --- C. RR_MEM[0] (holds when !lsq_agu_ready during D-TLB miss) ---
+    logic        rr_mem_valid_q;
+    logic        rr_mem_is_store_q;
+    logic [2:0]  rr_mem_lsq_idx_q;
+    logic [5:0]  rr_mem_rob_idx_q;
+    logic [31:0] rr_mem_base_q;
+    logic [31:0] rr_mem_imm_q;
+    logic [63:0] rr_mem_store_data_q;
+    logic [3:0]  rr_mem_bmask_q;
+
+    logic        lsq_agu_ready;
+    wire         rr_mem_squashed = br_mispred_fire && ((rr_mem_bmask_q & br_bit) != 4'b0000);
+    assign       rr_mem_hold     = rr_mem_valid_q && !lsq_agu_ready && !full_flush && !rr_mem_squashed;
+
+    always_ff @(posedge clk) begin
+        if (reset || full_flush) begin
+            rr_mem_valid_q <= 1'b0;
+            rr_mem_bmask_q <= 4'b0000;
+        end else if (rr_mem_hold) begin
+            // Hold current AGU op while D-TLB / PTW resolves; still clear resolved branch bit
+            if (br_clear_fire) begin
+                rr_mem_bmask_q <= rr_mem_bmask_q & ~br_bit;
+            end
+        end else begin
+            iq_mem_payload_t mpl;
+            mpl = iq_mem_iss_payload;
+            rr_mem_valid_q <= iq_mem_iss_valid[0];
+            if (iq_mem_iss_valid[0]) begin
+                rr_mem_is_store_q   <= mpl.is_store;
+                rr_mem_lsq_idx_q    <= mpl.lsq_idx;
+                rr_mem_rob_idx_q    <= iq_mem_iss_rob_idx;
+                rr_mem_base_q       <= prf_int_rdata[10*32 +: 32];
+                rr_mem_imm_q        <= mpl.imm;
+                rr_mem_store_data_q <= iq_mem_iss_src2_is_fp[0]
+                                       ? prf_fp_rdata[5*64 +: 64]
+                                       : {32'h0, prf_int_rdata[11*32 +: 32]};
+                rr_mem_bmask_q      <= iq_mem_iss_bmask;
+            end
+        end
+    end
+
+    // =========================================================================
+    // 10. Stage 8 (EX): INT_ExecCluster & FP_ExecCluster + RR Resource Accounting
+    // =========================================================================
+    logic [3:0] muldiv_free;
+    logic [2:0] muldiv_free_cnt;
+
+    INT_ExecCluster u_int_exec (
+        .clk                (clk),
+        .reset              (reset),
+        .flush_all          (full_flush),
+        .br_resolve_valid   (br_resolve_valid),
+        .br_resolve_mispred (br_resolve_mispred),
+        .br_resolve_ckpt_id (br_resolve_ckpt_id),
+        .alu_valid          (rr_int_valid_q),
+        .alu_op             (rr_int_alu_op_q),
+        .alu_a              (rr_int_alu_a_q),
+        .alu_b              (rr_int_alu_b_q),
+        .alu_prd            (rr_int_prd_q),
+        .alu_rd_we          (rr_int_rd_we_q),
+        .alu_rob_idx        (rr_int_rob_idx_q),
+        .alu_bmask          (rr_int_bmask_q),
+        .br_en              (rr_br_en_q),
+        .br_is_jal          (rr_br_is_jal_q),
+        .br_is_jalr         (rr_br_is_jalr_q),
+        .br_funct3          (rr_br_funct3_q),
+        .br_pc              (rr_br_pc_q),
+        .br_imm             (rr_br_imm_q),
+        .br_pred_taken      (rr_br_pred_taken_q),
+        .br_pred_target     (rr_br_pred_target_q),
+        .br_ckpt_id         (rr_br_ckpt_id_q),
+        .muldiv_launch      (rr_muldiv_launch_q),
+        .muldiv_funct3      (rr_muldiv_funct3_q),
+        .muldiv_free        (muldiv_free),
+        .muldiv_free_cnt    (muldiv_free_cnt),
+        .wb_alu_valid       (wb_alu_valid),
+        .wb_alu_data        (wb_alu_data),
+        .wb_alu_prd         (wb_alu_prd),
+        .wb_alu_rd_we       (wb_alu_rd_we),
+        .wb_alu_rob_idx     (wb_alu_rob_idx),
+        .wb_br_valid        (wb_br_valid),
+        .wb_br_taken        (wb_br_taken),
+        .wb_br_mispred      (wb_br_mispred),
+        .wb_br_target       (wb_br_target),
+        .wb_br_pc           (wb_br_pc),
+        .wb_br_ckpt_id      (wb_br_ckpt_id),
+        .wb_br_exc_valid    (wb_br_exc_valid),
+        .wb_br_exc_tval     (wb_br_exc_tval),
+        .wb_muldiv_valid    (wb_muldiv_valid),
+        .wb_muldiv_data     (wb_muldiv_data),
+        .wb_muldiv_prd      (wb_muldiv_prd),
+        .wb_muldiv_rd_we    (wb_muldiv_rd_we),
+        .wb_muldiv_rob_idx  (wb_muldiv_rob_idx)
+    );
+
+    // 1-cycle sideband registering br_type & br_ghr alongside INT_ExecCluster Port 3 EX->WB
+    wire rr_p3_squashed = br_mispred_fire && ((rr_int_bmask_q[3*4 +: 4] & br_bit) != 4'b0000);
+    always_ff @(posedge clk) begin
+        if (reset || full_flush) begin
+            wb_br_type_q <= BR_COND;
+            wb_br_ghr_q  <= 10'd0;
+        end else if (rr_int_valid_q[3] && rr_br_en_q && !rr_p3_squashed) begin
+            wb_br_type_q <= rr_br_type_q;
+            wb_br_ghr_q  <= rr_br_ghr_q;
+        end
+    end
+
+    logic [6:0] fp_subcore_free;
+    logic [2:0] fp_acu_free_cnt;
+    logic [2:0] fp_fma_free_cnt;
+    logic [2:0] fp_div_free_cnt;
+
+    FP_ExecCluster u_fp_exec (
+        .clk                (clk),
+        .reset              (reset),
+        .flush_all          (full_flush),
+        .frm_in             (frm_csr),
+        .br_resolve_valid   (br_resolve_valid),
+        .br_resolve_mispred (br_resolve_mispred),
+        .br_resolve_ckpt_id (br_resolve_ckpt_id),
+        .p0_valid           (rr_fp_valid_q[0]),
+        .p0_fpu_ctrl        (rr_fp_ctrl_q[0]),
+        .p0_funct3          (rr_fp_funct3_q[0]),
+        .p0_fmt             (rr_fp_fmt_q[0]),
+        .p0_rs2_subop       (rr_fp_rs2_subop_q[0]),
+        .p0_opA             (rr_fp_opA_q[0]),
+        .p0_opB             (rr_fp_opB_q[0]),
+        .p0_opC             (rr_fp_opC_q),
+        .p0_rs1_int         (rr_fp_rs1_int_q[0]),
+        .p0_prd             (rr_fp_prd_q[0]),
+        .p0_rd_we           (rr_fp_rd_we_q[0]),
+        .p0_rd_is_int       (rr_fp_rd_is_int_q[0]),
+        .p0_rob_idx         (rr_fp_rob_idx_q[0]),
+        .p0_bmask           (rr_fp_bmask_q[0]),
+        .p1_valid           (rr_fp_valid_q[1]),
+        .p1_fpu_ctrl        (rr_fp_ctrl_q[1]),
+        .p1_funct3          (rr_fp_funct3_q[1]),
+        .p1_fmt             (rr_fp_fmt_q[1]),
+        .p1_rs2_subop       (rr_fp_rs2_subop_q[1]),
+        .p1_opA             (rr_fp_opA_q[1]),
+        .p1_opB             (rr_fp_opB_q[1]),
+        .p1_rs1_int         (rr_fp_rs1_int_q[1]),
+        .p1_prd             (rr_fp_prd_q[1]),
+        .p1_rd_we           (rr_fp_rd_we_q[1]),
+        .p1_rd_is_int       (rr_fp_rd_is_int_q[1]),
+        .p1_rob_idx         (rr_fp_rob_idx_q[1]),
+        .p1_bmask           (rr_fp_bmask_q[1]),
+        .subcore_free       (fp_subcore_free),
+        .acu_free_cnt       (fp_acu_free_cnt),
+        .fma_free_cnt       (fp_fma_free_cnt),
+        .div_free_cnt       (fp_div_free_cnt),
+        .wb_fp_valid        (wb_fp_valid),
+        .wb_fp_data         (wb_fp_data),
+        .wb_fp_fflags       (wb_fp_fflags),
+        .wb_fp_prd          (wb_fp_prd),
+        .wb_fp_rd_we        (wb_fp_rd_we),
+        .wb_fp_rd_is_int    (wb_fp_rd_is_int),
+        .wb_fp_rob_idx      (wb_fp_rob_idx)
+    );
+
+    // Subtract RR in-flight multi-cycle ops from cluster free counts so IQs never over-issue
+    always_comb begin
+        logic       rr_p4_sqsh, rr_md_if;
+        logic [2:0] rr_acu_c, rr_fma_c, rr_div_c;
+        logic       fp_sqsh, is_f, is_d;
+
+        rr_p4_sqsh      = br_mispred_fire && ((rr_int_bmask_q[4*4 +: 4] & br_bit) != 4'b0000);
+        rr_md_if        = rr_int_valid_q[4] && rr_muldiv_launch_q && !rr_p4_sqsh && !full_flush;
+        eff_muldiv_free = (muldiv_free_cnt > {2'b00, rr_md_if})
+                          ? (muldiv_free_cnt - {2'b00, rr_md_if}) : 3'd0;
+
+        rr_acu_c = 3'd0;
+        rr_fma_c = 3'd0;
+        rr_div_c = 3'd0;
+        fp_sqsh  = 1'b0;
+        is_f     = 1'b0;
+        is_d     = 1'b0;
+        for (int c = 0; c < 2; c++) begin
+            fp_sqsh = br_mispred_fire && ((rr_fp_bmask_q[c] & br_bit) != 4'b0000);
+            if (rr_fp_valid_q[c] && !fp_sqsh && !full_flush) begin
+                is_f = (rr_fp_ctrl_q[c] == FPU_FMUL) || (rr_fp_ctrl_q[c][4:2] == 3'b100);
+                is_d = (rr_fp_ctrl_q[c] == FPU_FDIV) || (rr_fp_ctrl_q[c] == FPU_FSQRT);
+                if (is_f)      rr_fma_c = rr_fma_c + 3'd1;
+                else if (is_d) rr_div_c = rr_div_c + 3'd1;
+                else           rr_acu_c = rr_acu_c + 3'd1;
+            end
+        end
+        eff_acu_free = (fp_acu_free_cnt > rr_acu_c) ? (fp_acu_free_cnt - rr_acu_c) : 3'd0;
+        eff_fma_free = (fp_fma_free_cnt > rr_fma_c) ? (fp_fma_free_cnt - rr_fma_c) : 3'd0;
+        eff_div_free = (fp_div_free_cnt > rr_div_c) ? (fp_div_free_cnt - rr_div_c) : 3'd0;
+    end
+
+    // =========================================================================
+    // 11. Stage 8/9 (MEM): Split LSQ + u_dtlb + Sv32_PTW + Non-Blocking L1D_Cache_64
+    // =========================================================================
+    logic        lsq_dtlb_req_valid;
+    logic        lsq_dtlb_req_is_store;
+    logic [31:0] lsq_dtlb_req_va;
+
+    logic        lsq_dcache_req_valid;
+    logic        lsq_dcache_req_is_store;
+    logic        lsq_dcache_req_uncacheable;
+    logic [31:0] lsq_dcache_req_addr;
+    logic [19:0] lsq_dcache_req_pa_ppn;
+    logic [7:0]  lsq_dcache_req_wstrb;
+    logic [63:0] lsq_dcache_req_wdata;
+    logic [2:0]  lsq_dcache_req_lq_idx;
+
+    logic        l1d_req_ready;
+    logic        l1d_resp_valid;
+    logic        l1d_resp_is_store;
+    logic [2:0]  l1d_resp_tag;
+    logic [63:0] l1d_resp_data;
+    logic        l1d_resp_bus_fault;
+    logic        l1d_miss_pulse;
+    logic        l1d_mshr_busy;
+    logic        l1d_snoop_ready_unused;
+
+    logic        lsq_rob_wb_valid;
+    logic [5:0]  lsq_rob_wb_rob_idx;
+    logic        lsq_rob_wb_exc_valid;
+    logic [3:0]  lsq_rob_wb_exc_cause;
+    logic [31:0] lsq_rob_wb_exc_tval;
+    logic        lsq_rob_wb_replay;
+
+    logic        lsq_head_mmio_done;
+    logic        lsq_head_mmio_exc_valid;
+    logic [3:0]  lsq_head_mmio_exc_cause;
+    logic [31:0] lsq_head_mmio_exc_tval;
+    logic [2:0]  lsq_comm_ld_cnt;
+    logic [2:0]  lsq_comm_st_cnt;
+    logic [3:0]  lsq_lq_count;
+    logic [3:0]  lsq_sq_count;
+    logic [3:0]  lsq_sq_comm_pending;
+    logic        lsq_empty;
+
+    // 1-Entry Bridge for Uncacheable MMIO Stores & Strictly-Once MMIO IRQ Gating
+    // (Preserves unmodified formal-verified LSQ.sv)
+    logic        l1d_mmio_st_inflight_q;
+    logic [5:0]  l1d_mmio_st_rob_idx_q;
+    logic        l1d_mmio_ld_inflight_q;
+    logic        mmio_ld_commit_pend_q;
+    logic [5:0]  mmio_ld_rob_idx_q;
+
+    logic        mmio_st_wb_pend_q;
+    logic [5:0]  mmio_st_wb_rob_idx_q;
+    logic        mmio_st_wb_exc_valid_q;
+    logic [3:0]  mmio_st_wb_exc_cause_q;
+    logic [31:0] mmio_st_wb_exc_tval_q;
+    logic        mmio_st_retired_rob_valid_q;
+    logic [5:0]  mmio_st_retired_rob_idx_q;
+    logic        mmio_st_fault_hold_q;
+
+    // Track active L1D load tags (prevents stale squashed MSHR tag collisions) and
+    // in-flight L1D load-vs-store AGU aliasing replay (covers LSQ lq_issued_q window)
+    logic [7:0]  l1d_ld_outstanding_q;
+    logic [7:0]  l1d_ld_stale_q;
+    logic [5:0]  lq_rob_idx_shadow_q  [0:7];
+    logic [3:0]  lq_bmask_shadow_q    [0:7];
+    logic [1:0]  lq_size_shadow_q     [0:7];
+    logic [28:0] lq_pa_dw_shadow_q    [0:7];
+    logic [7:0]  lq_mask_shadow_q     [0:7];
+    logic [1:0]  sq_size_shadow_q     [0:7];
+    logic [63:0] ld_inflight_replay_q;
+
+    wire l1d_ld_tag_blocked    = lsq_dcache_req_valid && !lsq_dcache_req_is_store &&
+                                 l1d_ld_stale_q[lsq_dcache_req_lq_idx];
+    wire l1d_cpu_req_valid_eff = lsq_dcache_req_valid && !l1d_ld_tag_blocked;
+    wire lsq_dcache_req_rdy_eff= l1d_req_ready && !l1d_ld_tag_blocked;
+    wire lsq_dcache_resp_v_eff = l1d_resp_valid && (l1d_resp_is_store || !l1d_ld_stale_q[l1d_resp_tag]);
+
+    wire [31:0] agu_va_core = rr_mem_base_q + rr_mem_imm_q;
+    wire [1:0]  agu_sz_core = rr_mem_is_store_q ? sq_size_shadow_q[rr_mem_lsq_idx_q]
+                                                : lq_size_shadow_q[rr_mem_lsq_idx_q];
+    logic [7:0] agu_mask8_core;
+    always_comb begin
+        case (agu_sz_core)
+            2'b00:   agu_mask8_core = 8'h01 << agu_va_core[2:0];
+            2'b01:   agu_mask8_core = 8'h03 << {agu_va_core[2:1], 1'b0};
+            2'b10:   agu_mask8_core = agu_va_core[2] ? 8'hF0 : 8'h0F;
+            2'b11:   agu_mask8_core = 8'hFF;
+            default: agu_mask8_core = 8'h00;
+        endcase
+    end
+
+    wire agu_fire_clean = rr_mem_valid_q && lsq_agu_ready && !full_flush && !rr_mem_squashed &&
+                          lsq_dtlb_req_valid && dtlb_hit && !dtlb_page_fault &&
+                          !ptw_dtlb_page_fault && !ptw_dtlb_access_fault;
+    wire [28:0] agu_pa_dw_core = {dtlb_pa_ppn, agu_va_core[11:3]};
+
+    wire mmio_st_fire_req = l1d_cpu_req_valid_eff && l1d_req_ready &&
+                            lsq_dcache_req_uncacheable && lsq_dcache_req_is_store;
+    wire mmio_ld_fire_req = l1d_cpu_req_valid_eff && l1d_req_ready &&
+                            lsq_dcache_req_uncacheable && !lsq_dcache_req_is_store;
+    wire mmio_st_done_evt = lsq_head_mmio_done && l1d_mmio_st_inflight_q;
+    wire mmio_st_wb_fire  = mmio_st_wb_pend_q && !lsq_rob_wb_valid;
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            l1d_ld_outstanding_q <= 8'b0;
+            l1d_ld_stale_q       <= 8'b0;
+            ld_inflight_replay_q <= 64'b0;
+            for (int l = 0; l < 8; l++) begin
+                lq_rob_idx_shadow_q[l] <= 6'd0;
+                lq_bmask_shadow_q[l]   <= 4'b0000;
+                lq_size_shadow_q[l]    <= 2'd0;
+                lq_pa_dw_shadow_q[l]   <= 29'h0;
+                lq_mask_shadow_q[l]    <= 8'h00;
+                sq_size_shadow_q[l]    <= 2'd0;
+            end
+        end else begin
+            // 1. Update L1D outstanding / stale load tag bitmaps
+            logic [7:0] next_out;
+            logic [7:0] next_stale;
+            next_out   = l1d_ld_outstanding_q;
+            next_stale = l1d_ld_stale_q;
+
+            if (l1d_resp_valid && !l1d_resp_is_store) begin
+                next_out[l1d_resp_tag]   = 1'b0;
+                next_stale[l1d_resp_tag] = 1'b0;
+            end
+            if (l1d_cpu_req_valid_eff && l1d_req_ready && !lsq_dcache_req_is_store) begin
+                next_out[lsq_dcache_req_lq_idx] = 1'b1;
+            end
+
+            if (full_flush) begin
+                next_stale = next_stale | next_out;
+            end else if (br_mispred_fire) begin
+                for (int l = 0; l < 8; l++) begin
+                    if (next_out[l] && ((lq_bmask_shadow_q[l] & br_bit) != 4'b0000)) begin
+                        next_stale[l] = 1'b1;
+                    end
+                end
+            end
+            l1d_ld_outstanding_q <= next_out;
+            l1d_ld_stale_q       <= next_stale;
+
+            // 2. Shadow LQ/SQ metadata from DISP & AGU
+            if (!full_flush && !br_mispred_fire) begin
+                if (br_clear_fire) begin
+                    for (int l = 0; l < 8; l++) begin
+                        lq_bmask_shadow_q[l] <= lq_bmask_shadow_q[l] & ~br_bit;
+                    end
+                end
+                for (int m = 0; m < 2; m++) begin
+                    if (lsq_disp_valid[m] && lsq_disp_ready) begin
+                        logic [2:0] midx;
+                        midx = lsq_disp_idx[m*3 +: 3];
+                        if (lsq_disp_is_store[m]) begin
+                            sq_size_shadow_q[midx] <= lsq_disp_funct3[m*3 +: 2];
+                        end else begin
+                            lq_rob_idx_shadow_q[midx] <= lsq_disp_rob_idx[m*6 +: 6];
+                            lq_bmask_shadow_q[midx]   <= br_clear_fire
+                                                         ? (lsq_disp_bmask[m*4 +: 4] & ~br_bit)
+                                                         :  lsq_disp_bmask[m*4 +: 4];
+                            lq_size_shadow_q[midx]    <= lsq_disp_funct3[m*3 +: 2];
+                        end
+                    end
+                end
+            end
+
+            if (agu_fire_clean && !rr_mem_is_store_q) begin
+                lq_pa_dw_shadow_q[rr_mem_lsq_idx_q] <= agu_pa_dw_core;
+                lq_mask_shadow_q[rr_mem_lsq_idx_q]  <= agu_mask8_core;
+            end
+
+            // 3. Detect older store AGU aliasing any younger in-flight (or same-cycle issuing) L1D load
+            if (full_flush) begin
+                ld_inflight_replay_q <= 64'b0;
+            end else begin
+                if (disp_fire) begin
+                    for (int k = 0; k < 4; k++) begin
+                        if (disp_valid_q[k]) begin
+                            ld_inflight_replay_q[rob_alloc_rob_idx[k*6 +: 6]] <= 1'b0;
+                        end
+                    end
+                end
+                if (agu_fire_clean && rr_mem_is_store_q) begin
+                    logic [5:0] st_age;
+                    st_age = rr_mem_rob_idx_q - rob_head_idx;
+                    for (int l = 0; l < 8; l++) begin
+                        logic       ld_in_flight;
+                        logic [5:0] ld_age;
+                        ld_in_flight = (l1d_ld_outstanding_q[l] && !l1d_ld_stale_q[l]) ||
+                                       (l1d_cpu_req_valid_eff && l1d_req_ready && !lsq_dcache_req_is_store &&
+                                        !lsq_dcache_req_uncacheable && (lsq_dcache_req_lq_idx == l[2:0]));
+                        ld_age = lq_rob_idx_shadow_q[l] - rob_head_idx;
+                        if (ld_in_flight && (st_age < ld_age) &&
+                            (lq_pa_dw_shadow_q[l] == agu_pa_dw_core) &&
+                            ((lq_mask_shadow_q[l] & agu_mask8_core) != 8'h00)) begin
+                            ld_inflight_replay_q[lq_rob_idx_shadow_q[l]] <= 1'b1;
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            l1d_mmio_st_inflight_q      <= 1'b0;
+            l1d_mmio_st_rob_idx_q       <= 6'd0;
+            l1d_mmio_ld_inflight_q      <= 1'b0;
+            mmio_ld_commit_pend_q       <= 1'b0;
+            mmio_ld_rob_idx_q           <= 6'd0;
+            mmio_st_wb_pend_q           <= 1'b0;
+            mmio_st_wb_rob_idx_q        <= 6'd0;
+            mmio_st_wb_exc_valid_q      <= 1'b0;
+            mmio_st_wb_exc_cause_q      <= 4'd0;
+            mmio_st_wb_exc_tval_q       <= 32'h0;
+            mmio_st_retired_rob_valid_q <= 1'b0;
+            mmio_st_retired_rob_idx_q   <= 6'd0;
+            mmio_st_fault_hold_q        <= 1'b0;
+        end else begin
+            // Track active uncacheable transactions on L1D_Cache_64
+            if (mmio_st_fire_req) begin
+                l1d_mmio_st_inflight_q <= 1'b1;
+                l1d_mmio_st_rob_idx_q  <= rob_head_idx;
+            end else if (l1d_resp_valid && l1d_resp_is_store && l1d_mmio_st_inflight_q) begin
+                l1d_mmio_st_inflight_q <= 1'b0;
+            end
+
+            if (mmio_ld_fire_req) begin
+                l1d_mmio_ld_inflight_q <= 1'b1;
+                mmio_ld_commit_pend_q  <= 1'b1;
+                mmio_ld_rob_idx_q      <= rob_head_idx;
+            end else if (l1d_resp_valid && !l1d_resp_is_store && l1d_mmio_ld_inflight_q) begin
+                l1d_mmio_ld_inflight_q <= 1'b0;
+            end
+
+            if (full_flush) begin
+                mmio_ld_commit_pend_q       <= 1'b0;
+                mmio_st_wb_pend_q           <= 1'b0;
+                mmio_st_retired_rob_valid_q <= 1'b0;
+                mmio_st_fault_hold_q        <= 1'b0;
+            end else begin
+                if (mmio_ld_commit_pend_q && rob_comm_valid[0] &&
+                    (rob_comm_rob_idx[5:0] == mmio_ld_rob_idx_q)) begin
+                    mmio_ld_commit_pend_q <= 1'b0;
+                end
+
+                // Capture MMIO store completion for ROB.wb_lsu_* forwarding
+                if (mmio_st_done_evt) begin
+                    mmio_st_wb_pend_q      <= 1'b1;
+                    mmio_st_wb_rob_idx_q   <= l1d_mmio_st_rob_idx_q;
+                    mmio_st_wb_exc_valid_q <= lsq_head_mmio_exc_valid;
+                    mmio_st_wb_exc_cause_q <= lsq_head_mmio_exc_cause;
+                    mmio_st_wb_exc_tval_q  <= lsq_head_mmio_exc_tval;
+                    if (!lsq_head_mmio_exc_valid) begin
+                        // LSQ already retired clean MMIO store from SQ; exclude from comm_st_cnt
+                        mmio_st_retired_rob_valid_q <= 1'b1;
+                        mmio_st_retired_rob_idx_q   <= l1d_mmio_st_rob_idx_q;
+                    end else begin
+                        // Prevent LSQ from re-issuing faulting MMIO store before ROB traps
+                        mmio_st_fault_hold_q <= 1'b1;
+                    end
+                end else if (mmio_st_wb_fire) begin
+                    mmio_st_wb_pend_q <= 1'b0;
+                end
+
+                if (mmio_st_retired_rob_valid_q && rob_comm_valid[0] &&
+                    (rob_comm_rob_idx[5:0] == mmio_st_retired_rob_idx_q)) begin
+                    mmio_st_retired_rob_valid_q <= 1'b0;
+                end
+            end
+        end
+    end
+
+    // Mux LSQ ROB completion with 1-entry MMIO store completion bridge & in-flight replay flag
+    wire        rob_wb_lsu_valid     = lsq_rob_wb_valid || mmio_st_wb_pend_q;
+    wire [5:0]  rob_wb_lsu_rob_idx   = lsq_rob_wb_valid ? lsq_rob_wb_rob_idx   : mmio_st_wb_rob_idx_q;
+    wire        rob_wb_lsu_exc_valid = lsq_rob_wb_valid ? lsq_rob_wb_exc_valid : mmio_st_wb_exc_valid_q;
+    wire [3:0]  rob_wb_lsu_exc_cause = lsq_rob_wb_valid ? lsq_rob_wb_exc_cause : mmio_st_wb_exc_cause_q;
+    wire [31:0] rob_wb_lsu_exc_tval  = lsq_rob_wb_valid ? lsq_rob_wb_exc_tval  : mmio_st_wb_exc_tval_q;
+    wire        rob_wb_lsu_replay    = lsq_rob_wb_valid
+                                       ? (lsq_rob_wb_replay || ld_inflight_replay_q[lsq_rob_wb_rob_idx])
+                                       : 1'b0;
+
+    LSQ #(
+        .LQ_DEPTH (8),
+        .SQ_DEPTH (8)
+    ) u_lsq (
+        .clk                    (clk),
+        .reset                  (reset),
+        .flush_all              (full_flush),
+        .br_resolve_valid       (br_resolve_valid),
+        .br_resolve_mispred     (br_resolve_mispred),
+        .br_resolve_ckpt_id     (br_resolve_ckpt_id),
+        .disp_valid             (lsq_disp_valid),
+        .disp_is_store          (lsq_disp_is_store),
+        .disp_rob_idx           (lsq_disp_rob_idx),
+        .disp_prd               (lsq_disp_prd),
+        .disp_rd_we             (lsq_disp_rd_we),
+        .disp_rd_is_fp          (lsq_disp_rd_is_fp),
+        .disp_funct3            (lsq_disp_funct3),
+        .disp_bmask             (lsq_disp_bmask),
+        .disp_ready             (lsq_disp_ready),
+        .disp_lsq_idx           (lsq_disp_idx),
+        .agu_valid              (rr_mem_valid_q),
+        .agu_is_store           (rr_mem_is_store_q),
+        .agu_lsq_idx            (rr_mem_lsq_idx_q),
+        .agu_base               (rr_mem_base_q),
+        .agu_imm                (rr_mem_imm_q),
+        .agu_store_data         (rr_mem_store_data_q),
+        .agu_ready              (lsq_agu_ready),
+        .dtlb_req_valid         (lsq_dtlb_req_valid),
+        .dtlb_req_is_store      (lsq_dtlb_req_is_store),
+        .dtlb_req_va            (lsq_dtlb_req_va),
+        .dtlb_hit               (dtlb_hit),
+        .dtlb_page_fault        (dtlb_page_fault || ptw_dtlb_page_fault),
+        .dtlb_pa_ppn            (dtlb_pa_ppn),
+        .ptw_access_fault       (ptw_dtlb_access_fault),
+        .dcache_req_valid       (lsq_dcache_req_valid),
+        .dcache_req_is_store    (lsq_dcache_req_is_store),
+        .dcache_req_uncacheable (lsq_dcache_req_uncacheable),
+        .dcache_req_addr        (lsq_dcache_req_addr),
+        .dcache_req_pa_ppn      (lsq_dcache_req_pa_ppn),
+        .dcache_req_wstrb       (lsq_dcache_req_wstrb),
+        .dcache_req_wdata       (lsq_dcache_req_wdata),
+        .dcache_req_lq_idx      (lsq_dcache_req_lq_idx),
+        .dcache_req_ready       (lsq_dcache_req_rdy_eff),
+        .dcache_resp_valid      (lsq_dcache_resp_v_eff),
+        .dcache_resp_is_store   (l1d_resp_is_store),
+        .dcache_resp_lq_idx     (l1d_resp_tag),
+        .dcache_resp_rdata      (l1d_resp_data),
+        .dcache_resp_bus_fault  (l1d_resp_bus_fault),
+        .ld_wb_valid            (lsq_ld_wb_valid),
+        .ld_wb_data             (lsq_ld_wb_data),
+        .ld_wb_prd              (lsq_ld_wb_prd),
+        .ld_wb_rd_we            (lsq_ld_wb_rd_we),
+        .ld_wb_rd_is_fp         (lsq_ld_wb_rd_is_fp),
+        .ld_wb_rob_idx          (lsq_ld_wb_rob_idx),
+        .rob_wb_valid           (lsq_rob_wb_valid),
+        .rob_wb_rob_idx         (lsq_rob_wb_rob_idx),
+        .rob_wb_exc_valid       (lsq_rob_wb_exc_valid),
+        .rob_wb_exc_cause       (lsq_rob_wb_exc_cause),
+        .rob_wb_exc_tval        (lsq_rob_wb_exc_tval),
+        .rob_wb_replay          (lsq_rob_wb_replay),
+        .rob_head_valid         (rob_head_valid && !mmio_st_fault_hold_q),
+        .rob_head_idx           (rob_head_idx),
+        .head_mmio_done         (lsq_head_mmio_done),
+        .head_mmio_exc_valid    (lsq_head_mmio_exc_valid),
+        .head_mmio_exc_cause    (lsq_head_mmio_exc_cause),
+        .head_mmio_exc_tval     (lsq_head_mmio_exc_tval),
+        .comm_ld_cnt            (lsq_comm_ld_cnt),
+        .comm_st_cnt            (lsq_comm_st_cnt),
+        .lq_count               (lsq_lq_count),
+        .sq_count               (lsq_sq_count),
+        .sq_comm_pending        (lsq_sq_comm_pending),
+        .lsq_empty              (lsq_empty)
+    );
+
     TLB #(
         .ENTRIES (16),
         .IS_ITLB (1'b0)
     ) u_dtlb (
         .clk              (clk),
         .reset            (reset),
-        .req_valid        (dtlb_req_valid),
-        .req_is_store     (MemWrite_MEM),
-        .req_va           (alu_result_MEM),
+        .req_valid        (lsq_dtlb_req_valid),
+        .req_is_store     (lsq_dtlb_req_is_store),
+        .req_va           (lsq_dtlb_req_va),
         .satp             (satp_csr),
         .priv_mode        (priv_mode_csr),
         .mstatus_sum      (mstatus_sum_csr),
@@ -1183,7 +2660,7 @@ module RISCV_Core (
         .tlb_miss         (dtlb_miss),
         .pa_ppn           (dtlb_pa_ppn),
         .page_fault       (dtlb_page_fault),
-        .refill_valid     (ptw_dtlb_refill_valid),
+        .refill_valid     (ptw_dtlb_refill_valid && !head_sfence_commit && !full_flush),
         .refill_vpn       (ptw_refill_vpn),
         .refill_asid      (ptw_refill_asid),
         .refill_ppn       (ptw_refill_ppn),
@@ -1195,11 +2672,11 @@ module RISCV_Core (
         .refill_u         (ptw_refill_u),
         .refill_a         (ptw_refill_a),
         .refill_d         (ptw_refill_d),
-        .sfence_valid     (sfence_vma_commit_MEM),
-        .sfence_rs1_zero  (sfence_rs1_zero_MEM),
-        .sfence_rs2_zero  (sfence_rs2_zero_MEM),
-        .sfence_vaddr     (sfence_vaddr_MEM),
-        .sfence_asid      (sfence_asid_MEM)
+        .sfence_valid     (head_sfence_commit),
+        .sfence_rs1_zero  (head_sfence_rs1_zero),
+        .sfence_rs2_zero  (head_sfence_rs2_zero),
+        .sfence_vaddr     (head_sfence_vaddr),
+        .sfence_asid      (head_sfence_asid)
     );
 
     Sv32_PTW u_ptw (
@@ -1207,17 +2684,17 @@ module RISCV_Core (
         .reset             (reset),
         .itlb_miss         (itlb_miss && !if_ptw_pf_hold_q && !if_ptw_af_hold_q),
         .itlb_va           (pc_IF),
-        .itlb_abort        (trap_flush_MEM || branch_redirect_q),
+        .itlb_abort        (full_flush || rob_br_flush_valid),
         .itlb_refill_valid (ptw_itlb_refill_valid),
         .itlb_page_fault   (ptw_itlb_page_fault),
         .itlb_access_fault (ptw_itlb_access_fault),
-        .dtlb_miss         (dtlb_miss && !mem_ptw_pf_hold_q && !mem_ptw_af_hold_q),
-        .dtlb_va           (alu_result_MEM),
-        .dtlb_is_store     (MemWrite_MEM),
+        .dtlb_miss         (dtlb_miss),
+        .dtlb_va           (lsq_dtlb_req_va),
+        .dtlb_is_store     (lsq_dtlb_req_is_store),
         .dtlb_refill_valid (ptw_dtlb_refill_valid),
         .dtlb_page_fault   (ptw_dtlb_page_fault),
         .dtlb_access_fault (ptw_dtlb_access_fault),
-        .sfence_abort      (sfence_vma_commit_MEM),
+        .sfence_abort      (head_sfence_commit || full_flush || (br_mispred_fire && rr_mem_valid_q && rr_mem_squashed)),
         .satp              (satp_csr),
         .priv_mode         (priv_mode_csr),
         .mstatus_sum       (mstatus_sum_csr),
@@ -1249,120 +2726,52 @@ module RISCV_Core (
         .m_axi_rready      (ptw_axi.rready)
     );
 
-    // Strictly-once response hold latch & 1-in-flight bridge for non-blocking L1D_Cache_64
-    // (replaced by LSQ in Step 4C.2). Captures any completed L1D response if stall_MEM stays
-    // high (e.g. concurrent L1I miss) and suppresses re-issuing cpu_req_valid until MEM advances.
-    wire        mem_is_uc_phys = !dtlb_pa_ppn[19]; // Physical address below 0x8000_0000 is uncacheable MMIO
-    logic       l1d_req_sent_q;
-    logic       l1d_req_ready;
-    logic       l1d_resp_valid;
-    logic       l1d_resp_is_store_unused;
-    logic [2:0] l1d_resp_tag_unused;
-    logic [1:0] l1d_axi_arid;
-    logic [1:0] l1d_axi_rid_q;
-    logic       l1d_mshr_busy_unused;
-    logic       l1d_snoop_ready_unused;
-
-    wire l1d_cpu_req_valid = dtlb_req_valid && !l1d_req_sent_q;
-    wire l1d_cpu_req_fire  = l1d_cpu_req_valid && dtlb_hit && !mem_tlb_fault && l1d_req_ready;
-
-    always_ff @(posedge clk) begin
-        if (reset) begin
-            l1d_req_sent_q  <= 1'b0;
-            l1d_axi_rid_q   <= 2'd0;
-            uc_done_q       <= 1'b0;
-            uc_rdata_hold_q <= 64'h0;
-            uc_fault_hold_q <= 1'b0;
-        end else begin
-            if (l1d_axi.arvalid && l1d_axi.arready) begin
-                l1d_axi_rid_q <= l1d_axi_arid;
-            end
-
-            if (l1d_resp_valid) begin
-                l1d_req_sent_q <= 1'b0;
-            end else if (l1d_cpu_req_fire) begin
-                l1d_req_sent_q <= 1'b1;
-            end
-
-            if (!stall_MEM) begin
-                uc_done_q <= 1'b0;
-            end else if (l1d_resp_valid && !uc_done_q) begin
-                uc_done_q       <= 1'b1;
-                uc_rdata_hold_q <= ReadData_MEM_raw;
-                uc_fault_hold_q <= l1d_bus_fault_raw;
-            end
-        end
-    end
-
-    assign l1d_stall     = dtlb_req_valid && !mem_tlb_fault && !l1d_resp_valid;
-    assign ReadData_MEM  = uc_done_q ? uc_rdata_hold_q : ReadData_MEM_raw;
-    assign l1d_bus_fault = uc_done_q ? uc_fault_hold_q : l1d_bus_fault_raw;
-
-    logic _unused_l1d_bridge;
-    assign _unused_l1d_bridge = &{1'b0, l1d_resp_is_store_unused, l1d_resp_tag_unused,
-                                  l1d_mshr_busy_unused, l1d_snoop_ready_unused};
-
-    // L1 Data Cache (Zero-Synonym VIPT, 4-Entry Non-Blocking MSHRs)
     L1D_Cache_64 l1_dcache_inst (
         .clk                (clk),
         .reset              (reset),
-        
-        // CPU Interface (Virtual Index + Physical PPN Tag)
-        .cpu_req_addr       (alu_result_MEM),
-        .cpu_pa_ppn         (dtlb_pa_ppn),
-        .cpu_tlb_hit        (dtlb_hit),
-        .cpu_page_fault     (mem_tlb_fault),
-        .cpu_req_valid      (l1d_cpu_req_valid),
-        .cpu_uncacheable    (mem_is_uc_phys),
-        .cpu_write_en       (MemWrite_MEM),
-        .cpu_write_strb     (cpu_write_strb_MEM),
-        .cpu_write_data     (Write_data_MEM),
-        .cpu_req_tag        (3'd0),
+        .cpu_req_addr       (lsq_dcache_req_addr),
+        .cpu_pa_ppn         (lsq_dcache_req_pa_ppn),
+        .cpu_tlb_hit        (1'b1),
+        .cpu_page_fault     (1'b0),
+        .cpu_req_valid      (l1d_cpu_req_valid_eff),
+        .cpu_uncacheable    (lsq_dcache_req_uncacheable),
+        .cpu_write_en       (lsq_dcache_req_is_store),
+        .cpu_write_strb     (lsq_dcache_req_wstrb),
+        .cpu_write_data     (lsq_dcache_req_wdata),
+        .cpu_req_tag        (lsq_dcache_req_lq_idx),
         .cpu_req_ready      (l1d_req_ready),
-
-        // Completion Interface
         .cpu_resp_valid     (l1d_resp_valid),
-        .cpu_resp_is_store  (l1d_resp_is_store_unused),
-        .cpu_resp_tag       (l1d_resp_tag_unused),
-        .cpu_resp_data      (ReadData_MEM_raw),
-        .cpu_resp_bus_fault (l1d_bus_fault_raw),
-
-        // Performance, Status & Reserved Snoop Hook
+        .cpu_resp_is_store  (l1d_resp_is_store),
+        .cpu_resp_tag       (l1d_resp_tag),
+        .cpu_resp_data      (l1d_resp_data),
+        .cpu_resp_bus_fault (l1d_resp_bus_fault),
         .perf_miss_pulse    (l1d_miss_pulse),
-        .mshr_busy          (l1d_mshr_busy_unused),
+        .mshr_busy          (l1d_mshr_busy),
         .snoop_inval_valid  (1'b0),
         .snoop_inval_addr   (32'd0),
         .snoop_inval_ready  (l1d_snoop_ready_unused),
-
-        // AXI4 Interface (Mapping flat ports to SV Interface)
-        // AW Channel
         .m_axi_awaddr       (l1d_axi.awaddr),
         .m_axi_awlen        (l1d_axi.awlen),
         .m_axi_awvalid      (l1d_axi.awvalid),
         .m_axi_awready      (l1d_axi.awready),
-        // W Channel
         .m_axi_wdata        (l1d_axi.wdata),
         .m_axi_wlast        (l1d_axi.wlast),
         .m_axi_wvalid       (l1d_axi.wvalid),
         .m_axi_wready       (l1d_axi.wready),
-        // B Channel
         .m_axi_bresp        (l1d_axi.bresp),
         .m_axi_bvalid       (l1d_axi.bvalid),
         .m_axi_bready       (l1d_axi.bready),
-        // AR Channel
-        .m_axi_arid         (l1d_axi_arid),
+        .m_axi_arid         (l1d_axi.arid),
         .m_axi_araddr       (l1d_axi.araddr),
         .m_axi_arlen        (l1d_axi.arlen),
         .m_axi_arvalid      (l1d_axi.arvalid),
         .m_axi_arready      (l1d_axi.arready),
-        // R Channel
-        .m_axi_rid          (l1d_axi_rid_q),
+        .m_axi_rid          (l1d_axi.rid),
         .m_axi_rdata        (l1d_axi.rdata),
         .m_axi_rresp        (l1d_axi.rresp),
         .m_axi_rlast        (l1d_axi.rlast),
         .m_axi_rvalid       (l1d_axi.rvalid),
         .m_axi_rready       (l1d_axi.rready),
-
         .m_axi_awsize       (l1d_axi.awsize),
         .m_axi_awburst      (l1d_axi.awburst),
         .m_axi_wstrb        (l1d_axi.wstrb),
@@ -1370,220 +2779,635 @@ module RISCV_Core (
         .m_axi_arburst      (l1d_axi.arburst)
     );
 
-    // MEM-Stage 64-bit Cache Lane Extraction, NaN-Boxing & Pre-WB Result Mux
-    // Registered directly into ResultWB / fp_ResultWB_final at MEM/WB so WB forwarding is a pure flop output.
-    logic [31:0] load_word_MEM;
-    logic [7:0]  load_byte_MEM;
-    logic [15:0] load_half_MEM;
-    logic [31:0] int_load_data_MEM;
-    logic [63:0] fp_load_data_MEM;
-    logic [31:0] Result_MEM_next;
-    logic [63:0] fp_Result_MEM_next;
+    // =========================================================================
+    // 12. Stage 10 (CM): 64-Entry ROB + Synthesizable Sideband + Head-Serial CSR
+    // =========================================================================
+    logic [31:0] rob_instr_q         [0:63];
+    logic [63:0] rob_is_load_q;
+    logic [63:0] rob_is_serial_op_q;
+    logic [63:0] rob_btb_false_pos_q;
+    logic [63:0] rob_is_csr_q;
+    logic [1:0]  rob_csr_cmd_q       [0:63];
+    logic [63:0] rob_csr_use_imm_q;
+    logic [63:0] rob_csr_we_q;
+    logic [63:0] rob_is_ecall_q;
+    logic [63:0] rob_is_mret_q;
+    logic [63:0] rob_is_sret_q;
+    logic [63:0] rob_is_wfi_q;
+    logic [63:0] rob_is_sfence_q;
+    logic [63:0] rob_is_fence_i_q;
+    logic [63:0] rob_is_fence_q;
+    logic [1:0]  rob_br_type_q       [0:63];
+    logic [63:0] rob_br_taken_q;
 
-    assign load_word_MEM = alu_result_MEM[2] ? ReadData_MEM[63:32] : ReadData_MEM[31:0];
-    always_comb begin
-        case (alu_result_MEM[1:0])
-            2'b00: load_byte_MEM = load_word_MEM[7:0];
-            2'b01: load_byte_MEM = load_word_MEM[15:8];
-            2'b10: load_byte_MEM = load_word_MEM[23:16];
-            2'b11: load_byte_MEM = load_word_MEM[31:24];
-        endcase
-    end
-    assign load_half_MEM = alu_result_MEM[1] ? load_word_MEM[31:16] : load_word_MEM[15:0];
-
-    always_comb begin
-        case (funct3_MEM)
-            3'b000:  int_load_data_MEM = {{24{load_byte_MEM[7]}}, load_byte_MEM};   // LB
-            3'b001:  int_load_data_MEM = {{16{load_half_MEM[15]}}, load_half_MEM};  // LH
-            3'b010:  int_load_data_MEM = load_word_MEM;                             // LW
-            3'b100:  int_load_data_MEM = {24'b0, load_byte_MEM};                    // LBU
-            3'b101:  int_load_data_MEM = {16'b0, load_half_MEM};                    // LHU
-            default: int_load_data_MEM = load_word_MEM;
-        endcase
-    end
-
-    // FLW (funct3=010): NaN-box 32-bit word into 64-bit FP register; FLD (funct3=011): full 64-bit
-    assign fp_load_data_MEM   = (funct3_MEM == 3'b010) ? {32'hFFFFFFFF, load_word_MEM} : ReadData_MEM;
-    assign fp_Result_MEM_next = (ResultSrc_MEM == 3'b001) ? fp_load_data_MEM : fpu_result_MEM;
-
-    always_comb begin
-        case (ResultSrc_MEM)
-            3'b001:  Result_MEM_next = int_load_data_MEM; // Memory Load (LB/LH/LW/LBU/LHU)
-            3'b101:  Result_MEM_next = csr_rdata_MEM;     // CSR read result
-            default: Result_MEM_next = Forward_Data_MEM;  // ALU/RV32M/AUIPC, JAL/JALR, LUI, Int-FPU
-        endcase
-    end
-
-    // MEM/WB Pipeline Register (ResultWB & fp_ResultWB_final are pure flop outputs)
     always_ff @(posedge clk) begin
         if (reset) begin
-            RegWrite_WB       <= 1'b0;
-            rd_WB             <= 5'd0;
-            ResultWB          <= 32'h0;
-            fp_ResultWB_final <= 64'h0;
-            fpRegWrite_WB     <= 1'b0;
-        end
-        else if (stall_WB) begin
-            // Do nothing - hold current values
-        end
-        else begin
-            // Normal Pipeline Flow (suppress architectural write enables if MEM trapped)
-            rd_WB             <= rd_MEM;
-            ResultWB          <= Result_MEM_next;
-            fp_ResultWB_final <= fp_Result_MEM_next;
-            RegWrite_WB       <= trap_taken_MEM ? 1'b0 : RegWrite_MEM;
-            fpRegWrite_WB     <= trap_taken_MEM ? 1'b0 : fpRegWrite_MEM;
+            rob_is_load_q       <= 64'b0;
+            rob_is_serial_op_q  <= 64'b0;
+            rob_btb_false_pos_q <= 64'b0;
+            rob_is_csr_q        <= 64'b0;
+            rob_csr_use_imm_q   <= 64'b0;
+            rob_csr_we_q        <= 64'b0;
+            rob_is_ecall_q      <= 64'b0;
+            rob_is_mret_q       <= 64'b0;
+            rob_is_sret_q       <= 64'b0;
+            rob_is_wfi_q        <= 64'b0;
+            rob_is_sfence_q     <= 64'b0;
+            rob_is_fence_i_q    <= 64'b0;
+            rob_is_fence_q      <= 64'b0;
+            rob_br_taken_q      <= 64'b0;
+        end else begin
+            if (disp_fire) begin
+                for (int k = 0; k < 4; k++) begin
+                    if (disp_valid_q[k]) begin
+                        logic [5:0] idx;
+                        idx = rob_alloc_rob_idx[k*6 +: 6];
+                        rob_instr_q[idx]         <= disp_instr_q[k];
+                        rob_is_load_q[idx]       <= disp_is_load_q[k];
+                        rob_is_serial_op_q[idx]  <= disp_is_serial_op_q[k];
+                        rob_btb_false_pos_q[idx] <= disp_btb_false_pos_q[k];
+                        rob_is_csr_q[idx]        <= disp_is_csr_q[k];
+                        rob_csr_cmd_q[idx]       <= disp_csr_cmd_q[k];
+                        rob_csr_use_imm_q[idx]   <= disp_csr_use_imm_q[k];
+                        rob_csr_we_q[idx]        <= disp_csr_we_q[k];
+                        rob_is_ecall_q[idx]      <= disp_is_ecall_q[k];
+                        rob_is_mret_q[idx]       <= disp_is_mret_q[k];
+                        rob_is_sret_q[idx]       <= disp_is_sret_q[k];
+                        rob_is_wfi_q[idx]        <= disp_is_wfi_q[k];
+                        rob_is_sfence_q[idx]     <= disp_is_sfence_q[k];
+                        rob_is_fence_i_q[idx]    <= disp_is_fence_i_q[k];
+                        rob_is_fence_q[idx]      <= disp_is_fence_q[k];
+                        rob_serial_prs1_q[idx]   <= disp_prs1_q[k];
+                        rob_serial_prs2_q[idx]   <= disp_prs2_q[k];
+                        rob_br_type_q[idx]       <= disp_br_type_q[k];
+                        rob_br_taken_q[idx]      <= 1'b0;
+                    end
+                end
+            end
+
+            if (wb_br_valid) begin
+                rob_br_taken_q[wb_alu_rob_idx[3*6 +: 6]] <= wb_br_taken;
+            end
         end
     end
+
+    // --- Head-Serialized Op Evaluation at ROB Head ---
+    wire [31:0] head_instr        = rob_instr_q[rob_head_idx];
+    wire [11:0] head_csr_addr     = head_instr[31:20];
+    wire        head_is_serial_op = rob_is_serial_op_q[rob_head_idx];
+    wire        head_is_csr       = rob_is_csr_q[rob_head_idx];
+    wire        head_csr_we       = rob_csr_we_q[rob_head_idx];
+    wire        head_is_ecall     = rob_is_ecall_q[rob_head_idx];
+    wire        head_is_mret      = rob_is_mret_q[rob_head_idx];
+    wire        head_is_sret      = rob_is_sret_q[rob_head_idx];
+    wire        head_is_wfi       = rob_is_wfi_q[rob_head_idx];
+    wire        head_is_sfence    = rob_is_sfence_q[rob_head_idx];
+    wire        head_is_fence_i   = rob_is_fence_i_q[rob_head_idx];
+    wire        head_is_fence     = rob_is_fence_q[rob_head_idx];
+    wire        head_btb_fp       = rob_btb_false_pos_q[rob_head_idx];
+
+    wire head_priv_illegal =
+        (head_is_mret   && (priv_mode_csr != 2'b11)) ||
+        (head_is_sret   && ((priv_mode_csr == 2'b00) || (priv_mode_csr == 2'b01 && mstatus_tsr_csr))) ||
+        (head_is_sfence && ((priv_mode_csr == 2'b00) || (priv_mode_csr == 2'b01 && mstatus_tvm_csr))) ||
+        (head_is_wfi    && (priv_mode_csr != 2'b11) && mstatus_tw_csr) ||
+        (head_is_csr    && csr_illegal_csr);
+
+    wire head_needs_mem_drain = head_is_mret || head_is_sret || head_is_sfence ||
+                                head_is_fence_i || head_is_fence || head_is_ecall ||
+                                (head_is_csr && head_csr_we && (
+                                    (head_csr_addr == 12'h100) || // sstatus
+                                    (head_csr_addr == 12'h180) || // satp
+                                    (head_csr_addr == 12'h300)    // mstatus
+                                ));
+
+    // Track any active L1D AXI4 write burst (Victim Buffer dirty writeback or MMIO write)
+    // so FENCE / SFENCE.VMA / FENCE.I guarantee dirty lines have reached L2_Cache.
+    logic l1d_axi_wr_inflight_q;
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            l1d_axi_wr_inflight_q <= 1'b0;
+        end else if (l1d_axi.awvalid && l1d_axi.awready) begin
+            l1d_axi_wr_inflight_q <= 1'b1;
+        end else if (l1d_axi.bvalid && l1d_axi.bready) begin
+            l1d_axi_wr_inflight_q <= 1'b0;
+        end
+    end
+
+    wire head_mem_drained    = (lsq_sq_comm_pending == 4'd0) && !l1d_mshr_busy &&
+                               !l1d_axi_wr_inflight_q && !l1d_axi.awvalid;
+    wire head_serial_op_rdy  = !head_needs_mem_drain || head_mem_drained;
+
+    wire head_csr_serialize  = head_is_csr && !csr_illegal_csr && head_csr_we && (
+                               (head_csr_addr == 12'h001) || // fflags
+                               (head_csr_addr == 12'h002) || // frm
+                               (head_csr_addr == 12'h003) || // fcsr
+                               (head_csr_addr == 12'h100) || // sstatus
+                               (head_csr_addr == 12'h180) || // satp
+                               (head_csr_addr == 12'h300)    // mstatus
+    );
+
+    logic        rob_head_serial_done;
+    logic        rob_head_serial_flush;
+    logic        rob_head_serial_exc_valid;
+    logic [3:0]  rob_head_serial_exc_cause;
+    logic [31:0] rob_head_serial_exc_tval;
+
+    always_comb begin
+        rob_head_serial_done      = 1'b0;
+        rob_head_serial_flush     = 1'b0;
+        rob_head_serial_exc_valid = 1'b0;
+        rob_head_serial_exc_cause = 4'd0;
+        rob_head_serial_exc_tval  = 32'h0;
+
+        if (rob_head_valid && rob_head_is_serial) begin
+            if (head_is_serial_op) begin
+                rob_head_serial_done      = head_serial_op_rdy;
+                rob_head_serial_exc_valid = head_serial_op_rdy && (head_priv_illegal || head_is_ecall);
+                rob_head_serial_exc_cause = head_priv_illegal ? 4'd2 :
+                                            ((priv_mode_csr == 2'b11) ? 4'd11 :
+                                             (priv_mode_csr == 2'b01) ? 4'd9  : 4'd8);
+                rob_head_serial_exc_tval  = head_priv_illegal ? head_instr : 32'h0;
+                rob_head_serial_flush     = head_is_mret || head_is_sret || head_is_sfence ||
+                                            head_is_fence_i || head_is_fence || head_csr_serialize ||
+                                            head_btb_fp;
+            end else if (head_btb_fp) begin
+                // Normal ALU/FP/MEM op that experienced a stale BTB false-positive prediction
+                rob_head_serial_done  = rob_head_ready;
+                rob_head_serial_flush = 1'b1;
+            end
+        end
+    end
+
+    // Gate async interrupts while any ROB-head uncacheable MMIO op is in flight or awaiting commit
+    wire rob_irq_pending = irq_pending_csr &&
+                           !l1d_mmio_st_inflight_q && !l1d_mmio_ld_inflight_q &&
+                           !mmio_st_wb_pend_q && !mmio_st_retired_rob_valid_q &&
+                           !mmio_st_fault_hold_q && !mmio_ld_commit_pend_q;
+
+    ROB #(
+        .DEPTH (64)
+    ) u_rob (
+        .clk                   (clk),
+        .reset                 (reset),
+        .alloc_valid           (disp_fire ? disp_valid_q : 4'b0000),
+        .alloc_ready           (rob_alloc_ready),
+        .alloc_rob_idx         (rob_alloc_rob_idx),
+        .alloc_pc              (rob_alloc_pc_pk),
+        .alloc_rd_we           (disp_alloc_rd_q),
+        .alloc_rd_is_fp        (disp_rd_is_fp_q),
+        .alloc_rd_arch         (rob_alloc_rd_arch_pk),
+        .alloc_prd_new         (rob_alloc_prd_new_pk),
+        .alloc_prd_old         (rob_alloc_prd_old_pk),
+        .alloc_is_store        (disp_is_store_q),
+        .alloc_is_branch       (disp_is_branch_q),
+        .alloc_ckpt_id         (rob_alloc_ckpt_id_pk),
+        .alloc_is_serial       (disp_is_serial_q),
+        .alloc_exc_valid       (disp_exc_valid_q),
+        .alloc_exc_cause       (rob_alloc_exc_cause_pk),
+        .alloc_exc_tval        (rob_alloc_exc_tval_pk),
+        .wb_alu_valid          (wb_alu_valid),
+        .wb_alu_rob_idx        (wb_alu_rob_idx),
+        .wb_br_mispred         (wb_br_mispred),
+        .wb_br_target          (wb_br_target),
+        .wb_br_exc_valid       (wb_br_exc_valid),
+        .wb_br_exc_tval        (wb_br_exc_tval),
+        .wb_muldiv_valid       (wb_muldiv_valid),
+        .wb_muldiv_rob_idx     (wb_muldiv_rob_idx),
+        .wb_fp_valid           (wb_fp_valid),
+        .wb_fp_rob_idx         (wb_fp_rob_idx),
+        .wb_fp_fflags          (wb_fp_fflags),
+        .wb_lsu_valid          (rob_wb_lsu_valid),
+        .wb_lsu_rob_idx        (rob_wb_lsu_rob_idx),
+        .wb_lsu_exc_valid      (rob_wb_lsu_exc_valid),
+        .wb_lsu_exc_cause      (rob_wb_lsu_exc_cause),
+        .wb_lsu_exc_tval       (rob_wb_lsu_exc_tval),
+        .wb_lsu_replay         (rob_wb_lsu_replay),
+        .head_serial_done      (rob_head_serial_done),
+        .head_serial_flush     (rob_head_serial_flush),
+        .head_serial_exc_valid (rob_head_serial_exc_valid),
+        .head_serial_exc_cause (rob_head_serial_exc_cause),
+        .head_serial_exc_tval  (rob_head_serial_exc_tval),
+        .irq_pending           (rob_irq_pending),
+        .irq_cause             (irq_cause_csr),
+        .comm_valid            (rob_comm_valid),
+        .comm_count            (rob_comm_count),
+        .comm_rob_idx          (rob_comm_rob_idx),
+        .comm_pc               (rob_comm_pc),
+        .comm_rd_we            (rob_comm_rd_we),
+        .comm_rd_is_fp         (rob_comm_rd_is_fp),
+        .comm_rd_arch          (rob_comm_rd_arch),
+        .comm_prd_new          (rob_comm_prd_new),
+        .comm_prd_old          (rob_comm_prd_old),
+        .comm_is_store         (rob_comm_is_store),
+        .comm_is_branch        (rob_comm_is_branch),
+        .comm_fflags           (rob_comm_fflags),
+        .rob_head_idx          (rob_head_idx),
+        .rob_head_valid        (rob_head_valid),
+        .rob_head_ready        (rob_head_ready),
+        .rob_head_is_serial    (rob_head_is_serial),
+        .rob_head_pc           (rob_head_pc),
+        .trap_flush_valid      (rob_trap_flush_valid),
+        .trap_is_irq           (rob_trap_is_irq),
+        .trap_pc               (rob_trap_pc),
+        .trap_cause            (rob_trap_cause),
+        .trap_tval             (rob_trap_tval),
+        .replay_flush_valid    (rob_replay_flush_valid),
+        .replay_pc             (rob_replay_pc),
+        .serial_flush_valid    (rob_serial_flush_valid),
+        .br_flush_valid        (rob_br_flush_valid),
+        .br_flush_rob_idx      (rob_br_flush_rob_idx),
+        .br_flush_target       (rob_br_flush_target),
+        .br_flush_ckpt_id      (rob_br_flush_ckpt_id),
+        .rob_count             (rob_count),
+        .rob_empty             (rob_empty),
+        .rob_full              (rob_full)
+    );
+
+    // Derive commit strobes, global flush, and branch resolution broadcast
+    assign full_flush          = rob_trap_flush_valid || rob_replay_flush_valid || rob_serial_flush_valid;
+    assign head_mret_commit    = rob_comm_valid[0] && head_is_mret    && !head_priv_illegal;
+    assign head_sret_commit    = rob_comm_valid[0] && head_is_sret    && !head_priv_illegal;
+    assign head_sfence_commit  = rob_comm_valid[0] && head_is_sfence  && !head_priv_illegal;
+    assign head_fence_i_commit = rob_comm_valid[0] && head_is_fence_i;
+    assign head_csr_commit     = rob_comm_valid[0] && head_is_csr     && !csr_illegal_csr;
+
+    assign head_sfence_rs1_zero = (head_instr[19:15] == 5'd0);
+    assign head_sfence_rs2_zero = (head_instr[24:20] == 5'd0);
+    assign head_sfence_vaddr    = prf_head_rs1_data;
+    assign head_sfence_asid     = prf_head_rs2_data[8:0];
+
+    assign full_flush_target = rob_trap_flush_valid   ? trap_target_pc_csr :
+                               head_mret_commit       ? mepc_csr           :
+                               head_sret_commit       ? sepc_csr           :
+                               rob_replay_flush_valid ? rob_replay_pc      :
+                                                        (rob_head_pc + 32'd4);
+
+    // Consistent branch resolution broadcast (br_resolve_mispred == rob_br_flush_valid)
+    assign br_resolve_valid   = !full_flush && wb_br_valid;
+    assign br_resolve_mispred = rob_br_flush_valid;
+    assign br_resolve_ckpt_id = wb_br_ckpt_id;
+    assign br_mispred_fire    = br_resolve_valid && br_resolve_mispred;
+    assign br_clear_fire      = br_resolve_valid && !br_resolve_mispred;
+    assign br_bit             = 4'b0001 << br_resolve_ckpt_id;
+
+    // LSQ 4-wide load/store commit counts (excluding already-retired clean MMIO store)
+    always_comb begin
+        logic [3:0] ld_mask, st_mask;
+        logic [5:0] cidx;
+        for (int k = 0; k < 4; k++) begin
+            cidx       = rob_comm_rob_idx[k*6 +: 6];
+            ld_mask[k] = rob_comm_valid[k] && rob_is_load_q[cidx];
+            st_mask[k] = rob_comm_valid[k] && rob_comm_is_store[k] &&
+                         !(mmio_st_retired_rob_valid_q && (cidx == mmio_st_retired_rob_idx_q));
+        end
+        lsq_comm_ld_cnt = {2'b00, ld_mask[0]} + {2'b00, ld_mask[1]} +
+                          {2'b00, ld_mask[2]} + {2'b00, ld_mask[3]};
+        lsq_comm_st_cnt = {2'b00, st_mask[0]} + {2'b00, st_mask[1]} +
+                          {2'b00, st_mask[2]} + {2'b00, st_mask[3]};
+    end
+
+    // Committed branch history update to BranchPredictor (oldest retiring branch in cycle)
+    always_comb begin
+        logic [5:0] bidx;
+        bidx            = 6'd0;
+        bp_comm_valid   = 1'b0;
+        bp_comm_br_type = BR_COND;
+        bp_comm_taken   = 1'b0;
+        for (int k = 0; k < 4; k++) begin
+            if (!bp_comm_valid && rob_comm_valid[k] && rob_comm_is_branch[k]) begin
+                bidx            = rob_comm_rob_idx[k*6 +: 6];
+                bp_comm_valid   = 1'b1;
+                bp_comm_br_type = rob_br_type_q[bidx];
+                bp_comm_taken   = rob_br_taken_q[bidx];
+            end
+        end
+    end
+
+    // Architectural CSR File (committed at ROB Head)
+    wire [31:0] head_csr_wdata = rob_csr_use_imm_q[rob_head_idx]
+                                 ? {27'b0, head_instr[19:15]}
+                                 : prf_head_rs1_data;
+
+    CSR_File csr_file (
+        .clk              (clk),
+        .reset            (reset),
+        .csr_addr         (head_csr_addr),
+        .csr_req          (rob_head_valid && head_is_csr),
+        .csr_we           (head_csr_we),
+        .csr_cmd          (rob_csr_cmd_q[rob_head_idx]),
+        .csr_wdata        (head_csr_wdata),
+        .csr_commit       (head_csr_commit),
+        .csr_rdata        (csr_rdata_csr),
+        .csr_illegal      (csr_illegal_csr),
+        .trap_valid       (rob_trap_flush_valid),
+        .trap_is_irq      (rob_trap_is_irq),
+        .trap_cause       (rob_trap_cause),
+        .trap_pc          (rob_trap_pc),
+        .trap_tval        (rob_trap_tval),
+        .mret_valid       (head_mret_commit),
+        .sret_valid       (head_sret_commit),
+        .trap_target_pc   (trap_target_pc_csr),
+        .trap_to_smode    (trap_to_smode_csr),
+        .mepc_out         (mepc_csr),
+        .sepc_out         (sepc_csr),
+        .msip_irq         (msip_irq),
+        .mtip_irq         (mtip_irq),
+        .meip_irq         (meip_irq),
+        .seip_irq         (seip_irq),
+        .irq_pending      (irq_pending_csr),
+        .irq_cause        (irq_cause_csr),
+        .irq_to_smode     (irq_to_smode_csr),
+        .fpu_fflags_we    (rob_comm_fflags != 5'b00000),
+        .fpu_fflags_in    (rob_comm_fflags),
+        .frm_out          (frm_csr),
+        .instret_inc      (rob_comm_count),
+        .l1i_miss_inc     (l1i_miss_pulse),
+        .l1d_miss_inc     (l1d_miss_pulse),
+        .mtime_in         (mtime_in),
+        .priv_mode_out    (priv_mode_csr),
+        .satp_out         (satp_csr),
+        .mstatus_sum_out  (mstatus_sum_csr),
+        .mstatus_mxr_out  (mstatus_mxr_csr),
+        .mstatus_tvm_out  (mstatus_tvm_csr),
+        .mstatus_tw_out   (mstatus_tw_csr),
+        .mstatus_tsr_out  (mstatus_tsr_csr),
+        .mstatus_mprv_out (mstatus_mprv_csr),
+        .mstatus_mpp_out  (mstatus_mpp_csr)
+`ifdef SIMULATION
+        ,
+        .rvfi_mstatus_out (csr_rvfi_mstatus_out),
+        .rvfi_fflags_out  (csr_rvfi_fflags_out)
+`endif
+    );
+
+    // Tie off diagnostic/status outputs intentionally unused in core datapath
+    logic _unused_core_signals;
+    assign _unused_core_signals = &{1'b0,
+        l1i_instr_out_unused, l1d_snoop_ready_unused,
+        bp_pred_btb_hit, fb_deq_pred_br_type, fb_count, fb_empty, fb_full,
+        rn_stall_fl_empty, rn_stall_ckpt_full, rn_int_fl_free_cnt, rn_fp_fl_free_cnt, rn_ckpt_busy_out,
+        iq_int_iss_rd_is_fp_unused, iq_int_iss_src1_is_fp_unused, iq_int_iss_src2_is_fp_unused,
+        iq_int_iss_src3_tag_unused, iq_int_iss_fu_class_unused, iq_int_count, iq_int_empty, iq_int_full,
+        iq_fp_iss_src1_is_fp_unused, iq_fp_iss_src2_is_fp_unused, iq_fp_iss_fu_class_unused,
+        iq_fp_count, iq_fp_empty, iq_fp_full,
+        iq_mem_iss_prd_unused, iq_mem_iss_rd_we_unused, iq_mem_iss_rd_is_fp_unused,
+        iq_mem_iss_src1_is_fp_unused, iq_mem_iss_src3_tag_unused, iq_mem_iss_fu_class_unused,
+        iq_mem_count, iq_mem_empty, iq_mem_full,
+        muldiv_free, fp_subcore_free,
+        lsq_ld_wb_rob_idx, lsq_lq_count, lsq_sq_count, lsq_empty,
+        rob_br_flush_rob_idx, rob_br_flush_ckpt_id, rob_count, rob_empty, rob_full,
+        trap_to_smode_csr, irq_to_smode_csr, ptw_busy,
+        RVFI_NRET[0]
+    };
 
 `ifdef SIMULATION
     // =========================================================================
-    // Simulation-Only RVFI Commit Port (1-cycle registered at MEM/WB boundary)
+    // 13. Simulation-Only 4-Wide RVFI Commit Port (1-Cycle Registered at CM)
     // =========================================================================
-    logic [31:0] rvfi_next_pc_MEM;
-    logic [63:0] rvfi_order_q;
+    logic [63:0] rvfi_rob_rd_wdata_q  [0:63];
+    logic [31:0] rvfi_rob_pc_wdata_q  [0:63];
+    logic [31:0] rvfi_rob_mem_addr_q  [0:63];
+    logic [7:0]  rvfi_rob_mem_rmask_q [0:63];
+    logic [7:0]  rvfi_rob_mem_wmask_q [0:63];
+    logic [63:0] rvfi_rob_mem_rdata_q [0:63];
+    logic [63:0] rvfi_rob_mem_wdata_q [0:63];
+    logic [4:0]  rvfi_rob_fflags_q    [0:63];
 
-    always_ff @(posedge clk) begin
-        if (reset || flush_MEM) begin
-            rvfi_next_pc_MEM <= 32'h0;
-        end else if (!stall_MEM) begin
-            rvfi_next_pc_MEM <= PCSrc_EX ? pc_target_EX : pc_plus_4_EX;
-        end
-    end
-
-    logic        rvfi_fire_MEM;
-    logic [7:0]  rvfi_load_rmask_MEM;
-    logic [31:0] rvfi_pc_wdata_MEM;
-
-    assign rvfi_fire_MEM = !l1_stall && instr_valid_MEM;
-
-    always_comb begin
-        case (funct3_MEM)
-            3'b000, 3'b100: rvfi_load_rmask_MEM = 8'h01; // LB / LBU
-            3'b001, 3'b101: rvfi_load_rmask_MEM = 8'h03; // LH / LHU
-            3'b010:         rvfi_load_rmask_MEM = 8'h0F; // LW / FLW
-            3'b011:         rvfi_load_rmask_MEM = 8'hFF; // FLD
-            default:        rvfi_load_rmask_MEM = 8'h0F;
+    function automatic logic [7:0] rvfi_mem_mask_from_f3(input logic [2:0] f3);
+        case (f3)
+            3'b000, 3'b100: rvfi_mem_mask_from_f3 = 8'h01;
+            3'b001, 3'b101: rvfi_mem_mask_from_f3 = 8'h03;
+            3'b010:         rvfi_mem_mask_from_f3 = 8'h0F;
+            3'b011:         rvfi_mem_mask_from_f3 = 8'hFF;
+            default:        rvfi_mem_mask_from_f3 = 8'h0F;
         endcase
-    end
-
-    assign rvfi_pc_wdata_MEM = trap_taken_MEM  ? trap_target_pc_csr :
-                               mret_commit_MEM ? mepc_csr :
-                               sret_commit_MEM ? sepc_csr :
-                                                 rvfi_next_pc_MEM;
-
-    assign rvfi_hart_id = 4'd0;
-    assign rvfi_csr_satp = satp_csr;
+    endfunction
 
     always_ff @(posedge clk) begin
         if (reset) begin
-            rvfi_valid      <= 1'b0;
-            rvfi_order      <= 64'd0;
-            rvfi_order_q    <= 64'd0;
-            rvfi_insn       <= 32'h0;
-            rvfi_trap       <= 1'b0;
-            rvfi_trap_cause <= 32'h0;
-            rvfi_mode       <= 2'b11;
-            rvfi_pc_rdata   <= 32'h0;
-            rvfi_pc_wdata   <= 32'h0;
-            rvfi_rd_addr    <= 5'd0;
-            rvfi_rd_wdata   <= 64'h0;
-            rvfi_rd_is_fp   <= 1'b0;
-            rvfi_mem_addr   <= 32'h0;
-            rvfi_mem_rmask  <= 8'h0;
-            rvfi_mem_wmask  <= 8'h0;
-            rvfi_mem_rdata  <= 64'h0;
-            rvfi_mem_wdata  <= 64'h0;
-        end else if (rvfi_fire_MEM) begin
-            rvfi_valid      <= 1'b1;
-            rvfi_order      <= rvfi_order_q;
-            rvfi_order_q    <= rvfi_order_q + 64'd1;
-            rvfi_insn       <= instr_MEM;
-            rvfi_trap       <= trap_taken_MEM;
-            rvfi_trap_cause <= trap_taken_MEM ? {trap_is_irq_MEM, 27'b0, trap_cause_MEM} : 32'h0;
-            rvfi_mode       <= priv_mode_csr;
-            rvfi_pc_rdata   <= pc_MEM;
-            rvfi_pc_wdata   <= rvfi_pc_wdata_MEM;
-
-            if (!trap_taken_MEM && fpRegWrite_MEM) begin
-                rvfi_rd_addr  <= rd_MEM;
-                rvfi_rd_wdata <= fp_Result_MEM_next;
-                rvfi_rd_is_fp <= 1'b1;
-            end else if (!trap_taken_MEM && RegWrite_MEM && (rd_MEM != 5'd0)) begin
-                rvfi_rd_addr  <= rd_MEM;
-                rvfi_rd_wdata <= {32'h0, Result_MEM_next};
-                rvfi_rd_is_fp <= 1'b0;
-            end else begin
-                rvfi_rd_addr  <= 5'd0;
-                rvfi_rd_wdata <= 64'h0;
-                rvfi_rd_is_fp <= 1'b0;
-            end
-
-            if (!trap_taken_MEM && (ResultSrc_MEM == 3'b001)) begin
-                rvfi_mem_addr  <= alu_result_MEM;
-                rvfi_mem_rmask <= rvfi_load_rmask_MEM;
-                rvfi_mem_wmask <= 8'h0;
-                rvfi_mem_rdata <= fpRegWrite_MEM ? fp_load_data_MEM : {32'h0, int_load_data_MEM};
-                rvfi_mem_wdata <= 64'h0;
-            end else if (!trap_taken_MEM && MemWrite_MEM) begin
-                rvfi_mem_addr  <= alu_result_MEM;
-                rvfi_mem_rmask <= 8'h0;
-                rvfi_mem_wmask <= cpu_write_strb_MEM >> alu_result_MEM[2:0];
-                rvfi_mem_rdata <= 64'h0;
-                rvfi_mem_wdata <= Write_data_MEM >> {alu_result_MEM[2:0], 3'b000};
-            end else begin
-                rvfi_mem_addr  <= 32'h0;
-                rvfi_mem_rmask <= 8'h0;
-                rvfi_mem_wmask <= 8'h0;
-                rvfi_mem_rdata <= 64'h0;
-                rvfi_mem_wdata <= 64'h0;
+            for (int i = 0; i < 64; i++) begin
+                rvfi_rob_rd_wdata_q[i]  <= 64'h0;
+                rvfi_rob_pc_wdata_q[i]  <= 32'h0;
+                rvfi_rob_mem_addr_q[i]  <= 32'h0;
+                rvfi_rob_mem_rmask_q[i] <= 8'h0;
+                rvfi_rob_mem_wmask_q[i] <= 8'h0;
+                rvfi_rob_mem_rdata_q[i] <= 64'h0;
+                rvfi_rob_mem_wdata_q[i] <= 64'h0;
+                rvfi_rob_fflags_q[i]    <= 5'b0;
             end
         end else begin
-            rvfi_valid <= 1'b0;
+            // Initialize sideband entries at DISP
+            if (disp_fire) begin
+                for (int k = 0; k < 4; k++) begin
+                    if (disp_valid_q[k]) begin
+                        logic [5:0] idx;
+                        idx = rob_alloc_rob_idx[k*6 +: 6];
+                        rvfi_rob_rd_wdata_q[idx]  <= 64'h0;
+                        rvfi_rob_pc_wdata_q[idx]  <= disp_pc_q[k] + 32'd4;
+                        rvfi_rob_mem_addr_q[idx]  <= 32'h0;
+                        rvfi_rob_mem_rmask_q[idx] <= disp_is_load_q[k]  ? rvfi_mem_mask_from_f3(disp_funct3_q[k]) : 8'h0;
+                        rvfi_rob_mem_wmask_q[idx] <= disp_is_store_q[k] ? rvfi_mem_mask_from_f3(disp_funct3_q[k]) : 8'h0;
+                        rvfi_rob_mem_rdata_q[idx] <= 64'h0;
+                        rvfi_rob_mem_wdata_q[idx] <= 64'h0;
+                        rvfi_rob_fflags_q[idx]    <= 5'b0;
+                    end
+                end
+            end
+
+            // Capture writeback results across all 9 execution writeback ports
+            for (int p = 0; p < 5; p++) begin
+                if (wb_alu_valid[p]) begin
+                    rvfi_rob_rd_wdata_q[wb_alu_rob_idx[p*6 +: 6]] <= {32'h0, wb_alu_data[p*32 +: 32]};
+                end
+            end
+            if (wb_br_valid) begin
+                rvfi_rob_pc_wdata_q[wb_alu_rob_idx[3*6 +: 6]] <= wb_br_target;
+            end
+            if (wb_muldiv_valid) begin
+                rvfi_rob_rd_wdata_q[wb_muldiv_rob_idx] <= {32'h0, wb_muldiv_data};
+            end
+            for (int c = 0; c < 2; c++) begin
+                if (wb_fp_valid[c]) begin
+                    rvfi_rob_rd_wdata_q[wb_fp_rob_idx[c*6 +: 6]] <= wb_fp_rd_is_int[c]
+                        ? {32'h0, wb_fp_data[c*64 +: 32]}
+                        : wb_fp_data[c*64 +: 64];
+                    rvfi_rob_fflags_q[wb_fp_rob_idx[c*6 +: 6]] <= wb_fp_fflags[c*5 +: 5];
+                end
+            end
+
+            // Capture AGU virtual address & unshifted store data when LSQ accepts AGU op
+            if (rr_mem_valid_q && lsq_agu_ready && !full_flush && !rr_mem_squashed) begin
+                rvfi_rob_mem_addr_q[rr_mem_rob_idx_q]  <= rr_mem_base_q + rr_mem_imm_q;
+                rvfi_rob_mem_wdata_q[rr_mem_rob_idx_q] <= rr_mem_store_data_q;
+            end
+
+            // Capture extracted load data on LSU load WB (zero-extended for INT, 64b for FP)
+            if (lsq_ld_wb_valid) begin
+                rvfi_rob_rd_wdata_q[lsq_ld_wb_rob_idx]  <= lsq_ld_wb_rd_is_fp
+                    ? lsq_ld_wb_data : {32'h0, lsq_ld_wb_data[31:0]};
+                rvfi_rob_mem_rdata_q[lsq_ld_wb_rob_idx] <= lsq_ld_wb_rd_is_fp
+                    ? lsq_ld_wb_data : {32'h0, lsq_ld_wb_data[31:0]};
+            end
+        end
+    end
+
+    // Registered 4-wide RVFI outputs (CSR mstatus/satp live post-commit; fflags prefix-OR or CSR post-commit)
+    logic [63:0] rvfi_order_q;
+    logic        rvfi_lane0_is_csr_q;
+    logic [4:0]  rvfi_fflags_prefix_q [0:3];
+
+    assign rvfi_hart_id = 16'd0;
+
+    always_comb begin
+        for (int k = 0; k < 4; k++) begin
+            rvfi_csr_mstatus[k*32 +: 32] = csr_rvfi_mstatus_out;
+            rvfi_csr_satp[k*32 +: 32]    = satp_csr;
+        end
+        rvfi_csr_fflags[0*5 +: 5] = rvfi_lane0_is_csr_q ? csr_rvfi_fflags_out : rvfi_fflags_prefix_q[0];
+        rvfi_csr_fflags[1*5 +: 5] = rvfi_fflags_prefix_q[1];
+        rvfi_csr_fflags[2*5 +: 5] = rvfi_fflags_prefix_q[2];
+        rvfi_csr_fflags[3*5 +: 5] = rvfi_fflags_prefix_q[3];
+    end
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            rvfi_valid          <= 4'b0000;
+            rvfi_order          <= 256'd0;
+            rvfi_order_q        <= 64'd0;
+            rvfi_insn           <= 128'd0;
+            rvfi_trap           <= 4'b0000;
+            rvfi_trap_cause     <= 128'd0;
+            rvfi_mode           <= {4{2'b11}};
+            rvfi_pc_rdata       <= 128'd0;
+            rvfi_pc_wdata       <= 128'd0;
+            rvfi_rd_addr        <= 20'd0;
+            rvfi_rd_wdata       <= 256'd0;
+            rvfi_rd_is_fp       <= 4'b0000;
+            rvfi_mem_addr       <= 128'd0;
+            rvfi_mem_rmask      <= 32'd0;
+            rvfi_mem_wmask      <= 32'd0;
+            rvfi_mem_rdata      <= 256'd0;
+            rvfi_mem_wdata      <= 256'd0;
+            rvfi_lane0_is_csr_q <= 1'b0;
+            for (int k = 0; k < 4; k++) rvfi_fflags_prefix_q[k] <= 5'b0;
+        end else if (rob_trap_flush_valid) begin
+            rvfi_valid            <= 4'b0001;
+            rvfi_order            <= 256'd0;
+            rvfi_order[63:0]      <= rvfi_order_q;
+            rvfi_order_q          <= rvfi_order_q + 64'd1;
+            rvfi_insn             <= 128'd0;
+            rvfi_insn[31:0]       <= rob_instr_q[rob_head_idx];
+            rvfi_trap             <= 4'b0001;
+            rvfi_trap_cause       <= 128'd0;
+            rvfi_trap_cause[31:0] <= {rob_trap_is_irq, 27'b0, rob_trap_cause};
+            rvfi_mode             <= {4{priv_mode_csr}};
+            rvfi_pc_rdata         <= 128'd0;
+            rvfi_pc_rdata[31:0]   <= rob_trap_pc;
+            rvfi_pc_wdata         <= 128'd0;
+            rvfi_pc_wdata[31:0]   <= trap_target_pc_csr;
+            rvfi_rd_addr          <= 20'd0;
+            rvfi_rd_wdata         <= 256'd0;
+            rvfi_rd_is_fp         <= 4'b0000;
+            rvfi_mem_addr         <= 128'd0;
+            rvfi_mem_rmask        <= 32'd0;
+            rvfi_mem_wmask        <= 32'd0;
+            rvfi_mem_rdata        <= 256'd0;
+            rvfi_mem_wdata        <= 256'd0;
+            rvfi_lane0_is_csr_q   <= 1'b0;
+            rvfi_fflags_prefix_q[0] <= csr_rvfi_fflags_out;
+            rvfi_fflags_prefix_q[1] <= csr_rvfi_fflags_out;
+            rvfi_fflags_prefix_q[2] <= csr_rvfi_fflags_out;
+            rvfi_fflags_prefix_q[3] <= csr_rvfi_fflags_out;
+        end else if (rob_comm_valid != 4'b0000) begin
+            logic [4:0] f_run;
+            f_run = csr_rvfi_fflags_out;
+
+            rvfi_valid          <= rob_comm_valid;
+            rvfi_order_q        <= rvfi_order_q + {61'd0, rob_comm_count};
+            rvfi_trap           <= 4'b0000;
+            rvfi_trap_cause     <= 128'd0;
+            rvfi_lane0_is_csr_q <= head_csr_commit;
+
+            for (int k = 0; k < 4; k++) begin
+                logic [5:0]  cidx;
+                logic [4:0]  crd;
+                logic [31:0] cpc_w;
+
+                cidx = rob_comm_rob_idx[k*6 +: 6];
+                crd  = rob_comm_rd_arch[k*5 +: 5];
+
+                if (rob_comm_valid[k]) begin
+                    f_run = f_run | rvfi_rob_fflags_q[cidx];
+                    rvfi_fflags_prefix_q[k] <= f_run;
+
+                    rvfi_order[k*64 +: 64]   <= rvfi_order_q + {61'd0, k[2:0]};
+                    rvfi_insn[k*32 +: 32]    <= rob_instr_q[cidx];
+                    rvfi_mode[k*2 +: 2]      <= priv_mode_csr;
+                    rvfi_pc_rdata[k*32 +: 32]<= rob_comm_pc[k*32 +: 32];
+
+                    if (k == 0 && head_mret_commit)      cpc_w = mepc_csr;
+                    else if (k == 0 && head_sret_commit) cpc_w = sepc_csr;
+                    else                                 cpc_w = rvfi_rob_pc_wdata_q[cidx];
+                    rvfi_pc_wdata[k*32 +: 32] <= cpc_w;
+
+                    if (rob_comm_rd_we[k] && rob_comm_rd_is_fp[k]) begin
+                        rvfi_rd_addr[k*5 +: 5]    <= crd;
+                        rvfi_rd_wdata[k*64 +: 64] <= rvfi_rob_rd_wdata_q[cidx];
+                        rvfi_rd_is_fp[k]          <= 1'b1;
+                    end else if (rob_comm_rd_we[k] && (crd != 5'd0)) begin
+                        rvfi_rd_addr[k*5 +: 5]    <= crd;
+                        rvfi_rd_wdata[k*64 +: 64] <= (k == 0 && head_csr_commit)
+                                                     ? {32'h0, csr_rdata_csr}
+                                                     : rvfi_rob_rd_wdata_q[cidx];
+                        rvfi_rd_is_fp[k]          <= 1'b0;
+                    end else begin
+                        rvfi_rd_addr[k*5 +: 5]    <= 5'd0;
+                        rvfi_rd_wdata[k*64 +: 64] <= 64'h0;
+                        rvfi_rd_is_fp[k]          <= 1'b0;
+                    end
+
+                    if (rob_is_load_q[cidx]) begin
+                        rvfi_mem_addr[k*32 +: 32]  <= rvfi_rob_mem_addr_q[cidx];
+                        rvfi_mem_rmask[k*8 +: 8]   <= rvfi_rob_mem_rmask_q[cidx];
+                        rvfi_mem_wmask[k*8 +: 8]   <= 8'h0;
+                        rvfi_mem_rdata[k*64 +: 64] <= rvfi_rob_mem_rdata_q[cidx];
+                        rvfi_mem_wdata[k*64 +: 64] <= 64'h0;
+                    end else if (rob_comm_is_store[k]) begin
+                        rvfi_mem_addr[k*32 +: 32]  <= rvfi_rob_mem_addr_q[cidx];
+                        rvfi_mem_rmask[k*8 +: 8]   <= 8'h0;
+                        rvfi_mem_wmask[k*8 +: 8]   <= rvfi_rob_mem_wmask_q[cidx];
+                        rvfi_mem_rdata[k*64 +: 64] <= 64'h0;
+                        rvfi_mem_wdata[k*64 +: 64] <= rvfi_rob_mem_wdata_q[cidx];
+                    end else begin
+                        rvfi_mem_addr[k*32 +: 32]  <= 32'h0;
+                        rvfi_mem_rmask[k*8 +: 8]   <= 8'h0;
+                        rvfi_mem_wmask[k*8 +: 8]   <= 8'h0;
+                        rvfi_mem_rdata[k*64 +: 64] <= 64'h0;
+                        rvfi_mem_wdata[k*64 +: 64] <= 64'h0;
+                    end
+                end else begin
+                    rvfi_fflags_prefix_q[k]    <= f_run;
+                    rvfi_order[k*64 +: 64]     <= 64'd0;
+                    rvfi_insn[k*32 +: 32]      <= 32'h0;
+                    rvfi_mode[k*2 +: 2]        <= priv_mode_csr;
+                    rvfi_pc_rdata[k*32 +: 32]  <= 32'h0;
+                    rvfi_pc_wdata[k*32 +: 32]  <= 32'h0;
+                    rvfi_rd_addr[k*5 +: 5]     <= 5'd0;
+                    rvfi_rd_wdata[k*64 +: 64]  <= 64'h0;
+                    rvfi_rd_is_fp[k]           <= 1'b0;
+                    rvfi_mem_addr[k*32 +: 32]  <= 32'h0;
+                    rvfi_mem_rmask[k*8 +: 8]   <= 8'h0;
+                    rvfi_mem_wmask[k*8 +: 8]   <= 8'h0;
+                    rvfi_mem_rdata[k*64 +: 64] <= 64'h0;
+                    rvfi_mem_wdata[k*64 +: 64] <= 64'h0;
+                end
+            end
+        end else begin
+            rvfi_valid          <= 4'b0000;
+            rvfi_lane0_is_csr_q <= 1'b0;
         end
     end
 `endif
 
-    // Hazard Unit
-    HazardUnit hazard_unit (
-        .rs1_ID(rs1_ID),
-        .rs2_ID(rs2_ID),
-        .rs3_ID(rs3_ID),
-        .uses_int_rs1_ID(uses_int_rs1_ID),
-        .uses_int_rs2_ID(uses_int_rs2_ID),
-        .uses_fp_rs1_ID(uses_fp_rs1_ID),
-        .uses_fp_rs2_ID(uses_fp_rs2_ID),
-        .uses_fp_rs3_ID(uses_fp_rs3_ID),
-        .rd_EX(rd_EX),
-        .rs1_EX(rs1_EX),
-        .rs2_EX(rs2_EX),
-        .rs3_EX(rs3_EX),
-        .PCSrc_EX(PCSrc_EX),
-        .is_load_EX((ResultSrc_EX == 3'b001) || (ResultSrc_EX == 3'b101)),
-        .RegWrite_EX(RegWrite_EX),
-        .fpRegWrite_EX(fpRegWrite_EX),
-        .rd_MEM(rd_MEM),
-        .RegWrite_MEM(RegWrite_MEM),
-        .fpRegWrite_MEM(fpRegWrite_MEM),
-        .rd_WB(rd_WB),
-        .RegWrite_WB(RegWrite_WB),
-        .fpRegWrite_WB(fpRegWrite_WB),
-        .busy_EX(busy_EX),
-        .fpu_stall(fpu_stall),
-        .l1_stall(l1_stall),
-        .trap_flush_MEM(trap_flush_MEM),
-        .stall_IF(stall_IF),
-        .stall_ID(stall_ID),
-        .stall_EX(stall_EX),
-        .stall_MEM(stall_MEM),
-        .stall_WB(stall_WB),
-        .flush_ID(flush_ID),
-        .flush_EX(flush_EX),
-        .flush_MEM(flush_MEM),
-        .forwardA_EX(forwardA_EX),
-        .forwardB_EX(forwardB_EX),
-        .forwardA_fp_EX(forwardA_fp_EX),
-        .forwardB_fp_EX(forwardB_fp_EX),
-        .forwardC_fp_EX(forwardC_fp_EX)
-    );
 endmodule

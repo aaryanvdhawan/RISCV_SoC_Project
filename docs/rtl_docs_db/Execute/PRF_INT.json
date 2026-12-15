@@ -8,7 +8,12 @@
   "last_updated": "2026-12-12 22:45 UTC",
   "overview": "80-entry, 32-bit Integer Physical Register File (`12R / 7W`) for Stage 7 (RR) and Stage 9 (WB) of the 4-wide, 10-stage OoO core. Replicates storage across two identical `p1..p79` banks (`bank_a` serving read ports 0..5, `bank_b` serving read ports 6..11) to halve read-mux fanout for 100 MHz Sky130 timing, hardwires `p0` to `32'b0`, ignores out-of-range writes (`>= 80`), and provides same-cycle write-to-read bypass forwarding.",
   "hierarchy": {
-    "instantiated_by": [],
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_Core",
+        "instance_name": "u_prf_int"
+      }
+    ],
     "submodules": []
   },
   "parameters": [

@@ -8,7 +8,12 @@
   "last_updated": "2026-12-12 23:31 UTC",
   "overview": "16-entry Split Load-Store Queue (`8 LQ + 8 SQ`) for the 4-wide, 10-stage Out-of-Order RV32IMFD core. Allocates up to 2 memory ops/cycle in program order, executes out-of-order AGU + alignment checks + external `u_dtlb` Sv32 translation, provides 1-cycle physical-address store-to-load forwarding with partial-overlap stall, detects speculative load-store memory-order violations for ROB-head replay while holding load ROB completion until older stores resolve, drains committed stores strictly in order via a 3-pointer SQ (`sq_head_q`, `sq_comm_q`, `sq_tail_q`), and serializes uncacheable MMIO at ROB head.",
   "hierarchy": {
-    "instantiated_by": [],
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_Core",
+        "instance_name": "u_lsq"
+      }
+    ],
     "submodules": []
   },
   "parameters": [

@@ -4,12 +4,14 @@ interface axi4_if #(
     parameter DATA_WIDTH = 32
 );
     // Read Address Channel (AR)
+    logic [1:0]            arid;
     logic [ADDR_WIDTH-1:0] araddr;
     logic [7:0]            arlen;
     logic                  arvalid;
     logic                  arready;
 
     // Read Data Channel (R)
+    logic [1:0]            rid;
     logic [DATA_WIDTH-1:0] rdata;
     logic                  rlast;
     logic                  rvalid;
@@ -42,13 +44,13 @@ interface axi4_if #(
 
     // Master port (L1 Caches, L2 Cache outward)
     modport master (
-        output araddr, arlen, arvalid, rready, awaddr, awlen, awvalid, wdata, wlast, wvalid, bready, wstrb,
-        input  arready, rdata, rlast, rvalid, awready, wready, bresp, bvalid, rresp 
+        output arid, araddr, arlen, arvalid, rready, awaddr, awlen, awvalid, wdata, wlast, wvalid, bready, wstrb,
+        input  arready, rid, rdata, rlast, rvalid, awready, wready, bresp, bvalid, rresp
     );
 
     // Slave port (BootROM, L2 Cache inward, Main Memory)
     modport slave (
-        input  araddr, arlen, arvalid, rready, awaddr, awlen, awvalid, wdata, wlast, wvalid, bready, wstrb,
-        output arready, rdata, rlast, rvalid, awready, wready, bresp, bvalid, rresp
+        input  arid, araddr, arlen, arvalid, rready, awaddr, awlen, awvalid, wdata, wlast, wvalid, bready, wstrb,
+        output arready, rid, rdata, rlast, rvalid, awready, wready, bresp, bvalid, rresp
     );
 endinterface

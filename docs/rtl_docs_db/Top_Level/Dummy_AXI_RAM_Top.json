@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/RISCV_SoC_Top.sv",
-  "file_sha256": "4b8e6b943c76e6a091a56b6de7164652dbc46eaa57b1f6ffc09e2fbb35a4b5ee",
+  "file_sha256": "025a25064a122106f0619dae6c3b09581ab4dd61c1c5c76fe054b967af4e50e0",
   "module_sha256": "ef88f01ab586b88ee9ac6b2637c5cad851688917b0e9355d687406f175a956b7",
-  "last_updated": "2026-12-12 03:51 UTC",
+  "last_updated": "2026-12-15 02:46 UTC",
   "overview": "Top-level simulation and synthesis wrapper around the 32 KB main memory model (Dummy_AXI_RAM). It exposes standard flat AXI4 slave signals instead of a SystemVerilog interface port so synthesis and elaboration tools can instantiate the memory cleanly.",
   "hierarchy": {
     "instantiated_by": [],

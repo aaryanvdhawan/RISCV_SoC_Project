@@ -63,6 +63,7 @@
     sw   x2, 8(x1)
     li   x2, 0x2000C8D7
     sw   x2, 12(x1)
+    fence
 
     # Flush dirty page-table lines from 4-way L1D -> L2_Cache so Sv32_PTW sees them!
     # L1D sets to clean: 0x80010800 (set 0), 0x80010600 (set 32), 0x80010500 (set 16), 0x80011000 (set 0)
@@ -270,6 +271,7 @@ s_do_remap:
     li   x22, 0x8001100C
     li   x23, 0x2000CCD7   # (0x80033 << 10) | 0xD7
     sw   x23, 0(x22)
+    fence
 
     # Flush dirty L1D Set 0 line (0x8001_1000) to L2_Cache for PTW visibility
     li   x22, 0x80044000
