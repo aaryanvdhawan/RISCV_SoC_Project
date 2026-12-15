@@ -1249,83 +1249,125 @@ module RISCV_Core (
         .m_axi_rready      (ptw_axi.rready)
     );
 
-    // Strictly-once uncacheable MMIO hold latch (classified by physical address PA[31]):
-    // If an uncacheable MMIO load/store in MEM finishes (!l1d_stall) while L1I is still
-    // stalling the pipeline (stall_MEM=1), capture the response and suppress re-issuing
-    // cpu_req_valid until MEM advances (prevents double-claiming PLIC / double-popping UART).
-    wire  mem_is_uc_phys = !dtlb_pa_ppn[19]; // Physical address below 0x8000_0000 is uncacheable MMIO
-    logic mem_is_uc_req;
-    assign mem_is_uc_req = dtlb_req_valid && dtlb_hit && !mem_tlb_fault && mem_is_uc_phys;
+    // Strictly-once response hold latch & 1-in-flight bridge for non-blocking L1D_Cache_64
+    // (replaced by LSQ in Step 4C.2). Captures any completed L1D response if stall_MEM stays
+    // high (e.g. concurrent L1I miss) and suppresses re-issuing cpu_req_valid until MEM advances.
+    wire        mem_is_uc_phys = !dtlb_pa_ppn[19]; // Physical address below 0x8000_0000 is uncacheable MMIO
+    logic       l1d_req_sent_q;
+    logic       l1d_req_ready;
+    logic       l1d_resp_valid;
+    logic       l1d_resp_is_store_unused;
+    logic [2:0] l1d_resp_tag_unused;
+    logic [1:0] l1d_axi_arid;
+    logic [1:0] l1d_axi_rid_q;
+    logic       l1d_mshr_busy_unused;
+    logic       l1d_snoop_ready_unused;
+
+    wire l1d_cpu_req_valid = dtlb_req_valid && !l1d_req_sent_q;
+    wire l1d_cpu_req_fire  = l1d_cpu_req_valid && dtlb_hit && !mem_tlb_fault && l1d_req_ready;
 
     always_ff @(posedge clk) begin
         if (reset) begin
+            l1d_req_sent_q  <= 1'b0;
+            l1d_axi_rid_q   <= 2'd0;
             uc_done_q       <= 1'b0;
             uc_rdata_hold_q <= 64'h0;
             uc_fault_hold_q <= 1'b0;
-        end else if (!stall_MEM) begin
-            uc_done_q       <= 1'b0;
-        end else if (mem_is_uc_req && !uc_done_q && !l1d_stall) begin
-            uc_done_q       <= 1'b1;
-            uc_rdata_hold_q <= ReadData_MEM_raw;
-            uc_fault_hold_q <= l1d_bus_fault_raw;
+        end else begin
+            if (l1d_axi.arvalid && l1d_axi.arready) begin
+                l1d_axi_rid_q <= l1d_axi_arid;
+            end
+
+            if (l1d_resp_valid) begin
+                l1d_req_sent_q <= 1'b0;
+            end else if (l1d_cpu_req_fire) begin
+                l1d_req_sent_q <= 1'b1;
+            end
+
+            if (!stall_MEM) begin
+                uc_done_q <= 1'b0;
+            end else if (l1d_resp_valid && !uc_done_q) begin
+                uc_done_q       <= 1'b1;
+                uc_rdata_hold_q <= ReadData_MEM_raw;
+                uc_fault_hold_q <= l1d_bus_fault_raw;
+            end
         end
     end
 
+    assign l1d_stall     = dtlb_req_valid && !mem_tlb_fault && !l1d_resp_valid;
     assign ReadData_MEM  = uc_done_q ? uc_rdata_hold_q : ReadData_MEM_raw;
     assign l1d_bus_fault = uc_done_q ? uc_fault_hold_q : l1d_bus_fault_raw;
 
-    // L1 Data Cache (Zero-Synonym VIPT)
+    logic _unused_l1d_bridge;
+    assign _unused_l1d_bridge = &{1'b0, l1d_resp_is_store_unused, l1d_resp_tag_unused,
+                                  l1d_mshr_busy_unused, l1d_snoop_ready_unused};
+
+    // L1 Data Cache (Zero-Synonym VIPT, 4-Entry Non-Blocking MSHRs)
     L1D_Cache_64 l1_dcache_inst (
-        .clk             (clk),
-        .reset           (reset),
+        .clk                (clk),
+        .reset              (reset),
         
         // CPU Interface (Virtual Index + Physical PPN Tag)
-        .cpu_req_addr    (alu_result_MEM),
-        .cpu_pa_ppn      (dtlb_pa_ppn),
-        .cpu_tlb_hit     (dtlb_hit),
-        .cpu_page_fault  (mem_tlb_fault),
-        .cpu_req_valid   (dtlb_req_valid),
-        .cpu_uncacheable (mem_is_uc_phys),
-        .cpu_write_en    (MemWrite_MEM),
-        .cpu_write_strb  (cpu_write_strb_MEM), // Adjust based on SB/SH/SW decoding logic
-        .cpu_write_data  (Write_data_MEM),
-        .cpu_read_data   (ReadData_MEM_raw), 
-        .dcache_stall    (l1d_stall),
-        .cpu_bus_fault   (l1d_bus_fault_raw),
-        .perf_miss_pulse (l1d_miss_pulse),
+        .cpu_req_addr       (alu_result_MEM),
+        .cpu_pa_ppn         (dtlb_pa_ppn),
+        .cpu_tlb_hit        (dtlb_hit),
+        .cpu_page_fault     (mem_tlb_fault),
+        .cpu_req_valid      (l1d_cpu_req_valid),
+        .cpu_uncacheable    (mem_is_uc_phys),
+        .cpu_write_en       (MemWrite_MEM),
+        .cpu_write_strb     (cpu_write_strb_MEM),
+        .cpu_write_data     (Write_data_MEM),
+        .cpu_req_tag        (3'd0),
+        .cpu_req_ready      (l1d_req_ready),
+
+        // Completion Interface
+        .cpu_resp_valid     (l1d_resp_valid),
+        .cpu_resp_is_store  (l1d_resp_is_store_unused),
+        .cpu_resp_tag       (l1d_resp_tag_unused),
+        .cpu_resp_data      (ReadData_MEM_raw),
+        .cpu_resp_bus_fault (l1d_bus_fault_raw),
+
+        // Performance, Status & Reserved Snoop Hook
+        .perf_miss_pulse    (l1d_miss_pulse),
+        .mshr_busy          (l1d_mshr_busy_unused),
+        .snoop_inval_valid  (1'b0),
+        .snoop_inval_addr   (32'd0),
+        .snoop_inval_ready  (l1d_snoop_ready_unused),
 
         // AXI4 Interface (Mapping flat ports to SV Interface)
         // AW Channel
-        .m_axi_awaddr   (l1d_axi.awaddr),
-        .m_axi_awlen    (l1d_axi.awlen),
-        .m_axi_awvalid  (l1d_axi.awvalid),
-        .m_axi_awready  (l1d_axi.awready),
+        .m_axi_awaddr       (l1d_axi.awaddr),
+        .m_axi_awlen        (l1d_axi.awlen),
+        .m_axi_awvalid      (l1d_axi.awvalid),
+        .m_axi_awready      (l1d_axi.awready),
         // W Channel
-        .m_axi_wdata    (l1d_axi.wdata),
-        .m_axi_wlast    (l1d_axi.wlast),
-        .m_axi_wvalid   (l1d_axi.wvalid),
-        .m_axi_wready   (l1d_axi.wready),
+        .m_axi_wdata        (l1d_axi.wdata),
+        .m_axi_wlast        (l1d_axi.wlast),
+        .m_axi_wvalid       (l1d_axi.wvalid),
+        .m_axi_wready       (l1d_axi.wready),
         // B Channel
-        .m_axi_bresp    (l1d_axi.bresp),
-        .m_axi_bvalid   (l1d_axi.bvalid),
-        .m_axi_bready   (l1d_axi.bready),
+        .m_axi_bresp        (l1d_axi.bresp),
+        .m_axi_bvalid       (l1d_axi.bvalid),
+        .m_axi_bready       (l1d_axi.bready),
         // AR Channel
-        .m_axi_araddr   (l1d_axi.araddr),
-        .m_axi_arlen    (l1d_axi.arlen),
-        .m_axi_arvalid  (l1d_axi.arvalid),
-        .m_axi_arready  (l1d_axi.arready),
+        .m_axi_arid         (l1d_axi_arid),
+        .m_axi_araddr       (l1d_axi.araddr),
+        .m_axi_arlen        (l1d_axi.arlen),
+        .m_axi_arvalid      (l1d_axi.arvalid),
+        .m_axi_arready      (l1d_axi.arready),
         // R Channel
-        .m_axi_rdata    (l1d_axi.rdata),
-        .m_axi_rresp    (l1d_axi.rresp),
-        .m_axi_rlast    (l1d_axi.rlast),
-        .m_axi_rvalid   (l1d_axi.rvalid),
-        .m_axi_rready   (l1d_axi.rready),
+        .m_axi_rid          (l1d_axi_rid_q),
+        .m_axi_rdata        (l1d_axi.rdata),
+        .m_axi_rresp        (l1d_axi.rresp),
+        .m_axi_rlast        (l1d_axi.rlast),
+        .m_axi_rvalid       (l1d_axi.rvalid),
+        .m_axi_rready       (l1d_axi.rready),
 
-        .m_axi_awsize   (l1d_axi.awsize),
-        .m_axi_awburst  (l1d_axi.awburst),
-        .m_axi_wstrb    (l1d_axi.wstrb),
-        .m_axi_arsize   (l1d_axi.arsize),
-        .m_axi_arburst  (l1d_axi.arburst)
+        .m_axi_awsize       (l1d_axi.awsize),
+        .m_axi_awburst      (l1d_axi.awburst),
+        .m_axi_wstrb        (l1d_axi.wstrb),
+        .m_axi_arsize       (l1d_axi.arsize),
+        .m_axi_arburst      (l1d_axi.arburst)
     );
 
     // MEM-Stage 64-bit Cache Lane Extraction, NaN-Boxing & Pre-WB Result Mux
