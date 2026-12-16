@@ -1,7 +1,7 @@
 # `.agents/CONTEXT.md` — RISC-V SoC Live Engineering Context & Routing Table
 
 > **Scope:** Designer, Architecture, and EDA Session Context (ICM Layer 1). **Clean-Room DV (`[CLEAN-ROOM-DV-SESSION]`) agents must ignore this file and `.agents/plans/`** and derive testbenches exclusively from `dv_manager.py spec <Module>` and `docs/rtl_docs_db/`.
-> **Last Updated:** 2026-12-14 (`main` — Phase 4A/4B/4C Complete: 4-Wide, 10-Stage OoO `RISCV_Core` + 4-MSHR `L1D_Cache_64` Integrated & Verified 36/36 ISA + 10/10 Random RV32IMFD Co-Sim; Phase 4D Sky130 Leaf Macro Hardening Next)
+> **Last Updated:** 2026-12-15 (`OutOfOrderCore` ready to merge to `main` — Phase 4A/4B/4C Functional Complete + Phase 4D Leaf Timing Closure & SoC-Wide Synchronous Resets Complete; remaining Tier 2 FP macro hardening, core floorplan & Phase 4.5 IPC/Area optimization move to `ipc_opt`)
 
 ---
 
@@ -34,15 +34,15 @@ We are executing a staged single-core progression before scaling to 2-Wide Out-o
 | **Step 2.5 (Phase 2.5 Timing)** | `RISCV_SoC_Top` `100 MHz` timing closure (`L1D` registered `TAG_RESP`, CSR load-use stall, registered `ResultWB`/`fp_ResultWB_final` & `EX→IF` branch redirect, `2500×2400` grouped SRAM floorplan + SDC/pin-order) | **RTL Complete** *(83.4 MHz pre-resizer; Tier 2 signoff deferred)* | `.agents/plans/step2_5_phase2_5_100mhz_timing_closure_plan.md` |
 | **Step 3 (Phase 3 Memory)** | **3A:** Unified PIPT `L2_Cache` (16 KB 4-way, OpenRAM, OBL prefetcher) → **3B:** `Sv32` split I/D-TLB (`Svade`, 32-bit PA subset), Hardware 2-level `Sv32_PTW`, Zero-Synonym VIPT L1 tags | **Complete** | `.agents/plans/step3_phase3_l2_and_sv32_vm_plan.md` |
 | **Step 3.5 (Phase 3.5 DV Refactor)** | **3.5A:** Formal expansion (`CLINT_AXI`, `Timer_AXI`, `CSR_File`, `TLB`) + `PLIC_AXI` C++ retirement → **3.5B:** `verif/common/` v2 (`Axi4Master`, fault-injecting `Axi4Slave`) + lean cache/PTW C++ refactor + slim `verilator-dv` → **3.5C:** `cocotb` runner + `UART_AXI`/`SPI_AXI` migration → **3.5D:** `RISCV_Core` simulation-gated RVFI commit port + custom in-repo `RV32IMFD`/`Sv32` ISS Differential Co-Simulation + random `RV32IMFD` generator | **Complete** | `.agents/plans/step3_5_phase3_5_dv_architecture_refactor_plan.md` |
-| **Step 4 (Phase 4 OoO Core)** | **4A (Complete):** `BranchPredictor` + 4 KB 128-bit VIPT `L1I_Cache` + 16e 4-wide `FetchBuffer` → **4B (Complete):** 4-wide `RenameUnit` (80 INT / 64 FP + 4 ckpts) + 64e 9-WB `ROB` + `PRF_INT` (`16R/10W`) + `PRF_FP` (`6R/3W`) + parameterized `IssueQueue` (`20e`/`16e`/`12e`) + `INT_ExecCluster` (`5× ALU` + `4× RV32M`) + `FP_ExecCluster` (`3× ACU` + `2× FMA` + `2× DIV_SQRT`) → **4C (Complete):** 16e Split `LSQ` + 4e Non-Blocking `L1D_Cache_64` MSHRs + 2-bit `arid`/`rid` fabric + `RISCV_Core` 4-wide 10-stage integration (36/36 ISA + 10/10 random co-sim, `24,883`c AMAT = `1.83×` vs `main` Phase 3 `45,443`c) → **4D:** Sky130 Leaf Macro Hardening & Core Floorplan | **In Progress *(4A + 4B + 4C Complete; 4D Next)*** | `.agents/plans/step4_phase4_ooo_superscalar_plan.md` |
-| **Step 4.5 (Phase 4.5 OoO Perf & Timing Opt)** | *Post-4D PD-Guided `IPC × Fmax` Optimization:* **4.5A:** Pure-kernel `mcycle`/`minstret` microbenchmark (`13_perf_kernels.S`) + `scripts/compare_perf.py` → **4.5B:** PD-guided width right-sizing (`5×→3/4× ALU`, `PRF_INT` & CDB port trim) → **4.5C:** Early ALU wakeup & `WB→RR`/`EX→EX` bypass (`3c → 2c/1c`) → **4.5D:** L1D next-line/stride prefetcher + LSQ/EX-branch polish → **4.5E:** Full 4-Tier & Sky130 PPA signoff | **Planned *(Post-4D)*** | `.agents/plans/step4_5_phase4_5_ooo_perf_and_timing_opt_plan.md` |
+| **Step 4 (Phase 4 OoO Core)** | **4A–4C (Complete):** 4-wide, 10-stage OoO `RISCV_Core` (`BranchPredictor` + 4 KB 128b `L1I_Cache` + `FetchBuffer` + `RenameUnit` + 64e `ROB` + `PRF_INT`/`PRF_FP` + 3× `IssueQueue` + `INT_ExecCluster`/`FP_ExecCluster` + Split `LSQ` + 4-MSHR `L1D_Cache_64`; 36/36 ISA + 10/10 random co-sim, `1.83×` AMAT / `3.23×` random speedup) → **4D (RTL Timing Closure Complete; Macro Signoff & Floorplan → `ipc_opt`):** Closed all 4 leaf RTL bottlenecks to `>= 100 MHz` R2R (`IssueQueue`, `LSQ`, `BranchPredictor`, `L1D_Cache_64`), converted entire SoC to synchronous resets, hardened `RV32M` (`130.5 MHz` Tier 2 GDSII PASS) | **Functional + RTL Timing Complete** *(merge `OutOfOrderCore` → `main`; remaining 4D PD/4.5 → `ipc_opt`)* | `.agents/plans/step4_phase4_ooo_superscalar_plan.md`, `.agents/plans/step4d_phase4d_100mhz_timing_closure_plan.md` |
+| **Step 4.5 (Phase 4.5 OoO Perf & Timing Opt)** | *Active Next on `ipc_opt` Branch:* Finish Tier 2 FP macro signoff (`ACU`/`FMA`/`DIV_SQRT` w/ sync reset + hold/antenna tuning) & core floorplan → **4.5A:** Pure-kernel `mcycle`/`minstret` microbenchmark (`13_perf_kernels.S`) + `scripts/compare_perf.py` → **4.5B:** PD-guided width right-sizing (`5×→3/4× ALU`, `PRF_INT` `16R/10W` & CDB port trim) → **4.5C:** Early ALU wakeup & `WB→RR`/`EX→EX` bypass (`3c → 2c/1c`) → **4.5D:** L1D next-line/stride prefetcher + LSQ/EX-branch polish → **4.5E:** Full 4-Tier & Sky130 PPA signoff | **Next *(on `ipc_opt`)*** | `.agents/plans/step4_5_phase4_5_ooo_perf_and_timing_opt_plan.md` |
 | **Step 5 (Phase 5 SMT)** | 2-way SMT on OoO core (`ICOUNT` fetch, dual-hart RAT/ROB/CSR/IRQs, hart-tagged shared 96e PRF/IQ/LSQ/TLB, 2-hart `CLINT`/`PLIC`, hardened `RISCV_Core_Tile` macro) | **Planned** | `.agents/plans/step5_phase5_smt_multithreading_plan.md` |
 | **Step 6 (Phase 6 Multi-Core & I/O)** | **6A:** Parameterized Dual/Quad-Core (`NUM_CORES=2..4`), Private L2 + Scalable 64 KB→128 KB+ Shared L3 Directory (MESI, back-inval, `RV32A`, reserved HTM hooks) → **6B:** Best-Effort HTM (`TSTART`/`TCOMMIT`/`TABORT`/`TTEST`) → **6C:** HyperRAM/PSRAM (12p DDR), 10/100 RMII Ethernet MAC, USB 2.0 ULPI Host (HIDs), APB bridge, 32-src/MSI `PLIC_AXI` | **Planned** | `.agents/plans/step6_phase6_multicore_l3_htm_io_plan.md` |
 | **Step 7 (Phase 7 Hybrid GPU)** | On-Die Hybrid GPU on Shared L3: **7A:** Command Ring DMA + Fixed-Function 2D Blitter/Compositor + Parallel RGB/DPI Scanout (non-allocating L3 DMA) → **7B:** Compact 4-lane SIMD/SIMT Micro-Shader (`FP32-lite`/`INT32`) + 8 KB OpenRAM Tile SRAM | **Planned** | `.agents/plans/step7_phase7_hybrid_gpu_plan.md` |
 | **Step 8 (Phase 8 Verilator OS)** | No-FPGA Verilator Emulation Ladder (`RISCV_SoC_sim.cpp` + C++ HyperRAM/SDL2-DPI/ULPI-HID/RMII-TAP/PTY wrappers + `--savable` checkpointing): **8A:** Bare-Metal GUI/HID Demo → **8B:** `xv6` RV32 SMP → **8C:** Full Linux (OpenSBI + Kernel + BusyBox) | **Planned** | `.agents/plans/step8_phase8_verilator_os_emulation_plan.md` |
 
 * **Explicitly Deferred to Phase 4 (OoO):** Enhanced branch prediction (BTB/Gshare/RAS), non-blocking cache MSHRs, and deep tuning of `RegFile`/`FP_RegFile`/`HazardUnit` (all replaced by PRF/RAT/ROB/LSQ).
-* **Branch Hygiene:** `main` is the single source of truth; `riscv_singlecore_pd_test` is fully superseded (its `88x64` L1D Tag SRAM is merged into `main` without duplicated `rtl/PD/` files).
+* **Branch Hygiene:** `OutOfOrderCore` is ready to merge into `main`; Phase 4D macro signoff/floorplan and Phase 4.5 IPC/area optimizations continue on the `ipc_opt` branch. `riscv_singlecore_pd_test` is fully superseded.
 
 ---
 
@@ -69,6 +69,28 @@ We are executing a staged single-core progression before scaling to 2-Wide Out-o
 ---
 
 ## 3. Verified Sky130 Silicon Baseline (`100 MHz` Target @ `nom_tt_025C_1v80`)
+
+### Phase 4D OoO Leaf & Compute Macro Baseline (Dec 2026)
+
+| Block | Flow Stage | Stdcells | Stdcell Area | `r2r` Slack (Fmax) | Overall WNS (Fmax) | Notes |
+| :--- | :--- | ---: | ---: | :---: | :---: | :--- |
+| **`RV32M`** | **Tier 2 Full GDSII** | `9,723` | `98.0k µm²` | **`+2.34 ns` (`130.5 MHz`)** | **`+0.50 ns` (`105.2 MHz`)** | 9-corner DRC/LVS/Antenna/Hold **PASS** (`p4d_leaf_t2`) |
+| **`ACU_Core`** | Tier 2 Full GDSII | `11,227` | `94.2k µm²` | **`+4.27 ns` (`174.4 MHz`)** | **`0.00 ns` (`100+ MHz`)** | DRC/LVS PASS, `0` R2R hold; re-run w/ sync reset + antenna on `ipc_opt` |
+| **`FMA_Core`** | Tier 2 Full GDSII | `50,316` | `386.9k µm²` | **`+0.61 ns` (`106.5 MHz`)** | **`0.00 ns` (`100+ MHz`)** | DRC/LVS/Ant PASS, `0` R2R hold; re-run w/ hold margin on `ipc_opt` |
+| **`DIV_SQRT_Core`** | Tier 2 Full GDSII | `9,554` | `79.5k µm²` | **`+3.44 ns` (`152.3 MHz`)** | **`0.00 ns` (`100+ MHz`)** | DRC/LVS/Ant PASS, `0` R2R hold; re-run w/ sync reset on `ipc_opt` |
+| **`L1D_Cache_64`** *(4-MSHR)* | Mid-PnR + CTS | `16,215` | `197.9k µm²` | **`+0.96 ns` (`110.6 MHz`)** | **`+0.96 ns` (`110.6 MHz`)** | `p4d_l1d_opt2` (`TAG_RESP` + `MISS_ALLOC` + `SNOOP_INVAL` + `data_dout_q`) |
+| **`L1I_Cache`** *(4 KB 128b)* | Mid-PnR + CTS | `21,503` | `265.0k µm²` | **`+6.37 ns` (`275.6 MHz`)** | `-0.84 ns` (`reg2out` only) | `4× sram_sp_64x128_wm` |
+| **`FetchBuffer`** | Mid-PnR + CTS | `13,757` | `161.5k µm²` | **`+6.45 ns` (`281.9 MHz`)** | **`+2.57 ns` (`134.6 MHz`)** | **PASS** |
+| **`BranchPredictor`** | Mid-PnR + CTS | `26,267` | `313.7k µm²` | **`0` R2R viol (`>100 MHz`)** | `-0.96 ns` (`+0.28 ns` Pre-PnR) | `p4d_bp_opt2` (`sram_sp_112x64_wm2` + pre-reg shadow tags) |
+| **`RenameUnit`** | Mid-PnR + CTS | `30,773` | `355.6k µm²` | `+1.15 ns` (`in2reg`) | `-1.94 ns` (`in2out` only) | 4-wide RAT + 4 checkpoints |
+| **`IssueQueue`** *(20e/5I)* | Mid-PnR + CTS | `32,923` | `336.8k µm²` | **`+0.13 ns` (`101.3 MHz`)** | `-5.20 ns` *(fixed `flush_all`)* | `p4d_iq_opt`: reg wakeup + parallel home-port select (`-8.94 → +0.13 ns` R2R) |
+| **`ROB`** *(64e/9-WB)* | Mid-PnR + CTS | `58,452` | `646.0k µm²` | **`+0.89 ns` (`109.8 MHz`)** | `-2.19 ns` (`reg2out` only) | `0` R2R violations |
+| **`PRF_INT`** *(80×32, 16R/10W)* | Mid-PnR + CTS | `80,395` | `997.2k µm²` | **`+8.74 ns` (`795.4 MHz`)** | `-0.82 ns` (`in2out` only) | Top area-reduction target for Phase 4.5B (`16R/10W → 10R/6W` or `12R/7W`) |
+| **`PRF_FP`** *(64×64, 6R/3W)* | Mid-PnR + CTS | `32,739` | `425.2k µm²` | — | **`+1.56 ns` (`118.5 MHz`)** | **PASS** |
+| **`LSQ`** *(8 LQ + 8 SQ)* | Mid-PnR + CTS | `19,414` | `214.4k µm²` | **`+0.17 ns` (`101.7 MHz`)** | `-5.47 ns` (`reg2out`) | `p4d_lsq_opt`: fixed-index CAM + 3b slot idx (`-23.2%` cells, `-1.79 → +0.17 ns` R2R) |
+| **`INT_ExecCluster`** | Mid-PnR + CTS | `47,219` | `473.8k µm²` | **`+0.00 ns` (`100.0 MHz`)** | **`+0.00 ns` (`100.0 MHz`)** | **PASS** (`5× ALU + 4× RV32M`) |
+
+### Phase 0–3 Reference Baseline
 
 | Block | Flow Stage | Runtime | Stdcell Area | Macro Area | `r2r` Slack (Fmax) | Overall WNS (Fmax) |
 | :--- | :--- | :---: | ---: | ---: | :---: | :---: |

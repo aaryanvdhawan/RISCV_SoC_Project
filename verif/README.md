@@ -44,9 +44,9 @@ Every unit testbench (`verif/<Stage>/<Module>/<Module>_tb.cpp`) follows a decoup
 
 | Tier | Runner / Location | Verified Modules & Capabilities |
 | :--- | :--- | :--- |
-| **Tier 1: Formal (`sby` + `z3`)** | `./flow.py sby` (`verif/formal/<Module>/`) | **7 suites:** `AXI_Interconnect`, `PLIC_AXI`, `GPIO_AXI`, `CLINT_AXI`, `Timer_AXI`, `CSR_File`, `TLB` (exhaustive `bmc` + `prove` + `cover`; runs locally outside sandbox) |
-| **Tier 2: System Sim + ISS Co-Sim** | `./flow.py sys-sim --cosim` (`verif/System/`) | Full `RISCV_SoC_Top` lockstep verification against `rv32_iss.hpp` (`RV32IMFD` + `Sv32` PTW + volatile MMIO/CSR & async IRQ sync): **33/33 PASS** on `tests/isa/*.S` (`fast`/`slow_wr`/`rand_bp`) + **10/10 PASS** (`>= 50,000` retired insns) via `tests/gen_random_rv32.py` |
-| **Tier 3: Lean Unit C++ DV** | `dv_manager.py` (`verif/<Stage>/<Module>/`) | **9 units** (10-seed PASS): `ACU_Core`, `DIV_SQRT_Core`, `FMA_Core`, `FPU`, `RV32M`, `L1I_Cache`, `L1D_Cache_64`, `L2_Cache`, `Sv32_PTW` |
+| **Tier 1: Formal (`sby` + `z3`/`bitwuzla`)** | `./flow.py sby` (`verif/formal/<Module>/`) | **13 suites:** `AXI_Interconnect`, `PLIC_AXI`, `GPIO_AXI`, `CLINT_AXI`, `Timer_AXI`, `CSR_File`, `TLB`, `FetchBuffer`, `BranchPredictor`, `RenameUnit`, `ROB`, `IssueQueue`, `LSQ` (exhaustive `bmc` + `prove` + `cover`; runs locally outside sandbox) |
+| **Tier 2: System Sim + ISS Co-Sim** | `./flow.py sys-sim --cosim` (`verif/System/`) | Full `RISCV_SoC_Top` 4-wide RVFI (`RVFI_NRET = 4`) lockstep verification against `rv32_iss.hpp` (`RV32IMFD` + `Sv32` PTW + volatile MMIO/CSR & async IRQ sync): **36/36 PASS** on `tests/isa/01`–`12_ooo_hazards.S` (`fast`/`slow_wr`/`rand_bp`) + **10/10 PASS** (`>= 51,000` retired insns) via `tests/gen_random_rv32.py` |
+| **Tier 3: Lean Unit C++ DV** | `dv_manager.py` (`verif/<Stage>/<Module>/`) | **13 units** (10-seed PASS): `ACU_Core`, `DIV_SQRT_Core`, `FMA_Core`, `FPU`, `RV32M`, `INT_ExecCluster`, `FP_ExecCluster`, `PRF_INT`, `PRF_FP`, `L1I_Cache`, `L1D_Cache_64`, `L2_Cache`, `Sv32_PTW` |
 | **Tier 4: Python `cocotb`** | `./flow.py cocotb` (`verif/cocotb/`) | **2 suites:** `UART_AXI` (6/6) and `SPI_AXI` (5/5) via Verilator + `cocotbext-axi` + per-cycle `Axi4ProtocolMonitor` (auto-uses git-ignored `.venv-cocotb/`) |
 
 ---
@@ -125,17 +125,17 @@ python3 .agents/skills/verilator-dv/scripts/dv_manager.py coverage --holes
 # 1. RTL lint (zero errors; verifies synthesis port list without -DSIMULATION)
 ./flow.py verilator lint
 
-# 2. Tier 2: Lockstep ISS co-sim on all 11 ISA tests (33 runs) + 10 random RV32IMFD programs
+# 2. Tier 2: Lockstep ISS co-sim on all 12 ISA tests (36 runs) + 10 random RV32IMFD programs
 ./flow.py sys-sim --cosim --all-modes
 ./flow.py sys-sim --cosim --random 10 --max-cycles 200000
 
-# 3. Tier 3: 10-seed black-box unit C++ DV regression across all 9 datapath/cache/PTW units
+# 3. Tier 3: 10-seed black-box unit C++ DV regression across all 13 datapath/PRF/cache/PTW units
 python3 .agents/skills/verilator-dv/scripts/dv_manager.py regress --all --num-seeds 10 --vcd-on-fail
 
 # 4. Tier 4: Python cocotb peripheral verification (UART_AXI + SPI_AXI)
 ./flow.py cocotb
 
-# 5. Tier 1 (locally outside sandbox): SymbiYosys formal verification (all 7 suites)
+# 5. Tier 1 (locally outside sandbox): SymbiYosys formal verification (all 13 suites)
 ./flow.py sby
 ```
 

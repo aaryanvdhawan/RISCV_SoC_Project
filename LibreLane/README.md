@@ -4,27 +4,40 @@ Per-module RTL-to-GDSII runs (Yosys / OpenROAD via LibreLane) targeting the **Sk
 
 ## Layout
 
-`LibreLane/<Module>/{test_run,run}/` holds the generated `config.yaml`, synthesis, PnR and signoff output. Runs exist for `ALU`, `FPU`, `FP_RegFile`, `RegFile`, `RV32M`, `L1I_Cache`(`_PD`), `L1D_Cache_64`(`_PD`), and `RISCV_SoC_Top`(`_PD`). Directories are produced by the flow, not hand-written.
+`LibreLane/<Module>/{test_run,run}/` holds the generated `config.yaml`, synthesis, PnR, and signoff outputs (`test_run/` is git-ignored; `run/` holds promoted production signoff runs). Custom SDC and pin-order constraints live in `LibreLane/constraints/`.
 
 ## Running
 
 ```bash
-./flow.py rtl/Execute/ALU.sv --test --synth --no-clock          # synthesis-only test run
-./flow.py rtl/Execute/RV32M.sv rtl/Execute/SRT_Radix4_Divider.sv -m RV32M --prod --full --clock clk
-./scripts/run_librelane.py --sky130-sram ...                    # bind real OpenRAM macros (see ../OpenRAM)
+# Single module: Tier 1 (fast Mid-PnR + CTS estimate) or Tier 2 (full 9-corner RTL-to-GDSII)
+./flow.py librelane L1D_Cache_64 --tier1 --sky130-sram --tag p4d_l1d
+./flow.py librelane RV32M --tier2 --prod --tag p4d_rv32m
+
+# Parallel batch PPA across Phase 4 modules or leaf macros
+./flow.py batch --preset phase4 --tier1 -j 4 --tag p4d_tier1
+./flow.py batch ACU_Core FMA_Core DIV_SQRT_Core RV32M --tier2 --test -j 2 --tag p4d_leaf_t2
 ```
 
 `--test` writes to `test_run/`, `--prod` to `run/`. Full option list: [`scripts/README.md`](../scripts/README.md).
 
-## Verified Sky130 Baseline (100 MHz target @ `nom_tt_025C_1v80`)
+## Verified Sky130 Phase 4D Baseline (`100 MHz` Target @ `nom_tt_025C_1v80`)
 
-| Block | Flow stage | Stdcell area | Macro area | Overall WNS (Fmax) |
-| :--- | :--- | ---: | ---: | :--- |
-| `FPU` | Full GDSII | 582.8k µm² | — | +0.55 ns (105.8 MHz) |
-| `ALU` | Pre-PnR STA | 8.4k µm² | — | +1.33 ns (115.4 MHz) |
-| `RV32M` | Mid-PnR + CTS | 106.5k µm² | — | −0.08 ns (99.2 MHz, w/ 4 ns ext I/O) |
-| `L1I_Cache` | Mid-PnR + CTS | 79.5k µm² | 128.2k µm² (2) | +0.81 ns (108.8 MHz) |
-| `L1D_Cache_64` | Mid-PnR + CTS | 87.9k µm² | 869.3k µm² (5) | −1.68 ns (85.6 MHz) |
-| `RISCV_SoC_Top` | Mid-PnR + CTS | 1.118 mm² | 0.997 mm² (7) | −4.57 ns (68.6 MHz), 4.20 mm² die |
+| Block | Flow Stage | Stdcells | Stdcell Area | `r2r` Slack (Fmax) | Overall WNS (Fmax) |
+| :--- | :--- | ---: | ---: | :---: | :---: |
+| **`RV32M`** | **Tier 2 Full GDSII** | 9,723 | 98.0k µm² | **+2.34 ns (130.5 MHz)** | **+0.50 ns (105.2 MHz)** *(9-corner PASS)* |
+| **`ACU_Core`** | Tier 2 Full GDSII | 11,227 | 94.2k µm² | **+4.27 ns (174.4 MHz)** | **0.00 ns (100+ MHz)** *(DRC/LVS PASS)* |
+| **`FMA_Core`** | Tier 2 Full GDSII | 50,316 | 386.9k µm² | **+0.61 ns (106.5 MHz)** | **0.00 ns (100+ MHz)** *(DRC/LVS/Ant PASS)* |
+| **`DIV_SQRT_Core`** | Tier 2 Full GDSII | 9,554 | 79.5k µm² | **+3.44 ns (152.3 MHz)** | **0.00 ns (100+ MHz)** *(DRC/LVS/Ant PASS)* |
+| **`L1D_Cache_64`** *(4-MSHR)* | Mid-PnR + CTS | 16,215 | 197.9k µm² | **+0.96 ns (110.6 MHz)** | **+0.96 ns (110.6 MHz)** *(PASS)* |
+| **`L1I_Cache`** *(4 KB 128b)* | Mid-PnR + CTS | 21,503 | 265.0k µm² | **+6.37 ns (275.6 MHz)** | −0.84 ns (`reg2out` only) |
+| **`L2_Cache`** *(16 KB PIPT)* | Mid-PnR + CTS | — | 378.5k µm² | **+3.16 ns (146.1 MHz)** | **+2.63 ns (135.6 MHz)** *(9 OpenRAMs)* |
+| **`FetchBuffer`** | Mid-PnR + CTS | 13,757 | 161.5k µm² | **+6.45 ns (281.9 MHz)** | **+2.57 ns (134.6 MHz)** *(PASS)* |
+| **`BranchPredictor`** | Mid-PnR + CTS | 26,267 | 313.7k µm² | **0 R2R viol (>100 MHz)** | −0.96 ns (`+0.28 ns` Pre-PnR) |
+| **`IssueQueue`** *(20e/5I)* | Mid-PnR + CTS | 32,923 | 336.8k µm² | **+0.13 ns (101.3 MHz)** | `in2out` `flush_all` fixed |
+| **`ROB`** *(64e/9-WB)* | Mid-PnR + CTS | 58,452 | 646.0k µm² | **+0.89 ns (109.8 MHz)** | −2.19 ns (`reg2out` only) |
+| **`PRF_INT`** *(80×32, 16R/10W)* | Mid-PnR + CTS | 80,395 | 997.2k µm² | **+8.74 ns (795.4 MHz)** | −0.82 ns (`in2out` only; trim on `ipc_opt`) |
+| **`PRF_FP`** *(64×64, 6R/3W)* | Mid-PnR + CTS | 32,739 | 425.2k µm² | — | **+1.56 ns (118.5 MHz)** *(PASS)* |
+| **`LSQ`** *(8 LQ + 8 SQ)* | Mid-PnR + CTS | 19,414 | 214.4k µm² | **+0.17 ns (101.7 MHz)** | −5.47 ns (`reg2out`) |
+| **`INT_ExecCluster`** | Mid-PnR + CTS | 47,219 | 473.8k µm² | **+0.00 ns (100.0 MHz)** | **+0.00 ns (100.0 MHz)** *(PASS)* |
 
-Remaining sub-100 MHz paths on `RISCV_SoC_Top`: the D-cache tag SRAM → `dcache_stall` → `stall_IF` → `next_pc_IF` → I-cache tag path (−4.57 ns), and `fma_inst.b_norm_q → mul_row_c` (−1.77 ns pre-resizer; closes post-CTS resizing). For live numbers see [`.agents/CONTEXT.md`](../.agents/CONTEXT.md).
+For full historical baselines and the Phase 4D/4.5 hardening plan, see [`.agents/CONTEXT.md`](../.agents/CONTEXT.md) and [`.agents/plans/step4d_phase4d_100mhz_timing_closure_plan.md`](../.agents/plans/step4d_phase4d_100mhz_timing_closure_plan.md).
