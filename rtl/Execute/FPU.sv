@@ -135,7 +135,7 @@ module FPU
     end
 
     // Sequential State Transitions & Control Registers (async reset on control/output FFs only)
-    always_ff @(posedge clk or posedge reset) begin
+    always_ff @(posedge clk) begin
         if (reset) begin
             State          <= IDLE;
             active_core    <= 2'b00;

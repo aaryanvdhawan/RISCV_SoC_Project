@@ -188,6 +188,16 @@ module BranchPredictor #(
         if (BTB_SRAM_EN) begin : gen_btb_sram
             // 112-bit OpenRAM macro: {way1[55:0], way0[55:0]}
             // Each 56-bit entry: {tag[21:0], target[29:0], offset[1:0], type[1:0]}
+            // Timing Closure Architecture (100+ MHz Sky130):
+            //   OpenRAM `sky130_sram_896b_1rw_112x64` launches `dout0` on `negedge clk`
+            //   (~6.46 ns). Keeping {tag, offset, type} in a compact posedge FF shadow
+            //   array moves 22-bit tag compare, Gshare, RAS, and update-way hit checks
+            //   onto the full 10 ns posedge cycle, leaving only a 2:1 target mux (~0.6 ns)
+            //   after `sram_dout` and zero `negedge -> posedge` R2R paths.
+            logic [BTB_TAG_W-1:0] s_btb_tag    [0:BTB_WAYS-1][0:BTB_SETS-1];
+            logic [1:0]           s_btb_offset [0:BTB_WAYS-1][0:BTB_SETS-1];
+            logic [1:0]           s_btb_type   [0:BTB_WAYS-1][0:BTB_SETS-1];
+
             wire [55:0]  upd_entry_56 = {u_btb_tag, upd_target[31:2], u_offset, upd_br_type};
             wire         sram_wr_en   = !reset && btb_do_alloc;
             wire         sram_cs_n    = reset;
@@ -209,6 +219,10 @@ module BranchPredictor #(
 
             logic       btb_rd_valid_q;
             logic [5:0] btb_rd_idx_q;
+            logic [BTB_TAG_W-1:0] f_w0_tag_q, f_w1_tag_q;
+            logic [1:0]           f_w0_off_q, f_w1_off_q;
+            logic [1:0]           f_w0_type_q, f_w1_type_q;
+
             always_ff @(posedge clk) begin
                 if (reset) begin
                     btb_rd_valid_q <= 1'b0;
@@ -221,17 +235,45 @@ module BranchPredictor #(
                 end
             end
 
-            assign btb_f_data_valid = btb_rd_valid_q && (btb_rd_idx_q == f_btb_idx);
-            assign {f_w0_tag, f_w0_tgt, f_w0_off, f_w0_type} = sram_dout[55:0];
-            assign {f_w1_tag, f_w1_tgt, f_w1_off, f_w1_type} = sram_dout[111:56];
+            always_ff @(posedge clk) begin
+                if (sram_wr_en) begin
+                    s_btb_tag[u_alloc_way][u_btb_idx]    <= u_btb_tag;
+                    s_btb_offset[u_alloc_way][u_btb_idx] <= u_offset;
+                    s_btb_type[u_alloc_way][u_btb_idx]   <= upd_br_type;
+                end else if (!reset) begin
+                    // Pre-read shadow tags on fetch_next_pc[9:4] in lockstep with u_btb_sram,
+                    // eliminating the 64:1 mux from the fetch_pc -> pred_target critical path.
+                    f_w0_tag_q  <= s_btb_tag[0][fetch_next_pc[9:4]];
+                    f_w0_off_q  <= s_btb_offset[0][fetch_next_pc[9:4]];
+                    f_w0_type_q <= s_btb_type[0][fetch_next_pc[9:4]];
+                    f_w1_tag_q  <= s_btb_tag[1][fetch_next_pc[9:4]];
+                    f_w1_off_q  <= s_btb_offset[1][fetch_next_pc[9:4]];
+                    f_w1_type_q <= s_btb_type[1][fetch_next_pc[9:4]];
+                end
+            end
 
-            // Opportunistic hit check when SRAM output already holds u_btb_idx;
-            // otherwise u_alloc_way selects an invalid way or PLRU victim.
+            assign btb_f_data_valid = btb_rd_valid_q && (btb_rd_idx_q == f_btb_idx);
+            assign f_w0_tag  = f_w0_tag_q;
+            assign f_w0_off  = f_w0_off_q;
+            assign f_w0_type = f_w0_type_q;
+            assign f_w0_tgt  = sram_dout[33:4];
+
+            assign f_w1_tag  = f_w1_tag_q;
+            assign f_w1_off  = f_w1_off_q;
+            assign f_w1_type = f_w1_type_q;
+            assign f_w1_tgt  = sram_dout[89:60];
+
+            // Opportunistic update hit check using pre-registered posedge tags
+            // (eliminates a second 64:1 read mux and keeps zero SRAM feedback)
             wire u_sram_match = btb_rd_valid_q && (btb_rd_idx_q == u_btb_idx);
             assign u_hit_w0 = u_sram_match && btb_valid[0][u_btb_idx] &&
-                              (f_w0_tag == u_btb_tag) && (f_w0_off == u_offset);
+                              (f_w0_tag_q == u_btb_tag) && (f_w0_off_q == u_offset);
             assign u_hit_w1 = u_sram_match && btb_valid[1][u_btb_idx] &&
-                              (f_w1_tag == u_btb_tag) && (f_w1_off == u_offset);
+                              (f_w1_tag_q == u_btb_tag) && (f_w1_off_q == u_offset);
+
+            logic _unused_sram_meta;
+            assign _unused_sram_meta = &{1'b0, sram_dout[55:34], sram_dout[3:0],
+                                         sram_dout[111:90], sram_dout[59:56]};
         end else begin : gen_btb_ff
             logic [BTB_TAG_W-1:0] btb_tag    [0:BTB_WAYS-1][0:BTB_SETS-1];
             logic [1:0]           btb_offset [0:BTB_WAYS-1][0:BTB_SETS-1];

@@ -325,45 +325,71 @@ module LSQ #(
     // ------------------------------------------------------------------------
     // 7. Store-to-Load Forwarding CAM & Safe-Load Check (Per LQ Entry)
     // ------------------------------------------------------------------------
+    // Timing Closure Architecture (100+ MHz Sky130):
+    //   - Evaluates PA/mask overlap across all fixed (l, s) pairs in parallel
+    //     (zero dynamic sq_head_q rotation muxes on 29-bit PA or 64-bit data).
+    //   - Rotates only 1-bit flags into age order to find the youngest matching
+    //     older store and outputs a 3-bit `lq_sq_fwd_slot[l]` index (not 64-bit
+    //     data), eliminating 8x8x64-bit mux trees from the CAM.
     logic [LQ_DEPTH-1:0] lq_older_st_unresolved;
     logic [LQ_DEPTH-1:0] lq_sq_fwd_full;
     logic [LQ_DEPTH-1:0] lq_sq_fwd_partial;
-    logic [63:0]         lq_sq_fwd_data [0:LQ_DEPTH-1];
+    logic [SQ_IDX_W-1:0] lq_sq_fwd_slot [0:LQ_DEPTH-1];
+
+    // Fixed-index parallel PA & byte-mask overlap matrix
+    logic [SQ_DEPTH-1:0] cam_ov_mat   [0:LQ_DEPTH-1];
+    logic [SQ_DEPTH-1:0] cam_full_mat [0:LQ_DEPTH-1];
+    logic [SQ_DEPTH-1:0] sq_unres_vec;
 
     always_comb begin
-        logic [3:0] l_sq_cnt;
-        logic [2:0] s_slot;
-        logic       hit_any;
-        logic       hit_full;
-        logic [63:0] hit_data;
-        logic       has_unres;
-        logic [7:0] ov_mask;
+        logic [7:0] ov_m;
+        for (int s = 0; s < SQ_DEPTH; s++) begin
+            sq_unres_vec[s] = sq_valid_q[s] && !sq_addr_valid_q[s];
+        end
+        ov_m = 8'h00;
+        for (int l = 0; l < LQ_DEPTH; l++) begin
+            for (int s = 0; s < SQ_DEPTH; s++) begin
+                ov_m = sq_mask_q[s] & lq_mask_q[l];
+                if (sq_valid_q[s] && sq_addr_valid_q[s] && lq_addr_valid_q[l] &&
+                    (sq_pa_q[s][31:3] == lq_pa_q[l][31:3]) && (ov_m != 8'h00)) begin
+                    cam_ov_mat[l][s]   = 1'b1;
+                    cam_full_mat[l][s] = (ov_m == lq_mask_q[l]);
+                end else begin
+                    cam_ov_mat[l][s]   = 1'b0;
+                    cam_full_mat[l][s] = 1'b0;
+                end
+            end
+        end
+    end
 
-        s_slot    = 3'd0;
-        ov_mask   = 8'h00;
+    always_comb begin
+        logic [3:0]          l_sq_cnt;
+        logic [SQ_IDX_W-1:0] s_slot;
+        logic                hit_any;
+        logic                hit_full;
+        logic [SQ_IDX_W-1:0] hit_slot;
+        logic                has_unres;
+
+        s_slot = '0;
         for (int l = 0; l < LQ_DEPTH; l++) begin
             l_sq_cnt  = lq_sq_tail_q[l] - sq_head_q;
             hit_any   = 1'b0;
             hit_full  = 1'b0;
-            hit_data  = 64'b0;
+            hit_slot  = '0;
             has_unres = 1'b0;
 
             // Scan older SQ entries from oldest (a=0) to youngest (a=l_sq_cnt-1)
-            // so the youngest overlapping older store determines full vs partial match.
+            // using 1-bit pre-computed CAM flags only.
             for (int a = 0; a < SQ_DEPTH; a++) begin
                 if (a[3:0] < l_sq_cnt) begin
                     s_slot = sq_head_q[SQ_IDX_W-1:0] + a[SQ_IDX_W-1:0];
-                    if (sq_valid_q[s_slot]) begin
-                        if (!sq_addr_valid_q[s_slot]) begin
-                            has_unres = 1'b1;
-                        end else if (lq_addr_valid_q[l] && (sq_pa_q[s_slot][31:3] == lq_pa_q[l][31:3])) begin
-                            ov_mask = sq_mask_q[s_slot] & lq_mask_q[l];
-                            if (ov_mask != 8'h00) begin
-                                hit_any  = 1'b1;
-                                hit_full = (ov_mask == lq_mask_q[l]);
-                                hit_data = sq_data_q[s_slot];
-                            end
-                        end
+                    if (sq_unres_vec[s_slot]) begin
+                        has_unres = 1'b1;
+                    end
+                    if (cam_ov_mat[l][s_slot]) begin
+                        hit_any  = 1'b1;
+                        hit_full = cam_full_mat[l][s_slot];
+                        hit_slot = s_slot;
                     end
                 end
             end
@@ -371,7 +397,7 @@ module LSQ #(
             lq_older_st_unresolved[l] = has_unres;
             lq_sq_fwd_full[l]         = hit_any && hit_full;
             lq_sq_fwd_partial[l]      = hit_any && !hit_full;
-            lq_sq_fwd_data[l]         = hit_data;
+            lq_sq_fwd_slot[l]         = hit_slot;
         end
     end
 
@@ -549,35 +575,23 @@ module LSQ #(
                                lq_valid_q[dcache_resp_lq_idx] && lq_issued_q[dcache_resp_lq_idx] &&
                                !(br_mispred_fire && ((lq_bmask_q[dcache_resp_lq_idx] & br_bit) != 4'b0000));
 
-    always_comb begin
-        ld_wb_valid    = 1'b0;
-        ld_wb_data     = 64'b0;
-        ld_wb_prd      = 7'd0;
-        ld_wb_rd_we    = 1'b0;
-        ld_wb_rd_is_fp = 1'b0;
-        ld_wb_rob_idx  = 6'd0;
+    wire dcache_ld_wb_go = dcache_ld_resp_live && !dcache_resp_bus_fault;
+    wire [SQ_IDX_W-1:0] fwd_sq_slot = lq_sq_fwd_slot[fwd_sel_idx];
+    wire [LQ_IDX_W-1:0] ld_wb_idx   = dcache_ld_wb_go ? dcache_resp_lq_idx : fwd_sel_idx;
+    wire [63:0]         ld_wb_raw   = dcache_ld_wb_go ? dcache_resp_rdata  : sq_data_q[fwd_sq_slot];
 
-        if (dcache_ld_resp_live && !dcache_resp_bus_fault) begin
-            ld_wb_valid    = 1'b1;
-            ld_wb_data     = extract_load_data(dcache_resp_rdata,
-                                               lq_pa_q[dcache_resp_lq_idx][2:0],
-                                               lq_funct3_q[dcache_resp_lq_idx],
-                                               lq_rd_is_fp_q[dcache_resp_lq_idx]);
-            ld_wb_prd      = lq_prd_q[dcache_resp_lq_idx];
-            ld_wb_rd_we    = lq_rd_we_q[dcache_resp_lq_idx];
-            ld_wb_rd_is_fp = lq_rd_is_fp_q[dcache_resp_lq_idx];
-            ld_wb_rob_idx  = lq_rob_idx_q[dcache_resp_lq_idx];
-        end else if (fwd_sel_valid) begin
-            ld_wb_valid    = 1'b1;
-            ld_wb_data     = extract_load_data(lq_sq_fwd_data[fwd_sel_idx],
-                                               lq_pa_q[fwd_sel_idx][2:0],
-                                               lq_funct3_q[fwd_sel_idx],
-                                               lq_rd_is_fp_q[fwd_sel_idx]);
-            ld_wb_prd      = lq_prd_q[fwd_sel_idx];
-            ld_wb_rd_we    = lq_rd_we_q[fwd_sel_idx];
-            ld_wb_rd_is_fp = lq_rd_is_fp_q[fwd_sel_idx];
-            ld_wb_rob_idx  = lq_rob_idx_q[fwd_sel_idx];
-        end
+    always_comb begin
+        ld_wb_valid    = dcache_ld_wb_go || fwd_sel_valid;
+        ld_wb_data     = ld_wb_valid
+                         ? extract_load_data(ld_wb_raw,
+                                             lq_pa_q[ld_wb_idx][2:0],
+                                             lq_funct3_q[ld_wb_idx],
+                                             lq_rd_is_fp_q[ld_wb_idx])
+                         : 64'b0;
+        ld_wb_prd      = ld_wb_valid ? lq_prd_q[ld_wb_idx]      : 7'd0;
+        ld_wb_rd_we    = ld_wb_valid ? lq_rd_we_q[ld_wb_idx]    : 1'b0;
+        ld_wb_rd_is_fp = ld_wb_valid ? lq_rd_is_fp_q[ld_wb_idx] : 1'b0;
+        ld_wb_rob_idx  = ld_wb_valid ? lq_rob_idx_q[ld_wb_idx]  : 6'd0;
     end
 
     // ROB-head uncacheable MMIO completion strobe (load or store)

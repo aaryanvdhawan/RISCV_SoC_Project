@@ -168,9 +168,10 @@ module L1D_Cache_64 #(
     // ------------------------------------------------------------------------
     typedef enum logic [4:0] {
         IDLE,         // 0: Arbitrates MSHR fill install > parked UC/retry > snoop > new CPU request
-        TAG_CHECK,    // 1: 4-way tag compare + MSHR CAM check (registered Tag SRAM output)
-        TAG_RESP,     // 2: 1-cycle registered hit completion (drives cpu_resp_valid; store writes SRAM)
-        INST_DRAIN,   // 3: FIFO sub-entry drain & store-byte merge for completed MSHR
+        TAG_CHECK,    // 1: 4-way tag compare only (registered Tag SRAM output; minimal half-cycle fanout)
+        TAG_RESP,     // 2: 1-cycle registered hit completion (drives cpu_resp_valid; store/PLRU/dirty update)
+        MISS_ALLOC,   // 3: MSHR CAM secondary-miss merge or primary MSHR allocation (full 10ns posedge cycle)
+        INST_DRAIN,   // 4: FIFO sub-entry drain & store-byte merge for completed MSHR
         INST_TAG_RD,  // 4: Reads Tag SRAM at inst_index_q + pre-latches metadata for victim selection
         INST_DECIDE,  // 5: Selects PLRU victim way; branches to VB_CAP_0 (dirty) or INST_WRITE_0 (clean)
         VB_CAP_0,     // 6: Waits for !vb_busy, reads dirty victim beat 0 from Data SRAM
@@ -178,7 +179,8 @@ module L1D_Cache_64 #(
         VB_COMMIT,    // 8: Captures beat 1 into vb_data[127:64], launches VB FSM, clears victim valid/dirty
         INST_WRITE_0, // 9: Writes mshr_data[63:0] to Data SRAM beat 0 & inst_tag_q to Tag SRAM
         INST_WRITE_1, // 10: Writes mshr_data[127:64] to Data SRAM beat 1, sets valid/dirty/PLRU, frees MSHR
-        SNOOP_CHECK,  // 11: Evaluates snoop tag hit (clean -> clear valid; dirty -> VB_CAP_0)
+        SNOOP_CHECK,  // 12: Evaluates snoop tag hit (clean -> SNOOP_INVAL; dirty -> VB_CAP_0)
+        SNOOP_INVAL,  // 13: Clears clean snoop-hit valid bit on full posedge cycle
         UC_AR_START,  // 12: Uncacheable single-beat AXI AR (guaranteed !mshr_any_active && !vb_busy)
         UC_R_WAIT,    // 13: Uncacheable single-beat AXI R wait
         UC_AW_START,  // 14: Uncacheable single-beat AXI AW (guaranteed !mshr_any_active && !vb_busy)
@@ -249,7 +251,7 @@ module L1D_Cache_64 #(
     logic [REQ_TAG_W-1:0]     req_id_reg;
     logic [WAYS-1:0]          req_valid_q;
     logic [1:0]               hit_way_idx_q;
-    logic [DATA_WIDTH-1:0]    hit_rdata_q;
+    logic [DATA_WIDTH-1:0]    data_dout_q [WAYS];
 
     // Dedicated MSHR Install / Snoop Registers (isolated from parked req_*_reg!)
     mshr_id_t                 inst_mshr_id_q;
@@ -660,20 +662,32 @@ module L1D_Cache_64 #(
                 end
 
                 TAG_CHECK: begin
+                    // Minimal negedge-SRAM half-cycle logic: branch strictly on hit vs miss.
+                    // Dirty/PLRU updates happen in TAG_RESP; MSHR CAM & allocation happen in MISS_ALLOC.
                     if (hit) begin
-                        // Cache Hit (works even with all 4 MSHRs active: hit-under-miss)
-                        if (req_write_en_reg) begin
-                            dirty[hit_way_idx][req_index_reg] <= 1'b1;
-                        end
-                        case (hit_way_idx)
-                            2'd0: begin plru[req_index_reg][0] <= 1'b1; plru[req_index_reg][1] <= 1'b1; end
-                            2'd1: begin plru[req_index_reg][0] <= 1'b1; plru[req_index_reg][1] <= 1'b0; end
-                            2'd2: begin plru[req_index_reg][0] <= 1'b0; plru[req_index_reg][2] <= 1'b1; end
-                            2'd3: begin plru[req_index_reg][0] <= 1'b0; plru[req_index_reg][2] <= 1'b0; end
-                            default: ;
-                        endcase
                         state <= TAG_RESP;
-                    end else if (mshr_match_hit) begin
+                    end else begin
+                        state <= MISS_ALLOC;
+                    end
+                end
+
+                TAG_RESP: begin
+                    // Cache Hit metadata updates on full posedge cycle (using registered hit_way_idx_q)
+                    if (req_write_en_reg) begin
+                        dirty[hit_way_idx_q][req_index_reg] <= 1'b1;
+                    end
+                    case (hit_way_idx_q)
+                        2'd0: begin plru[req_index_reg][0] <= 1'b1; plru[req_index_reg][1] <= 1'b1; end
+                        2'd1: begin plru[req_index_reg][0] <= 1'b1; plru[req_index_reg][1] <= 1'b0; end
+                        2'd2: begin plru[req_index_reg][0] <= 1'b0; plru[req_index_reg][2] <= 1'b1; end
+                        2'd3: begin plru[req_index_reg][0] <= 1'b0; plru[req_index_reg][2] <= 1'b0; end
+                        default: ;
+                    endcase
+                    state <= IDLE;
+                end
+
+                MISS_ALLOC: begin
+                    if (mshr_match_hit) begin
                         // Secondary Miss: merge into matching MSHR if sub-entry queue has space
                         if (mshr_sub_cnt[mshr_match_id] < sub_cnt_t'(MSHR_SUB_DEPTH)) begin
                             mshr_sub_cnt[mshr_match_id] <= mshr_sub_cnt[mshr_match_id] + sub_cnt_t'(1);
@@ -702,10 +716,6 @@ module L1D_Cache_64 #(
                             state            <= IDLE;
                         end
                     end
-                end
-
-                TAG_RESP: begin
-                    state <= IDLE;
                 end
 
                 // DRAIN MERGED MSHR SUB-ENTRIES IN FIFO ORDER (1/CYCLE) & APPLY STORES
@@ -790,19 +800,23 @@ module L1D_Cache_64 #(
                     state                        <= IDLE;
                 end
 
-                // PHASE 6A SNOOP INVALIDATION CHECK
+                // PHASE 6A SNOOP INVALIDATION CHECK (minimal half-cycle cone)
                 SNOOP_CHECK: begin
                     if (snoop_hit) begin
                         if (inst_dirty_q[snoop_hit_way_idx]) begin
                             vb_for_snoop_q <= 1'b1;
                             state          <= VB_CAP_0;
                         end else begin
-                            valid[snoop_hit_way_idx][inst_index_q] <= 1'b0;
-                            state                                  <= IDLE;
+                            state          <= SNOOP_INVAL;
                         end
                     end else begin
                         state <= IDLE;
                     end
+                end
+
+                SNOOP_INVAL: begin
+                    valid[inst_victim_way_q][inst_index_q] <= 1'b0;
+                    state                                  <= IDLE;
                 end
 
                 // UNCACHEABLE MMIO SINGLE-BEAT READ PATH (MSHRs & VB guaranteed idle)
@@ -939,20 +953,20 @@ module L1D_Cache_64 #(
             end
         end
 
-        // TAG_CHECK: capture hit way/data or populate MSHR sub-entry
+        // TAG_CHECK: capture 4-way Data SRAM outputs directly (zero mux logic in negedge half-cycle)
+        // and register hit_way_idx_q (2 FFs only) for 4:1 way-select in TAG_RESP.
         if (state == TAG_CHECK) begin
+            for (int w = 0; w < WAYS; w++) begin
+                data_dout_q[w] <= sram_dout[w];
+            end
             if (hit) begin
                 hit_way_idx_q <= hit_way_idx;
-                if (!req_write_en_reg) begin
-                    case (1'b1)
-                        hit_ways[0]: hit_rdata_q <= sram_dout[0];
-                        hit_ways[1]: hit_rdata_q <= sram_dout[1];
-                        hit_ways[2]: hit_rdata_q <= sram_dout[2];
-                        hit_ways[3]: hit_rdata_q <= sram_dout[3];
-                        default:     hit_rdata_q <= '0;
-                    endcase
-                end
-            end else if (mshr_match_hit) begin
+            end
+        end
+
+        // MISS_ALLOC: populate MSHR sub-entry on full posedge cycle
+        if (state == MISS_ALLOC) begin
+            if (mshr_match_hit) begin
                 if (mshr_sub_cnt[mshr_match_id] < sub_cnt_t'(MSHR_SUB_DEPTH)) begin
                     sub_offset[mshr_match_id][mshr_sub_cnt[mshr_match_id][SUB_PTR_W-1:0]] <= req_offset_reg;
                     sub_write [mshr_match_id][mshr_sub_cnt[mshr_match_id][SUB_PTR_W-1:0]] <= req_write_en_reg;
@@ -983,7 +997,7 @@ module L1D_Cache_64 #(
             inst_evict_tag_q  <= way_tag[inst_victim_way];
         end
 
-        if (state == SNOOP_CHECK && snoop_hit && inst_dirty_q[snoop_hit_way_idx]) begin
+        if (state == SNOOP_CHECK && snoop_hit) begin
             inst_victim_way_q <= snoop_hit_way_idx;
             inst_evict_tag_q  <= inst_tag_q;
         end
@@ -1041,7 +1055,7 @@ module L1D_Cache_64 #(
             cpu_resp_valid     = 1'b1;
             cpu_resp_is_store  = req_write_en_reg;
             cpu_resp_tag       = req_id_reg;
-            cpu_resp_data      = req_write_en_reg ? '0 : hit_rdata_q;
+            cpu_resp_data      = req_write_en_reg ? '0 : data_dout_q[hit_way_idx_q];
             cpu_resp_bus_fault = 1'b0;
         end else if (state == INST_DRAIN) begin
             cpu_resp_valid     = 1'b1;

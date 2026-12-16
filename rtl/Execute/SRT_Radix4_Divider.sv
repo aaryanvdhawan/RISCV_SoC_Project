@@ -28,7 +28,7 @@ module SRT_Radix4_Divider (
     assign abs_dividend = (is_signed && dividend[31]) ? -dividend : dividend;
     assign abs_divisor  = (is_signed && divisor[31])  ? -divisor  : divisor;
 
-    always_ff @(posedge clk or posedge reset) begin
+    always_ff @(posedge clk) begin
         if (reset) begin
             state <= IDLE;
             busy  <= 0;

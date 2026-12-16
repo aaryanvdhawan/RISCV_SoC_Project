@@ -624,7 +624,7 @@ module ACU_Core
     //       Cycle 7 (IDLE):          Present result & flags with done = 1
     // ========================================================================
     // Control & Output Registers (async reset)
-    always_ff @(posedge clk or posedge reset) begin
+    always_ff @(posedge clk) begin
         if (reset) begin
             state          <= IDLE;
             fsm_done_reg   <= 1'b0;

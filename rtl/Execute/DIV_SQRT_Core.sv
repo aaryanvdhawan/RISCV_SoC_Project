@@ -536,7 +536,7 @@ module DIV_SQRT_Core
     logic        fsm_done_reg;
 
     // Control & Output Registers (async reset)
-    always_ff @(posedge clk or posedge reset) begin
+    always_ff @(posedge clk) begin
         if (reset) begin
             state          <= IDLE;
             fsm_done_reg   <= 1'b0;

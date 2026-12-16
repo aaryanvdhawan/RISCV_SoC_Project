@@ -184,116 +184,242 @@ module IssueQueue #(
     end
 
     // ------------------------------------------------------------------------
-    // 4. Age-Ordered Multi-Port Issue Selection with Resource Count Tracking
+    // 4. Parallel Age-Ordered Multi-Port Issue Selection (Registered Wakeup)
     // ------------------------------------------------------------------------
-    logic [DEPTH-1:0] iss_picked_mask;
-    logic [IDX_W-1:0] port_sel_idx [0:ISSUE_W-1];
+    // Timing Closure Architecture (100+ MHz Sky130):
+    //   - Uses registered `src*_rdy_q` (breaking the 10-port combinational
+    //     wakeup_tag -> iss_* path; wakeup updates src*_rdy_q on posedge clk).
+    //   - For ISSUE_W <= 2 (u_iq_fp, u_iq_mem, formal): exact global oldest-first
+    //     using one-hot `oldest_oh` vectors (no 20-deep serial priority chain).
+    //   - For ISSUE_W > 2 (u_iq_int, ISSUE_W=5): disjoint home-port assignment
+    //     (`i % ISSUE_W` when allowed, else lowest allowed port bit) allows all
+    //     ISSUE_W ports to run oldest-first age-matrix selection 100% in parallel
+    //     with zero inter-port collision and zero serial p=0..4 cascade, followed
+    //     by a lightweight per-class `fu_avail_cnt` prefix-count gate.
+    logic [DEPTH-1:0]   base_rdy;
+    always_comb begin
+        for (int i = 0; i < DEPTH; i++) begin
+            base_rdy[i] = valid_q[i] &&
+                          !entry_squashed[i] &&
+                          src1_rdy_q[i] && src2_rdy_q[i] && src3_rdy_q[i] &&
+                          (fu_avail_cnt[fu_class_q[i]*3 +: 3] != 3'd0);
+        end
+    end
+
+    logic [DEPTH-1:0]   iss_picked_mask;
+    logic [DEPTH-1:0]   port_sel_oh    [0:ISSUE_W-1];
     logic [ISSUE_W-1:0] port_sel_valid;
 
-    always_comb begin
-        logic [2:0]       rem_avail [0:3];
-        logic [DEPTH-1:0] picked;
-        logic [DEPTH-1:0] elig;
-        logic [DEPTH-1:0] oldest_oh;
-        logic [IDX_W-1:0] sel_i;
-        logic             found;
-        logic [1:0]       sel_cls;
+    generate
+        if (ISSUE_W <= 2) begin : gen_sel_small
+            always_comb begin
+                logic [2:0]       rem_avail [0:3];
+                logic [DEPTH-1:0] picked;
+                logic [DEPTH-1:0] elig;
+                logic [DEPTH-1:0] oldest_oh;
+                logic             found;
+                logic [1:0]       sel_cls;
 
-        for (int c = 0; c < 4; c++) begin
-            rem_avail[c] = fu_avail_cnt[c*3 +: 3];
-        end
-
-        picked         = '0;
-        elig           = '0;
-        oldest_oh      = '0;
-        sel_i          = '0;
-        found          = 1'b0;
-        sel_cls        = 2'd0;
-        port_sel_valid = '0;
-        for (int p = 0; p < ISSUE_W; p++) begin
-            port_sel_idx[p] = '0;
-        end
-
-        if (!flush_all) begin
-            for (int p = 0; p < ISSUE_W; p++) begin
-                // Determine all ready, unpicked, unsquashed, resource-available candidates for port p
-                for (int i = 0; i < DEPTH; i++) begin
-                    elig[i] = valid_q[i] &&
-                              !entry_squashed[i] &&
-                              !picked[i] &&
-                              src1_rdy_eff[i] && src2_rdy_eff[i] && src3_rdy_eff[i] &&
-                              port_mask_q[i][p] &&
-                              (rem_avail[fu_class_q[i]] != 3'd0);
+                for (int c = 0; c < 4; c++) begin
+                    rem_avail[c] = fu_avail_cnt[c*3 +: 3];
                 end
 
-                // Unique oldest candidate via age matrix: no other eligible entry j is older than i
-                sel_i = '0;
-                found = 1'b0;
-                for (int i = 0; i < DEPTH; i++) begin
-                    oldest_oh[i] = elig[i] && ((elig & older_than[i]) == '0);
-                    if (oldest_oh[i] && !found) begin
-                        sel_i = i[IDX_W-1:0];
-                        found = 1'b1;
+                picked         = '0;
+                elig           = '0;
+                oldest_oh      = '0;
+                found          = 1'b0;
+                sel_cls        = 2'd0;
+                port_sel_valid = '0;
+                for (int p = 0; p < ISSUE_W; p++) begin
+                    port_sel_oh[p] = '0;
+                end
+
+                if (!flush_all) begin
+                    for (int p = 0; p < ISSUE_W; p++) begin
+                        for (int i = 0; i < DEPTH; i++) begin
+                            elig[i] = base_rdy[i] &&
+                                      !picked[i] &&
+                                      port_mask_q[i][p] &&
+                                      (rem_avail[fu_class_q[i]] != 3'd0);
+                        end
+
+                        // Unique oldest candidate via age matrix (guaranteed 1-hot)
+                        sel_cls = 2'd0;
+                        for (int i = 0; i < DEPTH; i++) begin
+                            oldest_oh[i] = elig[i] && ((elig & older_than[i]) == '0);
+                            if (oldest_oh[i]) begin
+                                sel_cls |= fu_class_q[i];
+                            end
+                        end
+                        found = |oldest_oh;
+
+                        if (found) begin
+                            port_sel_valid[p]  = 1'b1;
+                            port_sel_oh[p]     = oldest_oh;
+                            picked             = picked | oldest_oh;
+                            rem_avail[sel_cls] = rem_avail[sel_cls] - 3'd1;
+                        end
                     end
                 end
 
-                if (found) begin
-                    port_sel_valid[p] = 1'b1;
-                    port_sel_idx[p]   = sel_i;
-                    picked[sel_i]     = 1'b1;
-                    sel_cls           = fu_class_q[sel_i];
-                    rem_avail[sel_cls] = rem_avail[sel_cls] - 3'd1;
+                iss_picked_mask = picked;
+            end
+        end else begin : gen_sel_parallel
+            // Disjoint 1-hot home port per entry: home stripe (i % ISSUE_W) if allowed,
+            // otherwise lowest set bit of port_mask_q[i] (handles dedicated Branch/RV32M).
+            logic [ISSUE_W-1:0] home_port_oh [0:DEPTH-1];
+            always_comb begin
+                logic [ISSUE_W-1:0] pm;
+                for (int i = 0; i < DEPTH; i++) begin
+                    pm = port_mask_q[i];
+                    if (pm[i % ISSUE_W]) begin
+                        home_port_oh[i] = ISSUE_W'(1) << (i % ISSUE_W);
+                    end else begin
+                        home_port_oh[i] = pm & (~pm + ISSUE_W'(1));
+                    end
                 end
             end
+
+            // All ISSUE_W ports run oldest-first selection 100% in parallel on disjoint pools
+            logic [DEPTH-1:0]   raw_oh    [0:ISSUE_W-1];
+            logic [ISSUE_W-1:0] raw_valid;
+            logic [1:0]         raw_cls   [0:ISSUE_W-1];
+
+            always_comb begin
+                logic [DEPTH-1:0] pool;
+                logic [DEPTH-1:0] oh;
+                logic [1:0]       cls_or;
+                for (int p = 0; p < ISSUE_W; p++) begin
+                    pool = '0;
+                    for (int i = 0; i < DEPTH; i++) begin
+                        pool[i] = base_rdy[i] && home_port_oh[i][p];
+                    end
+                    oh     = '0;
+                    cls_or = 2'd0;
+                    for (int i = 0; i < DEPTH; i++) begin
+                        oh[i] = pool[i] && ((pool & older_than[i]) == '0);
+                        if (oh[i]) begin
+                            cls_or |= fu_class_q[i];
+                        end
+                    end
+                    raw_oh[p]    = oh;
+                    raw_valid[p] = |oh;
+                    raw_cls[p]   = cls_or;
+                end
+            end
+
+            // Lightweight per-class resource count enforcement across parallel ports
+            always_comb begin
+                logic [2:0]       prior_same;
+                logic [2:0]       avail_c;
+                logic [DEPTH-1:0] picked;
+                picked         = '0;
+                port_sel_valid = '0;
+                for (int p = 0; p < ISSUE_W; p++) begin
+                    port_sel_oh[p] = '0;
+                    prior_same     = 3'd0;
+                    for (int q = 0; q < p; q++) begin
+                        if (raw_valid[q] && (raw_cls[q] == raw_cls[p])) begin
+                            prior_same = prior_same + 3'd1;
+                        end
+                    end
+                    avail_c = fu_avail_cnt[raw_cls[p]*3 +: 3];
+                    if (raw_valid[p] && (prior_same < avail_c)) begin
+                        port_sel_valid[p] = 1'b1;
+                        port_sel_oh[p]    = raw_oh[p];
+                        picked            = picked | raw_oh[p];
+                    end
+                end
+                iss_picked_mask = picked;
+            end
         end
+    endgenerate
 
-        iss_picked_mask = picked;
-    end
-
-    // Drive packed issue port outputs
+    // Drive packed issue port outputs via balanced one-hot OR-reduction
     always_comb begin
-        logic [IDX_W-1:0] idx;
-        logic [3:0]       bm_out;
-        for (int p = 0; p < ISSUE_W; p++) begin
-            idx = port_sel_idx[p];
-            bm_out = br_clear_fire ? (bmask_q[idx] & ~br_bit) : bmask_q[idx];
+        logic [5:0]           o_rob;
+        logic [TAG_W-1:0]     o_prd;
+        logic                 o_rd_we;
+        logic                 o_rd_fp;
+        logic [TAG_W-1:0]     o_s1_tag;
+        logic                 o_s1_fp;
+        logic [TAG_W-1:0]     o_s2_tag;
+        logic                 o_s2_fp;
+        logic [TAG_W-1:0]     o_s3_tag;
+        logic [1:0]           o_fu_cls;
+        logic [3:0]           o_bmask;
+        logic [PAYLOAD_W-1:0] o_payload;
 
-            iss_valid[p]                             = port_sel_valid[p];
-            iss_rob_idx[p*6 +: 6]                    = port_sel_valid[p] ? rob_idx_q[idx]    : 6'd0;
-            iss_prd[p*TAG_W +: TAG_W]                = port_sel_valid[p] ? prd_q[idx]        : '0;
-            iss_rd_we[p]                             = port_sel_valid[p] ? rd_we_q[idx]      : 1'b0;
-            iss_rd_is_fp[p]                          = port_sel_valid[p] ? rd_is_fp_q[idx]   : 1'b0;
-            iss_src1_tag[p*TAG_W +: TAG_W]           = port_sel_valid[p] ? src1_tag_q[idx]   : '0;
-            iss_src1_is_fp[p]                        = port_sel_valid[p] ? src1_is_fp_q[idx] : 1'b0;
-            iss_src2_tag[p*TAG_W +: TAG_W]           = port_sel_valid[p] ? src2_tag_q[idx]   : '0;
-            iss_src2_is_fp[p]                        = port_sel_valid[p] ? src2_is_fp_q[idx] : 1'b0;
-            iss_src3_tag[p*TAG_W +: TAG_W]           = port_sel_valid[p] ? src3_tag_q[idx]   : '0;
-            iss_fu_class[p*2 +: 2]                   = port_sel_valid[p] ? fu_class_q[idx]   : 2'd0;
-            iss_bmask[p*4 +: 4]                      = port_sel_valid[p] ? bm_out            : 4'b0000;
-            iss_payload[p*PAYLOAD_W +: PAYLOAD_W]    = port_sel_valid[p] ? payload_q[idx]    : '0;
+        for (int p = 0; p < ISSUE_W; p++) begin
+            o_rob     = 6'd0;
+            o_prd     = '0;
+            o_rd_we   = 1'b0;
+            o_rd_fp   = 1'b0;
+            o_s1_tag  = '0;
+            o_s1_fp   = 1'b0;
+            o_s2_tag  = '0;
+            o_s2_fp   = 1'b0;
+            o_s3_tag  = '0;
+            o_fu_cls  = 2'd0;
+            o_bmask   = 4'b0000;
+            o_payload = '0;
+
+            for (int i = 0; i < DEPTH; i++) begin
+                if (port_sel_oh[p][i]) begin
+                    o_rob     |= rob_idx_q[i];
+                    o_prd     |= prd_q[i];
+                    o_rd_we   |= rd_we_q[i];
+                    o_rd_fp   |= rd_is_fp_q[i];
+                    o_s1_tag  |= src1_tag_q[i];
+                    o_s1_fp   |= src1_is_fp_q[i];
+                    o_s2_tag  |= src2_tag_q[i];
+                    o_s2_fp   |= src2_is_fp_q[i];
+                    o_s3_tag  |= src3_tag_q[i];
+                    o_fu_cls  |= fu_class_q[i];
+                    o_bmask   |= bmask_q[i];
+                    o_payload |= payload_q[i];
+                end
+            end
+
+            iss_valid[p]                          = !flush_all && port_sel_valid[p];
+            iss_rob_idx[p*6 +: 6]                 = o_rob;
+            iss_prd[p*TAG_W +: TAG_W]             = o_prd;
+            iss_rd_we[p]                          = o_rd_we;
+            iss_rd_is_fp[p]                       = o_rd_fp;
+            iss_src1_tag[p*TAG_W +: TAG_W]        = o_s1_tag;
+            iss_src1_is_fp[p]                     = o_s1_fp;
+            iss_src2_tag[p*TAG_W +: TAG_W]        = o_s2_tag;
+            iss_src2_is_fp[p]                     = o_s2_fp;
+            iss_src3_tag[p*TAG_W +: TAG_W]        = o_s3_tag;
+            iss_fu_class[p*2 +: 2]                = o_fu_cls;
+            iss_bmask[p*4 +: 4]                   = br_clear_fire ? (o_bmask & ~br_bit) : o_bmask;
+            iss_payload[p*PAYLOAD_W +: PAYLOAD_W] = o_payload;
         end
     end
 
     // ------------------------------------------------------------------------
     // 5. Free-Slot Allocation for Up To DISPATCH_W Incoming Lanes
     // ------------------------------------------------------------------------
+    // Dual-ended (bottom-up + top-down) parallel free-slot search halves the
+    // priority-encoder depth from DISPATCH_W to ceil(DISPATCH_W/2).
     wire do_disp = (disp_valid != '0) && disp_ready && !flush_all && !br_mispred_fire;
 
-    logic [IDX_W-1:0]    disp_slot_idx   [0:DISPATCH_W-1];
+    logic [IDX_W-1:0]      disp_slot_idx   [0:DISPATCH_W-1];
     logic [DISPATCH_W-1:0] disp_slot_en;
-    logic [DEPTH-1:0]    disp_alloc_mask;
+    logic [DEPTH-1:0]      disp_alloc_mask;
     logic [DISPATCH_W-1:0] disp_s1_rdy_eff;
     logic [DISPATCH_W-1:0] disp_s2_rdy_eff;
     logic [DISPATCH_W-1:0] disp_s3_rdy_eff;
 
     always_comb begin
-        logic [DEPTH-1:0] taken;
+        logic [DEPTH-1:0] taken_lo, taken_hi;
         logic [IDX_W-1:0] free_i;
         logic             found_f;
         logic             s1_h, s2_h, s3_h;
         logic [TAG_W-1:0] d_s1, d_s2, d_s3;
 
-        taken           = valid_q;
+        taken_lo        = valid_q;
+        taken_hi        = valid_q;
         free_i          = '0;
         found_f         = 1'b0;
         disp_slot_en    = '0;
@@ -305,6 +431,7 @@ module IssueQueue #(
             disp_s3_rdy_eff[k] = 1'b0;
         end
 
+        // Wakeup snoop for incoming dispatch lanes (parallel across k)
         for (int k = 0; k < DISPATCH_W; k++) begin
             d_s1 = disp_src1_tag[k*TAG_W +: TAG_W];
             d_s2 = disp_src2_tag[k*TAG_W +: TAG_W];
@@ -322,21 +449,44 @@ module IssueQueue #(
             disp_s1_rdy_eff[k] = disp_src1_rdy[k] || s1_h;
             disp_s2_rdy_eff[k] = disp_src2_rdy[k] || s2_h;
             disp_s3_rdy_eff[k] = disp_src3_rdy[k] || s3_h;
+        end
 
+        // Even lanes (k=0,2,...) scan bottom-up; odd lanes (k=1,3,...) scan top-down.
+        // Guaranteed disjoint whenever disp_ready == (free_cnt >= DISPATCH_W).
+        for (int k = 0; k < DISPATCH_W; k += 2) begin
             if (do_disp && disp_valid[k]) begin
                 free_i  = '0;
                 found_f = 1'b0;
                 for (int i = 0; i < DEPTH; i++) begin
-                    if (!taken[i] && !found_f) begin
+                    if (!taken_lo[i] && !found_f) begin
                         free_i  = i[IDX_W-1:0];
                         found_f = 1'b1;
                     end
                 end
                 if (found_f) begin
-                    disp_slot_en[k]        = 1'b1;
-                    disp_slot_idx[k]       = free_i;
-                    taken[free_i]          = 1'b1;
-                    disp_alloc_mask[free_i]= 1'b1;
+                    disp_slot_en[k]         = 1'b1;
+                    disp_slot_idx[k]        = free_i;
+                    taken_lo[free_i]        = 1'b1;
+                    disp_alloc_mask[free_i] = 1'b1;
+                end
+            end
+        end
+
+        for (int k = 1; k < DISPATCH_W; k += 2) begin
+            if (do_disp && disp_valid[k]) begin
+                free_i  = '0;
+                found_f = 1'b0;
+                for (int i = DEPTH - 1; i >= 0; i--) begin
+                    if (!taken_hi[i] && !found_f) begin
+                        free_i  = i[IDX_W-1:0];
+                        found_f = 1'b1;
+                    end
+                end
+                if (found_f) begin
+                    disp_slot_en[k]         = 1'b1;
+                    disp_slot_idx[k]        = free_i;
+                    taken_hi[free_i]        = 1'b1;
+                    disp_alloc_mask[free_i] = 1'b1;
                 end
             end
         end
@@ -453,19 +603,25 @@ module IssueQueue #(
                     end
                 end
             end
-            // Distinct slots selected across issue ports
-            if (ISSUE_W >= 2 && port_sel_valid[0] && port_sel_valid[1]) begin
-                assert(port_sel_idx[0] != port_sel_idx[1]);
+            // Distinct slots selected across all issue ports
+            for (int p = 0; p < ISSUE_W; p++) begin
+                for (int q = p + 1; q < ISSUE_W; q++) begin
+                    assert((port_sel_oh[p] & port_sel_oh[q]) == '0);
+                end
             end
-            // Oldest-first guarantee on Port 0
-            if (port_sel_valid[0]) begin
-                for (int j = 0; j < DEPTH; j++) begin
-                    if (valid_q[j] && !entry_squashed[j] &&
-                        src1_rdy_eff[j] && src2_rdy_eff[j] && src3_rdy_eff[j] &&
-                        port_mask_q[j][0] &&
-                        (fu_avail_cnt[fu_class_q[j]*3 +: 3] != 3'd0) &&
-                        (j[IDX_W-1:0] != port_sel_idx[0])) begin
-                        assert(age_q[port_sel_idx[0]][j]);
+            // Oldest-first guarantee on Port 0 (exact global oldest for ISSUE_W <= 2)
+            if (ISSUE_W <= 2 && port_sel_valid[0]) begin
+                for (int i = 0; i < DEPTH; i++) begin
+                    if (port_sel_oh[0][i]) begin
+                        for (int j = 0; j < DEPTH; j++) begin
+                            if (valid_q[j] && !entry_squashed[j] &&
+                                src1_rdy_q[j] && src2_rdy_q[j] && src3_rdy_q[j] &&
+                                port_mask_q[j][0] &&
+                                (fu_avail_cnt[fu_class_q[j]*3 +: 3] != 3'd0) &&
+                                (j != i)) begin
+                                assert(age_q[i][j]);
+                            end
+                        end
                     end
                 end
             end

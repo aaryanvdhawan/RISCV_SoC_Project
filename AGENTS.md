@@ -58,3 +58,5 @@ Whenever a task matches one of the workflows below, **you MUST read the correspo
    - Every Verilator testbench (`<ModuleName>_tb.cpp`) must implement a decoupled **Generator** (reproducible `--seed`), **Driver** (assigning `seq_id`), **Passive Pin-Level Input & Output Monitors** (`const V<Module>_dv* dut` only), and **Checker/Scoreboard**, logging cycle-collapsed activity to `<ModuleName>.trace`.
 3. **Repository-Relative Paths Only**:
    - In all generated documentation, `.trace` headers, and `*_dv_report.md` files, use only paths relative to the git repository root (e.g., `verif/<Stage>/<ModuleName>/<ModuleName>_tb.cpp`, `docs/rtl_docs_db/<Stage>/<ModuleName>.json`). Never write machine-specific absolute paths (`/home/...`).
+4. **Synchronous Resets Across Entire SoC (Mandatory RTL Rule)**:
+   - Every sequential `always_ff` block in `rtl/` MUST use a **synchronous active-high reset** (`always_ff @(posedge clk)` with `if (reset) ...`). Never introduce asynchronous reset edges (`or posedge reset` / `or negedge rst_n`).

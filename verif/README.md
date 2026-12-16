@@ -146,36 +146,36 @@ python3 .agents/skills/verilator-dv/scripts/dv_manager.py regress --all --num-se
 Every `dv_manager.py run` and `regress` merges per-seed event counters into **`verif/coverage_db.json`** and automatically refreshes the tables below. Both **Latest Run** (for immediate coverage-hole detection) and **Lifetime Cumulative** counts (persistent across the project) are tracked.
 
 <!-- COVERAGE:START -->
-*Last Updated:* `2026-12-15 01:41:52 UTC` *(auto-updated by `dv_manager.py` from `verif/coverage_db.json`)*
+*Last Updated:* `2026-12-16 03:41:12 UTC` *(auto-updated by `dv_manager.py` from `verif/coverage_db.json`)*
 
 ### Project-Wide Lifetime Totals
 
 | Metric | Cumulative Lifetime Count |
 | :--- | ---: |
-| **Total Regression Runs** | `114` |
-| **Total Seeds Executed** | `1,004` |
-| **Total Sequences Verified** | `541,549` |
-| **Total Simulation Cycles** | `6,576,168` |
+| **Total Regression Runs** | `124` |
+| **Total Seeds Executed** | `1,095` |
+| **Total Sequences Verified** | `605,002` |
+| **Total Simulation Cycles** | `6,920,323` |
 
 ### Per-Module Coverage & Event Counters
 
 | Stage | Module | Latest Seeds | Latest Bins (Goal Met / Total) | Latest Seqs | Lifetime Seeds | Lifetime Seqs | Lifetime Cycles | Holes |
 | :--- | :--- | :---: | :---: | ---: | ---: | ---: | ---: | :---: |
 | `Commit` | **`ROB`** | `10/10` | `59/59` (100%) | `18,500` | `20` | `36,185` | `36,552` | ✅ `0` |
-| `Execute` | **`ACU_Core`** | `10/10` | `20/20` (100%) | `14,378` | `30` | `43,480` | `113,842` | ✅ `0` |
-| `Execute` | **`DIV_SQRT_Core`** | `10/10` | `17/17` (100%) | `5,615` | `30` | `16,858` | `256,510` | ✅ `0` |
-| `Execute` | **`FMA_Core`** | `10/10` | `19/19` (100%) | `7,513` | `30` | `23,536` | `119,284` | ✅ `0` |
-| `Execute` | **`FPU`** | `10/10` | `12/12` (100%) | `3,134` | `30` | `9,134` | `78,527` | ✅ `0` |
-| `Execute` | **`FP_ExecCluster`** | `10/10` | `111/111` (100%) | `6,107` | `11` | `6,708` | `14,953` | ✅ `0` |
-| `Execute` | **`INT_ExecCluster`** | `10/10` | `69/69` (100%) | `7,186` | `20` | `14,380` | `22,477` | ✅ `0` |
+| `Execute` | **`ACU_Core`** | `10/10` | `20/20` (100%) | `14,124` | `40` | `57,604` | `150,920` | ✅ `0` |
+| `Execute` | **`DIV_SQRT_Core`** | `10/10` | `17/17` (100%) | `5,667` | `40` | `22,525` | `344,191` | ✅ `0` |
+| `Execute` | **`FMA_Core`** | `10/10` | `19/19` (100%) | `7,955` | `40` | `31,491` | `159,803` | ✅ `0` |
+| `Execute` | **`FPU`** | `10/10` | `12/12` (100%) | `3,131` | `40` | `12,265` | `105,259` | ✅ `0` |
+| `Execute` | **`FP_ExecCluster`** | `0/1` | `111/111` (100%) | `726` | `22` | `14,440` | `31,315` | ✅ `0` |
+| `Execute` | **`INT_ExecCluster`** | `10/10` | `69/69` (100%) | `7,110` | `30` | `21,490` | `33,641` | ✅ `0` |
 | `Execute` | **`PRF_FP`** | `10/10` | `42/42` (100%) | `8,488` | `20` | `16,155` | `16,595` | ✅ `0` |
 | `Execute` | **`PRF_INT`** | `10/10` | `134/134` (100%) | `7,333` | `20` | `14,070` | `14,532` | ✅ `0` |
-| `Execute` | **`RV32M`** | `10/10` | `11/11` (100%) | `5,980` | `31` | `18,249` | `122,620` | ✅ `0` |
+| `Execute` | **`RV32M`** | `10/10` | `11/11` (100%) | `5,776` | `41` | `24,025` | `161,410` | ✅ `0` |
 | `Fetch` | **`BranchPredictor`** | `10/10` | `58/58` (100%) | `12,395` | `20` | `24,961` | `25,990` | ✅ `0` |
 | `Fetch` | **`FetchBuffer`** | `1/1` | `67/67` (100%) | `1,398` | `11` | `15,644` | `15,677` | ✅ `0` |
 | `Fetch` | **`L1I_Cache`** | `10/10` | `19/19` (100%) | `3,269` | `174` | `51,769` | `362,203` | ✅ `0` |
 | `Issue` | **`IssueQueue`** | `10/10` | `66/66` (100%) | `8,221` | `20` | `16,429` | `16,652` | ✅ `0` |
-| `Memory` | **`L1D_Cache_64`** | `10/10` | `35/35` (100%) | `5,620` | `197` | `81,944` | `563,381` | ✅ `0` |
+| `Memory` | **`L1D_Cache_64`** | `10/10` | `35/35` (100%) | `6,008` | `217` | `93,902` | `649,210` | ✅ `0` |
 | `Memory` | **`L2_Cache`** | `10/10` | `24/24` (100%) | `2,321` | `51` | `13,491` | `157,128` | ✅ `0` |
 | `Memory` | **`Sv32_PTW`** | `10/10` | `19/19` (100%) | `1,819` | `41` | `8,468` | `89,731` | ✅ `0` |
 | `Memory` | **`TLB`** | `10/10` | `29/29` (100%) | `9,539` | `31` | `31,462` | `32,528` | ✅ `0` |
