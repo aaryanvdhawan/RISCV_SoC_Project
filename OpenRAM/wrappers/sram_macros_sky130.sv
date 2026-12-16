@@ -156,3 +156,32 @@ module sram_sp_88x256_wm4 (
     );
     /* verilator lint_on PINMISSING */
 endmodule
+
+
+module sram_sp_112x64_wm2 (
+    input  logic         clk,
+    input  logic         cs_n,
+    input  logic         we_n,
+    input  logic [1:0]   wmask,
+    input  logic [5:0]   addr,
+    input  logic [111:0] din,
+    output logic [111:0] dout
+);
+    logic [112:0] dout_raw;
+    logic         _unused_spare;
+    assign dout          = dout_raw[111:0];
+    assign _unused_spare = dout_raw[112];
+
+    /* verilator lint_off PINMISSING */
+    sky130_sram_896b_1rw_112x64 u_sram_macro (
+        .clk0       (clk),
+        .csb0       (cs_n),
+        .web0       (we_n),
+        .wmask0     (wmask),
+        .spare_wen0 (1'b0),
+        .addr0      (addr),
+        .din0       ({1'b0, din}),
+        .dout0      (dout_raw)
+    );
+    /* verilator lint_on PINMISSING */
+endmodule

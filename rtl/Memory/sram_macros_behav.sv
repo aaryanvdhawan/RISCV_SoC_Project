@@ -13,6 +13,7 @@
 //   - sram_sp_88x64_wm4  : 64  x 88-bit (704 B)    -> sky130_sram_704b_1rw_88x64
 //   - sram_sp_64x256_wm  : 256 x 64-bit (2 KB)     -> sky130_sram_2kbyte_1rw_64x256
 //   - sram_sp_88x256_wm4 : 256 x 88-bit (2816 B)   -> sky130_sram_2816b_1rw_88x256
+//   - sram_sp_112x64_wm2 : 64  x 112-bit (896 B)   -> sky130_sram_896b_1rw_112x64
 // ============================================================================
 
 module sram_sp_32x128 (
@@ -144,6 +145,35 @@ module sram_sp_88x256_wm4 (
                 for (int w = 0; w < 4; w++) begin
                     if (wmask[w]) begin
                         mem[addr][w*22 +: 22] <= din[w*22 +: 22];
+                    end
+                end
+            end else begin
+                dout <= mem[addr];
+            end
+        end
+    end
+
+endmodule
+
+
+module sram_sp_112x64_wm2 (
+    input  logic         clk,
+    input  logic         cs_n,   // Active-low chip select
+    input  logic         we_n,   // Active-low write enable (0 = write, 1 = read)
+    input  logic [1:0]   wmask,  // Active-high per-way (56-bit) write mask
+    input  logic [5:0]   addr,   // 6-bit set address (64 sets)
+    input  logic [111:0] din,    // 112-bit write data (2 ways x 56-bit BTB entry)
+    output logic [111:0] dout    // 112-bit synchronous read data
+);
+
+    logic [111:0] mem [0:63];
+
+    always_ff @(posedge clk) begin
+        if (!cs_n) begin
+            if (!we_n) begin
+                for (int w = 0; w < 2; w++) begin
+                    if (wmask[w]) begin
+                        mem[addr][w*56 +: 56] <= din[w*56 +: 56];
                     end
                 end
             end else begin

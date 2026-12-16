@@ -101,7 +101,7 @@ class BatchJob:
     work_dir: Optional[Path] = None
     log_path: Optional[Path] = None
     run_tag: str = ""
-    status: str = "QUEUED"  # QUEUED, PREP, RUNNING, PASS, FAIL
+    status: str = "QUEUED"  # QUEUED, PREP, RUNNING, PASS, TIMING, FAIL
     step: str = "-"
     rc: int = -1
     start_time: float = 0.0
@@ -109,6 +109,9 @@ class BatchJob:
     proc: Optional[subprocess.Popen] = None
     log_fh: Optional[object] = None
     error_hint: str = ""
+    # Live / peak process-group memory usage (MB)
+    rss_mb: float = 0.0
+    peak_rss_mb: float = 0.0
     # Parsed PPA metrics
     num_cells: Optional[int] = None
     area_um2: Optional[float] = None
@@ -131,6 +134,49 @@ def fmt_duration(sec: float) -> str:
     if h > 0:
         return f"{h:d}:{m:02d}:{s:02d}"
     return f"{m:02d}:{s:02d}"
+
+
+def fmt_mem(mb: float, is_peak: bool = False) -> str:
+    if mb <= 0.0:
+        return "-"
+    prefix = "pk " if is_peak else ""
+    if mb >= 1024.0:
+        return f"{prefix}{mb / 1024.0:.2f}G"
+    return f"{prefix}{mb:.0f}M"
+
+
+def sample_pgid_rss_mb(target_pgids: set) -> Dict[int, float]:
+    """Sum VmRSS (MB) across all Linux processes belonging to each target process group."""
+    totals: Dict[int, float] = {pg: 0.0 for pg in target_pgids}
+    if not target_pgids:
+        return totals
+    proc_root = Path("/proc")
+    if not proc_root.is_dir():
+        return totals
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            stat_txt = (entry / "stat").read_text(encoding="utf-8", errors="ignore")
+            rparen = stat_txt.rfind(")")
+            if rparen < 0:
+                continue
+            fields = stat_txt[rparen + 2:].split()
+            if len(fields) < 3:
+                continue
+            pgid = int(fields[2])
+            if pgid not in totals:
+                continue
+            status_txt = (entry / "status").read_text(encoding="utf-8", errors="ignore")
+            for line in status_txt.splitlines():
+                if line.startswith("VmRSS:"):
+                    parts = line.split()
+                    if len(parts) >= 2:
+                        totals[pgid] += int(parts[1]) / 1024.0
+                    break
+        except (OSError, ValueError):
+            continue
+    return totals
 
 
 def resolve_design_name(target: str) -> str:
@@ -237,6 +283,8 @@ def build_librelane_cmd(librelane_bin: str, mode: str, run_tag: str, extra_args:
 def status_badge(status: str) -> str:
     if status == "PASS":
         return f"{BOLD}{GREEN}PASS   {RESET}"
+    if status == "TIMING":
+        return f"{BOLD}{YELLOW}TIMING {RESET}"
     if status == "FAIL":
         return f"{BOLD}{RED}FAIL   {RESET}"
     if status == "RUNNING":
@@ -247,43 +295,73 @@ def status_badge(status: str) -> str:
 
 
 def render_dashboard(jobs: List[BatchJob], max_jobs: int, wall_start: float, is_tty: bool, prev_lines: int) -> int:
-    done_cnt = sum(1 for j in jobs if j.status in ("PASS", "FAIL"))
+    done_cnt = sum(1 for j in jobs if j.status in ("PASS", "TIMING", "FAIL"))
     pass_cnt = sum(1 for j in jobs if j.status == "PASS")
+    timing_cnt = sum(1 for j in jobs if j.status == "TIMING")
     fail_cnt = sum(1 for j in jobs if j.status == "FAIL")
     run_cnt = sum(1 for j in jobs if j.status == "RUNNING")
+    active_mem_mb = sum(j.rss_mb for j in jobs if j.status == "RUNNING")
+
+    term_cols = shutil.get_terminal_size((120, 40)).columns
+    prefix_w = 18 + 1 + 7 + 1 + 6 + 1 + 8 + 2  # Module + Status + Time + RAM + spacing = 44
+    avail_w = max(24, term_cols - prefix_w - 1)
+    rule_w = min(max(78, term_cols - 1), 118)
 
     header = (
         f"{BOLD}{CYAN}LibreLane Parallel Batch{RESET} "
         f"[workers={run_cnt}/{max_jobs} | done={done_cnt}/{len(jobs)} | "
-        f"{GREEN}pass={pass_cnt}{RESET} | {RED if fail_cnt else DIM}fail={fail_cnt}{RESET} | "
-        f"wall={fmt_duration(time.monotonic() - wall_start)}]"
+        f"{GREEN}pass={pass_cnt}{RESET} | "
+        f"{YELLOW if timing_cnt else DIM}timing={timing_cnt}{RESET} | "
+        f"{RED if fail_cnt else DIM}fail={fail_cnt}{RESET} | "
+        f"ram={fmt_mem(active_mem_mb)} | wall={fmt_duration(time.monotonic() - wall_start)}]"
     )
 
     lines = [
         header,
-        f"{DIM}{'Module':<20} {'Status':<7} {'Time':>7}  {'Current Step / Result'}{RESET}",
-        f"{DIM}{'-' * 78}{RESET}",
+        f"{DIM}{'Module':<18} {'Status':<7} {'Time':>6} {'RAM':>8}  {'Current Step / Result'}{RESET}",
+        f"{DIM}{'-' * rule_w}{RESET}",
     ]
     for j in jobs:
+        if j.status == "RUNNING":
+            ram_s = fmt_mem(j.rss_mb, is_peak=False)
+        elif j.peak_rss_mb > 0.0:
+            ram_s = fmt_mem(j.peak_rss_mb, is_peak=True)
+        else:
+            ram_s = "-"
+
         step_txt = j.step
-        if j.status == "PASS":
-            parts = []
+        if j.status in ("PASS", "TIMING"):
+            full_parts = []
+            med_parts = []
+            tiny_parts = []
             if j.num_cells is not None:
-                parts.append(f"{j.num_cells:,} cells")
+                full_parts.append(f"{j.num_cells/1e3:.1f}k cells" if j.num_cells >= 1000 else f"{j.num_cells} cells")
+                med_parts.append(f"{j.num_cells/1e3:.1f}k" if j.num_cells >= 1000 else f"{j.num_cells}")
             if j.area_um2 is not None:
-                parts.append(f"{j.area_um2/1e3:.1f}k µm²")
+                full_parts.append(f"{j.area_um2/1e3:.1f}k µm²")
+                med_parts.append(f"{j.area_um2/1e3:.0f}kµm²")
+                tiny_parts.append(f"{j.area_um2/1e3:.0f}kµm²")
             if j.tt_ws is not None:
-                parts.append(f"WNS {j.tt_ws:+.2f}ns")
+                full_parts.append(f"WNS {j.tt_ws:+.2f}ns")
+                med_parts.append(f"{j.tt_ws:+.2f}ns")
+                tiny_parts.append(f"{j.tt_ws:+.2f}ns")
             if j.tt_fmax is not None:
-                parts.append(f"{j.tt_fmax:.1f} MHz")
-            step_txt = " | ".join(parts) if parts else "completed"
+                full_parts.append(f"Fmax {j.tt_fmax:.1f} MHz")
+                med_parts.append(f"{j.tt_fmax:.1f}MHz")
+                tiny_parts.append(f"{j.tt_fmax:.1f}MHz")
+
+            step_txt = " | ".join(full_parts) if full_parts else "completed"
+            if len(step_txt) > avail_w and med_parts:
+                step_txt = " | ".join(med_parts)
+            if len(step_txt) > avail_w and tiny_parts:
+                step_txt = " | ".join(tiny_parts)
         elif j.status == "FAIL":
             step_txt = f"rc={j.rc} ({j.error_hint or 'see log'})"
 
-        if len(step_txt) > 46:
-            step_txt = step_txt[:43] + "..."
+        if len(step_txt) > avail_w:
+            step_txt = step_txt[: max(4, avail_w - 3)] + "..."
         lines.append(
-            f"{j.design_name:<20} {status_badge(j.status)} {fmt_duration(j.elapsed()):>7}  {step_txt}"
+            f"{j.design_name:<18} {status_badge(j.status)} {fmt_duration(j.elapsed()):>6} {ram_s:>8}  {step_txt}"
         )
 
     if is_tty:
@@ -296,20 +374,20 @@ def render_dashboard(jobs: List[BatchJob], max_jobs: int, wall_start: float, is_
 
 
 def print_final_summary(jobs: List[BatchJob], wall_sec: float, summary_path: Optional[Path]) -> None:
-    print(f"\n{BOLD}{CYAN}{'=' * 96}{RESET}")
+    print(f"\n{BOLD}{CYAN}{'=' * 106}{RESET}")
     print(f"{BOLD}{CYAN}  LibreLane Parallel Batch PPA Summary (Total Walltime: {fmt_duration(wall_sec)}){RESET}")
-    print(f"{BOLD}{CYAN}{'=' * 96}{RESET}")
+    print(f"{BOLD}{CYAN}{'=' * 106}{RESET}")
     print(
-        f"{BOLD}{'Module':<18} {'Status':<6} {'Time':>7} {'Stage':<8} "
+        f"{BOLD}{'Module':<18} {'Status':<6} {'Time':>7} {'PeakRAM':>8} {'Stage':<8} "
         f"{'Cells':>9} {'Area (kµm²)':>12} {'TT WNS':>9} {'R2R WNS':>9} {'Fmax (MHz)':>11}{RESET}"
     )
-    print("-" * 96)
+    print("-" * 106)
 
     md_lines = [
         f"# LibreLane Batch PPA Summary (`walltime = {fmt_duration(wall_sec)}`)",
         "",
-        "| Module | Status | Runtime | STA Stage | Stdcells | Area (kµm²) | TT WNS (ns) | R2R WNS (ns) | Est. Fmax (MHz) |",
-        "| :--- | :---: | ---: | :---: | ---: | ---: | ---: | ---: | ---: |",
+        "| Module | Status | Runtime | Peak RAM | STA Stage | Stdcells | Area (kµm²) | TT WNS (ns) | R2R WNS (ns) | Est. Fmax (MHz) |",
+        "| :--- | :---: | ---: | ---: | :---: | ---: | ---: | ---: | ---: | ---: |",
     ]
 
     for j in jobs:
@@ -318,21 +396,28 @@ def print_final_summary(jobs: List[BatchJob], wall_sec: float, summary_path: Opt
         ws_s = f"{j.tt_ws:+.3f}" if j.tt_ws is not None else "—"
         r2r_s = f"{j.tt_r2r_ws:+.3f}" if j.tt_r2r_ws is not None else "—"
         fmax_s = f"{j.tt_fmax:.1f}" if j.tt_fmax is not None else "—"
+        ram_s = fmt_mem(j.peak_rss_mb, is_peak=False) if j.peak_rss_mb > 0.0 else "—"
         stage_s = j.sta_stage or "—"
-        st_color = GREEN if j.status == "PASS" else RED
+        st_color = GREEN if j.status == "PASS" else (YELLOW if j.status == "TIMING" else RED)
         print(
-            f"{j.design_name:<18} {st_color}{j.status:<6}{RESET} {fmt_duration(j.elapsed()):>7} "
+            f"{j.design_name:<18} {st_color}{j.status:<6}{RESET} {fmt_duration(j.elapsed()):>7} {ram_s:>8} "
             f"{stage_s:<8} {cells_s:>9} {area_s:>12} {ws_s:>9} {r2r_s:>9} {fmax_s:>11}"
         )
         md_lines.append(
-            f"| `{j.design_name}` | **{j.status}** | {fmt_duration(j.elapsed())} | {stage_s} | "
+            f"| `{j.design_name}` | **{j.status}** | {fmt_duration(j.elapsed())} | {ram_s} | {stage_s} | "
             f"{cells_s} | {area_s} | {ws_s} | {r2r_s} | {fmax_s} |"
         )
 
-    print("-" * 96)
-    failed = [j for j in jobs if j.status != "PASS"]
+    print("-" * 106)
+    timing_miss = [j for j in jobs if j.status == "TIMING"]
+    failed = [j for j in jobs if j.status == "FAIL"]
+    if timing_miss:
+        print(f"\n{BOLD}{YELLOW}Timing Violations (rc=0, TT WNS < 0 ns):{RESET}")
+        for j in timing_miss:
+            fmax_note = f", Fmax={j.tt_fmax:.1f} MHz" if j.tt_fmax is not None else ""
+            print(f"  - {j.design_name}: TT WNS={j.tt_ws:+.3f} ns{fmax_note} | log: {j.log_path}")
     if failed:
-        print(f"\n{BOLD}{RED}Failed Runs:{RESET}")
+        print(f"\n{BOLD}{RED}Failed Runs (non-zero exit):{RESET}")
         for j in failed:
             print(f"  - {j.design_name}: rc={j.rc} | log: {j.log_path}")
 
@@ -519,24 +604,42 @@ def main() -> int:
 
     try:
         while True:
-            # 1. Reap finished jobs
+            # 1. Sample live RSS for all active worker process groups
+            active_pgids = {j.proc.pid for j in jobs if j.status == "RUNNING" and j.proc is not None}
+            rss_by_pgid = sample_pgid_rss_mb(active_pgids)
+
+            # 2. Reap finished jobs & update running metrics
             for j in jobs:
                 if j.status == "RUNNING" and j.proc is not None:
+                    cur_rss = rss_by_pgid.get(j.proc.pid, 0.0)
+                    if cur_rss > 0.0:
+                        j.rss_mb = cur_rss
+                        if cur_rss > j.peak_rss_mb:
+                            j.peak_rss_mb = cur_rss
                     rc = j.proc.poll()
                     if rc is not None:
                         j.end_time = time.monotonic()
                         j.rc = rc
+                        j.rss_mb = 0.0
                         if j.log_fh:
                             j.log_fh.close()
                             j.log_fh = None
                         if rc == 0:
-                            j.status = "PASS"
                             parse_job_metrics(j, args.clock_period)
+                            if j.tt_ws is not None and j.tt_ws < 0.0:
+                                j.status = "TIMING"
+                            else:
+                                j.status = "PASS"
                         else:
                             j.status = "FAIL"
                             j.error_hint = detect_latest_step(j)
                         if not is_tty:
-                            print(f"  [{j.status}] {j.design_name:<20} ({fmt_duration(j.elapsed())}) step={j.step}")
+                            wns_s = f" WNS={j.tt_ws:+.2f}ns" if j.tt_ws is not None else ""
+                            fmax_s = f" Fmax={j.tt_fmax:.1f}MHz" if j.tt_fmax is not None else ""
+                            print(
+                                f"  [{j.status:<6}] {j.design_name:<18} ({fmt_duration(j.elapsed())}, "
+                                f"peak={fmt_mem(j.peak_rss_mb)}){wns_s}{fmax_s}"
+                            )
                     else:
                         j.step = detect_latest_step(j)
 
@@ -581,11 +684,18 @@ def main() -> int:
     summary_path = PROJECT_ROOT / "LibreLane" / "test_run" / f"batch_{args.run_tag}_summary.md"
     print_final_summary(jobs, wall_sec, summary_path)
 
-    failed_cnt = sum(1 for j in jobs if j.status != "PASS")
-    if failed_cnt == 0:
-        print_success(f"All {len(jobs)}/{len(jobs)} LibreLane batch runs PASSED in {fmt_duration(wall_sec)}!")
+    pass_cnt = sum(1 for j in jobs if j.status == "PASS")
+    timing_cnt = sum(1 for j in jobs if j.status == "TIMING")
+    failed_cnt = sum(1 for j in jobs if j.status == "FAIL")
+    if failed_cnt == 0 and timing_cnt == 0:
+        print_success(f"All {len(jobs)}/{len(jobs)} LibreLane batch runs PASSED timing in {fmt_duration(wall_sec)}!")
         return 0
-    print_error(f"{len(jobs) - failed_cnt}/{len(jobs)} PASSED, {failed_cnt} FAILED.")
+    if failed_cnt == 0:
+        print_warning(
+            f"{pass_cnt}/{len(jobs)} PASSED timing, {timing_cnt} TIMING violation(s) (0 flow crashes) in {fmt_duration(wall_sec)}."
+        )
+        return 0
+    print_error(f"{pass_cnt} PASSED, {timing_cnt} TIMING, {failed_cnt} FAILED.")
     return 1
 
 

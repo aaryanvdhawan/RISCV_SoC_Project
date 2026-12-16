@@ -20,7 +20,8 @@ module BranchPredictor #(
     parameter int BTB_SETS       = 64,   // Number of BTB sets (2 ways -> 128 total entries)
     parameter int GSHARE_ROWS    = 256,  // Number of 4-slot Gshare rows (256 x 4 = 1024 counters)
     parameter int RAS_DEPTH      = 8,    // Depth of per-hart Return Address Stack
-    parameter int NUM_CKPTS      = 4     // Number of branch speculative checkpoints
+    parameter int NUM_CKPTS      = 4,    // Number of branch speculative checkpoints
+    parameter bit USE_BTB_SRAM   = 1'b1  // 1=back 64-set BTB with sram_sp_112x64_wm2 macro; 0=FF array
 ) (
     input  logic clk,                    // System clock
     input  logic reset,                  // Synchronous active-high reset
@@ -30,6 +31,7 @@ module BranchPredictor #(
     input  logic        fetch_advance,   // High when fetch block is accepted (advances spec GHR/RAS)
     input  logic        fetch_hart,      // Active fetch hart ID (0 in Phase 4)
     input  logic [31:0] fetch_pc,        // Fetch PC (word-aligned; pc[3:2] is starting slot in 16B line)
+    input  logic [31:0] fetch_next_pc,   // Lookahead next-cycle fetch PC for synchronous BTB SRAM read
 
     output logic        pred_btb_hit,    // High when an eligible BTB entry matches at slot >= pc[3:2]
     output logic        pred_taken,      // High when predicted branch is taken
@@ -90,13 +92,23 @@ module BranchPredictor #(
 
     // ------------------------------------------------------------------------
     // 1. BTB Storage (2-way x 64 sets = 128 entries)
+    //    Valid + PLRU stay in FFs (1-cycle reset); bulk 112b x 64 payload uses
+    //    OpenRAM macro `sram_sp_112x64_wm2` when USE_BTB_SRAM && BTB_SETS == 64.
     // ------------------------------------------------------------------------
+    localparam bit BTB_SRAM_EN = USE_BTB_SRAM && (BTB_SETS == 64);
+
     logic                 btb_valid  [0:BTB_WAYS-1][0:BTB_SETS-1];
-    logic [BTB_TAG_W-1:0] btb_tag    [0:BTB_WAYS-1][0:BTB_SETS-1];
-    logic [1:0]           btb_offset [0:BTB_WAYS-1][0:BTB_SETS-1];
-    logic [29:0]          btb_target [0:BTB_WAYS-1][0:BTB_SETS-1];
-    logic [1:0]           btb_type   [0:BTB_WAYS-1][0:BTB_SETS-1];
     logic [BTB_SETS-1:0]  btb_plru;  // 0 => way 0 is LRU victim, 1 => way 1 is LRU victim
+
+    // Resolved fetch-set BTB outputs (driven by SRAM macro or FF fallback)
+    logic                 btb_f_data_valid;
+    logic [BTB_TAG_W-1:0] f_w0_tag, f_w1_tag;
+    logic [29:0]          f_w0_tgt, f_w1_tgt;
+    logic [1:0]           f_w0_off, f_w1_off;
+    logic [1:0]           f_w0_type, f_w1_type;
+
+    // Update-path match flags (combinational in FF mode; opportunistically matched in SRAM mode)
+    logic                 u_hit_w0, u_hit_w1;
 
     // ------------------------------------------------------------------------
     // 2. Gshare PHT Storage (256 rows x 4 slots x 2-bit saturating counters)
@@ -140,7 +152,8 @@ module BranchPredictor #(
 
     // Tie off unused lower PC bits and hart bits when NUM_HARTS == 1
     logic _unused_bp;
-    assign _unused_bp = &{1'b0, fetch_pc[1:0], upd_pc[1:0], upd_target[1:0],
+    assign _unused_bp = &{1'b0, fetch_pc[1:0], fetch_next_pc[3:0], fetch_next_pc[31:10],
+                          upd_pc[1:0], upd_target[1:0],
                           fetch_hart, ckpt_save_hart, upd_hart, comm_hart, trap_flush_hart};
 
     // ------------------------------------------------------------------------
@@ -149,6 +162,109 @@ module BranchPredictor #(
     wire [BTB_IDX_W-1:0] f_btb_idx = fetch_pc[4 +: BTB_IDX_W];
     wire [BTB_TAG_W-1:0] f_btb_tag = fetch_pc[31 : 4 + BTB_IDX_W];
     wire [1:0]           f_offset  = fetch_pc[3:2];
+
+    wire [BTB_IDX_W-1:0] u_btb_idx = upd_pc[4 +: BTB_IDX_W];
+    wire [BTB_TAG_W-1:0] u_btb_tag = upd_pc[31 : 4 + BTB_IDX_W];
+    wire [1:0]           u_offset  = upd_pc[3:2];
+
+    logic u_alloc_way;
+    always_comb begin
+        if (u_hit_w0) begin
+            u_alloc_way = 1'b0;
+        end else if (u_hit_w1) begin
+            u_alloc_way = 1'b1;
+        end else if (!btb_valid[0][u_btb_idx]) begin
+            u_alloc_way = 1'b0;
+        end else if (!btb_valid[1][u_btb_idx]) begin
+            u_alloc_way = 1'b1;
+        end else begin
+            u_alloc_way = btb_plru[u_btb_idx];
+        end
+    end
+
+    wire btb_do_alloc = upd_valid && (u_hit_w0 || u_hit_w1 || upd_taken || (upd_br_type != BR_COND));
+
+    generate
+        if (BTB_SRAM_EN) begin : gen_btb_sram
+            // 112-bit OpenRAM macro: {way1[55:0], way0[55:0]}
+            // Each 56-bit entry: {tag[21:0], target[29:0], offset[1:0], type[1:0]}
+            wire [55:0]  upd_entry_56 = {u_btb_tag, upd_target[31:2], u_offset, upd_br_type};
+            wire         sram_wr_en   = !reset && btb_do_alloc;
+            wire         sram_cs_n    = reset;
+            wire         sram_we_n    = !sram_wr_en;
+            wire [1:0]   sram_wmask   = u_alloc_way ? 2'b10 : 2'b01;
+            wire [5:0]   sram_addr    = sram_wr_en ? u_btb_idx : fetch_next_pc[9:4];
+            wire [111:0] sram_din     = {upd_entry_56, upd_entry_56};
+            logic [111:0] sram_dout;
+
+            sram_sp_112x64_wm2 u_btb_sram (
+                .clk   (clk),
+                .cs_n  (sram_cs_n),
+                .we_n  (sram_we_n),
+                .wmask (sram_wmask),
+                .addr  (sram_addr),
+                .din   (sram_din),
+                .dout  (sram_dout)
+            );
+
+            logic       btb_rd_valid_q;
+            logic [5:0] btb_rd_idx_q;
+            always_ff @(posedge clk) begin
+                if (reset) begin
+                    btb_rd_valid_q <= 1'b0;
+                    btb_rd_idx_q   <= 6'd0;
+                end else if (sram_wr_en) begin
+                    btb_rd_valid_q <= 1'b0;
+                end else begin
+                    btb_rd_valid_q <= 1'b1;
+                    btb_rd_idx_q   <= fetch_next_pc[9:4];
+                end
+            end
+
+            assign btb_f_data_valid = btb_rd_valid_q && (btb_rd_idx_q == f_btb_idx);
+            assign {f_w0_tag, f_w0_tgt, f_w0_off, f_w0_type} = sram_dout[55:0];
+            assign {f_w1_tag, f_w1_tgt, f_w1_off, f_w1_type} = sram_dout[111:56];
+
+            // Opportunistic hit check when SRAM output already holds u_btb_idx;
+            // otherwise u_alloc_way selects an invalid way or PLRU victim.
+            wire u_sram_match = btb_rd_valid_q && (btb_rd_idx_q == u_btb_idx);
+            assign u_hit_w0 = u_sram_match && btb_valid[0][u_btb_idx] &&
+                              (f_w0_tag == u_btb_tag) && (f_w0_off == u_offset);
+            assign u_hit_w1 = u_sram_match && btb_valid[1][u_btb_idx] &&
+                              (f_w1_tag == u_btb_tag) && (f_w1_off == u_offset);
+        end else begin : gen_btb_ff
+            logic [BTB_TAG_W-1:0] btb_tag    [0:BTB_WAYS-1][0:BTB_SETS-1];
+            logic [1:0]           btb_offset [0:BTB_WAYS-1][0:BTB_SETS-1];
+            logic [29:0]          btb_target [0:BTB_WAYS-1][0:BTB_SETS-1];
+            logic [1:0]           btb_type   [0:BTB_WAYS-1][0:BTB_SETS-1];
+
+            assign btb_f_data_valid = 1'b1;
+            assign f_w0_tag  = btb_tag[0][f_btb_idx];
+            assign f_w0_tgt  = btb_target[0][f_btb_idx];
+            assign f_w0_off  = btb_offset[0][f_btb_idx];
+            assign f_w0_type = btb_type[0][f_btb_idx];
+            assign f_w1_tag  = btb_tag[1][f_btb_idx];
+            assign f_w1_tgt  = btb_target[1][f_btb_idx];
+            assign f_w1_off  = btb_offset[1][f_btb_idx];
+            assign f_w1_type = btb_type[1][f_btb_idx];
+
+            assign u_hit_w0 = btb_valid[0][u_btb_idx] &&
+                              (btb_tag[0][u_btb_idx] == u_btb_tag) &&
+                              (btb_offset[0][u_btb_idx] == u_offset);
+            assign u_hit_w1 = btb_valid[1][u_btb_idx] &&
+                              (btb_tag[1][u_btb_idx] == u_btb_tag) &&
+                              (btb_offset[1][u_btb_idx] == u_offset);
+
+            always_ff @(posedge clk) begin
+                if (!reset && btb_do_alloc) begin
+                    btb_tag[u_alloc_way][u_btb_idx]    <= u_btb_tag;
+                    btb_offset[u_alloc_way][u_btb_idx] <= u_offset;
+                    btb_target[u_alloc_way][u_btb_idx] <= upd_target[31:2];
+                    btb_type[u_alloc_way][u_btb_idx]   <= upd_br_type;
+                end
+            end
+        end
+    endgenerate
 
     wire [9:0]           f_ghr     = spec_ghr[f_hart];
     wire [RAS_PTR_W-1:0] f_ras_tos = spec_ras_tos[f_hart];
@@ -165,20 +281,20 @@ module BranchPredictor #(
     assign f_gshare_row[3] = gshare_pht[f_gshare_row_idx][3];
 
     // 2-way BTB match check (only entries at slot >= fetch_pc[3:2] are eligible)
-    wire w0_elig = btb_valid[0][f_btb_idx] &&
-                   (btb_tag[0][f_btb_idx] == f_btb_tag) &&
-                   (btb_offset[0][f_btb_idx] >= f_offset);
-    wire w1_elig = btb_valid[1][f_btb_idx] &&
-                   (btb_tag[1][f_btb_idx] == f_btb_tag) &&
-                   (btb_offset[1][f_btb_idx] >= f_offset);
+    wire w0_elig = btb_f_data_valid && btb_valid[0][f_btb_idx] &&
+                   (f_w0_tag == f_btb_tag) &&
+                   (f_w0_off >= f_offset);
+    wire w1_elig = btb_f_data_valid && btb_valid[1][f_btb_idx] &&
+                   (f_w1_tag == f_btb_tag) &&
+                   (f_w1_off >= f_offset);
 
     // If both ways match in the same 16B fetch block, select the earliest branch in program order
-    wire        hit_way1 = w1_elig && (!w0_elig || (btb_offset[1][f_btb_idx] < btb_offset[0][f_btb_idx]));
+    wire        hit_way1 = w1_elig && (!w0_elig || (f_w1_off < f_w0_off));
     wire        hit_any  = fetch_valid && (w0_elig || w1_elig);
 
-    wire [1:0]  hit_off  = hit_way1 ? btb_offset[1][f_btb_idx] : btb_offset[0][f_btb_idx];
-    wire [29:0] hit_tgt  = hit_way1 ? btb_target[1][f_btb_idx] : btb_target[0][f_btb_idx];
-    wire [1:0]  hit_type = hit_way1 ? btb_type[1][f_btb_idx]   : btb_type[0][f_btb_idx];
+    wire [1:0]  hit_off  = hit_way1 ? f_w1_off  : f_w0_off;
+    wire [29:0] hit_tgt  = hit_way1 ? f_w1_tgt  : f_w0_tgt;
+    wire [1:0]  hit_type = hit_way1 ? f_w1_type : f_w0_type;
 
     // Finalize Gshare counter via 4:1 mux on `hit_off ^ f_ghr[1:0]`
     wire [1:0]  f_gshare_slot = hit_off ^ f_ghr[1:0];
@@ -208,34 +324,8 @@ module BranchPredictor #(
     end
 
     // ------------------------------------------------------------------------
-    // 5. Update & Recovery Helper Signals
+    // 5. Update & Recovery Helper Signals (Gshare & Checkpoints)
     // ------------------------------------------------------------------------
-    wire [BTB_IDX_W-1:0] u_btb_idx = upd_pc[4 +: BTB_IDX_W];
-    wire [BTB_TAG_W-1:0] u_btb_tag = upd_pc[31 : 4 + BTB_IDX_W];
-    wire [1:0]           u_offset  = upd_pc[3:2];
-
-    wire u_hit_w0 = btb_valid[0][u_btb_idx] &&
-                    (btb_tag[0][u_btb_idx] == u_btb_tag) &&
-                    (btb_offset[0][u_btb_idx] == u_offset);
-    wire u_hit_w1 = btb_valid[1][u_btb_idx] &&
-                    (btb_tag[1][u_btb_idx] == u_btb_tag) &&
-                    (btb_offset[1][u_btb_idx] == u_offset);
-
-    logic u_alloc_way;
-    always_comb begin
-        if (u_hit_w0) begin
-            u_alloc_way = 1'b0;
-        end else if (u_hit_w1) begin
-            u_alloc_way = 1'b1;
-        end else if (!btb_valid[0][u_btb_idx]) begin
-            u_alloc_way = 1'b0;
-        end else if (!btb_valid[1][u_btb_idx]) begin
-            u_alloc_way = 1'b1;
-        end else begin
-            u_alloc_way = btb_plru[u_btb_idx];
-        end
-    end
-
     // Gshare training index matches lookup: {upd_pc[11:4] ^ upd_ghr[9:2], upd_pc[3:2] ^ upd_ghr[1:0]}
     wire [ROW_IDX_W-1:0] u_gshare_row  = upd_pc[11:4] ^ upd_ghr[9:2];
     wire [1:0]           u_gshare_slot = upd_pc[3:2]  ^ upd_ghr[1:0];
@@ -382,16 +472,9 @@ module BranchPredictor #(
         end
     end
 
-    // --- Unreset Bulk Payload Arrays (Gated by btb_valid / spec_ras_cnt) ---
+    // --- Unreset Bulk RAS Payload Array (Gated by spec_ras_cnt) ---
     always_ff @(posedge clk) begin
         if (!reset) begin
-            if (upd_valid && (u_hit_w0 || u_hit_w1 || upd_taken || (upd_br_type != BR_COND))) begin
-                btb_tag[u_alloc_way][u_btb_idx]    <= u_btb_tag;
-                btb_offset[u_alloc_way][u_btb_idx] <= u_offset;
-                btb_target[u_alloc_way][u_btb_idx] <= upd_target[31:2];
-                btb_type[u_alloc_way][u_btb_idx]   <= upd_br_type;
-            end
-
             for (int h = 0; h < H_MAX; h++) begin
                 if (!(trap_flush_valid && (t_hart == h[HART_W-1:0]))) begin
                     if (upd_valid && upd_mispred && (u_hart == h[HART_W-1:0])) begin
@@ -435,7 +518,7 @@ module BranchPredictor #(
                 assert(spec_ras_cnt[0] == comm_ras_cnt[0]);
             end
             // Earliest-slot BTB priority cover when both ways match in same 16B fetch block
-            cover(w0_elig && w1_elig && (btb_offset[0][f_btb_idx] != btb_offset[1][f_btb_idx]));
+            cover(w0_elig && w1_elig && (f_w0_off != f_w1_off));
         end
     end
 `endif

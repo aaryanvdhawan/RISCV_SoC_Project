@@ -405,6 +405,7 @@ module RISCV_Core
         .fetch_advance     (if_fetch_ok),
         .fetch_hart        (1'b0),
         .fetch_pc          (pc_IF),
+        .fetch_next_pc     (next_pc_IF),
         .pred_btb_hit      (bp_pred_btb_hit),
         .pred_taken        (bp_pred_taken),
         .pred_br_offset    (bp_pred_br_offset),

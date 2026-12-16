@@ -400,6 +400,16 @@ def _default_sram_floorplan(
       - sky130_sram_1kbyte_1rw_64x128 : 541.880 x 324.815 um
       - sky130_sram_704b_1rw_88x64    : 675.420 x 244.675 um
     """
+    if design_name in ("BranchPredictor", "BranchPredictor_PD"):
+        # Phase 4D SRAM-backed BTB: 1x 896B (112x64) macro (~850 x 245 um est.)
+        return (
+            [0.0, 0.0, 960.0, 720.0],
+            {
+                "sky130_sram_896b_1rw_112x64": {
+                    "gen_btb_sram.u_btb_sram.u_sram_macro": {"location": [40.0, 40.0], "orientation": "N"},
+                }
+            },
+        )
     if design_name in ("L1I_Cache", "L1I_Cache_PD"):
         # Phase 4A 4 KB 128-bit VIPT L1I: 4x 1KB (64x128) data macros (541.88 x 324.82 um each)
         return (
@@ -603,6 +613,7 @@ def resolve_sky130_sram_macros(
     used_88x64 = False
     used_64x256 = False
     used_88x256 = False
+    used_112x64 = False
     updated_files: List[Path] = []
     for p in rtl_files:
         rp = p.resolve()
@@ -622,6 +633,8 @@ def resolve_sky130_sram_macros(
                 used_64x256 = True
             if re.search(r"\bsram_sp_88x256_wm4\b", text):
                 used_88x256 = True
+            if re.search(r"\bsram_sp_112x64_wm2\b", text):
+                used_112x64 = True
         except OSError:
             pass
 
@@ -636,6 +649,8 @@ def resolve_sky130_sram_macros(
         macro_specs.append("sky130_sram_2kbyte_1rw_64x256")
     if used_88x256:
         macro_specs.append("sky130_sram_2816b_1rw_88x256")
+    if used_112x64:
+        macro_specs.append("sky130_sram_896b_1rw_112x64")
 
     die_area, default_instances = _default_sram_floorplan(design_name)
     all_have_pg_shapes = True

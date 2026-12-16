@@ -107,6 +107,7 @@ We are executing a staged single-core progression before scaling to 2-Wide Out-o
   * `sram_sp_88x64_wm4` → `sky130_sram_704b_1rw_88x64` (`675.4 × 244.7 µm`, 89b w/ 1 spare col, 4×22b mask)
   * `sram_sp_64x256_wm` → `sky130_sram_2kbyte_1rw_64x256` (compiled from `OpenRAM/configs/l2_sram_64x256.py`)
   * `sram_sp_88x256_wm4` → `sky130_sram_2816b_1rw_88x256` (compiled from `OpenRAM/configs/l2_tag_sram_88x256.py`)
+  * `sram_sp_112x64_wm2` → `sky130_sram_896b_1rw_112x64` (`828.74 × 258.10 µm`, `0.2139 mm²`, compiled from `OpenRAM/configs/btb_sram_112x64.py` for `BranchPredictor` BTB)
 * **Behavioral vs. Physical Swap:** `rtl/Memory/sram_macros_behav.sv` is used for Verilator/slang/docs; `OpenRAM/wrappers/sram_macros_sky130.sv` is swapped in automatically by `scripts/run_librelane.py --sky130-sram` (kept outside `rtl/` to avoid duplicate module defs in `.vscode/rtl.f`).
 * **PDK / Tooling Gotchas:**
   1. **OpenRAM Power Pins:** Current configs use `route_supplies = False` → empty `vccd1`/`vssd1` `PORT ... END` in LEF. `run_librelane.py` auto-detects this and sets `PDN_CONNECT_MACROS_TO_GRID: false` (auto-enabling `PDN_MACRO_CONNECTIONS` once rebuilt with power rings).

@@ -71,6 +71,7 @@ module BranchPredictor_formal #(
         .fetch_advance    (fetch_advance),
         .fetch_hart       (1'b0),
         .fetch_pc         (fetch_pc),
+        .fetch_next_pc    (fetch_pc),
         .pred_btb_hit     (pred_btb_hit),
         .pred_taken       (pred_taken),
         .pred_br_offset   (pred_br_offset),
