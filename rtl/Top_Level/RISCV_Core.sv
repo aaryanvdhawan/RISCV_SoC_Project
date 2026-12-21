@@ -9,10 +9,10 @@
 //   Stage 4  (RN)   : 4-Wide Speculative/Arch RAT + Free Lists + 4x Branch Checkpoints
 //   Stage 5  (DISP) : 4-Wide ROB / 3x IssueQueue / Split LSQ Allocation + PRF Busy Tables
 //   Stage 6  (ISS)  : Distributed Age-Ordered Issue (5-wide INT, 2-wide FP, 1-wide MEM)
-//   Stage 7  (RR)   : PRF_INT (80x32, 16R/10W) + PRF_FP (64x64, 6R/3W) + CDB Bypass
-//   Stage 8  (EX)   : INT_ExecCluster (5x ALU + 4x RV32M) | FP_ExecCluster (3 ACU + 2 FMA + 2 DIV)
+//   Stage 7  (RR)   : PRF_INT (80x32, 12R/8W) + PRF_FP (64x64, 6R/3W) + CDB Bypass
+//   Stage 8  (EX)   : INT_ExecCluster (4x ALU + 2x RV32M) | FP_ExecCluster (3 ACU + 2 FMA + 2 DIV)
 //                     | LSQ AGU + u_dtlb + Sv32_PTW + 4-MSHR L1D_Cache_64
-//   Stage 9  (WB)   : 10-Port CDB Wakeup / PRF Write / 9-Port ROB Completion
+//   Stage 9  (WB)   : 9-Port CDB Wakeup / PRF Write / 8-Port ROB Completion
 //   Stage 10 (CM)   : 4-Wide In-Order ROB Commit, Head-Serialized CSR/SYS/MMIO & 4-Wide RVFI
 // ============================================================================
 
@@ -1196,7 +1196,7 @@ module RISCV_Core
     end
 
     // --- 10-Port CDB Wakeup Bus (declared here for Busy Table & IQs) ---
-    localparam int NUM_WAKEUP = 10;
+    localparam int NUM_WAKEUP = 9;
     logic [NUM_WAKEUP-1:0]   wakeup_valid;
     logic [NUM_WAKEUP-1:0]   wakeup_is_fp;
     logic [NUM_WAKEUP*7-1:0] wakeup_tag;
@@ -1340,7 +1340,7 @@ module RISCV_Core
     logic [3:0]               iq_int_disp_src1_rdy;
     logic [27:0]              iq_int_disp_src2_tag;
     logic [3:0]               iq_int_disp_src2_rdy;
-    logic [19:0]              iq_int_disp_port_mask;
+    logic [15:0]              iq_int_disp_port_mask;
     logic [7:0]               iq_int_disp_fu_class;
     logic [15:0]              iq_int_disp_bmask;
     logic [4*IQ_INT_PW-1:0]   iq_int_disp_payload;
@@ -1372,13 +1372,13 @@ module RISCV_Core
             iq_int_disp_bmask[k*4 +: 4] = disp_bmask_q[k];
 
             if (disp_is_branch_q[k]) begin
-                iq_int_disp_port_mask[k*5 +: 5] = 5'b01000; // Port 3 (ALU3/Branch)
+                iq_int_disp_port_mask[k*4 +: 4] = 4'b1000; // Port 3 (ALU3/Branch)
                 iq_int_disp_fu_class[k*2 +: 2]  = 2'd1;
             end else if (disp_is_muldiv_q[k]) begin
-                iq_int_disp_port_mask[k*5 +: 5] = 5'b10000; // Port 4 (RV32M launch)
+                iq_int_disp_port_mask[k*4 +: 4] = 4'b0100; // Port 2 (ALU2/RV32M launch)
                 iq_int_disp_fu_class[k*2 +: 2]  = 2'd2;
             end else begin
-                iq_int_disp_port_mask[k*5 +: 5] = 5'b11111; // Any of ALU0..ALU4
+                iq_int_disp_port_mask[k*4 +: 4] = 4'b1111; // Any of ALU0..ALU3
                 iq_int_disp_fu_class[k*2 +: 2]  = 2'd0;
             end
 
@@ -1476,6 +1476,10 @@ module RISCV_Core
                 end else if (is_div_op) begin
                     iq_fp_disp_port_mask[fp_slot[0]*2 +: 2] = 2'b11;
                     iq_fp_disp_fu_class[fp_slot[0]*2 +: 2]  = 2'd2;
+                end else if (!disp_rs1_is_fp_q[k]) begin
+                    // INT-to-FP ops (FMV.W.X / FCVT.*.W*) read PRF_INT via Port 0 only
+                    iq_fp_disp_port_mask[fp_slot[0]*2 +: 2] = 2'b01;
+                    iq_fp_disp_fu_class[fp_slot[0]*2 +: 2]  = 2'd0;
                 end else begin
                     iq_fp_disp_port_mask[fp_slot[0]*2 +: 2] = 2'b11;
                     iq_fp_disp_fu_class[fp_slot[0]*2 +: 2]  = 2'd0;
@@ -1568,20 +1572,20 @@ module RISCV_Core
     // =========================================================================
     // 7. Stage 6 (ISS): Distributed Issue Queues (INT 20e, FP 16e, MEM 12e)
     // =========================================================================
-    // INT IQ outputs
-    logic [4:0]               iq_int_iss_valid;
-    logic [29:0]              iq_int_iss_rob_idx;
-    logic [34:0]              iq_int_iss_prd;
-    logic [4:0]               iq_int_iss_rd_we;
-    logic [4:0]               iq_int_iss_rd_is_fp_unused;
-    logic [34:0]              iq_int_iss_src1_tag;
-    logic [4:0]               iq_int_iss_src1_is_fp_unused;
-    logic [34:0]              iq_int_iss_src2_tag;
-    logic [4:0]               iq_int_iss_src2_is_fp_unused;
-    logic [34:0]              iq_int_iss_src3_tag_unused;
-    logic [9:0]               iq_int_iss_fu_class_unused;
-    logic [19:0]              iq_int_iss_bmask;
-    logic [5*IQ_INT_PW-1:0]   iq_int_iss_payload;
+    // INT IQ outputs (4-wide)
+    logic [3:0]               iq_int_iss_valid;
+    logic [23:0]              iq_int_iss_rob_idx;
+    logic [27:0]              iq_int_iss_prd;
+    logic [3:0]               iq_int_iss_rd_we;
+    logic [3:0]               iq_int_iss_rd_is_fp_unused;
+    logic [27:0]              iq_int_iss_src1_tag;
+    logic [3:0]               iq_int_iss_src1_is_fp_unused;
+    logic [27:0]              iq_int_iss_src2_tag;
+    logic [3:0]               iq_int_iss_src2_is_fp_unused;
+    logic [27:0]              iq_int_iss_src3_tag_unused;
+    logic [7:0]               iq_int_iss_fu_class_unused;
+    logic [15:0]              iq_int_iss_bmask;
+    logic [4*IQ_INT_PW-1:0]   iq_int_iss_payload;
     logic [5:0]               iq_int_count;
     logic                     iq_int_empty, iq_int_full;
 
@@ -1629,7 +1633,7 @@ module RISCV_Core
     IssueQueue #(
         .DEPTH      (20),
         .DISPATCH_W (4),
-        .ISSUE_W    (5),
+        .ISSUE_W    (4),
         .NUM_WAKEUP (NUM_WAKEUP),
         .TAG_W      (7),
         .PAYLOAD_W  (IQ_INT_PW)
@@ -1640,7 +1644,7 @@ module RISCV_Core
         .br_resolve_valid   (br_resolve_valid),
         .br_resolve_mispred (br_resolve_mispred),
         .br_resolve_ckpt_id (br_resolve_ckpt_id),
-        .fu_avail_cnt       ({3'd0, eff_muldiv_free, 3'd1, 3'd5}),
+        .fu_avail_cnt       ({3'd0, eff_muldiv_free, 3'd1, 3'd4}),
         .wakeup_valid       (wakeup_valid),
         .wakeup_is_fp       (wakeup_is_fp),
         .wakeup_tag         (wakeup_tag),
@@ -1789,17 +1793,17 @@ module RISCV_Core
     );
 
     // =========================================================================
-    // 8. Stage 7 (RR): Physical Register Files (PRF_INT 16R/10W, PRF_FP 6R/3W)
+    // 8. Stage 7 (RR): Physical Register Files (PRF_INT 12R/8W, PRF_FP 6R/3W)
     // =========================================================================
     logic [6:0] rob_serial_prs1_q [0:63];
     logic [6:0] rob_serial_prs2_q [0:63];
 
     // Execution Cluster & LSU Writeback Signals (wired to PRF + CDB Wakeup + ROB)
-    logic [4:0]   wb_alu_valid;
-    logic [159:0] wb_alu_data;
-    logic [34:0]  wb_alu_prd;
-    logic [4:0]   wb_alu_rd_we;
-    logic [29:0]  wb_alu_rob_idx;
+    logic [3:0]   wb_alu_valid;
+    logic [127:0] wb_alu_data;
+    logic [27:0]  wb_alu_prd;
+    logic [3:0]   wb_alu_rd_we;
+    logic [23:0]  wb_alu_rob_idx;
 
     logic         wb_muldiv_valid;
     logic [31:0]  wb_muldiv_data;
@@ -1822,59 +1826,57 @@ module RISCV_Core
     logic         lsq_ld_wb_rd_is_fp;
     logic [5:0]   lsq_ld_wb_rob_idx;
 
-    // PRF_INT 16R / 10W
-    logic [16*7-1:0]  prf_int_raddr;
-    logic [16*32-1:0] prf_int_rdata;
-    logic [9:0]       prf_int_we;
-    logic [10*7-1:0]  prf_int_waddr;
-    logic [10*32-1:0] prf_int_wdata;
+    // PRF_INT 12R / 8W
+    logic [12*7-1:0]  prf_int_raddr;
+    logic [12*32-1:0] prf_int_rdata;
+    logic [7:0]       prf_int_we;
+    logic [8*7-1:0]   prf_int_waddr;
+    logic [8*32-1:0]  prf_int_wdata;
 
     always_comb begin
-        // Ports 0..9: IQ_INT issue ports 0..4 (rs1, rs2)
-        for (int p = 0; p < 5; p++) begin
+        // Ports 0..7: IQ_INT issue ports 0..3 (rs1, rs2)
+        for (int p = 0; p < 4; p++) begin
             prf_int_raddr[(2*p)*7 +: 7]     = iq_int_iss_src1_tag[p*7 +: 7];
             prf_int_raddr[(2*p + 1)*7 +: 7] = iq_int_iss_src2_tag[p*7 +: 7];
         end
-        // Ports 10..11: IQ_MEM base (rs1) & INT store data (rs2)
-        prf_int_raddr[10*7 +: 7] = iq_mem_iss_src1_tag;
-        prf_int_raddr[11*7 +: 7] = iq_mem_iss_src2_tag;
-        // Ports 12..13: IQ_FP port 0 & port 1 rs1_int
-        prf_int_raddr[12*7 +: 7] = iq_fp_iss_src1_tag[6:0];
-        prf_int_raddr[13*7 +: 7] = iq_fp_iss_src1_tag[13:7];
-        // Ports 14..15: ROB-head serialized CSR/SFENCE.VMA operands
-        prf_int_raddr[14*7 +: 7] = rob_serial_prs1_q[rob_head_idx];
-        prf_int_raddr[15*7 +: 7] = rob_serial_prs2_q[rob_head_idx];
+        // Ports 8..9: IQ_MEM base (rs1) & INT store data (rs2)
+        prf_int_raddr[8*7 +: 7] = iq_mem_iss_src1_tag;
+        prf_int_raddr[9*7 +: 7] = iq_mem_iss_src2_tag;
+        // Port 10: IQ_FP Port 0 rs1_int (shared with ROB-head SFENCE.VMA rs2; pipeline drained on SFENCE)
+        prf_int_raddr[10*7 +: 7] = (rob_head_valid && head_is_sfence)
+                                   ? rob_serial_prs2_q[rob_head_idx]
+                                   : iq_fp_iss_src1_tag[6:0];
+        // Port 11: ROB-head serialized CSR/SFENCE.VMA rs1
+        prf_int_raddr[11*7 +: 7] = rob_serial_prs1_q[rob_head_idx];
 
-        // Write Ports 0..4: ALU0..ALU4
-        for (int p = 0; p < 5; p++) begin
+        // Write Ports 0..3: ALU0..ALU3
+        for (int p = 0; p < 4; p++) begin
             prf_int_we[p]             = wb_alu_valid[p] && wb_alu_rd_we[p];
             prf_int_waddr[p*7 +: 7]   = wb_alu_prd[p*7 +: 7];
             prf_int_wdata[p*32 +: 32] = wb_alu_data[p*32 +: 32];
         end
-        // Write Port 5: RV32M
-        prf_int_we[5]           = wb_muldiv_valid && wb_muldiv_rd_we;
-        prf_int_waddr[5*7 +: 7] = wb_muldiv_prd;
-        prf_int_wdata[5*32 +: 32] = wb_muldiv_data;
-        // Write Port 6: LSU INT load
-        prf_int_we[6]           = lsq_ld_wb_valid && lsq_ld_wb_rd_we && !lsq_ld_wb_rd_is_fp;
-        prf_int_waddr[6*7 +: 7] = lsq_ld_wb_prd;
-        prf_int_wdata[6*32 +: 32] = lsq_ld_wb_data[31:0];
-        // Write Ports 7..8: FP-to-INT (FCMP/FCVT.W/FMV.X.W/FCLASS)
-        for (int c = 0; c < 2; c++) begin
-            prf_int_we[7 + c]             = wb_fp_valid[c] && wb_fp_rd_we[c] && wb_fp_rd_is_int[c];
-            prf_int_waddr[(7 + c)*7 +: 7] = wb_fp_prd[c*7 +: 7];
-            prf_int_wdata[(7 + c)*32 +: 32] = wb_fp_data[c*64 +: 32];
-        end
-        // Write Port 9: ROB-head CSR commit
-        prf_int_we[9]           = head_csr_commit && rob_comm_rd_we[0] && (rob_comm_rd_arch[4:0] != 5'd0);
-        prf_int_waddr[9*7 +: 7] = rob_comm_prd_new[6:0];
-        prf_int_wdata[9*32 +: 32] = csr_rdata_csr;
+        // Write Port 4: RV32M
+        prf_int_we[4]             = wb_muldiv_valid && wb_muldiv_rd_we;
+        prf_int_waddr[4*7 +: 7]   = wb_muldiv_prd;
+        prf_int_wdata[4*32 +: 32] = wb_muldiv_data;
+        // Write Port 5: LSU INT load
+        prf_int_we[5]             = lsq_ld_wb_valid && lsq_ld_wb_rd_we && !lsq_ld_wb_rd_is_fp;
+        prf_int_waddr[5*7 +: 7]   = lsq_ld_wb_prd;
+        prf_int_wdata[5*32 +: 32] = lsq_ld_wb_data[31:0];
+        // Write Port 6: FP-to-INT (FP CDB Port 0 only; Port 1 never grants rd_is_int)
+        prf_int_we[6]             = wb_fp_valid[0] && wb_fp_rd_we[0] && wb_fp_rd_is_int[0];
+        prf_int_waddr[6*7 +: 7]   = wb_fp_prd[6:0];
+        prf_int_wdata[6*32 +: 32] = wb_fp_data[31:0];
+        // Write Port 7: ROB-head CSR commit
+        prf_int_we[7]             = head_csr_commit && rob_comm_rd_we[0] && (rob_comm_rd_arch[4:0] != 5'd0);
+        prf_int_waddr[7*7 +: 7]   = rob_comm_prd_new[6:0];
+        prf_int_wdata[7*32 +: 32] = csr_rdata_csr;
     end
 
     PRF_INT #(
         .ENTRIES         (80),
-        .NUM_READ_PORTS  (16),
-        .NUM_WRITE_PORTS (10)
+        .NUM_READ_PORTS  (12),
+        .NUM_WRITE_PORTS (8)
     ) u_prf_int (
         .clk   (clk),
         .reset (reset),
@@ -1885,8 +1887,8 @@ module RISCV_Core
         .wdata (prf_int_wdata)
     );
 
-    wire [31:0] prf_head_rs1_data = prf_int_rdata[14*32 +: 32];
-    wire [31:0] prf_head_rs2_data = prf_int_rdata[15*32 +: 32];
+    wire [31:0] prf_head_rs1_data = prf_int_rdata[11*32 +: 32];
+    wire [31:0] prf_head_rs2_data = prf_int_rdata[10*32 +: 32];
 
     // PRF_FP 6R / 3W
     logic [6*6-1:0]  prf_fp_raddr;
@@ -1932,46 +1934,46 @@ module RISCV_Core
         .wdata (prf_fp_wdata)
     );
 
-    // 10-Port CDB Wakeup Broadcast Bus (5 ALU + 1 RV32M + 2 FP + 1 LSU + 1 CSR)
+    // 9-Port CDB Wakeup Broadcast Bus (4 ALU + 1 RV32M + 2 FP + 1 LSU + 1 CSR)
     always_comb begin
-        for (int p = 0; p < 5; p++) begin
+        for (int p = 0; p < 4; p++) begin
             wakeup_valid[p]       = wb_alu_valid[p] && wb_alu_rd_we[p] && (wb_alu_prd[p*7 +: 7] != 7'd0);
             wakeup_is_fp[p]       = 1'b0;
             wakeup_tag[p*7 +: 7]  = wb_alu_prd[p*7 +: 7];
         end
-        wakeup_valid[5]       = wb_muldiv_valid && wb_muldiv_rd_we && (wb_muldiv_prd != 7'd0);
-        wakeup_is_fp[5]       = 1'b0;
-        wakeup_tag[5*7 +: 7]  = wb_muldiv_prd;
+        wakeup_valid[4]       = wb_muldiv_valid && wb_muldiv_rd_we && (wb_muldiv_prd != 7'd0);
+        wakeup_is_fp[4]       = 1'b0;
+        wakeup_tag[4*7 +: 7]  = wb_muldiv_prd;
 
         for (int c = 0; c < 2; c++) begin
-            wakeup_valid[6 + c]           = wb_fp_valid[c] && wb_fp_rd_we[c] &&
+            wakeup_valid[5 + c]           = wb_fp_valid[c] && wb_fp_rd_we[c] &&
                                             (!wb_fp_rd_is_int[c] || (wb_fp_prd[c*7 +: 7] != 7'd0));
-            wakeup_is_fp[6 + c]           = !wb_fp_rd_is_int[c];
-            wakeup_tag[(6 + c)*7 +: 7]    = wb_fp_prd[c*7 +: 7];
+            wakeup_is_fp[5 + c]           = !wb_fp_rd_is_int[c];
+            wakeup_tag[(5 + c)*7 +: 7]    = wb_fp_prd[c*7 +: 7];
         end
 
-        wakeup_valid[8]       = lsq_ld_wb_valid && lsq_ld_wb_rd_we &&
+        wakeup_valid[7]       = lsq_ld_wb_valid && lsq_ld_wb_rd_we &&
                                 (lsq_ld_wb_rd_is_fp || (lsq_ld_wb_prd != 7'd0));
-        wakeup_is_fp[8]       = lsq_ld_wb_rd_is_fp;
-        wakeup_tag[8*7 +: 7]  = lsq_ld_wb_prd;
+        wakeup_is_fp[7]       = lsq_ld_wb_rd_is_fp;
+        wakeup_tag[7*7 +: 7]  = lsq_ld_wb_prd;
 
-        wakeup_valid[9]       = head_csr_commit && rob_comm_rd_we[0] && (rob_comm_rd_arch[4:0] != 5'd0);
-        wakeup_is_fp[9]       = 1'b0;
-        wakeup_tag[9*7 +: 7]  = rob_comm_prd_new[6:0];
+        wakeup_valid[8]       = head_csr_commit && rob_comm_rd_we[0] && (rob_comm_rd_arch[4:0] != 5'd0);
+        wakeup_is_fp[8]       = 1'b0;
+        wakeup_tag[8*7 +: 7]  = rob_comm_prd_new[6:0];
     end
 
     // =========================================================================
-    // 9. RR -> EX Pipeline Registers (INT[0..4], FP[0..1], MEM[0])
+    // 9. RR -> EX Pipeline Registers (INT[0..3], FP[0..1], MEM[0])
     // =========================================================================
-    // --- A. RR_INT[0..4] ---
-    logic [4:0]   rr_int_valid_q;
-    logic [24:0]  rr_int_alu_op_q;
-    logic [159:0] rr_int_alu_a_q;
-    logic [159:0] rr_int_alu_b_q;
-    logic [34:0]  rr_int_prd_q;
-    logic [4:0]   rr_int_rd_we_q;
-    logic [29:0]  rr_int_rob_idx_q;
-    logic [19:0]  rr_int_bmask_q;
+    // --- A. RR_INT[0..3] ---
+    logic [3:0]   rr_int_valid_q;
+    logic [19:0]  rr_int_alu_op_q;
+    logic [127:0] rr_int_alu_a_q;
+    logic [127:0] rr_int_alu_b_q;
+    logic [27:0]  rr_int_prd_q;
+    logic [3:0]   rr_int_rd_we_q;
+    logic [23:0]  rr_int_rob_idx_q;
+    logic [15:0]  rr_int_bmask_q;
 
     // Port 3 Branch sideband in RR
     logic         rr_br_en_q;
@@ -1986,18 +1988,18 @@ module RISCV_Core
     logic [1:0]   rr_br_type_q;
     logic [9:0]   rr_br_ghr_q;
 
-    // Port 4 RV32M sideband in RR
+    // Port 2 RV32M sideband in RR
     logic         rr_muldiv_launch_q;
     logic [2:0]   rr_muldiv_funct3_q;
 
     always_ff @(posedge clk) begin
         if (reset || full_flush) begin
-            rr_int_valid_q     <= 5'b00000;
+            rr_int_valid_q     <= 4'b0000;
             rr_br_en_q         <= 1'b0;
             rr_muldiv_launch_q <= 1'b0;
-            rr_int_bmask_q     <= 20'd0;
+            rr_int_bmask_q     <= 16'd0;
         end else begin
-            for (int p = 0; p < 5; p++) begin
+            for (int p = 0; p < 4; p++) begin
                 iq_int_payload_t pl;
                 logic [31:0]     rs1_v, rs2_v;
                 pl    = iq_int_iss_payload[p*IQ_INT_PW +: IQ_INT_PW];
@@ -2015,6 +2017,10 @@ module RISCV_Core
                     rr_int_rob_idx_q[p*6 +: 6]   <= iq_int_iss_rob_idx[p*6 +: 6];
                     rr_int_bmask_q[p*4 +: 4]     <= iq_int_iss_bmask[p*4 +: 4];
 
+                    if (p == 2) begin
+                        rr_muldiv_launch_q  <= pl.is_muldiv;
+                        rr_muldiv_funct3_q  <= pl.funct3;
+                    end
                     if (p == 3) begin
                         rr_br_en_q          <= pl.br_en;
                         rr_br_is_jal_q      <= pl.br_is_jal;
@@ -2028,13 +2034,9 @@ module RISCV_Core
                         rr_br_type_q        <= pl.br_type;
                         rr_br_ghr_q         <= pl.br_ghr;
                     end
-                    if (p == 4) begin
-                        rr_muldiv_launch_q  <= pl.is_muldiv;
-                        rr_muldiv_funct3_q  <= pl.funct3;
-                    end
                 end else begin
+                    if (p == 2) rr_muldiv_launch_q <= 1'b0;
                     if (p == 3) rr_br_en_q         <= 1'b0;
-                    if (p == 4) rr_muldiv_launch_q <= 1'b0;
                 end
             end
         end
@@ -2076,7 +2078,7 @@ module RISCV_Core
                     rr_fp_rd_is_int_q[c] <= !iq_fp_iss_rd_is_fp[c];
                     rr_fp_rob_idx_q[c]   <= iq_fp_iss_rob_idx[c*6 +: 6];
                     rr_fp_bmask_q[c]     <= iq_fp_iss_bmask[c*4 +: 4];
-                    rr_fp_rs1_int_q[c]   <= prf_int_rdata[(12 + c)*32 +: 32];
+                    rr_fp_rs1_int_q[c]   <= (c == 0) ? prf_int_rdata[10*32 +: 32] : 32'd0;
                     if (c == 0) begin
                         rr_fp_opA_q[0] <= prf_fp_rdata[0*64 +: 64];
                         rr_fp_opB_q[0] <= prf_fp_rdata[1*64 +: 64];
@@ -2121,11 +2123,11 @@ module RISCV_Core
                 rr_mem_is_store_q   <= mpl.is_store;
                 rr_mem_lsq_idx_q    <= mpl.lsq_idx;
                 rr_mem_rob_idx_q    <= iq_mem_iss_rob_idx;
-                rr_mem_base_q       <= prf_int_rdata[10*32 +: 32];
+                rr_mem_base_q       <= prf_int_rdata[8*32 +: 32];
                 rr_mem_imm_q        <= mpl.imm;
                 rr_mem_store_data_q <= iq_mem_iss_src2_is_fp[0]
                                        ? prf_fp_rdata[5*64 +: 64]
-                                       : {32'h0, prf_int_rdata[11*32 +: 32]};
+                                       : {32'h0, prf_int_rdata[9*32 +: 32]};
                 rr_mem_bmask_q      <= iq_mem_iss_bmask;
             end
         end
@@ -2134,7 +2136,7 @@ module RISCV_Core
     // =========================================================================
     // 10. Stage 8 (EX): INT_ExecCluster & FP_ExecCluster + RR Resource Accounting
     // =========================================================================
-    logic [3:0] muldiv_free;
+    logic [1:0] muldiv_free;
     logic [2:0] muldiv_free_cnt;
 
     INT_ExecCluster u_int_exec (
@@ -2252,12 +2254,12 @@ module RISCV_Core
 
     // Subtract RR in-flight multi-cycle ops from cluster free counts so IQs never over-issue
     always_comb begin
-        logic       rr_p4_sqsh, rr_md_if;
+        logic       rr_p2_sqsh, rr_md_if;
         logic [2:0] rr_acu_c, rr_fma_c, rr_div_c;
         logic       fp_sqsh, is_f, is_d;
 
-        rr_p4_sqsh      = br_mispred_fire && ((rr_int_bmask_q[4*4 +: 4] & br_bit) != 4'b0000);
-        rr_md_if        = rr_int_valid_q[4] && rr_muldiv_launch_q && !rr_p4_sqsh && !full_flush;
+        rr_p2_sqsh      = br_mispred_fire && ((rr_int_bmask_q[2*4 +: 4] & br_bit) != 4'b0000);
+        rr_md_if        = rr_int_valid_q[2] && rr_muldiv_launch_q && !rr_p2_sqsh && !full_flush;
         eff_muldiv_free = (muldiv_free_cnt > {2'b00, rr_md_if})
                           ? (muldiv_free_cnt - {2'b00, rr_md_if}) : 3'd0;
 
@@ -2967,8 +2969,8 @@ module RISCV_Core
         .alloc_exc_valid       (disp_exc_valid_q),
         .alloc_exc_cause       (rob_alloc_exc_cause_pk),
         .alloc_exc_tval        (rob_alloc_exc_tval_pk),
-        .wb_alu_valid          (wb_alu_valid),
-        .wb_alu_rob_idx        (wb_alu_rob_idx),
+        .wb_alu_valid          ({1'b0, wb_alu_valid}),
+        .wb_alu_rob_idx        ({6'd0, wb_alu_rob_idx}),
         .wb_br_mispred         (wb_br_mispred),
         .wb_br_target          (wb_br_target),
         .wb_br_exc_valid       (wb_br_exc_valid),

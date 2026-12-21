@@ -75,9 +75,9 @@ We are executing a staged single-core progression before scaling to 2-Wide Out-o
 | Block | Flow Stage | Stdcells | Stdcell Area | `r2r` Slack (Fmax) | Overall WNS (Fmax) | Notes |
 | :--- | :--- | ---: | ---: | :---: | :---: | :--- |
 | **`RV32M`** | **Tier 2 Full GDSII** | `9,723` | `98.0k µm²` | **`+2.34 ns` (`130.5 MHz`)** | **`+0.50 ns` (`105.2 MHz`)** | 9-corner DRC/LVS/Antenna/Hold **PASS** (`p4d_leaf_t2`) |
-| **`ACU_Core`** | Tier 2 Full GDSII | `11,227` | `94.2k µm²` | **`+4.27 ns` (`174.4 MHz`)** | **`0.00 ns` (`100+ MHz`)** | DRC/LVS PASS, `0` R2R hold; re-run w/ sync reset + antenna on `ipc_opt` |
-| **`FMA_Core`** | Tier 2 Full GDSII | `50,316` | `386.9k µm²` | **`+0.61 ns` (`106.5 MHz`)** | **`0.00 ns` (`100+ MHz`)** | DRC/LVS/Ant PASS, `0` R2R hold; re-run w/ hold margin on `ipc_opt` |
-| **`DIV_SQRT_Core`** | Tier 2 Full GDSII | `9,554` | `79.5k µm²` | **`+3.44 ns` (`152.3 MHz`)** | **`0.00 ns` (`100+ MHz`)** | DRC/LVS/Ant PASS, `0` R2R hold; re-run w/ sync reset on `ipc_opt` |
+| **`ACU_Core`** | **Tier 2 Full GDSII** | `7,466` | `77.7k µm²` | **`+4.09 ns` (`169.2 MHz`)** | **`+1.83 ns` (`122.4 MHz`)** | 9-corner DRC/LVS/Antenna/Hold **PASS** (`p4d_fp_t2`, sync reset) |
+| **`FMA_Core`** | **Tier 2 Full GDSII** | `31,419` | `318.9k µm²` | **`+0.99 ns` (`111.0 MHz`)** | **`+0.99 ns` (`111.0 MHz`)** | 9-corner DRC/LVS/Antenna/Hold **PASS** (`p4d_fma_t2`, `+0.22 ns` min hold, `clkbuf_16` clk drive) |
+| **`DIV_SQRT_Core`** | **Tier 2 Full GDSII** | `6,283` | `64.9k µm²` | **`+3.03 ns` (`143.6 MHz`)** | **`+2.86 ns` (`140.1 MHz`)** | 9-corner DRC/LVS/Antenna/Hold **PASS** (`p4d_fp_t2`, sync reset) |
 | **`L1D_Cache_64`** *(4-MSHR)* | Mid-PnR + CTS | `16,215` | `197.9k µm²` | **`+0.96 ns` (`110.6 MHz`)** | **`+0.96 ns` (`110.6 MHz`)** | `p4d_l1d_opt2` (`TAG_RESP` + `MISS_ALLOC` + `SNOOP_INVAL` + `data_dout_q`) |
 | **`L1I_Cache`** *(4 KB 128b)* | Mid-PnR + CTS | `21,503` | `265.0k µm²` | **`+6.37 ns` (`275.6 MHz`)** | `-0.84 ns` (`reg2out` only) | `4× sram_sp_64x128_wm` |
 | **`FetchBuffer`** | Mid-PnR + CTS | `13,757` | `161.5k µm²` | **`+6.45 ns` (`281.9 MHz`)** | **`+2.57 ns` (`134.6 MHz`)** | **PASS** |

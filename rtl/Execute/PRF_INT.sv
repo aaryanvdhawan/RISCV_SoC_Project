@@ -1,23 +1,23 @@
 `timescale 1ns/1ps
 // ============================================================================
-// PRF_INT.sv — 80-Entry, 32-Bit Integer Physical Register File (16R / 10W)
+// PRF_INT.sv — 80-Entry, 32-Bit Integer Physical Register File (12R / 8W)
 // ============================================================================
 // Stage 7 (RR) / Stage 9 (WB) integer operand storage for the 4-wide, 10-stage
 // Out-of-Order RV32IMFD core:
 //   - 80 x 32-bit entries (`p0` hardwired to 32'b0; `p1..p79` writable).
-//   - 2-copy replicated storage banks (`bank_a` serves read ports 0..7;
-//     `bank_b` serves read ports 8..15) to halve read-mux fanout for 100 MHz
+//   - 2-copy replicated storage banks (`bank_a` serves lower half read ports;
+//     `bank_b` serves upper half read ports) to halve read-mux fanout for 100 MHz
 //     Sky130 timing closure.
-//   - 16 combinational read ports (10x IQ_INT, 2x LSU, 2x FP_INT, 2x ROB serial)
-//     and 10 synchronous write ports (5x ALU, 1x RV32M, 2x FP->INT, 1x LSU, 1x CSR).
+//   - 12 combinational read ports (8x IQ_INT, 2x LSU, 1x FP_INT/SFENCE, 1x ROB serial)
+//     and 8 synchronous write ports (4x ALU, 1x RV32M, 1x LSU, 1x FP->INT, 1x CSR).
 //   - Same-cycle write-to-read bypass forwarding (highest write port index wins
 //     on same-cycle write address collision; writes to p0 or >= ENTRIES ignored).
 // ============================================================================
 
 module PRF_INT #(
     parameter int ENTRIES         = 80, // Physical integer register count (p0..p79)
-    parameter int NUM_READ_PORTS  = 16, // 5x ALU/RV32M (10R) + LSU (2R) + FP_INT (2R) + ROB serial (2R)
-    parameter int NUM_WRITE_PORTS = 10  // 5x ALU + 1x RV32M + 2x FP->INT + 1x LSU load + 1x CSR
+    parameter int NUM_READ_PORTS  = 12, // 4x ALU/RV32M (8R) + LSU (2R) + FP0_INT/SFENCE (1R) + ROB serial (1R)
+    parameter int NUM_WRITE_PORTS = 8   // 4x ALU + 1x RV32M + 1x LSU load + 1x FP->INT + 1x CSR
 ) (
     input  logic                             clk,   // System clock
     input  logic                             reset, // Synchronous active-high reset (clears p1..p79 to 0)
