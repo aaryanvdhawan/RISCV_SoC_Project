@@ -9,9 +9,11 @@
 //        3-cycle hit pipeline, 4-way PLRU & invalid-way priority, 4-entry
 //        non-blocking MSHR (hit-under-miss, miss-under-miss, OOO & beat-
 //        interleaved AXI4 ARID/RID, secondary-miss merging & FIFO store-to-load
-//        forwarding, MSHR-full & sub-queue-full parking), 4 KB page-clamped
-//        tagged OBL hardware prefetcher (miss/hit/promotion triggers, 1 KB
-//        intra-page crossing, 4 KB page clamping, PF_TAG_CHECK & PF_ALLOC
+//        forwarding, MSHR-full & sub-queue-full parking, MISS_ALLOC->INST_DRAIN
+//        direct chaining), 4 KB page-clamped stride-gated +2 hardware prefetcher
+//        (non-sequential suppression, +1 stride -> +2 prefetch, tagged +2 hit
+//        chain, 1 KB intra-page crossing, 0xFE->0xFF & 0xFF 4 KB page clamping,
+//        demand promotion + last_miss update, PF_TAG_CHECK & PF_ALLOC
 //        redundancy/MSHR/VB filtering, MSHR reservation, MMIO/snoop
 //        cancellation, silent prefetch fault drop, prefetch dirty eviction,
 //        parked-retry no-prefetch), Victim Buffer & per-MSHR coherency hazard
@@ -584,6 +586,7 @@ public:
         cov.define("mshr/secondary_merge", 2);
         cov.define("mshr/sub_queue_park_retry", 1);
         cov.define("mshr/all_full_park_retry", 1);
+        cov.define("mshr/miss_alloc_direct_drain", 1);
         cov.define("vb/dirty_evict_wb", 2);
         cov.define("vb/non_conflict_ar_bypass", 1);
         cov.define("vb/back_to_back_stall", 1);
@@ -599,10 +602,13 @@ public:
         cov.define("neg/tlb_miss_suppressed", 2);
         cov.define("neg/page_fault_suppressed", 2);
         cov.define("reset/mid_flight_recovery", 1);
-        // Tagged OBL Hardware Prefetcher (ENABLE_PREFETCH = 1) coverage bins
+        // 4 KB Page-Clamped Stride-Gated +2 Hardware Prefetcher (ENABLE_PREFETCH = 1) coverage bins
         cov.define("pf/bg_prefetch_ar", 5);
-        cov.define("pf/tagged_obl_chain", 2);
+        cov.define("pf/stride_non_seq_suppressed", 1);
+        cov.define("pf/stride_plus1_triggers_plus2", 1);
+        cov.define("pf/tagged_plus2_chain", 2);
         cov.define("pf/cross_1kb_same_page", 1);
+        cov.define("pf/page_fe_clamped_to_ff", 2);
         cov.define("pf/page_4kb_clamped", 3);
         cov.define("pf/demand_merge_promote", 1);
         cov.define("pf/drop_already_cached", 1);
@@ -905,6 +911,12 @@ public:
             if (prev_perf_miss_pulse) {
                 record_fail(cycle, "perf_miss_pulse asserted on two consecutive cycles (spec: 1-cycle registered pulse)");
             }
+        }
+        if (prev_perf_miss_pulse && cpu_resp_valid) {
+            // Passive pin signature of MISS_ALLOC -> INST_DRAIN direct chaining:
+            // perf_miss_pulse is high during MISS_ALLOC; cpu_resp_valid on the very next cycle
+            // occurs iff MISS_ALLOC chained directly into INST_DRAIN without returning to IDLE.
+            cov.hit("mshr/miss_alloc_direct_drain");
         }
         prev_perf_miss_pulse = perf_miss_pulse;
         if (mshr_busy) mshr_busy_seen = true;
@@ -1510,11 +1522,11 @@ public:
             comb.kind = StimOp::Kind::CHECK_COMB_READY;
             ops.push(comb);
         }
-        // Cold load word 0 -> miss (+ background OBL prefetch of set 2); then word 1 & word 0 -> 3-cycle hits
-        uint32_t p1_base = kDramBase + 0x00000010U;  // set 1 (prefetches set 2 = 0x20)
+        // Cold load word 0 -> isolated miss (no +1 stride yet -> 0 prefetch); then word 1 & word 0 -> 3-cycle hits
+        uint32_t p1_base = kDramBase + 0x00000010U;  // set 1
         push_cpu(p1_base + 0, false);
         push_wait_quiescent();
-        push_check("Phase 1 cold load + OBL pf", 1, 2, 0, 0, -1, 1, p1_base + 0x10U);
+        push_check("Phase 1 cold load (no stride pf)", 1, 1, 0, 0, -1, 0, 0xFFFFFFFFU, p1_base + 0x10U);
 
         push_snapshot("Phase 1 hits + strobes");
         push_cpu(p1_base + 8, false);          // Word 1 hit (same 16B line!)
@@ -1536,21 +1548,21 @@ public:
         // Zero misses, zero ARs, zero WBs, all 37 ops were 3-cycle hits!
         push_check("Phase 1 all hits", 0, 0, 0, 37);
 
-        // Write-allocate cold partial store miss (use set 4, non-adjacent to set 1/2!)
+        // Write-allocate cold partial store miss (set 4, +3 stride from set 1 -> 0 prefetch!)
         push_snapshot("Phase 1 write-alloc store miss");
-        uint32_t p1_wa = kDramBase + 0x00000040U;  // set 4 (prefetches set 5 = 0x50)
+        uint32_t p1_wa = kDramBase + 0x00000040U;  // set 4
         push_cpu(p1_wa + 0, true, 0x5A, 0xDEADBEEF12345678ULL);
         push_wait_quiescent();
         push_cpu(p1_wa + 0, false);
         push_cpu(p1_wa + 8, false);
         push_wait_quiescent();
-        push_check("Phase 1 write-alloc", 1, 2, 0, 2, -1, 1, p1_wa + 0x10U);
+        push_check("Phase 1 write-alloc", 1, 1, 0, 2, -1, 0, 0xFFFFFFFFU, p1_wa + 0x20U);
 
         // ====================================================================
         // PHASE 2: Zero-Synonym VIPT Addressing & Boundary Sets (0, 63)
         // ====================================================================
         push_snapshot("Phase 2 VIPT");
-        uint32_t p2_pa = kDramBase + 0x00000000U;  // set 0 -> pf 0x10 is already cached (dropped!)
+        uint32_t p2_pa = kDramBase + 0x00000000U;  // set 0 (non-seq from set 4 -> 0 pf)
         push_cpu(p2_pa, true, 0xFF, 0x1111222233334444ULL, false, 0x12345U);  // VA top != PPN
         push_wait_quiescent();
         // Access same physical address with completely different VA upper bits -> MUST HIT in 3c!
@@ -1560,11 +1572,11 @@ public:
 
         // Same VA with DIFFERENT PPN -> MUST miss & store independent data
         push_snapshot("Phase 2 diff PPN");
-        uint32_t p2_pa_diff_ppn = kDramBase + 0x00001000U;  // page 1 set 0 (prefetches 0x1010)
+        uint32_t p2_pa_diff_ppn = kDramBase + 0x00001000U;  // page 1 set 0 (non-seq -> 0 pf)
         push_cpu(p2_pa_diff_ppn, true, 0xFF, 0x9999888877776666ULL, false, 0xABCDEU);
         push_wait_quiescent();
         // Same PPN, different addr[11:10] (low 2 bits of physical tag)
-        uint32_t p2_pa_lo_tag = kDramBase + 0x00000400U;  // addr[11:10]=01, set 0 (prefetches 0x0410)
+        uint32_t p2_pa_lo_tag = kDramBase + 0x00000400U;  // addr[11:10]=01, set 0 (non-seq -> 0 pf)
         push_cpu(p2_pa_lo_tag, true, 0xFF, 0x5555AAAA5555AAAAULL);
         push_wait_quiescent();
         // Boundary set 63 at end of 4KB page (0x0FF0: addr[11:4]=0xFF -> clamped, 0 prefetch!)
@@ -1577,8 +1589,8 @@ public:
         push_cpu(p2_pa_lo_tag, false);
         push_cpu(p2_set63 + 8, false);
         push_wait_quiescent();
-        // 3 demand misses + 2 prefetches (0x1010, 0x0410; 0x0FF0 clamped) = 5 ARs, 4 hits
-        push_check("Phase 2 diff PPN & set 63", 3, 5, 0, 4);
+        // 3 non-sequential demand misses -> 3 ARs, 0 prefetches, 4 hits
+        push_check("Phase 2 diff PPN & set 63", 3, 3, 0, 4, -1, 0);
 
         // ====================================================================
         // PHASE 3: 4-Way Associativity, PLRU Eviction & Dirty Victim Buffer
@@ -1605,11 +1617,11 @@ public:
         push_wait_quiescent();
         push_check("Phase 3 4-way resident hits", 0, 0, 0, 8);
 
-        // Insert 5th tag into set 10 -> MUST evict exactly 1 dirty victim via VB (+1 clean pf into set 11)
+        // Insert 5th tag into set 10 -> MUST evict exactly 1 dirty victim via VB (non-seq -> 0 pf)
         push_snapshot("Phase 3 dirty evict");
         push_cpu(set_line(4, p3_set) + 0, false);
         push_wait_quiescent();
-        push_check("Phase 3 dirty evict", 1, 2, 1, 0);
+        push_check("Phase 3 dirty evict", 1, 1, 1, 0, -1, 0);
 
         // Read back all 4 original tags (the evicted one refills from lower memory with exact dirty bytes!)
         for (uint32_t w = 0; w < 4; ++w) {
@@ -1659,7 +1671,7 @@ public:
         // Release held R beats in REVERSE_OOO order!
         push_cfg(RdSchedMode::REVERSE_OOO, dv::axi4::AXI_FAST, 0, false);
         push_wait_quiescent();
-        push_check("Phase 4A OOO + Hit-under-4-Misses", 4, 5, 0, 4);
+        push_check("Phase 4A OOO + Hit-under-4-Misses", 4, 4, 0, 4, -1, 0);
 
         // Sub-phase 4B: BEAT_INTERLEAVED R return across 4 concurrent MSHRs (non-adjacent sets 28,30,32,34)
         push_snapshot("Phase 4B Beat-Interleaved RID");
@@ -1682,7 +1694,25 @@ public:
             push_cpu(set_line(0, s) + 8, false);
         }
         push_wait_quiescent();
-        push_check("Phase 4B Beat-Interleaved", 4, 5, 0, 8);
+        push_check("Phase 4B Beat-Interleaved", 4, 4, 0, 8, -1, 0);
+
+        // Sub-phase 4C: MISS_ALLOC -> INST_DRAIN Direct Chaining
+        // Release MSHR 0 R beats just as Miss B enters TAG_CHECK -> MISS_ALLOC so MSHR 0 reaches
+        // MSHR_FILL_DONE during Miss B's MISS_ALLOC cycle and chains directly into INST_DRAIN.
+        push_snapshot("Phase 4C MISS_ALLOC->INST_DRAIN Chaining");
+        push_cfg(RdSchedMode::IN_ORDER, dv::axi4::AXI_FAST, 0, true /* hold R */);
+        push_cpu(set_line(0, 21) + 0, false);
+        {
+            StimOp w;
+            w.kind          = StimOp::Kind::WAIT_FOR_AR_COUNT;
+            w.wait_ar_delta = 1;
+            ops.push(w);
+        }
+        // Release R and immediately issue Miss B so R beat 0 + beat 1 finish while Miss B is in IDLE/TAG_CHECK
+        push_cfg(RdSchedMode::IN_ORDER, dv::axi4::AXI_FAST, 0, false);
+        push_cpu(set_line(0, 23) + 0, false);
+        push_wait_quiescent();
+        push_check("Phase 4C MISS_ALLOC->INST_DRAIN", 2, 2, 0, 0, -1, 0);
 
         // ====================================================================
         // PHASE 5: Secondary-Miss Merging, Store-to-Load Forwarding & Parking
@@ -1690,15 +1720,15 @@ public:
         // Sub-phase 5A: 4 merged requests (LD W0 -> ST W0 partial -> LD W0 -> ST W1 partial) + 5th parked!
         push_snapshot("Phase 5A Merge + Sub-Queue Park");
         push_cfg(RdSchedMode::IN_ORDER, dv::axi4::AXI_FAST, 12, false);
-        uint32_t p5_line = set_line(0, 36);  // set 36 (prefetches set 37)
+        uint32_t p5_line = set_line(0, 36);  // set 36 (non-seq from set 23 -> 0 pf)
         push_cpu(p5_line + 0, false);                                      // Sub 0: LD W0 (orig)
         push_cpu(p5_line + 0, true, 0x0F, 0x00000000AABBCCDDULL);          // Sub 1: ST W0 lo
         push_cpu(p5_line + 0, false);                                      // Sub 2: LD W0 (must see AABBCCDD!)
         push_cpu(p5_line + 8, true, 0xF0, 0x1122334400000000ULL);          // Sub 3: ST W1 hi
         push_cpu(p5_line + 8, false);                                      // 5th req: PARKED -> retries & hits!
         push_wait_quiescent();
-        // 1 demand AR for set 36 + 1 background pf AR for set 37 = 2 ARs; 5 perf_miss_pulses (retry doesn't re-pulse!)
-        push_check("Phase 5A Merge + Park", 5, 2, 0, 0, -1, 1);
+        // 1 demand AR for set 36, 0 pf; 5 perf_miss_pulses (retry doesn't re-pulse!)
+        push_check("Phase 5A Merge + Park", 5, 1, 0, 0, -1, 0);
 
         // Sub-phase 5B: All-4-MSHRs-full parking (5 non-adjacent cold lines: sets 38, 40, 42, 44, 46)
         push_snapshot("Phase 5B All-4-MSHR Full Park");
@@ -1707,16 +1737,15 @@ public:
             push_cpu(set_line(0, s) + 0, false);
         }
         push_wait_quiescent();
-        // 5 distinct misses -> 5 demand ARs (+ 1 pf for set 45; parked retry set 46 does NOT re-queue pf!),
-        // and exactly 5 perf_miss_pulses (5th parked request must NOT double-pulse!)
-        push_check("Phase 5B 4-MSHR Full Park", 5, 6, 0, 0);
+        // 5 distinct non-sequential misses (+2 stride -> 0 pf) -> 5 demand ARs & 5 perf_miss_pulses!
+        push_check("Phase 5B 4-MSHR Full Park", 5, 5, 0, 0, -1, 0);
 
         // ====================================================================
         // PHASE 6: Victim Buffer Coherency Guard (`mshr_vb_conflict_vec`) & Bypass
         // ====================================================================
         push_cfg(RdSchedMode::IN_ORDER, dv::axi4::AXI_FAST, 0, false);
-        uint32_t p6_vb_line    = set_line(1, 36);  // prefetches (1, 37)
-        uint32_t p6_other_line = set_line(1, 39);  // non-adjacent! not prefetched
+        uint32_t p6_vb_line    = set_line(1, 36);
+        uint32_t p6_other_line = set_line(1, 39);  // non-adjacent!
         // Make p6_vb_line dirty in cache
         push_cpu(p6_vb_line + 0, true, 0xFF, 0xFEEDFACE01020304ULL);
         push_cpu(p6_vb_line + 8, true, 0xFF, 0x05060708C0FFEE99ULL);
@@ -1735,7 +1764,7 @@ public:
         // Also verify beat 1 of p6_vb_line matches the written-back dirty data
         push_cpu(p6_vb_line + 8, false);
         push_wait_quiescent();
-        push_check("Phase 6 VB Coherency + Bypass", 2, 3, 1, 1, 1 /* >=1 non-conflicting AR bypass */);
+        push_check("Phase 6 VB Coherency + Bypass", 2, 2, 1, 1, 1 /* >=1 non-conflicting AR bypass */, 0);
 
         // Phase 6B: Back-to-back dirty victim evictions while VB is busy (VB_CAP_0 stall)
         push_cfg(RdSchedMode::IN_ORDER, dv::axi4::AXI_FAST, 0, false);
@@ -1843,8 +1872,8 @@ public:
             push_cpu(set_line(w, p8_set) + 8, false);
         }
         push_wait_quiescent();
-        // 3 faulted demand misses + 1 clean background prefetch of (4, 59) on 1st miss (2nd/3rd dropped) = 4 ARs
-        push_check("Phase 8A Refill Faults (0 WB, 8 hits)", 3, 4, 0, 8);
+        // 3 faulted demand misses (non-seq -> 0 pf) = 3 ARs, 0 WBs, 8 hits
+        push_check("Phase 8A Refill Faults (0 WB, 8 hits)", 3, 3, 0, 8, -1, 0);
 
         // 8B: Fault on 4-sub-entry merged MSHR (LD+ST+LD+ST) + 5th parked retry (clean on retry!)
         push_cfg(RdSchedMode::IN_ORDER, dv::axi4::AXI_FAST, 10, false);
@@ -1982,112 +2011,170 @@ public:
             r.cycles = 4;
             ops.push(r);
         }
-        // Post-reset verification: previously hot line must now MISS (+ OBL prefetch of 0x20!)
+        // Post-reset verification: previously hot line must now MISS (isolated first miss -> 0 pf!)
         push_cfg(RdSchedMode::IN_ORDER, dv::axi4::AXI_FAST, 0, false);
         push_snapshot("Phase 10 Post-Reset");
         push_cpu(p1_base + 0, false);
         push_wait_quiescent();
-        push_check("Phase 10 Post-Reset Miss", 1, 2, 0, 0);
+        push_check("Phase 10 Post-Reset Miss", 1, 1, 0, 0, -1, 0);
 
         // ====================================================================
-        // PHASE 11: 4 KB Page-Clamped Tagged OBL Hardware Prefetcher Suite
+        // PHASE 11: 4 KB Page-Clamped Stride-Gated +2 Hardware Prefetcher Suite
         // ====================================================================
-        // Cache was just reset in Phase 10 (only p1_base=0x10 and pf=0x20 resident).
+        // Cache was just reset in Phase 10 (only p1_base=0x10 resident).
         // Use dedicated fresh 4 KB pages starting at kDramBase + 0x00100000.
-        constexpr uint32_t kPfBase = kDramBase + 0x00100000U;
+        constexpr uint32_t kPfBase  = kDramBase + 0x00100000U;
+        constexpr uint32_t kPfBase1 = kDramBase + 0x00104000U;
+        constexpr uint32_t kPfBase2 = kDramBase + 0x00106000U;
+        constexpr uint32_t kPfBase3 = kDramBase + 0x00108000U;
+        constexpr uint32_t kPfBase3b = kDramBase + 0x0010A000U;
+        constexpr uint32_t kPfBase3c = kDramBase + 0x0010C000U;
+        constexpr uint32_t kPfBase3d = kDramBase + 0x0010E000U;
+        constexpr uint32_t kPfBase4 = kDramBase + 0x00110000U;
+        constexpr uint32_t kPfBase5 = kDramBase + 0x00112000U;
+        constexpr uint32_t kPfBase6 = kDramBase + 0x00114000U;
+        constexpr uint32_t kPfBase7 = kDramBase + 0x00116000U;
+        constexpr uint32_t kPfBase8 = kDramBase + 0x00118000U;
+        constexpr uint32_t kPfBase9 = kDramBase + 0x00120000U;
         push_cfg(RdSchedMode::IN_ORDER, dv::axi4::AXI_FAST, 0, false);
 
-        // 11A: Primary Miss OBL -> Tagged Hit Chain (Load + Store) -> No Re-Trigger on 2nd Hit
-        push_snapshot("Phase 11A.1 Primary Miss OBL");
-        push_cpu(kPfBase + 0x000U, false);  // Cold miss -> prefetches 0x010
+        // 11A.1: Stride-Gating — Isolated, +2 Stride, -1 Stride, and Cross-4KB-Page Misses MUST NOT Prefetch
+        push_snapshot("Phase 11A.1 Non-Sequential Misses Suppressed");
+        push_cpu(kPfBase + 0x000U, false);  // Isolated miss (0 pf)
         push_wait_quiescent();
-        push_check("Phase 11A.1 Primary Miss OBL", 1, 2, 0, 0, -1, 1, kPfBase + 0x010U);
-
-        push_snapshot("Phase 11A.2 First Load Hit on Prefetched Line");
-        push_cpu(kPfBase + 0x010U, false);  // 3c hit (clears prefetched, queues 0x020!)
+        push_cpu(kPfBase + 0x020U, false);  // +2 stride (not +1 -> 0 pf)
         push_wait_quiescent();
-        push_check("Phase 11A.2 Tagged Load Hit Chain", 0, 1, 0, 1, -1, 1,
-                   kPfBase + 0x020U, 0xFFFFFFFFU, "pf/tagged_obl_chain");
-
-        push_snapshot("Phase 11A.3 First Store Hit on Prefetched Line");
-        push_cpu(kPfBase + 0x020U, true, 0x55, 0x1122334455667788ULL);  // 3c store hit -> queues 0x030!
+        push_cpu(kPfBase + 0x010U, false);  // -1 stride (backward -> 0 pf)
         push_wait_quiescent();
-        push_check("Phase 11A.3 Tagged Store Hit Chain", 0, 1, 0, 1, -1, 1,
-                   kPfBase + 0x030U, 0xFFFFFFFFU, "pf/tagged_obl_chain");
+        push_cpu(kPfBase + 0x0FF0U, false); // End of 4 KB page (0 pf)
+        push_wait_quiescent();
+        push_cpu(kPfBase + 0x1000U, false); // Start of NEXT 4 KB page (cross-page +0x10 != same-page +1 -> 0 pf!)
+        push_wait_quiescent();
+        push_check("Phase 11A.1 Non-Seq Stride Suppressed", 5, 5, 0, 0, -1, 0,
+                   0xFFFFFFFFU, kPfBase + 0x1020U, "pf/stride_non_seq_suppressed");
 
-        // Verify 2nd hit to 0x010 does NOT re-trigger prefetch of 0x020 (prefetched bit was cleared!)
-        push_snoop(kPfBase + 0x020U);  // dirty WB + invalidate 0x020
-        push_snoop(kPfBase + 0x030U);  // clean invalidate 0x030
+        // 11A.2: Confirmed +1 Demand Miss Stride -> +2 Prefetch (0x000, 0x010 -> pf 0x030, NOT 0x020!)
+        push_snapshot("Phase 11A.2a First Cold Miss No Prefetch");
+        push_cpu(kPfBase1 + 0x000U, false);  // Sets last_miss = 0x000, 0 pf
+        push_wait_quiescent();
+        push_check("Phase 11A.2a First Cold Miss No Prefetch", 1, 1, 0, 0, -1, 0,
+                   0xFFFFFFFFU, kPfBase1 + 0x020U);
+
+        push_snapshot("Phase 11A.2b Confirmed +1 Stride -> +2 Prefetch");
+        push_cpu(kPfBase1 + 0x010U, false);  // Confirms +1 stride -> queues & prefetches 0x030!
+        push_wait_quiescent();
+        push_check("Phase 11A.2b +1 Stride -> +2 Prefetch", 1, 2, 0, 0, -1, 1,
+                   kPfBase1 + 0x030U, kPfBase1 + 0x020U, "pf/stride_plus1_triggers_plus2");
+
+        // 11A.3: Tagged Load Hit Chain (+2) & Store Hit Chain (+2) -> No Re-Trigger on 2nd Hit
+        push_snapshot("Phase 11A.3a First Load Hit on Prefetched Line (+2)");
+        push_cpu(kPfBase1 + 0x030U, false);  // 3c hit (clears prefetched, queues 0x050!)
+        push_wait_quiescent();
+        push_check("Phase 11A.3a Tagged Load Hit +2 Chain", 0, 1, 0, 1, -1, 1,
+                   kPfBase1 + 0x050U, kPfBase1 + 0x040U, "pf/tagged_plus2_chain");
+
+        push_snapshot("Phase 11A.3b First Store Hit on Prefetched Line (+2)");
+        push_cpu(kPfBase1 + 0x050U, true, 0x55, 0x1122334455667788ULL);  // 3c store hit -> queues 0x070!
+        push_wait_quiescent();
+        push_check("Phase 11A.3b Tagged Store Hit +2 Chain", 0, 1, 0, 1, -1, 1,
+                   kPfBase1 + 0x070U, kPfBase1 + 0x060U, "pf/tagged_plus2_chain");
+
+        // Verify 2nd hit to 0x030 does NOT re-trigger prefetch of 0x050 (prefetched bit was cleared!)
+        push_snoop(kPfBase1 + 0x050U);  // dirty WB + invalidate 0x050
+        push_snoop(kPfBase1 + 0x070U);  // clean invalidate 0x070
         push_wait_quiescent();
         push_snapshot("Phase 11A.4 Second Hit No Re-Trigger");
-        push_cpu(kPfBase + 0x010U, false);  // 2nd hit -> prefetched==0 -> MUST NOT prefetch 0x020!
+        push_cpu(kPfBase1 + 0x030U, false);  // 2nd hit -> prefetched==0 -> MUST NOT prefetch 0x050!
         push_wait_quiescent();
         push_check("Phase 11A.4 Second Hit No Re-Trigger", 0, 0, 0, 1, -1, 0,
-                   0xFFFFFFFFU, kPfBase + 0x020U);
-        // Verify 0x020 readback preserves partial-strobe dirty store written back by snoop
-        push_cpu(kPfBase + 0x020U, false);
+                   0xFFFFFFFFU, kPfBase1 + 0x050U);
+        // Verify 0x050 readback preserves partial-strobe dirty store written back by snoop
+        push_cpu(kPfBase1 + 0x050U, false);
         push_wait_quiescent();
 
-        // 11B: Cross-1KB Intra-Page Prefetch (0x03F0 -> 0x0400) & 4 KB Page Boundary Clamping (0x0FF0)
-        push_snapshot("Phase 11B.1 Cross-1KB Same-Page Prefetch");
-        push_cpu(kPfBase + 0x03F0U, false);  // set 63, tag_lo2=0 -> prefetches 0x0400 (set 0, tag_lo2=1)
+        // 11B: Cross-1KB Intra-Page +2 Prefetch (0x03D0, 0x03E0 -> 0x0400) & 4 KB Page Clamping (0xFE->0xFF, 0xFF->none)
+        push_cpu(kPfBase2 + 0x03D0U, false);  // sets last_miss = 0x03D0 (0 pf)
         push_wait_quiescent();
-        push_check("Phase 11B.1 Cross-1KB Prefetch", 1, 2, 0, 0, -1, 1,
-                   kPfBase + 0x0400U, 0xFFFFFFFFU, "pf/cross_1kb_same_page");
-        push_snapshot("Phase 11B.1b Cross-1KB Hit");
-        push_cpu(kPfBase + 0x0400U, false);  // Must HIT in 3c and trigger 0x0410!
+        push_snapshot("Phase 11B.1 Cross-1KB Same-Page +2 Prefetch");
+        push_cpu(kPfBase2 + 0x03E0U, false);  // +1 stride -> prefetches 0x0400 (set 0, tag_lo2=1)!
         push_wait_quiescent();
-        push_check("Phase 11B.1b Cross-1KB Hit", 0, 1, 0, 1, -1, 1, kPfBase + 0x0410U);
+        push_check("Phase 11B.1 Cross-1KB +2 Prefetch", 1, 2, 0, 0, -1, 1,
+                   kPfBase2 + 0x0400U, 0xFFFFFFFFU, "pf/cross_1kb_same_page");
+        push_snapshot("Phase 11B.1b Cross-1KB Hit (+2 -> 0x0420)");
+        push_cpu(kPfBase2 + 0x0400U, false);  // Must HIT in 3c and trigger 0x0420!
+        push_wait_quiescent();
+        push_check("Phase 11B.1b Cross-1KB Hit", 0, 1, 0, 1, -1, 1, kPfBase2 + 0x0420U);
 
-        // 4 KB Page Clamp Trigger 1: Primary Demand Miss at 0x0FF0 -> NEVER prefetch 0x1000!
-        push_snapshot("Phase 11B.2 4KB Clamp on Miss");
-        push_cpu(kPfBase + 0x0FF0U, false);
+        // 11B.2: 0xFE -> 0xFF Clamp on Stride Miss (page_line 0xFE clamps +2 to 0xFF!)
+        push_cpu(kPfBase3 + 0x0FD0U, false);  // sets last_miss = 0x0FD0 (0 pf)
         push_wait_quiescent();
-        push_check("Phase 11B.2 4KB Clamp on Miss", 1, 1, 0, 0, -1, 0,
-                   0xFFFFFFFFU, kPfBase + 0x1000U, "pf/page_4kb_clamped");
+        push_snapshot("Phase 11B.2 0xFE->0xFF Clamp on Stride Miss");
+        push_cpu(kPfBase3 + 0x0FE0U, false);  // +1 stride at 0xFE -> MUST clamp prefetch to 0x0FF0 (NOT 0x1000)!
+        push_wait_quiescent();
+        push_check("Phase 11B.2 0xFE->0xFF Clamp on Stride Miss", 1, 2, 0, 0, -1, 1,
+                   kPfBase3 + 0x0FF0U, kPfBase3 + 0x1000U, "pf/page_fe_clamped_to_ff");
 
-        // 4 KB Page Clamp Trigger 2: First Hit on Prefetched Line at 0x0FF0 -> NEVER prefetch 0x1000!
-        constexpr uint32_t kPfBase2 = kDramBase + 0x00102000U;
-        push_cpu(kPfBase2 + 0x0FE0U, false);  // prefetches 0x0FF0 (same 4 KB page!)
-        push_wait_quiescent();
-        push_snapshot("Phase 11B.3 4KB Clamp on Prefetch Hit");
-        push_cpu(kPfBase2 + 0x0FF0U, false);  // 3c hit at 0x0FF0 -> MUST NOT prefetch 0x1000!
+        // 11B.3: 4 KB Page Clamp Trigger 2 — First Hit on Prefetched Line at 0x0FF0 -> NEVER prefetch 0x1000!
+        push_snapshot("Phase 11B.3 4KB Clamp on Prefetch Hit at 0x0FF0");
+        push_cpu(kPfBase3 + 0x0FF0U, false);  // 3c hit at 0x0FF0 -> MUST NOT prefetch 0x1000!
         push_wait_quiescent();
         push_check("Phase 11B.3 4KB Clamp on Prefetch Hit", 0, 0, 0, 1, -1, 0,
-                   0xFFFFFFFFU, kPfBase2 + 0x1000U, "pf/page_4kb_clamped");
+                   0xFFFFFFFFU, kPfBase3 + 0x1000U, "pf/page_4kb_clamped");
 
-        // 4 KB Page Clamp Trigger 3: Demand Merge into In-Flight Prefetch MSHR at 0x0FF0 -> NEVER prefetch 0x1000!
-        constexpr uint32_t kPfBase3 = kDramBase + 0x00104000U;
-        push_snapshot("Phase 11B.4 4KB Clamp on Prefetch Merge");
+        // 11B.4: 4 KB Page Clamp Trigger 1 — Stride Miss at 0x0FF0 -> NEVER prefetch 0x1000!
+        push_cpu(kPfBase3b + 0x0FE0U, false);  // sets last_miss = 0x0FE0 (0 pf)
+        push_wait_quiescent();
+        push_snapshot("Phase 11B.4 4KB Clamp on Stride Miss at 0x0FF0");
+        push_cpu(kPfBase3b + 0x0FF0U, false);  // +1 stride at 0xFF -> MUST NOT prefetch 0x1000!
+        push_wait_quiescent();
+        push_check("Phase 11B.4 4KB Clamp on Stride Miss", 1, 1, 0, 0, -1, 0,
+                   0xFFFFFFFFU, kPfBase3b + 0x1000U, "pf/page_4kb_clamped");
+
+        // 11B.5: 0xFE -> 0xFF Clamp on Prefetched Hit at 0x0FE0 -> clamps to 0x0FF0!
+        push_cpu(kPfBase3c + 0x0FB0U, false);  // sets last_miss = 0x0FB0 (0 pf)
+        push_wait_quiescent();
+        push_cpu(kPfBase3c + 0x0FC0U, false);  // +1 stride -> prefetches 0x0FE0!
+        push_wait_quiescent();
+        push_snapshot("Phase 11B.5 0xFE->0xFF Clamp on Prefetch Hit");
+        push_cpu(kPfBase3c + 0x0FE0U, false);  // 3c hit at 0xFE -> clamps target to 0x0FF0 (NOT 0x1000)!
+        push_wait_quiescent();
+        push_check("Phase 11B.5 0xFE->0xFF Clamp on Prefetch Hit", 0, 1, 0, 1, -1, 1,
+                   kPfBase3c + 0x0FF0U, kPfBase3c + 0x1000U, "pf/page_fe_clamped_to_ff");
+
+        // 11B.6: 4 KB Page Clamp Trigger 3 — Demand Merge into In-Flight Prefetch MSHR at 0x0FF0 -> NEVER prefetch 0x1000!
+        push_cpu(kPfBase3d + 0x0FD0U, false);  // sets last_miss = 0x0FD0 (0 pf)
+        push_wait_quiescent();
+        push_snapshot("Phase 11B.6 4KB Clamp on Prefetch Merge");
         push_cfg(RdSchedMode::IN_ORDER, dv::axi4::AXI_FAST, 0, true /* hold R */);
-        push_cpu(kPfBase3 + 0x0FE0U, false);  // MSHR 0 + background pf MSHR 1 for 0x0FF0
+        push_cpu(kPfBase3d + 0x0FE0U, false);  // MSHR 0 (AR 1) + clamped pf MSHR 1 for 0x0FF0 (AR 2)
         {
             StimOp w;
             w.kind          = StimOp::Kind::WAIT_FOR_AR_COUNT;
             w.wait_ar_delta = 2;
             ops.push(w);
         }
-        push_cpu(kPfBase3 + 0x0FF0U, false);  // Merges into in-flight pf MSHR at 0x0FF0!
+        push_cpu(kPfBase3d + 0x0FF0U, false);  // Merges into in-flight pf MSHR at 0x0FF0!
         push_cfg(RdSchedMode::IN_ORDER, dv::axi4::AXI_FAST, 0, false);
         push_wait_quiescent();
-        push_check("Phase 11B.4 4KB Clamp on Prefetch Merge", 2, 2, 0, 0, -1, 1,
-                   kPfBase3 + 0x0FF0U, kPfBase3 + 0x1000U, "pf/page_4kb_clamped");
+        push_check("Phase 11B.6 4KB Clamp on Prefetch Merge", 2, 2, 0, 0, -1, 1,
+                   kPfBase3d + 0x0FF0U, kPfBase3d + 0x1000U, "pf/page_4kb_clamped");
 
-        // 11C: Demand Merge / Promotion into In-Flight Prefetch MSHR (mshr_is_pf 1->0 + Next-Line Queueing)
-        constexpr uint32_t kPfBase4 = kDramBase + 0x00106000U;
+        // 11C: Demand Merge / Promotion into In-Flight Prefetch MSHR (mshr_is_pf 1->0 + +2 Queueing + last_miss Update)
+        push_cpu(kPfBase4 + 0x000U, false);  // sets last_miss = 0x000 (0 pf)
+        push_wait_quiescent();
         push_snapshot("Phase 11C Prefetch Merge & Promotion");
         push_cfg(RdSchedMode::IN_ORDER, dv::axi4::AXI_FAST, 0, true /* hold R */);
-        push_cpu(kPfBase4 + 0x000U, false);  // MSHR 0 (AR 1) -> launches pf MSHR 1 for 0x010 (AR 2)
+        push_cpu(kPfBase4 + 0x010U, false);  // MSHR 0 (AR 1), +1 stride -> launches pf MSHR 1 for 0x030 (AR 2)
         {
             StimOp w;
             w.kind          = StimOp::Kind::WAIT_FOR_AR_COUNT;
             w.wait_ar_delta = 2;
             ops.push(w);
         }
-        // Merge demand load + demand store into in-flight pf MSHR for 0x010!
-        // Promotes mshr_is_pf <= 0 and queues 0x020 -> launches pf MSHR 2 for 0x020 (AR 3) while R held!
-        push_cpu(kPfBase4 + 0x010U, false);
-        push_cpu(kPfBase4 + 0x010U, true, 0x0F, 0x00000000C0DEFACEULL);
+        // Merge demand load + demand store into in-flight pf MSHR for 0x030!
+        // Promotes mshr_is_pf <= 0, updates last_miss = 0x030, and queues +2 = 0x050 -> launches pf MSHR 2 (AR 3)!
+        push_cpu(kPfBase4 + 0x030U, false);
+        push_cpu(kPfBase4 + 0x030U, true, 0x0F, 0x00000000C0DEFACEULL);
         {
             StimOp w;
             w.kind          = StimOp::Kind::WAIT_FOR_AR_COUNT;
@@ -2096,81 +2183,92 @@ public:
         }
         push_cfg(RdSchedMode::IN_ORDER, dv::axi4::AXI_FAST, 0, false);
         push_wait_quiescent();
-        // Verify 0x020 was prefetched & hits in 3c, and promoted 0x010 returns updated store data
         push_check("Phase 11C Prefetch Merge & Promotion", 3, 3, 0, 0, -1, 2,
-                   kPfBase4 + 0x020U, 0xFFFFFFFFU, "pf/demand_merge_promote");
-        // Verify promoted 0x010 has prefetched==0 (snoop 0x020, hit 0x010 -> MUST NOT re-prefetch 0x020!)
-        push_snoop(kPfBase4 + 0x020U);
+                   kPfBase4 + 0x050U, kPfBase4 + 0x040U, "pf/demand_merge_promote");
+        // Verify promoted 0x030 has prefetched==0 (snoop 0x050, hit 0x030 -> MUST NOT re-prefetch 0x050!)
+        push_snoop(kPfBase4 + 0x050U);
         push_wait_quiescent();
         push_snapshot("Phase 11C.2 Promoted Line Prefetched=0");
-        push_cpu(kPfBase4 + 0x010U, false);
+        push_cpu(kPfBase4 + 0x030U, false);
         push_wait_quiescent();
         push_check("Phase 11C.2 Promoted Line Prefetched=0", 0, 0, 0, 1, -1, 0,
-                   0xFFFFFFFFU, kPfBase4 + 0x020U);
+                   0xFFFFFFFFU, kPfBase4 + 0x050U);
+        // Verify promotion updated last_miss_*_q to 0x030: missing 0x040 (+1 stride!) MUST prefetch 0x060!
+        push_snapshot("Phase 11C.3 Promotion Updated last_miss");
+        push_cpu(kPfBase4 + 0x040U, false);
+        push_wait_quiescent();
+        push_check("Phase 11C.3 Promotion Updated last_miss", 1, 2, 0, 0, -1, 1, kPfBase4 + 0x060U);
 
         // 11D: Redundant Prefetch Filtering (PF_TAG_CHECK Cached, PF_ALLOC MSHR-Match, PF_ALLOC VB-Conflict)
-        constexpr uint32_t kPfBase5 = kDramBase + 0x00108000U;
         // 11D.1 Already cached (PF_TAG_CHECK drop)
-        push_cpu(kPfBase5 + 0x010U, false);  // caches 0x010 (and prefetches 0x020)
+        push_cpu(kPfBase5 + 0x030U, false);  // caches 0x030 (0 pf)
+        push_wait_quiescent();
+        push_cpu(kPfBase5 + 0x000U, false);  // sets last_miss = 0x000 (0 pf)
         push_wait_quiescent();
         push_snapshot("Phase 11D.1 Drop Already Cached");
-        push_cpu(kPfBase5 + 0x000U, false);  // misses 0x000 -> queues 0x010 -> dropped in PF_TAG_CHECK!
+        push_cpu(kPfBase5 + 0x010U, false);  // +1 stride -> queues 0x030 -> dropped in PF_TAG_CHECK!
         push_wait_quiescent();
         push_check("Phase 11D.1 Drop Already Cached", 1, 1, 0, 0, -1, 0,
-                   0xFFFFFFFFU, kPfBase5 + 0x010U, "pf/drop_already_cached");
+                   0xFFFFFFFFU, kPfBase5 + 0x030U, "pf/drop_already_cached");
 
-        // 11D.2 Active MSHR match (pf_mshr_match_hit drop in PF_ALLOC)
+        // 11D.2 Active MSHR match (pf_mshr_match_hit drop in PF_ALLOC with mshr_free_cnt >= 2)
+        // Pre-populate 0x110 with prefetched==1 via stride (0x0E0, 0x0F0 -> pf 0x110).
+        push_cpu(kPfBase5 + 0x0E0U, false);
+        push_wait_quiescent();
+        push_cpu(kPfBase5 + 0x0F0U, false);  // prefetches 0x110 (prefetched==1)
+        push_wait_quiescent();
         push_snapshot("Phase 11D.2 Drop MSHR Match");
         push_cfg(RdSchedMode::IN_ORDER, dv::axi4::AXI_FAST, 0, true /* hold R */);
-        push_cpu(kPfBase5 + 0x110U, false);  // MSHR 0 (AR 1)
-        push_cpu(kPfBase5 + 0x100U, false);  // MSHR 1 (AR 2), overwrites pf_pend_q = 0x110!
+        push_cpu(kPfBase5 + 0x130U, false);  // MSHR 0 (AR 1); mshr_free_cnt == 3 >= 2!
         {
             StimOp w;
             w.kind          = StimOp::Kind::WAIT_FOR_AR_COUNT;
-            w.wait_ar_delta = 2;
+            w.wait_ar_delta = 1;
             ops.push(w);
         }
-        push_wait_cycles(10);  // Allow PF_TAG_CHECK -> PF_ALLOC to probe & drop 0x110
-        push_check("Phase 11D.2 Drop MSHR Match (during hold)", 2, 2, 0, 0, -1, 0,
+        push_cpu(kPfBase5 + 0x110U, false);  // 3c hit on prefetched 0x110 -> queues pf 0x130 -> hits PF_ALLOC & drops!
+        push_wait_cycles(12);                // Allow PF_TAG_CHECK -> PF_ALLOC to probe & drop 0x130
+        push_check("Phase 11D.2 Drop MSHR Match (during hold)", 1, 1, 0, 1, -1, 0,
                    0xFFFFFFFFU, 0xFFFFFFFFU, "pf/drop_mshr_match");
         push_cfg(RdSchedMode::IN_ORDER, dv::axi4::AXI_FAST, 0, false);
         push_wait_quiescent();
 
         // 11D.3 Dirty Victim Buffer conflict (pf_vb_conflict drop in PF_ALLOC)
-        push_cpu(kPfBase5 + 0x210U, true, 0xFF, 0x2102102102102102ULL);
+        push_cpu(kPfBase5 + 0x230U, true, 0xFF, 0x2302302302302302ULL);
+        push_wait_quiescent();
+        push_cpu(kPfBase5 + 0x200U, false);  // sets last_miss = 0x200 (0 pf)
         push_wait_quiescent();
         push_snapshot("Phase 11D.3 Drop VB Conflict");
         push_cfg(RdSchedMode::IN_ORDER, dv::axi4::AXI_SLOW_WR, 0, false);
-        push_snoop(kPfBase5 + 0x210U);       // moves dirty 0x210 into slow VB!
-        push_cpu(kPfBase5 + 0x200U, false);  // misses 0x200 -> queues pf 0x210 -> dropped by pf_vb_conflict!
+        push_snoop(kPfBase5 + 0x230U);       // moves dirty 0x230 into slow VB!
+        push_cpu(kPfBase5 + 0x210U, false);  // +1 stride -> queues pf 0x230 -> dropped by pf_vb_conflict!
         push_wait_quiescent();
         push_check("Phase 11D.3 Drop VB Conflict", 1, 1, 1, 0, -1, 0,
-                   0xFFFFFFFFU, kPfBase5 + 0x210U, "pf/drop_vb_conflict");
+                   0xFFFFFFFFU, kPfBase5 + 0x230U, "pf/drop_vb_conflict");
         push_cfg(RdSchedMode::IN_ORDER, dv::axi4::AXI_FAST, 0, false);
-        // Confirm 0x210 is NOT in cache (misses and reads back written-back dirty data!)
+        // Confirm 0x230 is NOT in cache (misses and reads back written-back dirty data!)
         push_snapshot("Phase 11D.3b Confirm Dropped Line Not Cached");
-        push_cpu(kPfBase5 + 0x210U, false);
+        push_cpu(kPfBase5 + 0x230U, false);
         push_wait_quiescent();
-        push_check("Phase 11D.3b Confirm Dropped Line Not Cached", 1, -1, 0, 0);
+        push_check("Phase 11D.3b Confirm Dropped Line Not Cached", 1, 1, 0, 0, -1, 0);
 
         // 11E: MSHR Reservation (mshr_free_cnt >= 2 reserves >=1 MSHR for demand misses)
-        constexpr uint32_t kPfBase6 = kDramBase + 0x0010A000U;
         push_snapshot("Phase 11E MSHR Reservation");
         push_cfg(RdSchedMode::IN_ORDER, dv::axi4::AXI_FAST, 0, true /* hold R */);
-        push_cpu(kPfBase6 + 0x000U, false);  // MSHR 0
-        push_cpu(kPfBase6 + 0x020U, false);  // MSHR 1
-        push_cpu(kPfBase6 + 0x040U, false);  // MSHR 2 -> mshr_free_cnt==1 < 2, pf_pend_q=0x050 HELD BACK!
+        push_cpu(kPfBase6 + 0x000U, false);  // MSHR 0 (AR 1)
+        push_cpu(kPfBase6 + 0x040U, false);  // MSHR 1 (AR 2, sets last_miss = 0x040)
+        push_cpu(kPfBase6 + 0x050U, false);  // MSHR 2 (AR 3, +1 stride -> pf_pend_q=0x070 HELD BACK since free_cnt==1 < 2!)
         {
             StimOp w;
             w.kind          = StimOp::Kind::WAIT_FOR_AR_COUNT;
             w.wait_ar_delta = 3;
             ops.push(w);
         }
-        push_wait_cycles(12);  // Must NOT allocate 4th MSHR for prefetch 0x050!
+        push_wait_cycles(12);  // Must NOT allocate 4th MSHR for prefetch 0x070!
         push_check("Phase 11E 4th MSHR Reserved From Prefetch", 3, 3, 0, 0, -1, 0,
-                   0xFFFFFFFFU, kPfBase6 + 0x050U, "pf/mshr_reserve_for_demand");
+                   0xFFFFFFFFU, kPfBase6 + 0x070U, "pf/mshr_reserve_for_demand");
         // 4th demand miss MUST immediately claim the reserved 4th MSHR!
-        push_cpu(kPfBase6 + 0x060U, false);
+        push_cpu(kPfBase6 + 0x080U, false);
         {
             StimOp w;
             w.kind          = StimOp::Kind::WAIT_FOR_AR_COUNT;
@@ -2180,51 +2278,60 @@ public:
         push_cfg(RdSchedMode::IN_ORDER, dv::axi4::AXI_FAST, 0, false);
         push_wait_quiescent();
 
-        // 11F: Prefetch Cancellation on Uncacheable MMIO & Snoop (both TAG_RESP suppression & IDLE cancel)
-        constexpr uint32_t kPfBase7 = kDramBase + 0x0010C000U;
+        // 11F: Prefetch Cancellation on Uncacheable MMIO & Snoop
         // 11F.1 Uncacheable MMIO clears pf_pend_q in IDLE Priority 5
-        push_cpu(kPfBase7 + 0x000U, false);  // prefetches 0x010 (prefetched==1)
+        push_cpu(kPfBase7 + 0x000U, false);  // sets last_miss = 0x000
+        push_wait_quiescent();
+        push_cpu(kPfBase7 + 0x010U, false);  // +1 stride -> prefetches 0x030 (prefetched==1)
         push_wait_quiescent();
         push_snapshot("Phase 11F.1 Cancel Prefetch on MMIO");
-        push_cpu(kPfBase7 + 0x010U, false);  // 3c hit -> sets pf_pend_q = 0x020 in TAG_RESP
+        push_cpu(kPfBase7 + 0x030U, false);  // 3c hit -> sets pf_pend_q = 0x050 in TAG_RESP
         push_cpu(mmio0, false, 0xFF, 0, true);  // Accepted in IDLE Priority 5 -> clears pf_pend_q!
         push_wait_quiescent();
         push_check("Phase 11F.1 Cancel Prefetch on MMIO", 0, 0, 0, 1, -1, 0,
-                   0xFFFFFFFFU, kPfBase7 + 0x020U, "pf/cancel_on_mmio");
-        // Confirm 0x020 was NOT prefetched (next load misses & prefetches 0x030!)
-        push_snapshot("Phase 11F.1b Verify 0x020 Missed");
-        push_cpu(kPfBase7 + 0x020U, false);
+                   0xFFFFFFFFU, kPfBase7 + 0x050U, "pf/cancel_on_mmio");
+        // Confirm 0x050 was NOT prefetched (next load misses!)
+        push_snapshot("Phase 11F.1b Verify 0x050 Missed");
+        push_cpu(kPfBase7 + 0x050U, false);
         push_wait_quiescent();
-        push_check("Phase 11F.1b Verify 0x020 Missed", 1, 2, 0, 0, -1, 1, kPfBase7 + 0x030U);
+        push_check("Phase 11F.1b Verify 0x050 Missed", 1, 1, 0, 0, -1, 0);
 
-        // 11F.2 Clean snoop invalidates prefetched line (0x030) and clears prefetched bit
-        push_snoop(kPfBase7 + 0x030U);
+        // 11F.2 Clean snoop invalidates prefetched line (0x080) and clears prefetched bit
+        push_cpu(kPfBase7 + 0x060U, false);  // +1 stride from 0x050 -> prefetches 0x080!
+        push_wait_quiescent();
+        push_snoop(kPfBase7 + 0x080U);
         push_wait_quiescent();
         push_snapshot("Phase 11F.2 Snoop Invalidated Prefetched Line");
-        push_cpu(kPfBase7 + 0x030U, false);  // Must MISS (prefetches 0x040)
+        push_cpu(kPfBase7 + 0x080U, false);  // Must MISS (0 pf since non-seq from 0x060)
         push_wait_quiescent();
-        push_check("Phase 11F.2 Snoop Invalidated Prefetched Line", 1, 2, 0, 0, -1, 1, kPfBase7 + 0x040U);
+        push_check("Phase 11F.2 Snoop Invalidated Prefetched Line", 1, 1, 0, 0, -1, 0);
 
         // 11F.3 Snoop cancels queued pf_pend_q in IDLE Priority 4 (wait 2 cycles so TAG_RESP sets pf_pend_q!)
+        push_cpu(kPfBase7 + 0x090U, false);  // +1 stride from 0x080 -> prefetches 0x0B0 (prefetched==1)
+        push_wait_quiescent();
         push_snapshot("Phase 11F.3 Cancel Prefetch on Snoop");
-        push_cpu(kPfBase7 + 0x040U, false);  // T=IDLE accept, T+1=TAG_CHECK, T+2=TAG_RESP (sets pf_pend_q=0x050)
+        push_cpu(kPfBase7 + 0x0B0U, false);  // T=IDLE accept, T+1=TAG_CHECK, T+2=TAG_RESP (sets pf_pend_q=0x0D0)
         push_wait_cycles(2);                 // Wait through TAG_CHECK + TAG_RESP with snoop_inval_valid=0
         push_snoop(kPfBase7 + 0x0F0U);       // T+3=IDLE: Priority 4 beats Priority 6 & clears pf_pend_q!
         push_wait_quiescent();
         push_check("Phase 11F.3 Cancel Prefetch on Snoop", 0, 0, 0, 1, -1, 0,
-                   0xFFFFFFFFU, kPfBase7 + 0x050U, "pf/cancel_on_snoop");
+                   0xFFFFFFFFU, kPfBase7 + 0x0D0U, "pf/cancel_on_snoop");
 
         // 11G: Unmerged Prefetch AXI Read Fault (Silent Drop, 0 Spurious Resp, 0 Dirty Eviction) + Promoted Fault
-        constexpr uint32_t kPfBase8 = kDramBase + 0x0010E000U;
-        // Fill all 4 ways of set 6 with dirty lines
+        // Use untouched set 26 (all 4 ways invalid post-reset) and fill all 4 ways with dirty lines.
+        constexpr uint32_t pf_fault_set = 26U;
         for (uint32_t w = 0; w < 4; ++w) {
-            push_cpu(kPfBase8 + (w << 10) + (6U << 4) + 0, true, 0xFF, 0x1160000000000000ULL | w);
-            push_cpu(kPfBase8 + (w << 10) + (6U << 4) + 8, true, 0xFF, 0x2260000000000000ULL | w);
+            push_cpu(kPfBase8 + (w << 10) + (pf_fault_set << 4) + 0, true, 0xFF, 0x1160000000000000ULL | w);
+            push_cpu(kPfBase8 + (w << 10) + (pf_fault_set << 4) + 8, true, 0xFF, 0x2260000000000000ULL | w);
         }
         push_wait_quiescent();
-        // Inject SLVERR beat 0 on 5th tag in set 6: kPfBase8 + (4<<10) + (6<<4) = kPfBase8 + 0x1060
-        uint32_t pf_fault_trig = kPfBase8 + (4U << 10) + (5U << 4);  // set 5 -> prefetches set 6!
-        uint32_t pf_fault_targ = kPfBase8 + (4U << 10) + (6U << 4);
+        // Inject SLVERR beat 0 on 5th tag in set 26: kPfBase8 + (4<<10) + (26<<4)
+        // Trigger via +1 stride: set 23 -> set 24 -> prefetches set 26!
+        uint32_t pf_fault_prev = kPfBase8 + (4U << 10) + (23U << 4);
+        uint32_t pf_fault_trig = kPfBase8 + (4U << 10) + (24U << 4);
+        uint32_t pf_fault_targ = kPfBase8 + (4U << 10) + (pf_fault_set << 4);
+        push_cpu(pf_fault_prev, false);  // sets last_miss = set 23
+        push_wait_quiescent();
         push_snapshot("Phase 11G.1 Unmerged Prefetch SLVERR Beat 0 (0 Dirty Evict)");
         {
             StimOp rf;
@@ -2236,18 +2343,21 @@ public:
             rf.fault_oneshot = true;
             ops.push(rf);
         }
-        push_cpu(pf_fault_trig, false);
+        push_cpu(pf_fault_trig, false);  // +1 stride -> prefetches pf_fault_targ (SLVERR!)
         push_wait_quiescent();
-        // All 4 dirty ways in set 6 MUST still hit in 3c with ZERO dirty writebacks!
+        // All 4 dirty ways in set 26 MUST still hit in 3c with ZERO dirty writebacks!
         for (uint32_t w = 0; w < 4; ++w) {
-            push_cpu(kPfBase8 + (w << 10) + (6U << 4) + 0, false);
+            push_cpu(kPfBase8 + (w << 10) + (pf_fault_set << 4) + 0, false);
         }
         push_wait_quiescent();
         push_check("Phase 11G.1 Unmerged Prefetch SLVERR Beat 0", 1, 2, 0, 4, -1, 1, pf_fault_targ);
 
         // Repeat with DECERR beat 1 on unmerged prefetch, then verify clean demand refill afterwards
-        uint32_t pf_fault_trig2 = kPfBase8 + 0x150U;
+        uint32_t pf_fault_prev2 = kPfBase8 + 0x130U;
+        uint32_t pf_fault_trig2 = kPfBase8 + 0x140U;
         uint32_t pf_fault_targ2 = kPfBase8 + 0x160U;
+        push_cpu(pf_fault_prev2, false);  // sets last_miss = 0x130
+        push_wait_quiescent();
         push_snapshot("Phase 11G.2 Unmerged Prefetch DECERR Beat 1");
         {
             StimOp rf;
@@ -2259,7 +2369,7 @@ public:
             rf.fault_oneshot = true;
             ops.push(rf);
         }
-        push_cpu(pf_fault_trig2, false);
+        push_cpu(pf_fault_trig2, false);  // +1 stride -> prefetches 0x160 (DECERR!)
         push_wait_quiescent();
         push_check("Phase 11G.2 Unmerged Prefetch DECERR Beat 1", 1, 2, 0, 0, -1, 1, pf_fault_targ2);
         // Demand load to pf_fault_targ2 must now miss and succeed cleanly!
@@ -2267,8 +2377,11 @@ public:
         push_wait_quiescent();
 
         // 11G.3 Promoted prefetch MSHR fault -> merged demand request MUST receive bus_fault==1!
-        uint32_t pf_prom_trig = kPfBase8 + 0x200U;
-        uint32_t pf_prom_targ = kPfBase8 + 0x210U;
+        uint32_t pf_prom_prev = kPfBase8 + 0x200U;
+        uint32_t pf_prom_trig = kPfBase8 + 0x210U;
+        uint32_t pf_prom_targ = kPfBase8 + 0x230U;
+        push_cpu(pf_prom_prev, false);  // sets last_miss = 0x200
+        push_wait_quiescent();
         push_snapshot("Phase 11G.3 Promoted Prefetch Fault");
         push_cfg(RdSchedMode::IN_ORDER, dv::axi4::AXI_FAST, 0, true /* hold R */);
         {
@@ -2281,7 +2394,7 @@ public:
             rf.fault_oneshot = true;
             ops.push(rf);
         }
-        push_cpu(pf_prom_trig, false);
+        push_cpu(pf_prom_trig, false);  // +1 stride -> AR 1 + pf AR 2 for pf_prom_targ
         {
             StimOp w;
             w.kind          = StimOp::Kind::WAIT_FOR_AR_COUNT;
@@ -2292,17 +2405,20 @@ public:
         push_cfg(RdSchedMode::IN_ORDER, dv::axi4::AXI_FAST, 0, false);
         push_wait_quiescent();
 
-        // 11H: Clean Unmerged Prefetch Evicting a Dirty Victim via Victim Buffer
-        uint32_t pf_ev_set = 9U;
+        // 11H: Clean Unmerged Prefetch Evicting a Dirty Victim via Victim Buffer (untouched set 29)
+        constexpr uint32_t pf_ev_set = 29U;
         for (uint32_t w = 0; w < 4; ++w) {
             push_cpu(kPfBase8 + (w << 10) + (pf_ev_set << 4) + 0, true, 0xFF, 0x1190000000000000ULL | w);
             push_cpu(kPfBase8 + (w << 10) + (pf_ev_set << 4) + 8, true, 0xFF, 0x2290000000000000ULL | w);
         }
         push_wait_quiescent();
-        uint32_t pf_ev_trig = kPfBase8 + (4U << 10) + (8U << 4);          // set 8 -> prefetches set 9!
-        uint32_t pf_ev_targ = kPfBase8 + (4U << 10) + (pf_ev_set << 4);   // 5th tag in set 9!
+        uint32_t pf_ev_prev = kPfBase8 + (5U << 10) + (26U << 4);         // set 26
+        uint32_t pf_ev_trig = kPfBase8 + (5U << 10) + (27U << 4);         // set 27 (+1 stride -> prefetches set 29!)
+        uint32_t pf_ev_targ = kPfBase8 + (5U << 10) + (pf_ev_set << 4);   // 5th tag in set 29!
+        push_cpu(pf_ev_prev, false);  // sets last_miss = set 6
+        push_wait_quiescent();
         push_snapshot("Phase 11H Clean Prefetch Evicts Dirty Victim");
-        push_cpu(pf_ev_trig, false);
+        push_cpu(pf_ev_trig, false);  // +1 stride -> prefetches set 9 -> evicts 1 dirty way via VB!
         push_wait_quiescent();
         push_check("Phase 11H Clean Prefetch Evicts Dirty Victim", 1, 2, 1, 0, -1, 1,
                    pf_ev_targ, 0xFFFFFFFFU, "pf/prefetch_dirty_evict");
@@ -2318,23 +2434,23 @@ public:
         }
         push_wait_quiescent();
 
-        // 11I: Parked Demand Retry Does NOT Re-Queue Prefetch (!req_was_retry_q)
-        constexpr uint32_t kPfBase9 = kDramBase + 0x00120000U;
+        // 11I: Parked Demand Retry Does NOT Re-Queue Prefetch (!req_was_retry_q), even on a +1 Stride!
         push_snapshot("Phase 11I Parked Retry No Prefetch");
         push_cfg(RdSchedMode::IN_ORDER, dv::axi4::AXI_FAST, 10, false);
-        // Fill all 4 MSHRs with 4 KB page-end lines (0x0FF0 -> clamped, so pf_pend_q stays 0!)
-        push_cpu(kPfBase9 + 0x0FF0U, false);  // MSHR 0 (clamped)
-        push_cpu(kPfBase9 + 0x1FF0U, false);  // MSHR 1 (clamped)
-        push_cpu(kPfBase9 + 0x2FF0U, false);  // MSHR 2 (clamped)
-        push_cpu(kPfBase9 + 0x3FF0U, false);  // MSHR 3 (clamped)
-        // 5th miss parks (all 4 MSHRs full) -> retries with req_was_retry_q==1 -> MUST NOT prefetch 0x0510!
+        // Fill all 4 MSHRs with non-sequential lines (0 pf); 4th MSHR sets last_miss = 0x04F0!
+        push_cpu(kPfBase9 + 0x0FF0U, false);  // MSHR 0
+        push_cpu(kPfBase9 + 0x1FF0U, false);  // MSHR 1
+        push_cpu(kPfBase9 + 0x2FF0U, false);  // MSHR 2
+        push_cpu(kPfBase9 + 0x04F0U, false);  // MSHR 3 (sets last_miss = 0x04F0!)
+        // 5th miss is +1 stride (0x0500 == 0x04F0 + 0x10) but parks (all 4 MSHRs full) -> retries with
+        // req_was_retry_q==1 -> MUST NOT prefetch 0x0520!
         push_cpu(kPfBase9 + 0x0500U, false);
         push_wait_quiescent();
         push_check("Phase 11I Parked Retry No Prefetch", 5, 5, 0, 0, -1, 0,
-                   0xFFFFFFFFU, kPfBase9 + 0x0510U, "pf/retry_no_prefetch");
+                   0xFFFFFFFFU, kPfBase9 + 0x0520U, "pf/retry_no_prefetch");
 
         // ====================================================================
-        // PHASE 12: Seeded Constrained-Random Heavy Stress (RAND_OOO_BP + OBL Streams)
+        // PHASE 12: Seeded Constrained-Random Heavy Stress (RAND_OOO_BP + Stride Streams)
         // ====================================================================
         push_cfg(RdSchedMode::RAND_OOO_BP, dv::axi4::AXI_RAND_BP, 0, false);
 
@@ -2381,10 +2497,10 @@ public:
                     push_cpu(line + off + boff, true, strb, val, false, va_hi);
                 }
             } else if (cat == RandCat::SEQ_STREAM) {
-                // Short sequential stream (3..5 consecutive 16B lines, sometimes straddling 0x0FE0..0x1010)
+                // Sequential stream (4..7 consecutive 16B lines, sometimes straddling 0x0FC0..0x1010)
                 uint32_t page_base = kDramBase + 0x00200000U + (rng.range_u32(0, 3) << 12);
-                uint32_t start_off = rng.chance(30) ? 0x0FD0U : (rng.range_u32(0, 240) << 4);
-                int steps = rng.range_int(3, 5);
+                uint32_t start_off = rng.chance(30) ? 0x0FC0U : (rng.range_u32(0, 238) << 4);
+                int steps = rng.range_int(4, 7);
                 for (int k = 0; k < steps; ++k) {
                     uint32_t addr = page_base + start_off + static_cast<uint32_t>(k) * 16U;
                     uint32_t woff = (rng.u32() & 1U) ? 8U : 0U;
@@ -2439,22 +2555,26 @@ public:
                 if (rng.chance(50)) push_cpu(fault_line + 8, true, 0xFF, rng.u64());
                 push_wait_quiescent();
             } else if (cat == RandCat::PF_FAULT) {
-                // Exercise unmerged background prefetch fault under RAND_OOO_BP
-                uint32_t base_line = kDramBase + 0x00300000U + (rng.range_u32(0, 60) << 5);
-                uint32_t next_line = base_line + 0x10U;
+                // Exercise unmerged background +2 prefetch fault under RAND_OOO_BP
+                uint32_t base_line = kDramBase + 0x00300000U + (rng.range_u32(0, 58) << 6);
+                uint32_t step_line = base_line + 0x10U;
+                uint32_t pf_line   = base_line + 0x30U;
                 push_wait_quiescent();
                 push_snoop(base_line);
-                push_snoop(next_line);
+                push_snoop(step_line);
+                push_snoop(pf_line);
                 push_wait_quiescent();
                 StimOp rf;
                 rf.kind          = StimOp::Kind::INJECT_RD_FAULT;
                 rf.fault_resp    = static_cast<uint8_t>(rng.range_u32(1, 3));
                 rf.fault_beat    = rng.range_int(0, 1);
-                rf.fault_addr    = next_line;
+                rf.fault_addr    = pf_line;
                 rf.fault_mask    = ~0xFU;
                 rf.fault_oneshot = true;
                 ops.push(rf);
                 push_cpu(base_line, false);
+                push_wait_quiescent();
+                push_cpu(step_line, false);
                 push_wait_quiescent();
             } else {
                 // Temporarily toggle SLOW_WR for a few transactions to provoke VB conflicts

@@ -146,16 +146,16 @@ python3 .agents/skills/verilator-dv/scripts/dv_manager.py regress --all --num-se
 Every `dv_manager.py run` and `regress` merges per-seed event counters into **`verif/coverage_db.json`** and automatically refreshes the tables below. Both **Latest Run** (for immediate coverage-hole detection) and **Lifetime Cumulative** counts (persistent across the project) are tracked.
 
 <!-- COVERAGE:START -->
-*Last Updated:* `2026-12-21 20:29:54 UTC` *(auto-updated by `dv_manager.py` from `verif/coverage_db.json`)*
+*Last Updated:* `2026-12-21 23:20:39 UTC` *(auto-updated by `dv_manager.py` from `verif/coverage_db.json`)*
 
 ### Project-Wide Lifetime Totals
 
 | Metric | Cumulative Lifetime Count |
 | :--- | ---: |
-| **Total Regression Runs** | `162` |
-| **Total Seeds Executed** | `1,430` |
-| **Total Sequences Verified** | `822,443` |
-| **Total Simulation Cycles** | `7,914,424` |
+| **Total Regression Runs** | `165` |
+| **Total Seeds Executed** | `1,451` |
+| **Total Sequences Verified** | `839,384` |
+| **Total Simulation Cycles** | `8,053,523` |
 
 ### Per-Module Coverage & Event Counters
 
@@ -175,7 +175,7 @@ Every `dv_manager.py run` and `regress` merges per-seed event counters into **`v
 | `Fetch` | **`FetchBuffer`** | `1/1` | `67/67` (100%) | `1,398` | `11` | `15,644` | `15,677` | ✅ `0` |
 | `Fetch` | **`L1I_Cache`** | `10/10` | `19/19` (100%) | `3,528` | `194` | `58,810` | `411,040` | ✅ `0` |
 | `Issue` | **`IssueQueue`** | `10/10` | `66/66` (100%) | `8,221` | `20` | `16,429` | `16,652` | ✅ `0` |
-| `Memory` | **`L1D_Cache_64`** | `10/10` | `49/49` (100%) | `7,437` | `250` | `117,387` | `870,844` | ✅ `0` |
+| `Memory` | **`L1D_Cache_64`** | `10/10` | `53/53` (100%) | `8,356` | `271` | `134,328` | `1,009,943` | ✅ `0` |
 | `Memory` | **`L2_Cache`** | `10/10` | `24/24` (100%) | `2,201` | `71` | `18,143` | `213,033` | ✅ `0` |
 | `Memory` | **`Sv32_PTW`** | `10/10` | `19/19` (100%) | `1,976` | `61` | `12,345` | `122,983` | ✅ `0` |
 | `Memory` | **`TLB`** | `10/10` | `29/29` (100%) | `9,539` | `31` | `31,462` | `32,528` | ✅ `0` |

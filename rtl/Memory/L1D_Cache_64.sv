@@ -246,10 +246,13 @@ module L1D_Cache_64 #(
     logic                  perf_miss_pulse_q;
     logic [DATA_WIDTH-1:0] uc_rdata_q;
 
-    // 4 KB Page-Clamped Tagged OBL Prefetch Queue (1-entry registered candidate)
+    // 4 KB Page-Clamped Stride-Gated +2 Prefetch Queue (1-entry registered candidate)
     logic                  pf_pend_q;
     logic [TAG_BITS-1:0]   pf_tag_q;
     logic [INDEX_BITS-1:0] pf_index_q;
+    logic                  last_miss_valid_q;
+    logic [TAG_BITS-1:0]   last_miss_tag_q;
+    logic [INDEX_BITS-1:0] last_miss_index_q;
 
     // Unreset CPU Request Capture Registers (strictly gated by FSM states)
     logic [TAG_BITS-1:0]      req_tag_reg;
@@ -321,12 +324,18 @@ module L1D_Cache_64 #(
     wire [2:0] mshr_free_cnt = {2'b00, mshr_free_vec[0]} + {2'b00, mshr_free_vec[1]} +
                                {2'b00, mshr_free_vec[2]} + {2'b00, mshr_free_vec[3]};
 
-    // Next-line computation strictly clamped within the same 4 KB page (preserves PA PPN!)
-    wire [7:0]            req_page_line  = {req_tag_reg[1:0], req_index_reg};
-    wire                  req_can_pf     = ENABLE_PREFETCH && (req_page_line != 8'hFF);
-    wire [7:0]            req_next_pl    = req_page_line + 8'd1;
-    wire [TAG_BITS-1:0]   req_next_tag   = {req_tag_reg[TAG_BITS-1:2], req_next_pl[7:6]};
-    wire [INDEX_BITS-1:0] req_next_index = req_next_pl[5:0];
+    // Stride-gated +2 lookahead computation strictly clamped within the same 4 KB page
+    // (preserves PA PPN! Falls back to +1 at page_line 0xFE so line 0xFF is still covered.)
+    wire [7:0]            req_page_line   = {req_tag_reg[1:0], req_index_reg};
+    wire [7:0]            last_page_line  = {last_miss_tag_q[1:0], last_miss_index_q};
+    wire                  req_seq_stride  = last_miss_valid_q &&
+                                            (req_tag_reg[TAG_BITS-1:2] == last_miss_tag_q[TAG_BITS-1:2]) &&
+                                            (last_page_line != 8'hFF) &&
+                                            (req_page_line == (last_page_line + 8'd1));
+    wire                  req_can_pf      = ENABLE_PREFETCH && (req_page_line != 8'hFF);
+    wire [7:0]            req_next_pl     = (req_page_line <= 8'hFD) ? (req_page_line + 8'd2) : 8'hFF;
+    wire [TAG_BITS-1:0]   req_next_tag    = {req_tag_reg[TAG_BITS-1:2], req_next_pl[7:6]};
+    wire [INDEX_BITS-1:0] req_next_index  = req_next_pl[5:0];
 
     assign mshr_busy = mshr_any_active;
 
@@ -391,6 +400,12 @@ module L1D_Cache_64 #(
                            !pend_uc_valid_q && !pend_req_valid_q && !snoop_inval_valid &&
                            !req_translated_valid && pf_pend_q && (mshr_free_cnt >= 3'd2);
 
+    // Direct MSHR-install launch triggers (from IDLE or chained from MISS_ALLOC)
+    wire inst_launch_from_idle = (state == IDLE) && mshr_fill_done_valid;
+    wire inst_launch_from_miss = (state == MISS_ALLOC) && mshr_fill_done_valid &&
+                                 (mshr_sub_cnt[mshr_fill_done_id] != '0);
+    wire inst_meta_capture     = inst_launch_from_idle || inst_launch_from_miss;
+
     // ------------------------------------------------------------------------
     // Synchronous Tag SRAM (1 x 64 x 88b = 4 Ways x 22-bit Tags, per-way masked)
     // ------------------------------------------------------------------------
@@ -454,8 +469,9 @@ module L1D_Cache_64 #(
         else if (snoop_hit_ways[3]) snoop_hit_way_idx = 2'd3;
     end
 
-    // PLRU Victim Selection (evaluated in INST_DECIDE using inst_valid_q & inst_plru_q)
+    // PLRU Victim Selection (evaluated on posedge in INST_DRAIN / INST_TAG_RD using registered FF metadata)
     logic [1:0] inst_victim_way;
+    logic       inst_victim_is_dirty;
     always_comb begin
         if      (!inst_valid_q[0]) inst_victim_way = 2'd0;
         else if (!inst_valid_q[1]) inst_victim_way = 2'd1;
@@ -467,6 +483,7 @@ module L1D_Cache_64 #(
             else
                 inst_victim_way = (inst_plru_q[2] == 1'b0) ? 2'd2 : 2'd3;
         end
+        inst_victim_is_dirty = inst_valid_q[inst_victim_way] && inst_dirty_q[inst_victim_way];
     end
 
     // ------------------------------------------------------------------------
@@ -542,11 +559,29 @@ module L1D_Cache_64 #(
                 end
             end
 
-            INST_TAG_RD: begin
-                // Read Tag SRAM for MSHR install victim selection
+            INST_DRAIN: begin
+                // Pre-read Tag SRAM at inst_index_q during sub-entry drain (SRAMs are idle)
+                // so dirty victims have way_tag ready immediately in INST_DECIDE.
                 tag_cs_n = 1'b0;
                 tag_we_n = 1'b1;
                 tag_addr = inst_index_q;
+            end
+
+            INST_TAG_RD: begin
+                // Read Tag SRAM for unmerged prefetch MSHR install victim selection
+                tag_cs_n = 1'b0;
+                tag_we_n = 1'b1;
+                tag_addr = inst_index_q;
+            end
+
+            INST_DECIDE: begin
+                // Victim is guaranteed dirty and inst_victim_way_q is already registered;
+                // launch beat-0 Data SRAM read immediately if Victim Buffer is free (skips VB_CAP_0).
+                if (!vb_busy) begin
+                    sram_cs_n[inst_victim_way_q] = 1'b0;
+                    sram_we_n[inst_victim_way_q] = 1'b1;
+                    sram_addr[inst_victim_way_q] = {inst_index_q, 1'b0};
+                end
             end
 
             VB_CAP_0: begin
@@ -630,6 +665,9 @@ module L1D_Cache_64 #(
             pf_pend_q         <= 1'b0;
             pf_tag_q          <= '0;
             pf_index_q        <= '0;
+            last_miss_valid_q <= 1'b0;
+            last_miss_tag_q   <= '0;
+            last_miss_index_q <= '0;
 
             for (int m = 0; m < NUM_MSHR; m++) begin
                 mshr_state[m]   <= MSHR_FREE;
@@ -764,18 +802,19 @@ module L1D_Cache_64 #(
                             mshr_sub_cnt[mshr_match_id] <= mshr_sub_cnt[mshr_match_id] + sub_cnt_t'(1);
                             if (mshr_is_pf[mshr_match_id]) begin
                                 mshr_is_pf[mshr_match_id] <= 1'b0;
+                                last_miss_valid_q         <= 1'b1;
+                                last_miss_tag_q           <= req_tag_reg;
+                                last_miss_index_q         <= req_index_reg;
                                 if (req_can_pf && !snoop_inval_valid) begin
                                     pf_pend_q  <= 1'b1;
                                     pf_tag_q   <= req_next_tag;
                                     pf_index_q <= req_next_index;
                                 end
                             end
-                            state <= IDLE;
                         end else begin
                             // Sub-entry queue full: park request until an MSHR completes
                             pend_req_valid_q <= 1'b1;
                             mshr_event_q     <= 1'b0;
-                            state            <= IDLE;
                         end
                     end else begin
                         // Primary Miss: allocate free MSHR if available
@@ -788,18 +827,34 @@ module L1D_Cache_64 #(
                             mshr_dirty[mshr_free_id]   <= 1'b0;
                             mshr_is_pf[mshr_free_id]   <= 1'b0;
                             mshr_sub_cnt[mshr_free_id] <= sub_cnt_t'(1);
-                            if (req_can_pf && !req_was_retry_q && !snoop_inval_valid) begin
-                                pf_pend_q  <= 1'b1;
-                                pf_tag_q   <= req_next_tag;
-                                pf_index_q <= req_next_index;
+                            if (!req_was_retry_q) begin
+                                last_miss_valid_q <= 1'b1;
+                                last_miss_tag_q   <= req_tag_reg;
+                                last_miss_index_q <= req_index_reg;
+                                if (req_seq_stride && req_can_pf && !snoop_inval_valid) begin
+                                    pf_pend_q  <= 1'b1;
+                                    pf_tag_q   <= req_next_tag;
+                                    pf_index_q <= req_next_index;
+                                end
                             end
-                            state <= IDLE;
                         end else begin
                             // All 4 MSHRs occupied: park request until an MSHR frees
                             pend_req_valid_q <= 1'b1;
                             mshr_event_q     <= 1'b0;
-                            state            <= IDLE;
                         end
+                    end
+
+                    // Direct MISS_ALLOC -> INST_DRAIN chaining when a completed demand MSHR awaits
+                    if (inst_launch_from_miss) begin
+                        inst_mshr_id_q <= mshr_fill_done_id;
+                        inst_sub_idx_q <= '0;
+                        inst_tag_q     <= mshr_tag[mshr_fill_done_id];
+                        inst_index_q   <= mshr_index[mshr_fill_done_id];
+                        inst_rr_ptr_q  <= mshr_fill_done_id + mshr_id_t'(1);
+                        vb_for_snoop_q <= 1'b0;
+                        state          <= INST_DRAIN;
+                    end else begin
+                        state <= IDLE;
                     end
                 end
 
@@ -844,8 +899,12 @@ module L1D_Cache_64 #(
                             mshr_is_pf[inst_mshr_id_q]   <= 1'b0;
                             mshr_event_q                 <= 1'b1;
                             state                        <= IDLE;
+                        end else if (inst_victim_is_dirty) begin
+                            // Dirty victim: Tag SRAM already read during INST_DRAIN -> capture tag in INST_DECIDE
+                            state <= INST_DECIDE;
                         end else begin
-                            state <= INST_TAG_RD;
+                            // Clean victim: skip INST_TAG_RD & INST_DECIDE entirely (-2 cycles/fill)
+                            state <= INST_WRITE_0;
                         end
                     end else begin
                         inst_sub_idx_q <= inst_sub_idx_q + sub_ptr_t'(1);
@@ -853,14 +912,21 @@ module L1D_Cache_64 #(
                 end
 
                 INST_TAG_RD: begin
-                    state <= INST_DECIDE;
+                    // Unmerged prefetch fill (sub_cnt == 0): clean skips INST_DECIDE; dirty enters INST_DECIDE
+                    if (inst_victim_is_dirty) begin
+                        state <= INST_DECIDE;
+                    end else begin
+                        state <= INST_WRITE_0;
+                    end
                 end
 
                 INST_DECIDE: begin
-                    if (inst_valid_q[inst_victim_way] && inst_dirty_q[inst_victim_way]) begin
-                        state <= VB_CAP_0;
+                    // Guaranteed dirty victim with registered inst_victim_way_q & valid Tag SRAM dout;
+                    // if Victim Buffer is free, Data SRAM beat 0 was launched this cycle -> VB_CAP_1.
+                    if (!vb_busy) begin
+                        state <= VB_CAP_1;
                     end else begin
-                        state <= INST_WRITE_0;
+                        state <= VB_CAP_0;
                     end
                 end
 
@@ -1104,18 +1170,23 @@ module L1D_Cache_64 #(
             end
         end
 
-        // MSHR Install metadata shadow & victim way/tag capture
-        if (state == INST_TAG_RD) begin
+        // MSHR Install metadata shadow pre-capture (from IDLE or chained from MISS_ALLOC)
+        if (inst_meta_capture) begin
             for (int w = 0; w < WAYS; w++) begin
-                inst_valid_q[w] <= valid[w][inst_index_q];
-                inst_dirty_q[w] <= dirty[w][inst_index_q];
+                inst_valid_q[w] <= valid[w][mshr_index[mshr_fill_done_id]];
+                inst_dirty_q[w] <= dirty[w][mshr_index[mshr_fill_done_id]];
             end
-            inst_plru_q <= plru[inst_index_q];
+            inst_plru_q <= plru[mshr_index[mshr_fill_done_id]];
         end
 
-        if (state == INST_DECIDE) begin
+        // Register PLRU victim way on full posedge cycle (before INST_DECIDE / INST_WRITE_0)
+        if ((state == INST_DRAIN) || (state == INST_TAG_RD)) begin
             inst_victim_way_q <= inst_victim_way;
-            inst_evict_tag_q  <= way_tag[inst_victim_way];
+        end
+
+        // Minimal half-cycle Tag SRAM capture using already-registered inst_victim_way_q
+        if (state == INST_DECIDE) begin
+            inst_evict_tag_q <= way_tag[inst_victim_way_q];
         end
 
         if (state == SNOOP_CHECK && snoop_hit) begin
