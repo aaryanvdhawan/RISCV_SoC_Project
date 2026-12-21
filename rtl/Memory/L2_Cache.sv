@@ -122,6 +122,7 @@ module L2_Cache #(
 
     localparam int M_BEATS    = LINE_BITS / M_DATA_WIDTH; // 4 (32b) or 2 (64b)
     localparam int M_BEAT_W   = (M_BEATS > 1) ? $clog2(M_BEATS) : 1;
+    localparam int M_RBEAT_W  = M_BEAT_W + 1;             // +1 bit for optional dual-line (2*M_BEATS) burst
     localparam logic [2:0] M_AXSIZE = (M_DATA_WIDTH == 64) ? 3'b011 : 3'b010;
 
     // ========================================================================
@@ -182,16 +183,29 @@ module L2_Cache #(
     logic                  victim_dirty_q;
     logic [LINE_BITS-1:0]  victim_line_q;
 
-    // Refill buffer (DRAM -> L2)
+    // Refill buffer (DRAM -> L2) & Stride-Gated Dual-Line Next-Line Stream Buffer (Opt B4)
     logic [LINE_BITS-1:0]  refill_buf;
-    logic [M_BEAT_W-1:0]   m_rbeat_cnt;
+    logic [M_RBEAT_W-1:0]  m_rbeat_cnt;
     logic                  refill_err_q;
     logic [1:0]            refill_rresp_q;
+    logic                  refill_is_dual_q;
+    logic                  miss_skip_refill_q;
+    logic                  req_seq_stream_q;
+    logic                  sb_valid_q;
+    logic                  sb_err_q;
+    logic [TAG_BITS-1:0]   sb_tag_q;
+    logic [INDEX_BITS-1:0] sb_set_q;
+    logic [LINE_BITS-1:0]  sb_data_q;
+    logic                  last_miss_valid_q;
+    logic [TAG_BITS-1:0]   last_miss_tag_q;
+    logic [INDEX_BITS-1:0] last_miss_set_q;
 
-    // Hardware OBL Tagged Prefetcher pending queue (1-entry, same 4KB page)
+    // Hardware OBL Tagged Prefetcher pending queue (1-entry, same 4KB page) + 2c idle cooldown (Opt B1)
     logic                  pf_pending;
     logic [TAG_BITS-1:0]   pf_tag;
     logic [INDEX_BITS-1:0] pf_set;
+    logic [1:0]            pf_idle_cnt_q;
+    logic                  last_was_ar_q;   // Fair AR<->AW alternation in S_IDLE (Opt B2)
 
     // ========================================================================
     // Decoupled 1-Entry 128-Bit Dirty Victim Buffer FSM
@@ -209,8 +223,25 @@ module L2_Cache #(
     logic [LINE_BITS-1:0]  vb_data;
     logic [M_BEAT_W-1:0]   vb_wbeat_cnt;
 
-    wire [ADDR_WIDTH-1:0] req_line_addr = {req_tag, req_set, 4'b0000};
+    wire [ADDR_WIDTH-1:0] req_line_addr    = {req_tag, req_set, 4'b0000};
+    wire [ADDR_WIDTH-1:0] req_next_addr    = {req_tag, req_set + 8'd1, 4'b0000};
     wire                  vb_addr_conflict = vb_valid && (vb_addr == req_line_addr);
+    wire                  vb_next_conflict = vb_valid && (vb_addr == req_next_addr);
+
+    // Fair AR<->AW arbitration and 2-cycle idle cooldown for blocking OBL prefetch in S_IDLE
+    wire s_idle_aw_win = !snoop_inval_valid && s_axi_awvalid && (last_was_ar_q || !s_axi_arvalid);
+    wire s_idle_ar_win = !snoop_inval_valid && s_axi_arvalid && !s_idle_aw_win;
+    wire s_idle_pf_win = !snoop_inval_valid && !s_axi_arvalid && !s_axi_awvalid &&
+                         ENABLE_OBL_PREFETCH && pf_pending && (pf_idle_cnt_q >= 2'd2);
+
+    // Stride-gated dual-line burst eligibility and 1-entry Stream Buffer hit detection
+    wire req_seq_stream = last_miss_valid_q && (req_tag == last_miss_tag_q) &&
+                          (last_miss_set_q != 8'hFF) && (req_set == (last_miss_set_q + 8'd1));
+    wire sb_match_req   = sb_valid_q && (sb_tag_q == req_tag) && (sb_set_q == req_set);
+    wire sb_hit_read    = sb_match_req && !req_is_snoop && !req_is_prefetch &&
+                          !req_is_write && !vb_addr_conflict;
+    wire can_dual_now   = ENABLE_OBL_PREFETCH && !req_is_write && !req_is_prefetch &&
+                          req_seq_stream && (req_set != 8'hFF) && !vb_next_conflict;
 
     // Unused tie-offs for sub-64b address bits & non-used AXI bits
     logic _unused_l2;
@@ -337,10 +368,10 @@ module L2_Cache #(
             if (snoop_inval_valid) begin
                 sram_rd_launch = 1'b1;
                 sram_rd_set    = snoop_inval_addr[OFFSET_BITS +: INDEX_BITS];
-            end else if (s_axi_arvalid) begin
+            end else if (s_idle_ar_win) begin
                 sram_rd_launch = 1'b1;
                 sram_rd_set    = s_axi_araddr[OFFSET_BITS +: INDEX_BITS];
-            end else if (!s_axi_awvalid && ENABLE_OBL_PREFETCH && pf_pending) begin
+            end else if (s_idle_pf_win) begin
                 sram_rd_launch = 1'b1;
                 sram_rd_set    = pf_set;
             end
@@ -420,26 +451,32 @@ module L2_Cache #(
     // Core-Side AXI4 Slave & Snoop Handshake Outputs
     // ========================================================================
     assign snoop_inval_ready = (state == S_IDLE);
-    assign s_axi_arready     = (state == S_IDLE) && !snoop_inval_valid;
-    assign s_axi_awready     = (state == S_IDLE) && !snoop_inval_valid && !s_axi_arvalid;
+    assign s_axi_arready     = (state == S_IDLE) && !snoop_inval_valid && !(last_was_ar_q && s_axi_awvalid);
+    assign s_axi_awready     = (state == S_IDLE) && !snoop_inval_valid && (last_was_ar_q || !s_axi_arvalid);
     assign s_axi_wready      = (state == S_W_RECV);
 
-    wire   resp_bank_sel     = req_word_off ^ r_beat_cnt;
-    assign s_axi_rvalid      = (state == S_R_RESP);
+    // Overlap S_ALLOCATE with beat-0 R response (registered refill_buf -> zero extra comb path)
+    wire                 alloc_send_r0 = (state == S_ALLOCATE) && !req_is_write && !req_is_prefetch;
+    wire                 resp_bank_sel = alloc_send_r0 ? req_word_off : (req_word_off ^ r_beat_cnt);
+    wire [LINE_BITS-1:0] r_active_line = alloc_send_r0 ? refill_buf   : resp_line;
+    assign s_axi_rvalid      = (state == S_R_RESP) || alloc_send_r0;
     assign s_axi_rid         = req_arid;
-    assign s_axi_rdata       = resp_bank_sel ? resp_line[127:64] : resp_line[63:0];
-    assign s_axi_rresp       = resp_err;
-    assign s_axi_rlast       = (state == S_R_RESP) && (r_beat_cnt == req_len[0]);
+    assign s_axi_rdata       = resp_bank_sel ? r_active_line[127:64] : r_active_line[63:0];
+    assign s_axi_rresp       = alloc_send_r0 ? 2'b00 : resp_err;
+    assign s_axi_rlast       = ((state == S_R_RESP) && (r_beat_cnt == req_len[0])) ||
+                               (alloc_send_r0 && (req_len[0] == 1'b0));
 
-    assign s_axi_bvalid      = (state == S_B_RESP);
-    assign s_axi_bresp       = resp_err;
+    // Overlap S_WRITE_HIT & write-miss S_ALLOCATE with OKAY B response
+    wire   early_send_b      = (state == S_WRITE_HIT) || ((state == S_ALLOCATE) && req_is_write);
+    assign s_axi_bvalid      = (state == S_B_RESP) || early_send_b;
+    assign s_axi_bresp       = early_send_b ? 2'b00 : resp_err;
 
     // ========================================================================
     // DRAM-Side AXI4 Master Outputs
     // ========================================================================
-    // Read Channel (Refills — decoupled from Victim Buffer writes)
+    // Read Channel (Refills — single 16B line or stride-gated 32B dual-line burst)
     assign m_axi_araddr      = req_line_addr;
-    assign m_axi_arlen       = 8'(M_BEATS - 1);
+    assign m_axi_arlen       = refill_is_dual_q ? 8'(2 * M_BEATS - 1) : 8'(M_BEATS - 1);
     assign m_axi_arsize      = M_AXSIZE;
     assign m_axi_arburst     = 2'b01; // INCR
     assign m_axi_arvalid     = (state == S_REFILL_AR);
@@ -461,8 +498,22 @@ module L2_Cache #(
     // ========================================================================
     // Main Cache FSM + Victim Buffer Sequential Logic
     // ========================================================================
-    logic push_vb_now;
-    assign push_vb_now = (state == S_MISS_PREP) && victim_dirty_q && !vb_valid;
+    wire                  victim_is_dirty_now = set_valid_q[victim_way] && set_dirty_q[victim_way];
+    wire                  push_vb_snoop_tr    = (state == S_TAG_RESP) && !vb_valid &&
+                                                req_is_snoop && tag_hit && set_dirty_q[hit_way];
+    wire                  push_vb_miss_tr     = (state == S_TAG_RESP) && !vb_valid &&
+                                                !req_is_snoop && !tag_hit &&
+                                                !(req_is_prefetch && sb_match_req) &&
+                                                victim_is_dirty_now;
+    wire                  push_vb_mp          = (state == S_MISS_PREP) && victim_dirty_q && !vb_valid;
+    wire                  push_vb_now         = push_vb_snoop_tr || push_vb_miss_tr || push_vb_mp;
+    wire [TAG_BITS-1:0]   push_vb_tag         = push_vb_snoop_tr ? way_tag_q[hit_way] :
+                                                push_vb_miss_tr  ? way_tag_q[victim_way] :
+                                                                   victim_tag_q;
+    wire [LINE_BITS-1:0]  push_vb_line        = push_vb_snoop_tr ? data_dout_q[hit_way] :
+                                                push_vb_miss_tr  ? data_dout_q[victim_way] :
+                                                                   victim_line_q;
+    wire [ADDR_WIDTH-1:0] push_vb_addr        = {push_vb_tag, req_set, 4'b0000};
 
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -496,9 +547,22 @@ module L2_Cache #(
             m_rbeat_cnt            <= '0;
             refill_err_q           <= 1'b0;
             refill_rresp_q         <= 2'b00;
+            refill_is_dual_q       <= 1'b0;
+            miss_skip_refill_q     <= 1'b0;
+            req_seq_stream_q       <= 1'b0;
+            sb_valid_q             <= 1'b0;
+            sb_err_q               <= 1'b0;
+            sb_tag_q               <= '0;
+            sb_set_q               <= '0;
+            sb_data_q              <= '0;
+            last_miss_valid_q      <= 1'b0;
+            last_miss_tag_q        <= '0;
+            last_miss_set_q        <= '0;
             pf_pending             <= 1'b0;
             pf_tag                 <= '0;
             pf_set                 <= '0;
+            pf_idle_cnt_q          <= 2'd0;
+            last_was_ar_q          <= 1'b0;
             perf_l2_hit_pulse      <= 1'b0;
             perf_l2_miss_pulse     <= 1'b0;
             perf_l2_prefetch_pulse <= 1'b0;
@@ -523,6 +587,11 @@ module L2_Cache #(
             perf_l2_miss_pulse     <= 1'b0;
             perf_l2_prefetch_pulse <= 1'b0;
 
+            // Invalidate Stream Buffer if a dirty L2 eviction matches its buffered line
+            if (push_vb_now && sb_valid_q && ({sb_tag_q, sb_set_q, 4'b0000} == push_vb_addr)) begin
+                sb_valid_q <= 1'b0;
+            end
+
             // ----------------------------------------------------------------
             // Independent Victim Buffer FSM (DRAM Writeback Path)
             // ----------------------------------------------------------------
@@ -530,8 +599,8 @@ module L2_Cache #(
                 VB_IDLE: begin
                     if (push_vb_now) begin
                         vb_valid     <= 1'b1;
-                        vb_addr      <= {victim_tag_q, req_set, 4'b0000};
-                        vb_data      <= victim_line_q;
+                        vb_addr      <= push_vb_addr;
+                        vb_data      <= push_vb_line;
                         vb_wbeat_cnt <= '0;
                         vb_state     <= VB_AW;
                     end
@@ -564,13 +633,19 @@ module L2_Cache #(
             // ----------------------------------------------------------------
             case (state)
                 S_IDLE: begin
-                    r_beat_cnt     <= 1'b0;
-                    resp_err       <= 2'b00;
-                    refill_err_q   <= 1'b0;
-                    refill_rresp_q <= 2'b00;
-                    m_rbeat_cnt    <= '0;
+                    r_beat_cnt         <= 1'b0;
+                    resp_err           <= 2'b00;
+                    refill_err_q       <= 1'b0;
+                    refill_rresp_q     <= 2'b00;
+                    refill_is_dual_q   <= 1'b0;
+                    miss_skip_refill_q <= 1'b0;
+                    req_seq_stream_q   <= 1'b0;
+                    sb_err_q           <= 1'b0;
+                    m_rbeat_cnt        <= '0;
 
                     if (snoop_inval_valid) begin
+                        pf_idle_cnt_q   <= 2'd0;
+                        pf_pending      <= 1'b0;
                         req_tag         <= snoop_inval_addr[ADDR_WIDTH-1 : OFFSET_BITS+INDEX_BITS];
                         req_set         <= snoop_inval_addr[OFFSET_BITS +: INDEX_BITS];
                         req_word_off    <= 1'b0;
@@ -579,7 +654,9 @@ module L2_Cache #(
                         req_is_prefetch <= 1'b0;
                         req_is_snoop    <= 1'b1;
                         state           <= S_TAG_CHECK;
-                    end else if (s_axi_arvalid) begin
+                    end else if (s_idle_ar_win) begin
+                        pf_idle_cnt_q   <= 2'd0;
+                        last_was_ar_q   <= 1'b1;
                         req_arid        <= s_axi_arid;
                         req_tag         <= s_axi_araddr[ADDR_WIDTH-1 : OFFSET_BITS+INDEX_BITS];
                         req_set         <= s_axi_araddr[OFFSET_BITS +: INDEX_BITS];
@@ -589,7 +666,9 @@ module L2_Cache #(
                         req_is_prefetch <= 1'b0;
                         req_is_snoop    <= 1'b0;
                         state           <= S_TAG_CHECK;
-                    end else if (s_axi_awvalid) begin
+                    end else if (s_idle_aw_win) begin
+                        pf_idle_cnt_q   <= 2'd0;
+                        last_was_ar_q   <= 1'b0;
                         req_tag         <= s_axi_awaddr[ADDR_WIDTH-1 : OFFSET_BITS+INDEX_BITS];
                         req_set         <= s_axi_awaddr[OFFSET_BITS +: INDEX_BITS];
                         req_word_off    <= s_axi_awaddr[3];
@@ -601,7 +680,8 @@ module L2_Cache #(
                         wr_buf_strb     <= '0;
                         w_beat_idx      <= s_axi_awaddr[3];
                         state           <= S_W_RECV;
-                    end else if (ENABLE_OBL_PREFETCH && pf_pending) begin
+                    end else if (s_idle_pf_win) begin
+                        pf_idle_cnt_q   <= 2'd0;
                         pf_pending      <= 1'b0;
                         req_tag         <= pf_tag;
                         req_set         <= pf_set;
@@ -611,6 +691,8 @@ module L2_Cache #(
                         req_is_prefetch <= 1'b1;
                         req_is_snoop    <= 1'b0;
                         state           <= S_TAG_CHECK;
+                    end else if (pf_idle_cnt_q != 2'd2) begin
+                        pf_idle_cnt_q   <= pf_idle_cnt_q + 2'd1;
                     end
                 end
 
@@ -646,16 +728,26 @@ module L2_Cache #(
                 end
 
                 S_TAG_RESP: begin
+                    // Invalidate Stream Buffer on any snoop, write, or tag hit matching its line
+                    if (sb_match_req && (req_is_snoop || req_is_write || tag_hit)) begin
+                        sb_valid_q <= 1'b0;
+                    end
+
                     if (req_is_snoop) begin
                         if (tag_hit) begin
                             valid[hit_way][req_set]      <= 1'b0;
                             prefetched[hit_way][req_set] <= 1'b0;
                             if (set_dirty_q[hit_way]) begin
                                 dirty[hit_way][req_set] <= 1'b0;
-                                victim_tag_q            <= way_tag_q[hit_way];
-                                victim_dirty_q          <= 1'b1;
-                                victim_line_q           <= data_dout_q[hit_way];
-                                state                   <= S_MISS_PREP;
+                                if (!vb_valid) begin
+                                    // Direct dirty snoop push into VB (skips S_MISS_PREP)
+                                    state <= S_IDLE;
+                                end else begin
+                                    victim_tag_q   <= way_tag_q[hit_way];
+                                    victim_dirty_q <= 1'b1;
+                                    victim_line_q  <= data_dout_q[hit_way];
+                                    state          <= S_MISS_PREP;
+                                end
                             end else begin
                                 state <= S_IDLE;
                             end
@@ -663,15 +755,36 @@ module L2_Cache #(
                             state <= S_IDLE;
                         end
                     end else if (req_is_prefetch) begin
-                        if (tag_hit) begin
-                            // Already present in L2 — drop prefetch silently
+                        if (tag_hit || sb_match_req) begin
+                            // Already present in L2 or Stream Buffer — drop prefetch silently
                             state <= S_IDLE;
                         end else begin
-                            sel_way_q      <= victim_way;
-                            victim_tag_q   <= way_tag_q[victim_way];
-                            victim_dirty_q <= set_valid_q[victim_way] && set_dirty_q[victim_way];
-                            victim_line_q  <= data_dout_q[victim_way];
-                            state          <= S_MISS_PREP;
+                            sel_way_q          <= victim_way;
+                            victim_tag_q       <= way_tag_q[victim_way];
+                            victim_line_q      <= data_dout_q[victim_way];
+                            miss_skip_refill_q <= 1'b0;
+                            refill_is_dual_q   <= 1'b0;
+                            if (victim_is_dirty_now) begin
+                                if (!vb_valid) begin
+                                    victim_dirty_q <= 1'b0;
+                                    m_rbeat_cnt    <= '0;
+                                    refill_err_q   <= 1'b0;
+                                    refill_rresp_q <= 2'b00;
+                                    state          <= S_REFILL_AR;
+                                end else begin
+                                    victim_dirty_q <= 1'b1;
+                                    state          <= S_MISS_PREP;
+                                end
+                            end else if (!vb_addr_conflict) begin
+                                victim_dirty_q <= 1'b0;
+                                m_rbeat_cnt    <= '0;
+                                refill_err_q   <= 1'b0;
+                                refill_rresp_q <= 2'b00;
+                                state          <= S_REFILL_AR;
+                            end else begin
+                                victim_dirty_q <= 1'b0;
+                                state          <= S_MISS_PREP;
+                            end
                         end
                     end else if (tag_hit) begin
                         // Demand Read or Write Hit
@@ -698,77 +811,180 @@ module L2_Cache #(
                             r_beat_cnt <= 1'b0;
                             state      <= S_R_RESP;
                         end
+                    end else if (sb_hit_read) begin
+                        // Demand Read Hit in 1-Entry Next-Line Stream Buffer (zero DRAM read!)
+                        perf_l2_hit_pulse  <= 1'b1;
+                        sel_way_q          <= victim_way;
+                        victim_tag_q       <= way_tag_q[victim_way];
+                        victim_line_q      <= data_dout_q[victim_way];
+                        refill_buf         <= sb_data_q;
+                        sb_valid_q         <= 1'b0;
+                        miss_skip_refill_q <= 1'b1;
+                        last_miss_valid_q  <= 1'b1;
+                        last_miss_tag_q    <= req_tag;
+                        last_miss_set_q    <= req_set;
+
+                        if (!victim_is_dirty_now || !vb_valid) begin
+                            victim_dirty_q <= 1'b0;
+                            state          <= S_ALLOCATE;
+                        end else begin
+                            victim_dirty_q <= 1'b1;
+                            state          <= S_MISS_PREP;
+                        end
                     end else begin
                         // Demand Read or Write Miss
                         perf_l2_miss_pulse <= 1'b1;
                         sel_way_q          <= victim_way;
                         victim_tag_q       <= way_tag_q[victim_way];
-                        victim_dirty_q     <= set_valid_q[victim_way] && set_dirty_q[victim_way];
                         victim_line_q      <= data_dout_q[victim_way];
+                        req_seq_stream_q   <= req_seq_stream;
 
-                        // OBL Tagged Prefetch trigger on demand miss (clamped to 4 KB page)
-                        if (ENABLE_OBL_PREFETCH && (req_set != 8'hFF)) begin
+                        if (!req_is_write) begin
+                            last_miss_valid_q <= 1'b1;
+                            last_miss_tag_q   <= req_tag;
+                            last_miss_set_q   <= req_set;
+                        end
+
+                        // Queue background OBL prefetch unless a dual-line burst is about to fetch N+1
+                        if (ENABLE_OBL_PREFETCH && (req_set != 8'hFF) && !can_dual_now) begin
                             pf_pending <= 1'b1;
                             pf_tag     <= req_tag;
                             pf_set     <= req_set + 8'd1;
                         end
 
-                        state <= S_MISS_PREP;
+                        if (req_is_write && (wr_buf_strb == 16'hFFFF)) begin
+                            // Full-line write miss: skip DRAM read (fast-path S_ALLOCATE when VB permits)
+                            miss_skip_refill_q <= 1'b1;
+                            if (victim_is_dirty_now) begin
+                                if (!vb_valid) begin
+                                    victim_dirty_q <= 1'b0;
+                                    state          <= S_ALLOCATE;
+                                end else begin
+                                    victim_dirty_q <= 1'b1;
+                                    state          <= S_MISS_PREP;
+                                end
+                            end else if (!vb_addr_conflict) begin
+                                victim_dirty_q <= 1'b0;
+                                state          <= S_ALLOCATE;
+                            end else begin
+                                victim_dirty_q <= 1'b0;
+                                state          <= S_MISS_PREP;
+                            end
+                        end else begin
+                            // DRAM refill needed (fast-path S_REFILL_AR when VB permits)
+                            miss_skip_refill_q <= 1'b0;
+                            if (victim_is_dirty_now) begin
+                                if (!vb_valid) begin
+                                    victim_dirty_q   <= 1'b0;
+                                    m_rbeat_cnt      <= '0;
+                                    refill_err_q     <= 1'b0;
+                                    refill_rresp_q   <= 2'b00;
+                                    sb_err_q         <= 1'b0;
+                                    refill_is_dual_q <= can_dual_now;
+                                    state            <= S_REFILL_AR;
+                                end else begin
+                                    victim_dirty_q <= 1'b1;
+                                    state          <= S_MISS_PREP;
+                                end
+                            end else if (!vb_addr_conflict) begin
+                                victim_dirty_q   <= 1'b0;
+                                m_rbeat_cnt      <= '0;
+                                refill_err_q     <= 1'b0;
+                                refill_rresp_q   <= 2'b00;
+                                sb_err_q         <= 1'b0;
+                                refill_is_dual_q <= can_dual_now;
+                                state            <= S_REFILL_AR;
+                            end else begin
+                                victim_dirty_q <= 1'b0;
+                                state          <= S_MISS_PREP;
+                            end
+                        end
                     end
                 end
 
                 S_WRITE_HIT: begin
-                    // SRAM write completes on this posedge; respond OKAY on B channel
+                    // SRAM write completes on this posedge; overlap OKAY B response
                     resp_err <= 2'b00;
-                    state    <= S_B_RESP;
+                    if (s_axi_bready) begin
+                        state <= S_IDLE;
+                    end else begin
+                        state <= S_B_RESP;
+                    end
                 end
 
                 S_MISS_PREP: begin
                     if (victim_dirty_q) begin
-                        // Wait until Victim Buffer is free, then push dirty victim in 1 cycle
+                        // Wait until Victim Buffer is free, push dirty victim AND advance immediately
                         if (!vb_valid) begin
                             victim_dirty_q <= 1'b0;
                             if (req_is_snoop) begin
                                 state <= S_IDLE;
+                            end else if (miss_skip_refill_q) begin
+                                state <= S_ALLOCATE;
+                            end else begin
+                                m_rbeat_cnt      <= '0;
+                                refill_err_q     <= 1'b0;
+                                refill_rresp_q   <= 2'b00;
+                                sb_err_q         <= 1'b0;
+                                refill_is_dual_q <= ENABLE_OBL_PREFETCH && !req_is_write &&
+                                                    !req_is_prefetch && req_seq_stream_q &&
+                                                    (req_set != 8'hFF);
+                                state            <= S_REFILL_AR;
                             end
                         end
                     end else if (req_is_snoop) begin
                         state <= S_IDLE;
-                    end else if (req_is_write && (wr_buf_strb == 16'hFFFF)) begin
-                        // Full-line write miss (e.g. L1D dirty writeback): skip DRAM read!
-                        // Wait only if the exact same line is still draining in VB
+                    end else if (miss_skip_refill_q) begin
+                        // Full-line write miss (or sb_hit): wait only if exact same line is in VB
                         if (!vb_addr_conflict) begin
                             state <= S_ALLOCATE;
                         end
                     end else begin
                         // Need DRAM refill: wait if same line is still draining in VB
                         if (!vb_addr_conflict) begin
-                            m_rbeat_cnt    <= '0;
-                            refill_err_q   <= 1'b0;
-                            refill_rresp_q <= 2'b00;
-                            state          <= S_REFILL_AR;
+                            m_rbeat_cnt      <= '0;
+                            refill_err_q     <= 1'b0;
+                            refill_rresp_q   <= 2'b00;
+                            sb_err_q         <= 1'b0;
+                            refill_is_dual_q <= ENABLE_OBL_PREFETCH && !req_is_write &&
+                                                !req_is_prefetch && req_seq_stream_q &&
+                                                (req_set != 8'hFF) && !vb_next_conflict;
+                            state            <= S_REFILL_AR;
                         end
                     end
                 end
 
                 S_REFILL_AR: begin
                     if (m_axi_arready) begin
+                        // Clear any prior Stream Buffer entry before overwriting sb_data_q in dual-line mode
+                        if (refill_is_dual_q) begin
+                            sb_valid_q <= 1'b0;
+                        end
                         state <= S_REFILL_R;
                     end
                 end
 
                 S_REFILL_R: begin
                     if (m_axi_rvalid) begin
-                        refill_buf[int'(m_rbeat_cnt) * M_DATA_WIDTH +: M_DATA_WIDTH] <= m_axi_rdata;
-                        if (m_axi_rresp != 2'b00 && !refill_err_q) begin
-                            refill_err_q   <= 1'b1;
-                            refill_rresp_q <= m_axi_rresp;
+                        if (!m_rbeat_cnt[M_BEAT_W]) begin
+                            refill_buf[int'(m_rbeat_cnt[M_BEAT_W-1:0]) * M_DATA_WIDTH +: M_DATA_WIDTH] <= m_axi_rdata;
+                            if (m_axi_rresp != 2'b00 && !refill_err_q) begin
+                                refill_err_q   <= 1'b1;
+                                refill_rresp_q <= m_axi_rresp;
+                            end
+                        end else begin
+                            sb_data_q[int'(m_rbeat_cnt[M_BEAT_W-1:0]) * M_DATA_WIDTH +: M_DATA_WIDTH] <= m_axi_rdata;
+                            if (m_axi_rresp != 2'b00) begin
+                                sb_err_q <= 1'b1;
+                            end
                         end
 
                         if (m_axi_rlast) begin
-                            if (refill_err_q || (m_axi_rresp != 2'b00)) begin
-                                // Bus error on refill: suppress allocation
-                                resp_err <= refill_err_q ? refill_rresp_q : m_axi_rresp;
+                            // Evaluate demand-line fault strictly from beats 0..M_BEATS-1
+                            if (refill_err_q || (!m_rbeat_cnt[M_BEAT_W] && (m_axi_rresp != 2'b00))) begin
+                                // Bus error on demand line: suppress allocation & stream buffer commit
+                                sb_valid_q <= 1'b0;
+                                resp_err   <= refill_err_q ? refill_rresp_q : m_axi_rresp;
                                 if (req_is_prefetch) begin
                                     state <= S_IDLE;
                                 end else if (req_is_write) begin
@@ -779,10 +995,17 @@ module L2_Cache #(
                                     state      <= S_R_RESP;
                                 end
                             end else begin
+                                // Commit second line to Stream Buffer iff dual burst completed cleanly
+                                if (refill_is_dual_q && m_rbeat_cnt[M_BEAT_W] &&
+                                    !sb_err_q && (m_axi_rresp == 2'b00)) begin
+                                    sb_valid_q <= 1'b1;
+                                    sb_tag_q   <= req_tag;
+                                    sb_set_q   <= req_set + 8'd1;
+                                end
                                 state <= S_ALLOCATE;
                             end
                         end else begin
-                            m_rbeat_cnt <= m_rbeat_cnt + M_BEAT_W'(1);
+                            m_rbeat_cnt <= m_rbeat_cnt + M_RBEAT_W'(1);
                         end
                     end
                 end
@@ -799,12 +1022,27 @@ module L2_Cache #(
                         state                  <= S_IDLE;
                     end else if (req_is_write) begin
                         resp_err <= 2'b00;
-                        state    <= S_B_RESP;
+                        if (s_axi_bready) begin
+                            state <= S_IDLE;
+                        end else begin
+                            state <= S_B_RESP;
+                        end
                     end else begin
-                        resp_line  <= alloc_line;
-                        resp_err   <= 2'b00;
-                        r_beat_cnt <= 1'b0;
-                        state      <= S_R_RESP;
+                        // Beat 0 was driven directly from refill_buf this cycle (alloc_send_r0)
+                        resp_line <= refill_buf;
+                        resp_err  <= 2'b00;
+                        if (s_axi_rready) begin
+                            if (req_len[0] == 1'b0) begin
+                                r_beat_cnt <= 1'b0;
+                                state      <= S_IDLE;
+                            end else begin
+                                r_beat_cnt <= 1'b1;
+                                state      <= S_R_RESP;
+                            end
+                        end else begin
+                            r_beat_cnt <= 1'b0;
+                            state      <= S_R_RESP;
+                        end
                     end
                 end
 

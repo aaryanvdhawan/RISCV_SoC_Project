@@ -4835,111 +4835,179 @@
     "L2_Cache": {
       "latest": {
         "bins": {
-          "arb/ar_gt_aw": {
+          "arb/fair_ar_after_aw": {
             "goal": 1,
-            "hits": 10
+            "hits": 8
+          },
+          "arb/fair_aw_after_ar": {
+            "goal": 1,
+            "hits": 13
           },
           "arb/snoop_gt_ar_aw": {
             "goal": 1,
-            "hits": 10
+            "hits": 1
+          },
+          "dual/burst_arlen7": {
+            "goal": 4,
+            "hits": 76
+          },
+          "dual/demand_line_fault_drops_sb": {
+            "goal": 1,
+            "hits": 1
+          },
+          "dual/l2_tag_beats_sb": {
+            "goal": 1,
+            "hits": 1
+          },
+          "dual/page_boundary_clamp": {
+            "goal": 1,
+            "hits": 13
+          },
+          "dual/sb_hit_read": {
+            "goal": 3,
+            "hits": 4
+          },
+          "dual/sb_inval_on_snoop": {
+            "goal": 1,
+            "hits": 1
+          },
+          "dual/sb_inval_on_write": {
+            "goal": 1,
+            "hits": 1
+          },
+          "dual/second_line_decerr_isolated": {
+            "goal": 1,
+            "hits": 1
+          },
+          "dual/second_line_slverr_isolated": {
+            "goal": 1,
+            "hits": 1
+          },
+          "dual/vb_next_conflict_clamps": {
+            "goal": 1,
+            "hits": 1
           },
           "fault/read_decerr": {
             "goal": 1,
-            "hits": 32
+            "hits": 9
           },
           "fault/read_slverr": {
             "goal": 1,
-            "hits": 25
+            "hits": 14
           },
           "fault/write_decerr": {
             "goal": 1,
-            "hits": 15
+            "hits": 5
           },
           "fault/write_slverr": {
             "goal": 1,
-            "hits": 12
+            "hits": 4
           },
           "obl/page_boundary_clamp": {
             "goal": 1,
-            "hits": 98
+            "hits": 13
           },
           "obl/prefetch_alloc": {
             "goal": 2,
-            "hits": 101
+            "hits": 5
           },
           "read/1beat_bank0": {
             "goal": 2,
-            "hits": 245
+            "hits": 95
           },
           "read/1beat_bank1": {
             "goal": 2,
-            "hits": 200
+            "hits": 59
           },
           "read/2beat_norm": {
             "goal": 2,
-            "hits": 280
+            "hits": 133
           },
           "read/2beat_wrap": {
             "goal": 2,
-            "hits": 220
+            "hits": 43
+          },
+          "read/arid_0": {
+            "goal": 2,
+            "hits": 89
+          },
+          "read/arid_1": {
+            "goal": 2,
+            "hits": 93
+          },
+          "read/arid_2": {
+            "goal": 2,
+            "hits": 75
+          },
+          "read/arid_3": {
+            "goal": 2,
+            "hits": 73
           },
           "read/hit": {
             "goal": 5,
-            "hits": 522
+            "hits": 136
           },
           "read/miss": {
             "goal": 5,
-            "hits": 423
+            "hits": 194
+          },
+          "read/rready_stall_alloc": {
+            "goal": 2,
+            "hits": 154
           },
           "reset/mid_sim_recovery": {
             "goal": 1,
-            "hits": 30
+            "hits": 3
           },
           "snoop/clean_or_miss": {
             "goal": 2,
-            "hits": 143
+            "hits": 17
           },
           "snoop/dirty_flush": {
             "goal": 1,
-            "hits": 102
+            "hits": 11
           },
           "vb/dirty_writeback": {
             "goal": 4,
-            "hits": 442
+            "hits": 53
           },
           "write/1beat_partial": {
             "goal": 2,
-            "hits": 487
+            "hits": 78
           },
           "write/2beat_partial": {
             "goal": 2,
-            "hits": 407
+            "hits": 32
+          },
+          "write/bready_stall_overlap": {
+            "goal": 2,
+            "hits": 58
           },
           "write/full_line_miss_opt": {
             "goal": 2,
-            "hits": 34
+            "hits": 3
           },
           "write/hit": {
             "goal": 5,
-            "hits": 502
+            "hits": 52
           },
           "write/miss": {
             "goal": 5,
-            "hits": 489
+            "hits": 66
           },
           "write/zero_strobe_gigo": {
             "goal": 2,
-            "hits": 63
+            "hits": 5
           }
         },
-        "bins_goal_met": 24,
-        "bins_hit": 24,
-        "bins_total": 24,
-        "cycles": 26490,
-        "seeds_passed": 10,
-        "seeds_run": 10,
-        "sequences": 2201,
-        "timestamp": "2026-12-21 20:29:54 UTC"
+        "bins_goal_met": 41,
+        "bins_hit": 41,
+        "bins_total": 41,
+        "cycles": 4673,
+        "seeds_passed": 1,
+        "seeds_run": 1,
+        "sequences": 476,
+        "timestamp": "2026-12-21 23:36:34 UTC"
       },
       "lifetime": {
         "bins": {
@@ -4947,104 +5015,176 @@
             "goal": 1,
             "hits": 71
           },
+          "arb/fair_ar_after_aw": {
+            "goal": 1,
+            "hits": 225
+          },
+          "arb/fair_aw_after_ar": {
+            "goal": 1,
+            "hits": 475
+          },
           "arb/snoop_gt_ar_aw": {
             "goal": 1,
-            "hits": 71
+            "hits": 104
+          },
+          "dual/burst_arlen7": {
+            "goal": 4,
+            "hits": 2706
+          },
+          "dual/demand_line_fault_drops_sb": {
+            "goal": 1,
+            "hits": 33
+          },
+          "dual/l2_tag_beats_sb": {
+            "goal": 1,
+            "hits": 33
+          },
+          "dual/page_boundary_clamp": {
+            "goal": 1,
+            "hits": 430
+          },
+          "dual/sb_hit_read": {
+            "goal": 3,
+            "hits": 132
+          },
+          "dual/sb_inval_on_snoop": {
+            "goal": 1,
+            "hits": 33
+          },
+          "dual/sb_inval_on_write": {
+            "goal": 1,
+            "hits": 33
+          },
+          "dual/second_line_decerr_isolated": {
+            "goal": 1,
+            "hits": 33
+          },
+          "dual/second_line_slverr_isolated": {
+            "goal": 1,
+            "hits": 33
+          },
+          "dual/vb_next_conflict_clamps": {
+            "goal": 1,
+            "hits": 33
           },
           "fault/read_decerr": {
             "goal": 1,
-            "hits": 308
+            "hits": 561
           },
           "fault/read_slverr": {
             "goal": 1,
-            "hits": 280
+            "hits": 603
           },
           "fault/write_decerr": {
             "goal": 1,
-            "hits": 132
+            "hits": 235
           },
           "fault/write_slverr": {
             "goal": 1,
-            "hits": 147
+            "hits": 248
           },
           "obl/page_boundary_clamp": {
             "goal": 1,
-            "hits": 436
+            "hits": 866
           },
           "obl/prefetch_alloc": {
             "goal": 2,
-            "hits": 1337
+            "hits": 1548
           },
           "read/1beat_bank0": {
             "goal": 2,
-            "hits": 1991
+            "hits": 5315
           },
           "read/1beat_bank1": {
             "goal": 2,
-            "hits": 1368
+            "hits": 3146
           },
           "read/2beat_norm": {
             "goal": 2,
-            "hits": 4348
+            "hits": 8521
           },
           "read/2beat_wrap": {
             "goal": 2,
-            "hits": 1548
+            "hits": 3158
+          },
+          "read/arid_0": {
+            "goal": 2,
+            "hits": 3023
+          },
+          "read/arid_1": {
+            "goal": 2,
+            "hits": 2778
+          },
+          "read/arid_2": {
+            "goal": 2,
+            "hits": 2666
+          },
+          "read/arid_3": {
+            "goal": 2,
+            "hits": 2418
           },
           "read/hit": {
             "goal": 5,
-            "hits": 4216
+            "hits": 8721
           },
           "read/miss": {
             "goal": 5,
-            "hits": 5039
+            "hits": 11419
+          },
+          "read/rready_stall_alloc": {
+            "goal": 2,
+            "hits": 5316
           },
           "reset/mid_sim_recovery": {
             "goal": 1,
-            "hits": 151
+            "hits": 250
           },
           "snoop/clean_or_miss": {
             "goal": 2,
-            "hits": 644
+            "hits": 1344
           },
           "snoop/dirty_flush": {
             "goal": 1,
-            "hits": 490
+            "hits": 648
           },
           "vb/dirty_writeback": {
             "goal": 4,
-            "hits": 3330
+            "hits": 5327
           },
           "write/1beat_partial": {
             "goal": 2,
-            "hits": 2877
+            "hits": 5324
           },
           "write/2beat_partial": {
             "goal": 2,
-            "hits": 2385
+            "hits": 3390
+          },
+          "write/bready_stall_overlap": {
+            "goal": 2,
+            "hits": 1926
           },
           "write/full_line_miss_opt": {
             "goal": 2,
-            "hits": 1362
+            "hits": 1477
           },
           "write/hit": {
             "goal": 5,
-            "hits": 3609
+            "hits": 5147
           },
           "write/miss": {
             "goal": 5,
-            "hits": 3524
+            "hits": 5734
           },
           "write/zero_strobe_gigo": {
             "goal": 2,
-            "hits": 509
+            "hits": 690
           }
         },
-        "cycles": 213033,
-        "runs": 8,
-        "seeds_passed": 71,
-        "seeds_run": 71,
-        "sequences": 18143
+        "cycles": 372937,
+        "runs": 14,
+        "seeds_passed": 93,
+        "seeds_run": 104,
+        "sequences": 33634
       },
       "stage": "Memory"
     },
@@ -9135,10 +9275,10 @@
   },
   "schema_version": 1,
   "totals": {
-    "lifetime_cycles": 8053523,
-    "lifetime_runs": 165,
-    "lifetime_seeds": 1451,
-    "lifetime_sequences": 839384
+    "lifetime_cycles": 8213427,
+    "lifetime_runs": 171,
+    "lifetime_seeds": 1484,
+    "lifetime_sequences": 854875
   },
-  "updated_at": "2026-12-21 23:20:39 UTC"
+  "updated_at": "2026-12-21 23:36:34 UTC"
 }

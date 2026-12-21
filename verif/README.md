@@ -146,16 +146,16 @@ python3 .agents/skills/verilator-dv/scripts/dv_manager.py regress --all --num-se
 Every `dv_manager.py run` and `regress` merges per-seed event counters into **`verif/coverage_db.json`** and automatically refreshes the tables below. Both **Latest Run** (for immediate coverage-hole detection) and **Lifetime Cumulative** counts (persistent across the project) are tracked.
 
 <!-- COVERAGE:START -->
-*Last Updated:* `2026-12-21 23:20:39 UTC` *(auto-updated by `dv_manager.py` from `verif/coverage_db.json`)*
+*Last Updated:* `2026-12-21 23:36:34 UTC` *(auto-updated by `dv_manager.py` from `verif/coverage_db.json`)*
 
 ### Project-Wide Lifetime Totals
 
 | Metric | Cumulative Lifetime Count |
 | :--- | ---: |
-| **Total Regression Runs** | `165` |
-| **Total Seeds Executed** | `1,451` |
-| **Total Sequences Verified** | `839,384` |
-| **Total Simulation Cycles** | `8,053,523` |
+| **Total Regression Runs** | `171` |
+| **Total Seeds Executed** | `1,484` |
+| **Total Sequences Verified** | `854,875` |
+| **Total Simulation Cycles** | `8,213,427` |
 
 ### Per-Module Coverage & Event Counters
 
@@ -176,7 +176,7 @@ Every `dv_manager.py run` and `regress` merges per-seed event counters into **`v
 | `Fetch` | **`L1I_Cache`** | `10/10` | `19/19` (100%) | `3,528` | `194` | `58,810` | `411,040` | ✅ `0` |
 | `Issue` | **`IssueQueue`** | `10/10` | `66/66` (100%) | `8,221` | `20` | `16,429` | `16,652` | ✅ `0` |
 | `Memory` | **`L1D_Cache_64`** | `10/10` | `53/53` (100%) | `8,356` | `271` | `134,328` | `1,009,943` | ✅ `0` |
-| `Memory` | **`L2_Cache`** | `10/10` | `24/24` (100%) | `2,201` | `71` | `18,143` | `213,033` | ✅ `0` |
+| `Memory` | **`L2_Cache`** | `1/1` | `41/41` (100%) | `476` | `104` | `33,634` | `372,937` | ✅ `0` |
 | `Memory` | **`Sv32_PTW`** | `10/10` | `19/19` (100%) | `1,976` | `61` | `12,345` | `122,983` | ✅ `0` |
 | `Memory` | **`TLB`** | `10/10` | `29/29` (100%) | `9,539` | `31` | `31,462` | `32,528` | ✅ `0` |
 | `Rename` | **`RenameUnit`** | `10/10` | `36/36` (100%) | `5,962` | `20` | `11,114` | `11,194` | ✅ `0` |
