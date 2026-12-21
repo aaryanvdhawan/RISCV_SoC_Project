@@ -185,4 +185,6 @@ We are executing a staged single-core progression before scaling to 2-Wide Out-o
   ./flow.py cocotb UART_AXI --seed 0x12345678 --waves -k loopback
   ```
 
-> **Maintenance Rule:** Update this file at phase/milestone completions (new PPA baselines, completed steps, new macros/CSR/memory map invariants) so every fresh session starts with accurate ground truth.
+> **Maintenance & Workflow Rules:**
+> - Update this file at phase/milestone completions (new PPA baselines, completed steps, new macros/CSR/memory map invariants) so every fresh session starts with accurate ground truth.
+> - **Between-Phase Checkpoints:** Whenever completing a phase or sub-phase and reaching a transition checkpoint before starting the next phase or closeout, always use the `ask_question` tool to present clear options and confirm the next step with the user.

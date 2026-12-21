@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/AXI_Interconnect.sv",
-  "file_sha256": "b4adf00dafd01934db00cc552861f87add2d53bb152eda7c23a20963a8de4ffb",
+  "file_sha256": "1bfd6e56ce6f273f8102c3b62e6e8cafa9bfe7178726b4d7d1daeb239da1f746",
   "module_sha256": "df8c503851bdf67ed831e3333e4fbfc15c04e066b5e18b0dc2dfa0e701ea1f84",
-  "last_updated": "2026-12-15 02:46 UTC",
+  "last_updated": "2026-12-21 23:44 UTC",
   "overview": "Routes memory and peripheral requests from the processor's instruction and data caches to eight on-chip and external targets over the AXI4 system bus. It arbitrates between simultaneous instruction fetches and data accesses, converts between the data cache's 64-bit bus and the 32-bit peripheral/memory buses, and returns a decode error for invalid addresses or attempted writes to read-only Boot ROM.",
   "hierarchy": {
     "instantiated_by": [
