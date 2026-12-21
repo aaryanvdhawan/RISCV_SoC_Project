@@ -596,6 +596,147 @@ public:
         }
     }
 
+    void generate_phase3b_cdb_port1_fp_only() {
+        const uint64_t a32 = float_to_nanbox(5.5f), b32 = float_to_nanbox(2.25f), c32 = float_to_nanbox(1.125f);
+        const uint64_t a64 = double_to_bits(13.5),  b64 = double_to_bits(3.25),   c64 = double_to_bits(0.75);
+
+        // 3B.1: Dual 1-cycle INT-dest collision (ACU0[INT] + ACU1[INT])
+        // Must serialize over 2 cycles on CDB0 with CDB1 idle!
+        push_dual(make_op(CTRL_FMV_CLASS, 0, 0, 0, a32),
+                  make_op(CTRL_FMV_CLASS, 1, 0, 0, b32), RM_RNE, true, "P1FP_DUAL_INT_1C");
+
+        // Also dual INT-dest with FCMP & FCVT.W.S/FCVT.WU.D & rd_we=0 on INT-dest
+        push_dual(make_op(CTRL_FCMP, 2, 0, 0, a32, a32),
+                  make_op(CTRL_FCMP, 1, 1, 0, b64, a64), RM_RNE, true, "P1FP_DUAL_FCMP");
+        push_dual(make_op(CTRL_FCVT_F2I, RM_RNE, 0, 0, a32),
+                  make_op(CTRL_FCVT_F2I, RM_RTZ, 1, 1, a64), RM_RNE, true, "P1FP_DUAL_F2I");
+        push_dual(make_op(CTRL_FMV_CLASS, 0, 0, 0, a32, 0, 0, 0, 0, /*rd_we=*/0),
+                  make_op(CTRL_FMV_CLASS, 1, 1, 0, a64, 0, 0, 0, 0, /*rd_we=*/0),
+                  RM_RNE, true, "P1FP_DUAL_INT_WE0");
+
+        // 3B.2: INT-dest on Port 0 + FP-dest on Port 1 (ACU0[INT] + ACU1[FP])
+        // Must retire CONCURRENTLY: CDB0=ACU0[INT], CDB1=ACU1[FP]!
+        push_dual(make_op(CTRL_FMV_CLASS, 0, 0, 0, a32),
+                  make_op(CTRL_FSGNJ,     0, 0, 0, a32, b32), RM_RNE, true, "P1FP_INT0_FP1_1C");
+        push_dual(make_op(CTRL_FCVT_F2I, RM_RNE, 0, 0, a32),
+                  make_op(CTRL_FCVT_I2F, RM_RNE, 0, 0, 0, 0, 0, 42), RM_RNE, true, "P1FP_INT0_FP1_4C");
+
+        // 3B.3: Port 1 SKIPS intermediate INT-dest slot: ACU0[INT], ACU1[INT], ACU2[FP]
+        // t=0: P0=FCVT.W.S (ACU0, 4c, INT), P1=FCVT.WU.S (ACU1, 4c, INT) -> SKID at t=5
+        // t=3: P0=FSGNJ.S  (ACU2, 1c, FP)                                -> SKID at t=5
+        // Expected: t=5 -> CDB0=ACU0[INT], CDB1=ACU2[FP] (skipping ACU1!); t=6 -> CDB0=ACU1[INT]
+        push_dual(make_op(CTRL_FCVT_F2I, RM_RNE, 0, 0, a32),
+                  make_op(CTRL_FCVT_F2I, RM_RNE, 0, 1, b32), RM_RNE, true, "P1FP_SKIP_ACU01_INT");
+        push_idle(2);
+        {
+            CycleCmd c{};
+            c.p0  = make_op(CTRL_FSGNJ, 2, 0, 0, a32, b32);
+            c.tag = "P1FP_SKIP_ACU2_FP";
+            cmd_queue.push(c);
+        }
+
+        // 3B.4: Higher-priority FP-dest + lower-priority INT-dest ONLY -> CDB1 MUST stay idle!
+        // Case A: ACU0[FP] + ACU1[INT]
+        push_dual(make_op(CTRL_FSGNJ,     1, 0, 0, a32, b32),
+                  make_op(CTRL_FMV_CLASS, 1, 1, 0, a64), RM_RNE, true, "P1FP_ACU0FP_ACU1INT");
+        // Case B: FMA0[FP, 1c fast] + ACU0[INT, 1c fast]
+        push_dual(make_op(CTRL_FMUL,      RM_RNE, 0, 0, nanbox32(0), nanbox32(0x7F800000U)),
+                  make_op(CTRL_FMV_CLASS, 0,      0, 0, a32), RM_RNE, true, "P1FP_FMA0FP_ACU0INT");
+        // Case C: DIV0[FP, 1c fast] + ACU0[INT, 1c fast]
+        push_dual(make_op(CTRL_FDIV,      RM_RNE, 0, 0, a32, nanbox32(0)),
+                  make_op(CTRL_FMV_CLASS, 1,      0, 0, b32), RM_RNE, true, "P1FP_DIV0FP_ACU0INT");
+
+        // 3B.5: Higher-priority FP-dest (DIV0 / FMA0) + intermediate ACU0[INT] + lower ACU1[FP]
+        // Port 1 must skip ACU0[INT] and grant ACU1[FP] alongside DIV0/FMA0 on CDB0!
+        // Case A: DIV0[FP, 19c] at t=0; ACU0[INT, 1c] + ACU1[FP, 1c] at t=18 -> all 3 in SKID at t=20
+        push_single_p0(make_op(CTRL_FDIV, RM_RNE, 0, 0, a32, b32), RM_RNE, true, "P1FP_DIV_SKIP_T0");
+        push_idle(17);
+        {
+            CycleCmd c{};
+            c.p0  = make_op(CTRL_FMV_CLASS, 0, 0, 0, a32);      // ACU0[INT]
+            c.p1  = make_op(CTRL_FSGNJ,     0, 0, 0, a32, b32); // ACU1[FP]
+            c.tag = "P1FP_DIV_SKIP_T18";
+            cmd_queue.push(c);
+        }
+        // Case B: FMA0[FP, 10c] at t=0; ACU0[INT, 1c] + ACU1[FP, 1c] at t=9 -> all 3 in SKID at t=11
+        push_single_p0(make_op(CTRL_FMADD, RM_RNE, 1, 0, a64, b64, c64), RM_RNE, true, "P1FP_FMA_SKIP_T0");
+        push_idle(8);
+        {
+            CycleCmd c{};
+            c.p0  = make_op(CTRL_FMV_CLASS, 1, 1, 0, a64);                // ACU0[INT]
+            c.p1  = make_op(CTRL_FMV_I2F,   0, 0, 0, 0, 0, 0, 0x3F800000U); // ACU1[FP]
+            c.tag = "P1FP_FMA_SKIP_T9";
+            cmd_queue.push(c);
+        }
+
+        // 3B.6: 3-way ALL-INT collision (ACU0[INT], ACU1[INT], ACU2[INT]) -> 3 consecutive CDB0 cycles!
+        push_dual(make_op(CTRL_FCVT_F2I, RM_RNE, 0, 0, a32),
+                  make_op(CTRL_FCVT_F2I, RM_RNE, 0, 1, b32), RM_RNE, true, "P1FP_3INT_ACU01");
+        push_idle(2);
+        {
+            CycleCmd c{};
+            c.p0  = make_op(CTRL_FMV_CLASS, 0, 0, 0, a32);
+            c.tag = "P1FP_3INT_ACU2";
+            cmd_queue.push(c);
+        }
+
+        // 3B.7: Full 7-slot mixed FP + 3x INT collision:
+        // t=0 : DIV0[FP,19c], DIV1[FP,19c] -> SKID t=20
+        // t=9 : FMA0[FP,10c]               -> SKID t=20
+        // t=15: ACU0[INT,4c], ACU1[INT,4c] -> SKID t=20
+        // t=18: FMA1[FP,1c],  ACU2[INT,1c] -> SKID t=20
+        // Drains over 5 cycles: (DIV0,DIV1) -> (FMA0,FMA1) -> (ACU0,-) -> (ACU1,-) -> (ACU2,-)
+        push_dual(make_op(CTRL_FDIV, RM_RNE, 0, 0, a32, b32),
+                  make_op(CTRL_FDIV, RM_RNE, 0, 0, b32, a32), RM_RNE, true, "P1FP_7MIX_T0_DIV");
+        push_idle(8);
+        {
+            CycleCmd c{};
+            c.p0  = make_op(CTRL_FMADD, RM_RNE, 1, 0, a64, b64, c64);
+            c.tag = "P1FP_7MIX_T9_FMA0";
+            cmd_queue.push(c);
+        }
+        push_idle(5);
+        {
+            CycleCmd c{};
+            c.p0  = make_op(CTRL_FCVT_F2I, RM_RNE, 0, 0, a32);
+            c.p1  = make_op(CTRL_FCVT_F2I, RM_RNE, 1, 1, a64);
+            c.tag = "P1FP_7MIX_T15_ACU01_INT";
+            cmd_queue.push(c);
+        }
+        push_idle(2);
+        {
+            CycleCmd c{};
+            c.p0  = make_op(CTRL_FMUL,      RM_RNE, 0, 0, nanbox32(0), nanbox32(0x7F800000U)); // FMA1[FP,1c]
+            c.p1  = make_op(CTRL_FMV_CLASS, 1,      0, 0, b32);                                // ACU2[INT,1c]
+            c.tag = "P1FP_7MIX_T18_FMA1_ACU2";
+            cmd_queue.push(c);
+        }
+
+        // 3B.8: Speculative squash (br_resolve_mispred & flush_all) of INT-dest slot held in FP_SKID!
+        // Case A: br_resolve_mispred kills ACU1[INT] on t=3 after ACU0[INT] took CDB0 on t=2
+        push_dual(make_op(CTRL_FMV_CLASS, 0, 0, 0, a32, 0, 0, 0, 0b0000),
+                  make_op(CTRL_FMV_CLASS, 1, 0, 0, b32, 0, 0, 0, 0b0100), RM_RNE, true, "P1FP_SKID_MISPRED_SETUP");
+        push_idle(2); // t=1: LAUNCH, t=2: CDB0=ACU0, ACU1 held in FP_SKID
+        {
+            CycleCmd c{};
+            c.br_resolve_valid   = 1;
+            c.br_resolve_mispred = 1;
+            c.br_resolve_ckpt_id = 2; // squashes ACU1[INT] while held in FP_SKID!
+            c.tag = "P1FP_SKID_MISPRED_KILL";
+            cmd_queue.push(c);
+        }
+        // Case B: flush_all kills ACU1[INT] on t=3 after ACU0[INT] took CDB0 on t=2
+        push_dual(make_op(CTRL_FMV_CLASS, 0, 0, 0, a32),
+                  make_op(CTRL_FMV_CLASS, 1, 0, 0, b32), RM_RNE, true, "P1FP_SKID_FLUSH_SETUP");
+        push_idle(2);
+        {
+            CycleCmd c{};
+            c.flush_all = 1;
+            c.tag       = "P1FP_SKID_FLUSH_KILL";
+            cmd_queue.push(c);
+        }
+    }
+
     void generate_phase4_speculation_flush_reset() {
         const uint64_t a32 = float_to_nanbox(6.5f), b32 = float_to_nanbox(1.25f), c32 = float_to_nanbox(0.5f);
         const uint64_t a64 = double_to_bits(11.0),  b64 = double_to_bits(3.0),    c64 = double_to_bits(2.0);
@@ -944,16 +1085,22 @@ public:
         };
 
         // Weighted mix of op classes + occasional DOC_ERROR / PURE_GIGO
+        // Slightly boost INT-dest ACU ops to heavily stress Port-1 FP-only CDB arbitration
         int roll = rng.range_int(0, 99);
         uint8_t ctrl = CTRL_FADD;
         if (roll < 3) {
             ctrl = CTRL_INVALID;  // DOC_ERROR
         } else if (is_port1 && roll < 7) {
             ctrl = rng.pick_one(kFmaCtrls);  // DOC_ERROR: FMA on Port 1
-        } else if (!is_port1 && roll < 35) {
+        } else if (!is_port1 && roll < 32) {
             ctrl = rng.pick_one(kFmaCtrls);
-        } else if (roll < (is_port1 ? 26 : 52)) {
+        } else if (roll < (is_port1 ? 24 : 48)) {
             ctrl = rng.pick_one(kDivCtrls);
+        } else if (roll < (is_port1 ? 52 : 70)) {
+            static constexpr std::array<uint8_t, 3> kIntDestCtrls = {
+                CTRL_FCMP, CTRL_FCVT_F2I, CTRL_FMV_CLASS
+            };
+            ctrl = rng.pick_one(kIntDestCtrls);
         } else {
             ctrl = rng.pick_one(kAcuCtrls);
         }
@@ -1032,6 +1179,7 @@ public:
         generate_phase1_directed_ops();
         generate_phase2_concurrency_and_dual_issue();
         generate_phase3_cdb_arbitration();
+        generate_phase3b_cdb_port1_fp_only();
         generate_phase4_speculation_flush_reset();
         generate_phase5_negative_and_gigo();
         generate_phase6_random_stress(rng, rand_cycles);
@@ -1074,20 +1222,22 @@ public:
         }
     }
 
-    uint8_t alloc_rob(uint8_t bmask) {
+    uint8_t alloc_rob(uint8_t bmask, bool mark_in_use) {
         for (int k = 0; k < 64; ++k) {
             uint8_t idx = static_cast<uint8_t>((rob_cursor + k) & 0x3FU);
             if (((rob_in_use >> idx) & 1ULL) == 0ULL) {
                 rob_cursor = static_cast<uint8_t>((idx + 1U) & 0x3FU);
-                rob_in_use |= (1ULL << idx);
-                rob_bmask[idx] = bmask & 0xFU;
+                if (mark_in_use) {
+                    rob_in_use |= (1ULL << idx);
+                    rob_bmask[idx] = bmask & 0xFU;
+                }
                 return idx;
             }
         }
-        // Fallback (should never happen with 7 subcores vs 64 ROB entries)
+        // Fallback (unreachable when mark_in_use is only set for accepted launches <= 7)
         uint8_t idx = rob_cursor;
         rob_cursor = static_cast<uint8_t>((rob_cursor + 1U) & 0x3FU);
-        rob_bmask[idx] = bmask & 0xFU;
+        if (mark_in_use) rob_bmask[idx] = bmask & 0xFU;
         return idx;
     }
 
@@ -1184,17 +1334,35 @@ public:
         CycleCmd cmd = gen.pop();
         update_rob_on_spec(cmd);
 
-        bool br_clear = (cmd.br_resolve_valid != 0 && cmd.br_resolve_mispred == 0);
-        uint8_t br_bit = static_cast<uint8_t>(1U << (cmd.br_resolve_ckpt_id & 3U));
+        bool br_clear   = (cmd.br_resolve_valid != 0 && cmd.br_resolve_mispred == 0);
+        bool br_mispred = (cmd.br_resolve_valid != 0 && cmd.br_resolve_mispred != 0);
+        uint8_t br_bit  = static_cast<uint8_t>(1U << (cmd.br_resolve_ckpt_id & 3U));
+
+        // Predict whether each port will actually allocate a subcore so ROB entries
+        // are never leaked on ignored/gated launches.
+        int p0_slot = -1;
+        if (cmd.p0.valid && !cmd.reset && !cmd.flush_all &&
+            !(br_mispred && (cmd.p0.bmask & br_bit)) && cmd.p0.fpu_ctrl != CTRL_INVALID) {
+            SubClass c0 = classify_ctrl(cmd.p0.fpu_ctrl);
+            if (c0 != SubClass::NONE) p0_slot = find_lowest_free_slot(c0, free_mask);
+        }
+        int p1_slot = -1;
+        if (cmd.p1.valid && !cmd.reset && !cmd.flush_all &&
+            !(br_mispred && (cmd.p1.bmask & br_bit)) && cmd.p1.fpu_ctrl != CTRL_INVALID) {
+            SubClass c1 = classify_ctrl(cmd.p1.fpu_ctrl);
+            if (c1 == SubClass::DIV || c1 == SubClass::ACU) {
+                p1_slot = find_lowest_free_slot(c1, free_mask, p0_slot);
+            }
+        }
 
         if (cmd.p0.valid && cmd.p0.auto_rob) {
             uint8_t eff_bm = br_clear ? static_cast<uint8_t>(cmd.p0.bmask & ~br_bit) : cmd.p0.bmask;
-            cmd.p0.rob_idx = alloc_rob(eff_bm);
+            cmd.p0.rob_idx = alloc_rob(eff_bm, /*mark_in_use=*/(p0_slot >= 0));
             drv_seq_id++;
         }
         if (cmd.p1.valid && cmd.p1.auto_rob) {
             uint8_t eff_bm = br_clear ? static_cast<uint8_t>(cmd.p1.bmask & ~br_bit) : cmd.p1.bmask;
-            cmd.p1.rob_idx = alloc_rob(eff_bm);
+            cmd.p1.rob_idx = alloc_rob(eff_bm, /*mark_in_use=*/(p1_slot >= 0));
             drv_seq_id++;
         }
 
@@ -1350,6 +1518,7 @@ public:
         PortReq        req{};
         uint8_t        bmask       = 0;
         bool           had_clear   = false;
+        bool           held_int_skid = false;
         dv::NegPolicy  neg_policy  = dv::NegPolicy::NORMAL;
         GoldenResult   golden{};
     };
@@ -1380,6 +1549,9 @@ public:
     int                            dual_retire_count   = 0;
     int                            dual_issue_count    = 0;
     int                            max_concurrent_busy = 0;
+    int                            int_port1_blocks    = 0;
+    int                            p1_skip_int_count   = 0;
+    int                            consec_int_single   = 0;
 
     FP_ExecCluster_Checker() { init_coverage_bins(); }
 
@@ -1405,6 +1577,9 @@ public:
             "slot/S0_DIV0", "slot/S1_DIV1", "slot/S2_FMA0", "slot/S3_FMA1",
             "slot/S4_ACU0", "slot/S5_ACU1", "slot/S6_ACU2",
             "cdb/single_retire", "cdb/dual_retire",
+            "cdb/dual_fp0_fp1", "cdb/dual_int0_fp1",
+            "cdb/int_port1_blocked", "cdb/fp0_blocks_int1",
+            "cdb/p1_skip_int_for_fp", "cdb/int_3way_serialized",
             "cdb/prio_DIV_over_DIV", "cdb/prio_DIV_over_FMA", "cdb/prio_DIV_over_ACU",
             "cdb/prio_FMA_over_FMA", "cdb/prio_FMA_over_ACU", "cdb/prio_ACU_over_ACU",
             "cdb/skid_backpressure_hold",
@@ -1413,6 +1588,7 @@ public:
             "sideband/rd_is_int_0", "sideband/rd_is_int_1", "sideband/rd_we_0", "sideband/rd_we_1",
             "spec/flush_at_launch_gate", "spec/flush_in_FP_LAUNCH", "spec/flush_in_FP_BUSY_OR_SKID",
             "spec/br_mispred_at_launch_gate", "spec/br_mispred_in_FP_LAUNCH", "spec/br_mispred_in_FP_BUSY_OR_SKID",
+            "spec/br_mispred_int_held_in_skid",
             "spec/br_clear_at_launch", "spec/br_clear_in_flight", "spec/br_selective_survive",
             "spec/mid_flight_reset",
             "neg/doc_err_p1_fma_ignored", "neg/doc_err_ctrl_invalid", "neg/doc_err_sp_unboxed",
@@ -1566,10 +1742,37 @@ public:
             oss << "CDB fired (wb_fp_valid=" << (int)out.wb_fp_valid << ") while flush_all=1";
             record_fail(rep, cyc, oss.str());
         }
+        // Spec rule: Port 1 is restricted to FP-destination slots (sub_rd_is_int_q[s] == 0),
+        // capping FP->INT retirements at 1/cycle (always via Port 0).
+        if (out.cdb[1].valid && out.cdb[1].rd_is_int != 0) {
+            std::ostringstream oss;
+            oss << "CDB1 retired INT-dest op (wb_fp_rd_is_int[1]=1, prd=" << (int)out.cdb[1].prd
+                << ", rob=" << (int)out.cdb[1].rob_idx
+                << ") violating Port 1 FP-destination-only spec!";
+            record_fail(rep, cyc, oss.str());
+        }
+        if (out.cdb[0].valid && out.cdb[0].rd_is_int && out.cdb[1].valid && out.cdb[1].rd_is_int) {
+            record_fail(rep, cyc, "More than one FP->INT writeback retired on the same cycle!");
+        }
 
         const uint8_t br_bit = static_cast<uint8_t>(1U << (in.br_resolve_ckpt_id & 3U));
         const bool br_mispred_now = (in.br_resolve_valid != 0 && in.br_resolve_mispred != 0);
         const bool br_clear_now   = (in.br_resolve_valid != 0 && in.br_resolve_mispred == 0);
+
+        // Identify slots guaranteed to be ready in FP_SKID on this cycle (non-GIGO ops
+        // whose leaf execution latency has elapsed and are not flushed/squashed).
+        std::array<bool, NUM_SUB> known_skid{};
+        if (!in.flush_all) {
+            for (int s = 0; s < NUM_SUB; ++s) {
+                const auto& sl = slots[s];
+                if (sl.state != SlotTrackState::ACTIVE) continue;
+                if (br_mispred_now && ((sl.bmask & br_bit) != 0)) continue;
+                if (sl.neg_policy == dv::NegPolicy::PURE_GIGO) continue;
+                if (cyc >= sl.launch_cyc + sl.golden.expected_latency + 1) {
+                    known_skid[s] = true;
+                }
+            }
+        }
 
         int retired_slots[2] = {-1, -1};
         for (int c = 0; c < 2; ++c) {
@@ -1710,12 +1913,17 @@ public:
             sl.state = SlotTrackState::EXPECT_FREE_NEXT;
         }
 
-        // Check CDB strict fixed-priority order on dual retirement
+        // Check CDB strict fixed-priority order & Port 1 FP-only arbitration invariants
         if (out.wb_fp_valid == 0x1U) {
             cov.hit("cdb/single_retire");
         } else if (out.wb_fp_valid == 0x3U) {
             dual_retire_count++;
             cov.hit("cdb/dual_retire");
+            if (out.cdb[0].rd_is_int == 0 && out.cdb[1].rd_is_int == 0) {
+                cov.hit("cdb/dual_fp0_fp1");
+            } else if (out.cdb[0].rd_is_int == 1 && out.cdb[1].rd_is_int == 0) {
+                cov.hit("cdb/dual_int0_fp1");
+            }
             if (retired_slots[0] >= 0 && retired_slots[1] >= 0) {
                 int s0 = retired_slots[0], s1 = retired_slots[1];
                 if (s0 >= s1) {
@@ -1732,6 +1940,61 @@ public:
                     cov.hit("cdb/prio_" + cls_tag(s0) + "_over_" + cls_tag(s1));
                 }
             }
+        }
+
+        // Verify exact arbiter behavior against every slot guaranteed to be in FP_SKID
+        for (int s = 0; s < NUM_SUB; ++s) {
+            if (!known_skid[s]) continue;
+            if (out.wb_fp_valid == 0x0U) {
+                std::ostringstream oss;
+                oss << slot_name(s) << " SEQ#" << slots[s].seq_id
+                    << " ready in FP_SKID but CDB0 remained idle (wb_fp_valid=0)";
+                record_fail(rep, cyc, oss.str());
+            } else if (retired_slots[0] >= 0 && s < retired_slots[0]) {
+                std::ostringstream oss;
+                oss << "CDB0 priority violation: " << slot_name(s) << " SEQ#" << slots[s].seq_id
+                    << " ready in FP_SKID was bypassed by lower-priority "
+                    << slot_name(retired_slots[0]);
+                record_fail(rep, cyc, oss.str());
+            } else if (s != retired_slots[0]) {
+                if (slots[s].req.rd_is_int == 0) {
+                    // Ready FP-dest slot MUST either win CDB1 or lose to an even higher-priority FP-dest slot
+                    if (out.wb_fp_valid != 0x3U) {
+                        std::ostringstream oss;
+                        oss << "CDB1 failed to grant ready FP-dest " << slot_name(s)
+                            << " SEQ#" << slots[s].seq_id << " (wb_fp_valid=" << (int)out.wb_fp_valid << ")";
+                        record_fail(rep, cyc, oss.str());
+                    } else if (retired_slots[1] >= 0 && s < retired_slots[1]) {
+                        std::ostringstream oss;
+                        oss << "CDB1 priority violation: ready FP-dest " << slot_name(s)
+                            << " SEQ#" << slots[s].seq_id << " bypassed by lower-priority "
+                            << slot_name(retired_slots[1]);
+                        record_fail(rep, cyc, oss.str());
+                    }
+                } else {
+                    // Ready INT-dest slot with s > retired_slots[0]: MUST be held in FP_SKID (never CDB1!)
+                    slots[s].held_int_skid = true;
+                    if (out.wb_fp_valid == 0x1U && retired_slots[0] >= 0) {
+                        int_port1_blocks++;
+                        if (slots[retired_slots[0]].req.rd_is_int == 1) {
+                            cov.hit("cdb/int_port1_blocked");
+                        } else {
+                            cov.hit("cdb/fp0_blocks_int1");
+                        }
+                    } else if (out.wb_fp_valid == 0x3U && retired_slots[1] > s) {
+                        p1_skip_int_count++;
+                        cov.hit("cdb/p1_skip_int_for_fp");
+                    }
+                }
+            }
+        }
+
+        // Track 3-way consecutive INT-dest serialization on CDB0 (with CDB1 idle)
+        if (out.wb_fp_valid == 0x1U && out.cdb[0].rd_is_int == 1) {
+            consec_int_single++;
+            if (consec_int_single >= 3) cov.hit("cdb/int_3way_serialized");
+        } else {
+            consec_int_single = 0;
         }
 
         // --------------------------------------------------------------------
@@ -1772,6 +2035,7 @@ public:
                 } else if (sl.state == SlotTrackState::ACTIVE) {
                     if (sl.bmask & br_bit) {
                         cov.hit("spec/br_mispred_in_FP_BUSY_OR_SKID");
+                        if (sl.held_int_skid) cov.hit("spec/br_mispred_int_held_in_skid");
                         sl.kill_cyc = cyc;
                         sl.state    = SlotTrackState::KILLED_DRAINING;
                     } else {
@@ -1955,16 +2219,18 @@ std::string format_trace_cols(const InPinSnapshot& in, const OutPinSnapshot& out
     }
     std::string col_iss = pad_col(iss, 34);
 
-    // Col 3 & 4: CDB0 / CDB1 = 35 chars each
+    // Col 3 & 4: CDB0 / CDB1 = 36 chars each (includes domain tag I/F)
     auto fmt_cdb = [&](int c) -> std::string {
-        if (!out.cdb[c].valid) return pad_col(" -", 35);
+        if (!out.cdb[c].valid) return pad_col(" -", 36);
+        char dom = out.cdb[c].rd_is_int ? 'I' : 'F';
         char buf[64];
-        std::snprintf(buf, sizeof(buf), " %s #%04llu 0x%016llX %s ",
+        std::snprintf(buf, sizeof(buf), " %s%c #%04llu 0x%016llX %s ",
                       slot_short(rep.cdb_slot[c]),
+                      dom,
                       static_cast<unsigned long long>(rep.cdb_seq[c]),
                       static_cast<unsigned long long>(out.cdb[c].data),
                       fflags_str(out.cdb[c].fflags).c_str());
-        return pad_col(buf, 35);
+        return pad_col(buf, 36);
     };
 
     return col_free + "|" + col_iss + "|" + fmt_cdb(0) + "|" + fmt_cdb(1) + "|";
@@ -1987,14 +2253,14 @@ int main(int argc, char** argv) {
     FP_ExecCluster_Checker    chk;
     dv::CycleTraceLogger      log;
 
-    // Exact column widths: Cycle(12) | Free(13) | Issue(34) | CDB0(35) | CDB1(35) | Event & Verdict
+    // Exact column widths: Cycle(12) | Free(13) | Issue(34) | CDB0(36) | CDB1(36) | Event & Verdict
     const std::string hdr =
         "   Cycle    | Free(A,F,D) |          Issue (P0 / P1)         |"
-        "     CDB0 (Slot Seq Data Flg)      |     CDB1 (Slot Seq Data Flg)      | Event & Verdict";
+        "     CDB0 (SlotD Seq Data Flg)      |     CDB1 (SlotD Seq Data Flg)      | Event & Verdict";
     const std::string sep =
         "------------+-------------+----------------------------------+"
-        "-----------------------------------+-----------------------------------+--------------------------";
-    if (!log.open(opt.trace_file_path, "FP_ExecCluster", opt.seed, hdr, sep, 165, 10)) {
+        "------------------------------------+------------------------------------+--------------------------";
+    if (!log.open(opt.trace_file_path, "FP_ExecCluster", opt.seed, hdr, sep, 167, 10)) {
         std::cerr << "[ERROR] Could not open trace file: " << opt.trace_file_path << "\n";
         return 1;
     }
@@ -2078,6 +2344,8 @@ int main(int argc, char** argv) {
         {"GIGO Ops Verified",    std::to_string(chk.gigo_verified)},
         {"Dual-Issue Cycles",    std::to_string(chk.dual_issue_count)},
         {"Dual-CDB Cycles",      std::to_string(chk.dual_retire_count)},
+        {"Port1 INT-Blocks",     std::to_string(chk.int_port1_blocks)},
+        {"Port1 INT-Skips",      std::to_string(chk.p1_skip_int_count)},
         {"Max Concurrent Busy",  std::to_string(chk.max_concurrent_busy) + " / 7"},
         {"Functional Coverage",  std::to_string(chk.cov.covered_bins()) + " / " +
                                  std::to_string(chk.cov.total_bins()) + " bins"}

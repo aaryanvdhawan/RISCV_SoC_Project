@@ -1934,12 +1934,22 @@ module RISCV_Core
         .wdata (prf_fp_wdata)
     );
 
-    // 9-Port CDB Wakeup Broadcast Bus (4 ALU + 1 RV32M + 2 FP + 1 LSU + 1 CSR)
+    // 9-Port CDB Wakeup Broadcast Bus (4 Early ISS-ALU + 1 RV32M + 2 FP + 1 LSU + 1 CSR)
+    // Stage 4.5C-2: Single-cycle ALU ops broadcast speculative wakeup directly from ISS
+    // (`iq_int_iss_prd`, gated on !is_muldiv on Port 2). Woken consumers issue back-to-back
+    // on the next cycle (1-cycle ALU latency), compare tags against `rr_int_prd_q` in RR,
+    // and grab `wb_alu_data` via a registered 1-hot WB->EX bypass mux in EX.
+    iq_int_payload_t iss_pl2_c;
+    assign iss_pl2_c = iq_int_iss_payload[2*IQ_INT_PW +: IQ_INT_PW];
+
     always_comb begin
         for (int p = 0; p < 4; p++) begin
-            wakeup_valid[p]       = wb_alu_valid[p] && wb_alu_rd_we[p] && (wb_alu_prd[p*7 +: 7] != 7'd0);
+            wakeup_valid[p]       = iq_int_iss_valid[p] && iq_int_iss_rd_we[p] &&
+                                    !((p == 2) && iss_pl2_c.is_muldiv) &&
+                                    !full_flush &&
+                                    (iq_int_iss_prd[p*7 +: 7] != 7'd0);
             wakeup_is_fp[p]       = 1'b0;
-            wakeup_tag[p*7 +: 7]  = wb_alu_prd[p*7 +: 7];
+            wakeup_tag[p*7 +: 7]  = iq_int_iss_prd[p*7 +: 7];
         end
         wakeup_valid[4]       = wb_muldiv_valid && wb_muldiv_rd_we && (wb_muldiv_prd != 7'd0);
         wakeup_is_fp[4]       = 1'b0;
@@ -1965,11 +1975,13 @@ module RISCV_Core
     // =========================================================================
     // 9. RR -> EX Pipeline Registers (INT[0..3], FP[0..1], MEM[0])
     // =========================================================================
-    // --- A. RR_INT[0..3] ---
+    // --- A. RR_INT[0..3] + Registered WB->EX Bypass Selects ---
     logic [3:0]   rr_int_valid_q;
     logic [19:0]  rr_int_alu_op_q;
     logic [127:0] rr_int_alu_a_q;
     logic [127:0] rr_int_alu_b_q;
+    logic [3:0]   rr_int_byp_a_q [0:3];
+    logic [3:0]   rr_int_byp_b_q [0:3];
     logic [27:0]  rr_int_prd_q;
     logic [3:0]   rr_int_rd_we_q;
     logic [23:0]  rr_int_rob_idx_q;
@@ -1992,19 +2004,48 @@ module RISCV_Core
     logic         rr_muldiv_launch_q;
     logic [2:0]   rr_muldiv_funct3_q;
 
+    // Valid single-cycle ALU producers currently in EX (will be in wb_alu_data next cycle)
+    logic [3:0] ex_alu_byp_v;
+    always_comb begin
+        for (int j = 0; j < 4; j++) begin
+            logic j_sqsh;
+            j_sqsh          = br_mispred_fire && ((rr_int_bmask_q[j*4 +: 4] & br_bit) != 4'b0000);
+            ex_alu_byp_v[j] = rr_int_valid_q[j] && rr_int_rd_we_q[j] &&
+                              !((j == 2) && rr_muldiv_launch_q) &&
+                              !j_sqsh && !full_flush &&
+                              (rr_int_prd_q[j*7 +: 7] != 7'd0);
+        end
+    end
+
     always_ff @(posedge clk) begin
         if (reset || full_flush) begin
             rr_int_valid_q     <= 4'b0000;
             rr_br_en_q         <= 1'b0;
             rr_muldiv_launch_q <= 1'b0;
             rr_int_bmask_q     <= 16'd0;
+            for (int p = 0; p < 4; p++) begin
+                rr_int_byp_a_q[p] <= 4'b0000;
+                rr_int_byp_b_q[p] <= 4'b0000;
+            end
         end else begin
             for (int p = 0; p < 4; p++) begin
                 iq_int_payload_t pl;
                 logic [31:0]     rs1_v, rs2_v;
+                logic [6:0]      s1_t, s2_t;
+                logic [3:0]      byp_a, byp_b;
                 pl    = iq_int_iss_payload[p*IQ_INT_PW +: IQ_INT_PW];
                 rs1_v = prf_int_rdata[(2*p)*32 +: 32];
                 rs2_v = prf_int_rdata[(2*p + 1)*32 +: 32];
+                s1_t  = iq_int_iss_src1_tag[p*7 +: 7];
+                s2_t  = iq_int_iss_src2_tag[p*7 +: 7];
+                byp_a = 4'b0000;
+                byp_b = 4'b0000;
+                for (int j = 0; j < 4; j++) begin
+                    if (ex_alu_byp_v[j]) begin
+                        if (!pl.is_auipc && !pl.is_lui && (rr_int_prd_q[j*7 +: 7] == s1_t)) byp_a[j] = 1'b1;
+                        if (!pl.alu_src                && (rr_int_prd_q[j*7 +: 7] == s2_t)) byp_b[j] = 1'b1;
+                    end
+                end
 
                 rr_int_valid_q[p] <= iq_int_iss_valid[p];
                 if (iq_int_iss_valid[p]) begin
@@ -2012,6 +2053,8 @@ module RISCV_Core
                     rr_int_alu_a_q[p*32 +: 32]   <= pl.is_auipc ? pl.pc :
                                                     pl.is_lui   ? 32'd0 : rs1_v;
                     rr_int_alu_b_q[p*32 +: 32]   <= pl.alu_src  ? pl.imm : rs2_v;
+                    rr_int_byp_a_q[p]            <= byp_a;
+                    rr_int_byp_b_q[p]            <= byp_b;
                     rr_int_prd_q[p*7 +: 7]       <= iq_int_iss_prd[p*7 +: 7];
                     rr_int_rd_we_q[p]            <= iq_int_iss_rd_we[p];
                     rr_int_rob_idx_q[p*6 +: 6]   <= iq_int_iss_rob_idx[p*6 +: 6];
@@ -2035,10 +2078,29 @@ module RISCV_Core
                         rr_br_ghr_q         <= pl.br_ghr;
                     end
                 end else begin
+                    rr_int_byp_a_q[p] <= 4'b0000;
+                    rr_int_byp_b_q[p] <= 4'b0000;
                     if (p == 2) rr_muldiv_launch_q <= 1'b0;
                     if (p == 3) rr_br_en_q         <= 1'b0;
                 end
             end
+        end
+    end
+
+    // Apply registered 1-hot WB->EX bypass mux ahead of INT_ExecCluster ALU inputs
+    logic [127:0] rr_int_alu_a_eff;
+    logic [127:0] rr_int_alu_b_eff;
+    always_comb begin
+        for (int p = 0; p < 4; p++) begin
+            logic [31:0] a_v, b_v;
+            a_v = rr_int_alu_a_q[p*32 +: 32];
+            b_v = rr_int_alu_b_q[p*32 +: 32];
+            for (int j = 0; j < 4; j++) begin
+                if (rr_int_byp_a_q[p][j]) a_v = wb_alu_data[j*32 +: 32];
+                if (rr_int_byp_b_q[p][j]) b_v = wb_alu_data[j*32 +: 32];
+            end
+            rr_int_alu_a_eff[p*32 +: 32] = a_v;
+            rr_int_alu_b_eff[p*32 +: 32] = b_v;
         end
     end
 
@@ -2052,6 +2114,7 @@ module RISCV_Core
     logic [63:0] rr_fp_opB_q       [0:1];
     logic [63:0] rr_fp_opC_q;
     logic [31:0] rr_fp_rs1_int_q   [0:1];
+    logic [3:0]  rr_fp0_byp_int_q;
     logic [6:0]  rr_fp_prd_q       [0:1];
     logic [1:0]  rr_fp_rd_we_q;
     logic [1:0]  rr_fp_rd_is_int_q;
@@ -2061,6 +2124,7 @@ module RISCV_Core
     always_ff @(posedge clk) begin
         if (reset || full_flush) begin
             rr_fp_valid_q    <= 2'b00;
+            rr_fp0_byp_int_q <= 4'b0000;
             rr_fp_bmask_q[0] <= 4'b0000;
             rr_fp_bmask_q[1] <= 4'b0000;
         end else begin
@@ -2080,15 +2144,34 @@ module RISCV_Core
                     rr_fp_bmask_q[c]     <= iq_fp_iss_bmask[c*4 +: 4];
                     rr_fp_rs1_int_q[c]   <= (c == 0) ? prf_int_rdata[10*32 +: 32] : 32'd0;
                     if (c == 0) begin
-                        rr_fp_opA_q[0] <= prf_fp_rdata[0*64 +: 64];
-                        rr_fp_opB_q[0] <= prf_fp_rdata[1*64 +: 64];
-                        rr_fp_opC_q    <= prf_fp_rdata[2*64 +: 64];
+                        logic [3:0] fp_byp;
+                        fp_byp = 4'b0000;
+                        for (int j = 0; j < 4; j++) begin
+                            if (ex_alu_byp_v[j] && !iq_fp_iss_src1_is_fp_unused[0] &&
+                                (rr_int_prd_q[j*7 +: 7] == iq_fp_iss_src1_tag[6:0])) begin
+                                fp_byp[j] = 1'b1;
+                            end
+                        end
+                        rr_fp0_byp_int_q <= fp_byp;
+                        rr_fp_opA_q[0]   <= prf_fp_rdata[0*64 +: 64];
+                        rr_fp_opB_q[0]   <= prf_fp_rdata[1*64 +: 64];
+                        rr_fp_opC_q      <= prf_fp_rdata[2*64 +: 64];
                     end else begin
                         rr_fp_opA_q[1] <= prf_fp_rdata[3*64 +: 64];
                         rr_fp_opB_q[1] <= prf_fp_rdata[4*64 +: 64];
                     end
+                end else if (c == 0) begin
+                    rr_fp0_byp_int_q <= 4'b0000;
                 end
             end
+        end
+    end
+
+    logic [31:0] rr_fp0_rs1_int_eff;
+    always_comb begin
+        rr_fp0_rs1_int_eff = rr_fp_rs1_int_q[0];
+        for (int j = 0; j < 4; j++) begin
+            if (rr_fp0_byp_int_q[j]) rr_fp0_rs1_int_eff = wb_alu_data[j*32 +: 32];
         end
     end
 
@@ -2100,7 +2183,24 @@ module RISCV_Core
     logic [31:0] rr_mem_base_q;
     logic [31:0] rr_mem_imm_q;
     logic [63:0] rr_mem_store_data_q;
+    logic [3:0]  rr_mem_byp_base_q;
+    logic [3:0]  rr_mem_byp_st_q;
     logic [3:0]  rr_mem_bmask_q;
+
+    logic [31:0] rr_mem_base_eff;
+    logic [63:0] rr_mem_store_data_eff;
+    always_comb begin
+        logic [31:0] base_v;
+        logic [63:0] st_v;
+        base_v = rr_mem_base_q;
+        st_v   = rr_mem_store_data_q;
+        for (int j = 0; j < 4; j++) begin
+            if (rr_mem_byp_base_q[j]) base_v = wb_alu_data[j*32 +: 32];
+            if (rr_mem_byp_st_q[j])   st_v   = {32'h0, wb_alu_data[j*32 +: 32]};
+        end
+        rr_mem_base_eff       = base_v;
+        rr_mem_store_data_eff = st_v;
+    end
 
     logic        lsq_agu_ready;
     wire         rr_mem_squashed = br_mispred_fire && ((rr_mem_bmask_q & br_bit) != 4'b0000);
@@ -2108,16 +2208,32 @@ module RISCV_Core
 
     always_ff @(posedge clk) begin
         if (reset || full_flush) begin
-            rr_mem_valid_q <= 1'b0;
-            rr_mem_bmask_q <= 4'b0000;
+            rr_mem_valid_q    <= 1'b0;
+            rr_mem_bmask_q    <= 4'b0000;
+            rr_mem_byp_base_q <= 4'b0000;
+            rr_mem_byp_st_q   <= 4'b0000;
         end else if (rr_mem_hold) begin
+            // Capture bypassed WB->EX values before wb_alu_data advances on the next cycle
+            rr_mem_base_q       <= rr_mem_base_eff;
+            rr_mem_store_data_q <= rr_mem_store_data_eff;
+            rr_mem_byp_base_q   <= 4'b0000;
+            rr_mem_byp_st_q     <= 4'b0000;
             // Hold current AGU op while D-TLB / PTW resolves; still clear resolved branch bit
             if (br_clear_fire) begin
                 rr_mem_bmask_q <= rr_mem_bmask_q & ~br_bit;
             end
         end else begin
             iq_mem_payload_t mpl;
-            mpl = iq_mem_iss_payload;
+            logic [3:0]      mb_byp, ms_byp;
+            mpl    = iq_mem_iss_payload;
+            mb_byp = 4'b0000;
+            ms_byp = 4'b0000;
+            for (int j = 0; j < 4; j++) begin
+                if (ex_alu_byp_v[j]) begin
+                    if (rr_int_prd_q[j*7 +: 7] == iq_mem_iss_src1_tag) mb_byp[j] = 1'b1;
+                    if (!iq_mem_iss_src2_is_fp[0] && (rr_int_prd_q[j*7 +: 7] == iq_mem_iss_src2_tag)) ms_byp[j] = 1'b1;
+                end
+            end
             rr_mem_valid_q <= iq_mem_iss_valid[0];
             if (iq_mem_iss_valid[0]) begin
                 rr_mem_is_store_q   <= mpl.is_store;
@@ -2128,7 +2244,12 @@ module RISCV_Core
                 rr_mem_store_data_q <= iq_mem_iss_src2_is_fp[0]
                                        ? prf_fp_rdata[5*64 +: 64]
                                        : {32'h0, prf_int_rdata[9*32 +: 32]};
+                rr_mem_byp_base_q   <= mb_byp;
+                rr_mem_byp_st_q     <= ms_byp;
                 rr_mem_bmask_q      <= iq_mem_iss_bmask;
+            end else begin
+                rr_mem_byp_base_q   <= 4'b0000;
+                rr_mem_byp_st_q     <= 4'b0000;
             end
         end
     end
@@ -2148,8 +2269,8 @@ module RISCV_Core
         .br_resolve_ckpt_id (br_resolve_ckpt_id),
         .alu_valid          (rr_int_valid_q),
         .alu_op             (rr_int_alu_op_q),
-        .alu_a              (rr_int_alu_a_q),
-        .alu_b              (rr_int_alu_b_q),
+        .alu_a              (rr_int_alu_a_eff),
+        .alu_b              (rr_int_alu_b_eff),
         .alu_prd            (rr_int_prd_q),
         .alu_rd_we          (rr_int_rd_we_q),
         .alu_rob_idx        (rr_int_rob_idx_q),
@@ -2220,7 +2341,7 @@ module RISCV_Core
         .p0_opA             (rr_fp_opA_q[0]),
         .p0_opB             (rr_fp_opB_q[0]),
         .p0_opC             (rr_fp_opC_q),
-        .p0_rs1_int         (rr_fp_rs1_int_q[0]),
+        .p0_rs1_int         (rr_fp0_rs1_int_eff),
         .p0_prd             (rr_fp_prd_q[0]),
         .p0_rd_we           (rr_fp_rd_we_q[0]),
         .p0_rd_is_int       (rr_fp_rd_is_int_q[0]),
@@ -2363,7 +2484,7 @@ module RISCV_Core
     wire lsq_dcache_req_rdy_eff= l1d_req_ready && !l1d_ld_tag_blocked;
     wire lsq_dcache_resp_v_eff = l1d_resp_valid && (l1d_resp_is_store || !l1d_ld_stale_q[l1d_resp_tag]);
 
-    wire [31:0] agu_va_core = rr_mem_base_q + rr_mem_imm_q;
+    wire [31:0] agu_va_core = rr_mem_base_eff + rr_mem_imm_q;
     wire [1:0]  agu_sz_core = rr_mem_is_store_q ? sq_size_shadow_q[rr_mem_lsq_idx_q]
                                                 : lq_size_shadow_q[rr_mem_lsq_idx_q];
     logic [7:0] agu_mask8_core;
@@ -2593,9 +2714,9 @@ module RISCV_Core
         .agu_valid              (rr_mem_valid_q),
         .agu_is_store           (rr_mem_is_store_q),
         .agu_lsq_idx            (rr_mem_lsq_idx_q),
-        .agu_base               (rr_mem_base_q),
+        .agu_base               (rr_mem_base_eff),
         .agu_imm                (rr_mem_imm_q),
-        .agu_store_data         (rr_mem_store_data_q),
+        .agu_store_data         (rr_mem_store_data_eff),
         .agu_ready              (lsq_agu_ready),
         .dtlb_req_valid         (lsq_dtlb_req_valid),
         .dtlb_req_is_store      (lsq_dtlb_req_is_store),
@@ -3218,8 +3339,8 @@ module RISCV_Core
                 end
             end
 
-            // Capture writeback results across all 9 execution writeback ports
-            for (int p = 0; p < 5; p++) begin
+            // Capture writeback results across all 8 execution writeback ports
+            for (int p = 0; p < 4; p++) begin
                 if (wb_alu_valid[p]) begin
                     rvfi_rob_rd_wdata_q[wb_alu_rob_idx[p*6 +: 6]] <= {32'h0, wb_alu_data[p*32 +: 32]};
                 end
@@ -3241,8 +3362,8 @@ module RISCV_Core
 
             // Capture AGU virtual address & unshifted store data when LSQ accepts AGU op
             if (rr_mem_valid_q && lsq_agu_ready && !full_flush && !rr_mem_squashed) begin
-                rvfi_rob_mem_addr_q[rr_mem_rob_idx_q]  <= rr_mem_base_q + rr_mem_imm_q;
-                rvfi_rob_mem_wdata_q[rr_mem_rob_idx_q] <= rr_mem_store_data_q;
+                rvfi_rob_mem_addr_q[rr_mem_rob_idx_q]  <= rr_mem_base_eff + rr_mem_imm_q;
+                rvfi_rob_mem_wdata_q[rr_mem_rob_idx_q] <= rr_mem_store_data_eff;
             end
 
             // Capture extracted load data on LSU load WB (zero-extended for INT, 64b for FP)

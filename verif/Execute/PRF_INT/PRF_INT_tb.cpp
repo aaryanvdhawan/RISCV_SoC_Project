@@ -10,16 +10,16 @@
 //   3. PRF_INT_Monitor   : Passive pin-level observer (const VPRF_INT_dv* ONLY)
 //                          via dv::SingleCycleMonitor + PRF_INT_PinAdapter
 //   4. PRF_INT_Checker   : Independent golden 80x32 register file + combinational
-//                          7W->12R bypass model + black-box functional coverage
+//                          8W->12R bypass model + black-box functional coverage
 // ============================================================================
 // Documented C++ Port Map:
 //   dut->clk    [INPUT ] CData (uint8_t, 1-bit)           - System clock
 //   dut->reset  [INPUT ] CData (uint8_t, 1-bit)           - Sync active-high reset
 //   dut->raddr  [INPUT ] VlWide<3>  (84-bit, 12x 7-bit)   - Read addresses
 //   dut->rdata  [OUTPUT] VlWide<12> (384-bit, 12x 32-bit) - Read data (+ bypass)
-//   dut->we     [INPUT ] CData (uint8_t, 7-bit)           - Write enables
-//   dut->waddr  [INPUT ] QData (uint64_t, 49-bit, 7x 7b)  - Write addresses
-//   dut->wdata  [INPUT ] VlWide<7>  (224-bit, 7x 32-bit)  - Write data
+//   dut->we     [INPUT ] CData (uint8_t, 8-bit)           - Write enables
+//   dut->waddr  [INPUT ] QData (uint64_t, 56-bit, 8x 7b)  - Write addresses
+//   dut->wdata  [INPUT ] VlWide<8>  (256-bit, 8x 32-bit)  - Write data
 // ============================================================================
 
 #include "VPRF_INT_dv.h"
@@ -44,14 +44,14 @@ namespace {
 
 constexpr int      kEntries       = 80;
 constexpr int      kNumReadPorts  = 12;
-constexpr int      kNumWritePorts = 7;
+constexpr int      kNumWritePorts = 8;
 constexpr int      kBankBStart    = kNumReadPorts / 2;  // 6 (ports 0..5 bank_a, 6..11 bank_b)
 constexpr int      kTagW          = 7;
 constexpr uint8_t  kTagMask       = 0x7FU;
-constexpr uint8_t  kWeMask        = 0x7FU;
+constexpr uint8_t  kWeMask        = 0xFFU;
 
 // ----------------------------------------------------------------------------
-// Packed Pin Helpers (raddr: 12x7b in VlWide<3>, waddr: 7x7b in QData, etc.)
+// Packed Pin Helpers (raddr: 12x7b in VlWide<3>, waddr: 8x7b in QData, etc.)
 // ----------------------------------------------------------------------------
 VlWide<3> pack_raddr(const std::array<uint8_t, kNumReadPorts>& addrs) {
     VlWide<3> w{};
@@ -102,15 +102,15 @@ std::array<uint8_t, kNumWritePorts> unpack_waddr(uint64_t packed) {
     return addrs;
 }
 
-VlWide<7> pack_wdata(const std::array<uint32_t, kNumWritePorts>& data) {
-    VlWide<7> w{};
+VlWide<8> pack_wdata(const std::array<uint32_t, kNumWritePorts>& data) {
+    VlWide<8> w{};
     for (int wp = 0; wp < kNumWritePorts; ++wp) {
         w[wp] = data[wp];
     }
     return w;
 }
 
-std::array<uint32_t, kNumWritePorts> unpack_wdata(const VlWide<7>& w) {
+std::array<uint32_t, kNumWritePorts> unpack_wdata(const VlWide<8>& w) {
     std::array<uint32_t, kNumWritePorts> data{};
     for (int wp = 0; wp < kNumWritePorts; ++wp) {
         data[wp] = w[wp];
@@ -215,7 +215,7 @@ public:
         push_full_bank_sweep("POST_INIT_RST_SWEEP");
 
         // --------------------------------------------------------------------
-        // Phase 2: Populate ALL p1..p79 using all 7 write ports + full readback
+        // Phase 2: Populate ALL p1..p79 using all 8 write ports + full readback
         // --------------------------------------------------------------------
         for (int base = 1; base < kEntries; base += kNumWritePorts) {
             PRF_INT_InTx tx{};
@@ -240,7 +240,7 @@ public:
         }
         push_full_bank_sweep("VERIFY_ALL_REGS_BOTH_BANKS");
 
-        // Write INT32_CORNERS into boundary & interior registers across all 7 write ports
+        // Write INT32_CORNERS into boundary & interior registers across all 8 write ports
         for (size_t idx = 0; idx < dv::INT32_CORNERS.size(); idx += kNumWritePorts) {
             PRF_INT_InTx tx{};
             tx.desc = "CORNER_DATA_WRITE";
@@ -265,7 +265,7 @@ public:
         // --------------------------------------------------------------------
         // Phase 3: Hardwired Zero (p0) & Out-of-Range (>= 80) DOC_ERROR Tests
         // --------------------------------------------------------------------
-        // 3a. Attempt to write p0 on ALL 7 write ports simultaneously while reading p0 on ALL 12 ports
+        // 3a. Attempt to write p0 on ALL 8 write ports simultaneously while reading p0 on ALL 12 ports
         {
             PRF_INT_InTx tx{};
             tx.neg_policy = dv::NegPolicy::DOC_ERROR;
@@ -314,13 +314,17 @@ public:
             PRF_INT_InTx tx{};
             tx.neg_policy = dv::NegPolicy::DOC_ERROR;
             tx.desc       = "DOC_ERR_BOUNDARY_79_80_127";
-            tx.we         = 0x07U;
+            tx.we         = 0xC7U;  // w0, w1, w2, w6, w7 active
             tx.waddr[0]   = 79;
             tx.wdata[0]   = 0x79797979U;
             tx.waddr[1]   = 80;
             tx.wdata[1]   = 0x80808080U;
             tx.waddr[2]   = 127;
             tx.wdata[2]   = 0x7F7F7F7FU;
+            tx.waddr[6]   = 0;
+            tx.wdata[6]   = 0x00DEAD06U;
+            tx.waddr[7]   = 80;
+            tx.wdata[7]   = 0x80808007U;
             const std::array<uint8_t, 6> probe = {0, 1, 79, 80, 81, 127};
             for (int i = 0; i < 6; ++i) {
                 tx.raddr[i]     = probe[i];
@@ -332,7 +336,7 @@ public:
         push_full_bank_sweep("VERIFY_NO_OOR_CORRUPTION");
 
         // --------------------------------------------------------------------
-        // Phase 4: Exhaustive 7W x 12R Same-Cycle Bypass & we=0 Suppression
+        // Phase 4: Exhaustive 8W x 12R Same-Cycle Bypass & we=0 Suppression
         // --------------------------------------------------------------------
         for (int w = 0; w < kNumWritePorts; ++w) {
             const uint8_t target = static_cast<uint8_t>(20 + w);
@@ -363,7 +367,7 @@ public:
                 tx.waddr[w] = target;
                 tx.wdata[w] = 0x22220000U | (static_cast<uint32_t>(w) << 4) | 0xAU;
                 tx.raddr.fill(target);
-                tx.desc = "BYP_MATRIX_ACTIVE_7x12";
+                tx.desc = "BYP_MATRIX_ACTIVE_8x12";
                 tx_queue.push(tx);
             }
             // Step D: Next cycle readback with we=0 -> verify committed to BOTH bank_a & bank_b
@@ -377,11 +381,11 @@ public:
         }
 
         // --------------------------------------------------------------------
-        // Phase 5: Exhaustive Write-Port Collision Priority (All 21 pairs + 7-way)
+        // Phase 5: Exhaustive Write-Port Collision Priority (All 28 pairs + 8-way)
         // --------------------------------------------------------------------
         for (int lo = 0; lo < kNumWritePorts; ++lo) {
             for (int hi = lo + 1; hi < kNumWritePorts; ++hi) {
-                const uint8_t target = static_cast<uint8_t>(30 + ((lo * 7 + hi) % 45));
+                const uint8_t target = static_cast<uint8_t>(30 + ((lo * 8 + hi) % 45));
 
                 // 5a. Both lo and hi enabled -> hi MUST win in bypass AND storage
                 {
@@ -423,14 +427,14 @@ public:
             }
         }
 
-        // 5c. All 7 write ports colliding on p79 -> port 6 wins
+        // 5c. All 8 write ports colliding on p79 -> port 7 wins
         {
             PRF_INT_InTx tx{};
             tx.we   = kWeMask;
-            tx.desc = "WCOLL_ALL7_ON_P79";
+            tx.desc = "WCOLL_ALL8_ON_P79";
             for (int w = 0; w < kNumWritePorts; ++w) {
                 tx.waddr[w] = 79;
-                tx.wdata[w] = 0x77000000U | static_cast<uint32_t>(w * 0x1111U);
+                tx.wdata[w] = 0x88000000U | static_cast<uint32_t>(w * 0x1111U);
             }
             tx.raddr.fill(79);
             tx_queue.push(tx);
@@ -438,32 +442,33 @@ public:
             PRF_INT_InTx rd{};
             rd.we = 0;
             rd.raddr.fill(79);
-            rd.desc = "WCOLL_ALL7_COMMIT_VERIFY";
+            rd.desc = "WCOLL_ALL8_COMMIT_VERIFY";
             tx_queue.push(rd);
         }
 
-        // 5d. Multi-group collision + back-to-back overwrite chain on p30
+        // 5d. Multi-group collision + back-to-back overwrite chain on p30 across all 8 write ports
         {
             PRF_INT_InTx tx{};
             tx.we   = kWeMask;
             tx.desc = "WCOLL_TWO_GROUPS";
-            // Group A: w0, w2, w4 -> p20 (w4 wins)
+            // Group A: w0, w2, w4, w6 -> p20 (w6 wins)
             tx.waddr[0] = 20; tx.wdata[0] = 0xA0000000U;
             tx.waddr[2] = 20; tx.wdata[2] = 0xA2000000U;
             tx.waddr[4] = 20; tx.wdata[4] = 0xA4000000U;
-            // Group B: w1, w3, w5, w6 -> p50 (w6 wins)
+            tx.waddr[6] = 20; tx.wdata[6] = 0xA6000000U;
+            // Group B: w1, w3, w5, w7 -> p50 (w7 wins)
             tx.waddr[1] = 50; tx.wdata[1] = 0xB1000000U;
             tx.waddr[3] = 50; tx.wdata[3] = 0xB3000000U;
             tx.waddr[5] = 50; tx.wdata[5] = 0xB5000000U;
-            tx.waddr[6] = 50; tx.wdata[6] = 0xB6000000U;
+            tx.waddr[7] = 50; tx.wdata[7] = 0xB7000000U;
             for (int i = 0; i < 6; ++i) {
                 tx.raddr[i]     = (i % 2 == 0) ? 20 : 50;
                 tx.raddr[i + 6] = (i % 2 == 0) ? 50 : 20;
             }
             tx_queue.push(tx);
 
-            // Back-to-back overwrite chain on p30 over 4 consecutive cycles
-            for (uint32_t step = 0; step < 4; ++step) {
+            // Back-to-back overwrite chain on p30 over 8 consecutive cycles (w0..w7)
+            for (uint32_t step = 0; step < static_cast<uint32_t>(kNumWritePorts); ++step) {
                 PRF_INT_InTx b2b{};
                 int wp        = static_cast<int>(step % kNumWritePorts);
                 b2b.we        = static_cast<uint8_t>(1U << wp);
@@ -481,13 +486,13 @@ public:
         }
 
         // --------------------------------------------------------------------
-        // Phase 6: Mid-Run 1-Cycle Synchronous Reset (with active writes!)
+        // Phase 6: Mid-Run 1-Cycle Synchronous Reset (with active writes on all 8 ports!)
         // --------------------------------------------------------------------
         {
-            std::array<uint8_t, kNumWritePorts>  wa = {1, 2, 20, 40, 50, 78, 79};
+            std::array<uint8_t, kNumWritePorts>  wa = {1, 2, 20, 40, 50, 60, 78, 79};
             std::array<uint32_t, kNumWritePorts> wd = {
                 0xCAFE0001U, 0xCAFE0002U, 0xCAFE0020U, 0xCAFE0040U,
-                0xCAFE0050U, 0xCAFE0078U, 0xCAFE0079U
+                0xCAFE0050U, 0xCAFE0060U, 0xCAFE0078U, 0xCAFE0079U
             };
             push_reset(1, kWeMask, wa, wd, "MID_RUN_1C_RST_WITH_WE");
             push_full_bank_sweep("POST_MID_RST_ZERO_SWEEP");
@@ -524,7 +529,7 @@ public:
                 int rcyc = rng.range_int(1, 2);
                 std::array<uint8_t, kNumWritePorts>  wa{};
                 std::array<uint32_t, kNumWritePorts> wd{};
-                uint8_t we_rst = rng.chance(50) ? static_cast<uint8_t>(rng.range_u32(1, 0x7F)) : 0;
+                uint8_t we_rst = rng.chance(50) ? static_cast<uint8_t>(rng.range_u32(1, kWeMask)) : 0;
                 for (int w = 0; w < kNumWritePorts; ++w) {
                     wa[w] = static_cast<uint8_t>(rng.range_u32(0, 127));
                     wd[w] = pick_data();
@@ -536,7 +541,7 @@ public:
             PRF_INT_InTx tx{};
             if (cat == RandCat::FULL_MIX) {
                 tx.desc = "RAND_FULL_MIX";
-                tx.we   = static_cast<uint8_t>(rng.range_u32(0, 0x7F));
+                tx.we   = static_cast<uint8_t>(rng.range_u32(0, kWeMask));
                 for (int w = 0; w < kNumWritePorts; ++w) {
                     tx.waddr[w] = static_cast<uint8_t>(rng.range_u32(0, kEntries - 1));
                     tx.wdata[w] = pick_data();
@@ -550,7 +555,7 @@ public:
                 }
             } else if (cat == RandCat::BYPASS_HEAVY) {
                 tx.desc = "RAND_BYPASS_HEAVY";
-                tx.we   = static_cast<uint8_t>(rng.range_u32(1, 0x7F));
+                tx.we   = static_cast<uint8_t>(rng.range_u32(1, kWeMask));
                 std::vector<uint8_t> active_waddrs;
                 for (int w = 0; w < kNumWritePorts; ++w) {
                     tx.waddr[w] = static_cast<uint8_t>(rng.range_u32(1, kEntries - 1));
@@ -571,7 +576,7 @@ public:
                 for (int h = 0; h < hot_n; ++h) {
                     hot_regs.push_back(static_cast<uint8_t>(rng.range_u32(1, kEntries - 1)));
                 }
-                tx.we = static_cast<uint8_t>(rng.range_u32(1, 0x7F));
+                tx.we = static_cast<uint8_t>(rng.range_u32(1, kWeMask));
                 for (int w = 0; w < kNumWritePorts; ++w) {
                     tx.waddr[w] = rng.pick_one(hot_regs);
                     tx.wdata[w] = pick_data();
@@ -583,7 +588,7 @@ public:
             } else if (cat == RandCat::DOC_ERROR_OOR_P0) {
                 tx.neg_policy = dv::NegPolicy::DOC_ERROR;
                 tx.desc       = "RAND_DOC_ERR_OOR_P0";
-                tx.we         = static_cast<uint8_t>(rng.range_u32(1, 0x7F));
+                tx.we         = static_cast<uint8_t>(rng.range_u32(1, kWeMask));
                 std::vector<uint8_t> bad_addrs;
                 for (int w = 0; w < kNumWritePorts; ++w) {
                     if (rng.chance(60)) {
@@ -694,7 +699,7 @@ public:
         cov.define("storage/all_80_regs_read_bank_b", 1);
         cov.define("bank_sync/same_addr_both_banks", 1);
         cov.define("bypass/no_bypass_when_we0", 1);
-        cov.define("wcoll/all_7_ports", 1);
+        cov.define("wcoll/all_8_ports", 1);
         cov.define("wcoll/disabled_hi_vs_enabled_lo", 1);
         cov.define("doc_err/write_p0_ignored", 1);
         cov.define("doc_err/bypass_p0_blocked", 1);
@@ -757,7 +762,7 @@ public:
 
         // --------------------------------------------------------------------
         // Step 1: Compute golden combinational rdata[0..11] from pre-posedge
-        //         golden_regs + same-cycle 7-port bypass (highest w wins)
+        //         golden_regs + same-cycle 8-port bypass (highest w wins)
         // --------------------------------------------------------------------
         std::array<uint32_t, kNumReadPorts> exp_rdata{};
         int bypass_hits = 0;
@@ -861,7 +866,7 @@ public:
             for (int w = 1; w < kNumWritePorts && all_same; ++w) {
                 if (in_tx.waddr[w] != in_tx.waddr[0]) all_same = false;
             }
-            if (all_same) cov.hit("wcoll/all_7_ports");
+            if (all_same) cov.hit("wcoll/all_8_ports");
         }
 
         // Apply synchronous writes in ascending port order (highest w wins)
@@ -922,7 +927,7 @@ public:
 struct PRF_INT_PinAdapter {
     static bool is_reset(const VPRF_INT_dv* d) { return d->reset != 0; }
 
-    // PRF_INT performs 12 combinational reads (plus 0..7 sync writes) every non-reset cycle
+    // PRF_INT performs 12 combinational reads (plus 0..8 sync writes) every non-reset cycle
     static bool is_req_active(const VPRF_INT_dv* d) { return d->reset == 0; }
 
     static PRF_INT_InTx sample_in(const VPRF_INT_dv* d) {
@@ -974,7 +979,7 @@ int main(int argc, char** argv) {
     //      verifies same-cycle bypass genuinely occurs combinationally before posedge!
     //   3. Passive monitor samples input & output pins (const VPRF_INT_dv* ONLY)
     //      and invokes independent Checker.
-    //   4. Rising clock edge (clk = 1) commits synchronous reset / 7-port writes.
+    //   4. Rising clock edge (clk = 1) commits synchronous reset / 8-port writes.
     while (gen.has_next()) {
         PRF_INT_InTx tx_to_drive = gen.next();
         drv.drive(tx_to_drive);

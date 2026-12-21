@@ -30,7 +30,8 @@ module L1D_Cache_64 #(
     parameter int WAYS           = 4,
     parameter int NUM_MSHR       = 4,   // 4-entry Miss Status Holding Register table (2-bit AXI ARID/RID)
     parameter int MSHR_SUB_DEPTH = 4,   // Max merged requests (1 primary + 3 secondary) per MSHR entry
-    parameter int REQ_TAG_W      = 3    // Caller request/response tag width (matches 8-entry LSQ lq_idx[2:0])
+    parameter int REQ_TAG_W      = 3,   // Caller request/response tag width (matches 8-entry LSQ lq_idx[2:0])
+    parameter bit ENABLE_PREFETCH = 1'b1 // 1 = enable 4 KB page-clamped tagged OBL hardware prefetcher
 )(
     input  logic                        clk,
     input  logic                        reset,
@@ -129,11 +130,12 @@ module L1D_Cache_64 #(
     typedef logic [SUB_CNT_W-1:0]  sub_cnt_t;
 
     // ------------------------------------------------------------------------
-    // Compact Metadata & PLRU Arrays (704 FFs; bulk 5,632b tags in u_tag_sram)
+    // Compact Metadata & PLRU Arrays (960 FFs; bulk 5,632b tags in u_tag_sram)
     // ------------------------------------------------------------------------
-    logic       valid [WAYS][SETS];
-    logic       dirty [WAYS][SETS];
-    logic [2:0] plru  [SETS];
+    logic       valid      [WAYS][SETS];
+    logic       dirty      [WAYS][SETS];
+    logic       prefetched [WAYS][SETS];
+    logic [2:0] plru       [SETS];
 
     // ------------------------------------------------------------------------
     // Address Slicing (VIPT: Virtual Index [9:4], Physical Tag {PPN, VA[11:10]})
@@ -186,7 +188,9 @@ module L1D_Cache_64 #(
         UC_AW_START,  // 14: Uncacheable single-beat AXI AW (guaranteed !mshr_any_active && !vb_busy)
         UC_W_WAIT,    // 15: Uncacheable single-beat AXI W wait
         UC_B_WAIT,    // 16: Uncacheable single-beat AXI B wait
-        UC_RESP       // 17: Uncacheable 1-cycle completion strobe
+        UC_RESP,      // 17: Uncacheable 1-cycle completion strobe
+        PF_TAG_CHECK, // 18: Prefetch candidate 4-way tag check (reuses snoop_hit comparator)
+        PF_ALLOC      // 19: Prefetch MSHR allocation (full 10ns posedge cycle, sub_cnt=0)
     } state_t;
 
     typedef enum logic [1:0] {
@@ -217,6 +221,7 @@ module L1D_Cache_64 #(
     beat_t                mshr_beat     [NUM_MSHR];
     logic                 mshr_err      [NUM_MSHR];
     logic                 mshr_dirty    [NUM_MSHR];
+    logic                 mshr_is_pf    [NUM_MSHR];
     sub_cnt_t             mshr_sub_cnt  [NUM_MSHR];
 
     logic [OFFSET_W_BITS-1:0] sub_offset [NUM_MSHR][MSHR_SUB_DEPTH];
@@ -241,6 +246,11 @@ module L1D_Cache_64 #(
     logic                  perf_miss_pulse_q;
     logic [DATA_WIDTH-1:0] uc_rdata_q;
 
+    // 4 KB Page-Clamped Tagged OBL Prefetch Queue (1-entry registered candidate)
+    logic                  pf_pend_q;
+    logic [TAG_BITS-1:0]   pf_tag_q;
+    logic [INDEX_BITS-1:0] pf_index_q;
+
     // Unreset CPU Request Capture Registers (strictly gated by FSM states)
     logic [TAG_BITS-1:0]      req_tag_reg;
     logic [INDEX_BITS-1:0]    req_index_reg;
@@ -250,6 +260,7 @@ module L1D_Cache_64 #(
     logic [DATA_WIDTH-1:0]    req_write_data_reg;
     logic [REQ_TAG_W-1:0]     req_id_reg;
     logic [WAYS-1:0]          req_valid_q;
+    logic [WAYS-1:0]          req_prefetched_q;
     logic [1:0]               hit_way_idx_q;
     logic [DATA_WIDTH-1:0]    data_dout_q [WAYS];
 
@@ -280,6 +291,7 @@ module L1D_Cache_64 #(
     logic [NUM_MSHR-1:0] mshr_vb_conflict_vec;
     logic [NUM_MSHR-1:0] mshr_free_vec;
     logic [NUM_MSHR-1:0] mshr_match_vec;
+    logic [NUM_MSHR-1:0] pf_mshr_match_vec;
 
     always_comb begin
         for (int m = 0; m < NUM_MSHR; m++) begin
@@ -293,6 +305,9 @@ module L1D_Cache_64 #(
             mshr_match_vec[m]       = (mshr_state[m] != MSHR_FREE) &&
                                       (mshr_tag[m]   == req_tag_reg) &&
                                       (mshr_index[m] == req_index_reg);
+            pf_mshr_match_vec[m]    = (mshr_state[m] != MSHR_FREE) &&
+                                      (mshr_tag[m]   == inst_tag_q) &&
+                                      (mshr_index[m] == inst_index_q);
         end
     end
 
@@ -300,6 +315,18 @@ module L1D_Cache_64 #(
     wire mshr_any_r_wait    = |mshr_r_wait_vec;
     wire mshr_free_valid    = |mshr_free_vec;
     wire mshr_match_hit     = |mshr_match_vec;
+    wire pf_mshr_match_hit  = |pf_mshr_match_vec;
+    wire pf_vb_conflict     = vb_busy && (vb_addr == {inst_tag_q, inst_index_q, {OFFSET_BITS{1'b0}}});
+
+    wire [2:0] mshr_free_cnt = {2'b00, mshr_free_vec[0]} + {2'b00, mshr_free_vec[1]} +
+                               {2'b00, mshr_free_vec[2]} + {2'b00, mshr_free_vec[3]};
+
+    // Next-line computation strictly clamped within the same 4 KB page (preserves PA PPN!)
+    wire [7:0]            req_page_line  = {req_tag_reg[1:0], req_index_reg};
+    wire                  req_can_pf     = ENABLE_PREFETCH && (req_page_line != 8'hFF);
+    wire [7:0]            req_next_pl    = req_page_line + 8'd1;
+    wire [TAG_BITS-1:0]   req_next_tag   = {req_tag_reg[TAG_BITS-1:2], req_next_pl[7:6]};
+    wire [INDEX_BITS-1:0] req_next_index = req_next_pl[5:0];
 
     assign mshr_busy = mshr_any_active;
 
@@ -360,6 +387,9 @@ module L1D_Cache_64 #(
                            !pend_uc_valid_q && pend_req_valid_q && mshr_event_q;
     wire idle_snoop_fire = snoop_inval_ready && snoop_inval_valid;
     wire idle_cpu_fire   = cpu_req_ready && req_translated_valid;
+    wire idle_pf_fire    = ENABLE_PREFETCH && (state == IDLE) && !mshr_fill_done_valid &&
+                           !pend_uc_valid_q && !pend_req_valid_q && !snoop_inval_valid &&
+                           !req_translated_valid && pf_pend_q && (mshr_free_cnt >= 3'd2);
 
     // ------------------------------------------------------------------------
     // Synchronous Tag SRAM (1 x 64 x 88b = 4 Ways x 22-bit Tags, per-way masked)
@@ -493,6 +523,11 @@ module L1D_Cache_64 #(
                         sram_we_n[w] = 1'b1;
                         sram_addr[w] = {index, offset};
                     end
+                end else if (idle_pf_fire) begin
+                    // Lowest-priority background prefetch Tag SRAM probe
+                    tag_cs_n = 1'b0;
+                    tag_we_n = 1'b1;
+                    tag_addr = pf_index_q;
                 end
             end
 
@@ -592,19 +627,24 @@ module L1D_Cache_64 #(
             vb_for_snoop_q    <= 1'b0;
             uc_err_q          <= 1'b0;
             perf_miss_pulse_q <= 1'b0;
+            pf_pend_q         <= 1'b0;
+            pf_tag_q          <= '0;
+            pf_index_q        <= '0;
 
             for (int m = 0; m < NUM_MSHR; m++) begin
                 mshr_state[m]   <= MSHR_FREE;
                 mshr_beat[m]    <= '0;
                 mshr_err[m]     <= 1'b0;
                 mshr_dirty[m]   <= 1'b0;
+                mshr_is_pf[m]   <= 1'b0;
                 mshr_sub_cnt[m] <= '0;
             end
 
             for (int i = 0; i < WAYS; i++) begin
                 for (int j = 0; j < SETS; j++) begin
-                    valid[i][j] <= 1'b0;
-                    dirty[i][j] <= 1'b0;
+                    valid[i][j]      <= 1'b0;
+                    dirty[i][j]      <= 1'b0;
+                    prefetched[i][j] <= 1'b0;
                 end
             end
             for (int j = 0; j < SETS; j++) plru[j] <= 3'b000;
@@ -623,7 +663,21 @@ module L1D_Cache_64 #(
                         inst_index_q   <= mshr_index[mshr_fill_done_id];
                         inst_rr_ptr_q  <= mshr_fill_done_id + mshr_id_t'(1);
                         vb_for_snoop_q <= 1'b0;
-                        state          <= INST_DRAIN;
+                        if (mshr_sub_cnt[mshr_fill_done_id] == '0) begin
+                            // Unmerged background prefetch fill: silently drop on bus error, else install directly
+                            if (mshr_err[mshr_fill_done_id]) begin
+                                mshr_state[mshr_fill_done_id] <= MSHR_FREE;
+                                mshr_err[mshr_fill_done_id]   <= 1'b0;
+                                mshr_dirty[mshr_fill_done_id] <= 1'b0;
+                                mshr_is_pf[mshr_fill_done_id] <= 1'b0;
+                                mshr_event_q                  <= 1'b1;
+                                state                         <= IDLE;
+                            end else begin
+                                state <= INST_TAG_RD;
+                            end
+                        end else begin
+                            state <= INST_DRAIN;
+                        end
                     end else if (pend_uc_valid_q) begin
                         // Priority 2: Launch parked uncacheable MMIO once MSHRs & VB are idle
                         if (!mshr_any_active && !vb_busy) begin
@@ -644,11 +698,13 @@ module L1D_Cache_64 #(
                         inst_tag_q     <= snoop_in_tag;
                         inst_index_q   <= snoop_in_index;
                         vb_for_snoop_q <= 1'b0;
+                        pf_pend_q      <= 1'b0;
                         state          <= SNOOP_CHECK;
                     end else if (idle_cpu_fire) begin
                         // Priority 5: Accept new CPU request
                         req_was_retry_q <= 1'b0;
                         if (cpu_uncacheable) begin
+                            pf_pend_q <= 1'b0;
                             if (!mshr_any_active && !vb_busy) begin
                                 uc_err_q <= 1'b0;
                                 state    <= cpu_write_en ? UC_AW_START : UC_AR_START;
@@ -658,6 +714,12 @@ module L1D_Cache_64 #(
                         end else begin
                             state <= TAG_CHECK;
                         end
+                    end else if (idle_pf_fire) begin
+                        // Priority 6: Background 4 KB page-clamped tagged OBL prefetch probe
+                        inst_tag_q     <= pf_tag_q;
+                        inst_index_q   <= pf_index_q;
+                        pf_pend_q      <= 1'b0;
+                        state          <= PF_TAG_CHECK;
                     end
                 end
 
@@ -676,6 +738,15 @@ module L1D_Cache_64 #(
                     if (req_write_en_reg) begin
                         dirty[hit_way_idx_q][req_index_reg] <= 1'b1;
                     end
+                    // Tagged OBL trigger: first demand hit to a prefetched line queues next line
+                    if (req_prefetched_q[hit_way_idx_q]) begin
+                        prefetched[hit_way_idx_q][req_index_reg] <= 1'b0;
+                        if (req_can_pf && !snoop_inval_valid) begin
+                            pf_pend_q  <= 1'b1;
+                            pf_tag_q   <= req_next_tag;
+                            pf_index_q <= req_next_index;
+                        end
+                    end
                     case (hit_way_idx_q)
                         2'd0: begin plru[req_index_reg][0] <= 1'b1; plru[req_index_reg][1] <= 1'b1; end
                         2'd1: begin plru[req_index_reg][0] <= 1'b1; plru[req_index_reg][1] <= 1'b0; end
@@ -688,10 +759,18 @@ module L1D_Cache_64 #(
 
                 MISS_ALLOC: begin
                     if (mshr_match_hit) begin
-                        // Secondary Miss: merge into matching MSHR if sub-entry queue has space
+                        // Secondary Miss (or late-prefetch demand hit): merge into matching MSHR
                         if (mshr_sub_cnt[mshr_match_id] < sub_cnt_t'(MSHR_SUB_DEPTH)) begin
                             mshr_sub_cnt[mshr_match_id] <= mshr_sub_cnt[mshr_match_id] + sub_cnt_t'(1);
-                            state                       <= IDLE;
+                            if (mshr_is_pf[mshr_match_id]) begin
+                                mshr_is_pf[mshr_match_id] <= 1'b0;
+                                if (req_can_pf && !snoop_inval_valid) begin
+                                    pf_pend_q  <= 1'b1;
+                                    pf_tag_q   <= req_next_tag;
+                                    pf_index_q <= req_next_index;
+                                end
+                            end
+                            state <= IDLE;
                         end else begin
                             // Sub-entry queue full: park request until an MSHR completes
                             pend_req_valid_q <= 1'b1;
@@ -707,8 +786,14 @@ module L1D_Cache_64 #(
                             mshr_beat[mshr_free_id]    <= '0;
                             mshr_err[mshr_free_id]     <= 1'b0;
                             mshr_dirty[mshr_free_id]   <= 1'b0;
+                            mshr_is_pf[mshr_free_id]   <= 1'b0;
                             mshr_sub_cnt[mshr_free_id] <= sub_cnt_t'(1);
-                            state                      <= IDLE;
+                            if (req_can_pf && !req_was_retry_q && !snoop_inval_valid) begin
+                                pf_pend_q  <= 1'b1;
+                                pf_tag_q   <= req_next_tag;
+                                pf_index_q <= req_next_index;
+                            end
+                            state <= IDLE;
                         end else begin
                             // All 4 MSHRs occupied: park request until an MSHR frees
                             pend_req_valid_q <= 1'b1;
@@ -716,6 +801,31 @@ module L1D_Cache_64 #(
                             state            <= IDLE;
                         end
                     end
+                end
+
+                PF_TAG_CHECK: begin
+                    // Reuse snoop_hit 4-way comparator to drop prefetches already present in L1D
+                    if (snoop_hit) begin
+                        state <= IDLE;
+                    end else begin
+                        state <= PF_ALLOC;
+                    end
+                end
+
+                PF_ALLOC: begin
+                    // Allocate background prefetch MSHR (sub_cnt=0) only if not already in-flight
+                    // and at least 2 MSHRs are free (reserving >=1 MSHR for demand misses)
+                    if (!pf_mshr_match_hit && !pf_vb_conflict && (mshr_free_cnt >= 3'd2)) begin
+                        mshr_state[mshr_free_id]   <= MSHR_AR_WAIT;
+                        mshr_tag[mshr_free_id]     <= inst_tag_q;
+                        mshr_index[mshr_free_id]   <= inst_index_q;
+                        mshr_beat[mshr_free_id]    <= '0;
+                        mshr_err[mshr_free_id]     <= 1'b0;
+                        mshr_dirty[mshr_free_id]   <= 1'b0;
+                        mshr_is_pf[mshr_free_id]   <= 1'b1;
+                        mshr_sub_cnt[mshr_free_id] <= '0;
+                    end
+                    state <= IDLE;
                 end
 
                 // DRAIN MERGED MSHR SUB-ENTRIES IN FIFO ORDER (1/CYCLE) & APPLY STORES
@@ -731,6 +841,7 @@ module L1D_Cache_64 #(
                             mshr_sub_cnt[inst_mshr_id_q] <= '0;
                             mshr_err[inst_mshr_id_q]     <= 1'b0;
                             mshr_dirty[inst_mshr_id_q]   <= 1'b0;
+                            mshr_is_pf[inst_mshr_id_q]   <= 1'b0;
                             mshr_event_q                 <= 1'b1;
                             state                        <= IDLE;
                         end else begin
@@ -766,8 +877,9 @@ module L1D_Cache_64 #(
 
                 VB_COMMIT: begin
                     // Evicted line now owned by victim buffer; clear cache metadata immediately
-                    valid[inst_victim_way_q][inst_index_q] <= 1'b0;
-                    dirty[inst_victim_way_q][inst_index_q] <= 1'b0;
+                    valid[inst_victim_way_q][inst_index_q]      <= 1'b0;
+                    dirty[inst_victim_way_q][inst_index_q]      <= 1'b0;
+                    prefetched[inst_victim_way_q][inst_index_q] <= 1'b0;
                     if (vb_for_snoop_q) begin
                         vb_for_snoop_q <= 1'b0;
                         state          <= IDLE;
@@ -781,8 +893,9 @@ module L1D_Cache_64 #(
                 end
 
                 INST_WRITE_1: begin
-                    valid[inst_victim_way_q][inst_index_q] <= 1'b1;
-                    dirty[inst_victim_way_q][inst_index_q] <= mshr_dirty[inst_mshr_id_q];
+                    valid[inst_victim_way_q][inst_index_q]      <= 1'b1;
+                    dirty[inst_victim_way_q][inst_index_q]      <= mshr_dirty[inst_mshr_id_q];
+                    prefetched[inst_victim_way_q][inst_index_q] <= mshr_is_pf[inst_mshr_id_q];
 
                     case (inst_victim_way_q)
                         2'd0: begin plru[inst_index_q][0] <= 1'b1; plru[inst_index_q][1] <= 1'b1; end
@@ -796,6 +909,7 @@ module L1D_Cache_64 #(
                     mshr_sub_cnt[inst_mshr_id_q] <= '0;
                     mshr_dirty[inst_mshr_id_q]   <= 1'b0;
                     mshr_err[inst_mshr_id_q]     <= 1'b0;
+                    mshr_is_pf[inst_mshr_id_q]   <= 1'b0;
                     mshr_event_q                 <= 1'b1;
                     state                        <= IDLE;
                 end
@@ -815,8 +929,9 @@ module L1D_Cache_64 #(
                 end
 
                 SNOOP_INVAL: begin
-                    valid[inst_victim_way_q][inst_index_q] <= 1'b0;
-                    state                                  <= IDLE;
+                    valid[inst_victim_way_q][inst_index_q]      <= 1'b0;
+                    prefetched[inst_victim_way_q][inst_index_q] <= 1'b0;
+                    state                                       <= IDLE;
                 end
 
                 // UNCACHEABLE MMIO SINGLE-BEAT READ PATH (MSHRs & VB guaranteed idle)
@@ -936,20 +1051,26 @@ module L1D_Cache_64 #(
             req_write_data_reg <= cpu_write_data;
             req_id_reg         <= cpu_req_tag;
             for (int w = 0; w < WAYS; w++) begin
-                req_valid_q[w] <= valid[w][index];
+                req_valid_q[w]      <= valid[w][index];
+                req_prefetched_q[w] <= prefetched[w][index];
             end
         end else if (idle_retry_fire) begin
             // Refresh metadata shadow for parked retry request
             for (int w = 0; w < WAYS; w++) begin
-                req_valid_q[w] <= valid[w][req_index_reg];
+                req_valid_q[w]      <= valid[w][req_index_reg];
+                req_prefetched_q[w] <= prefetched[w][req_index_reg];
             end
         end
 
-        // Snoop metadata shadow capture
+        // Snoop or background prefetch metadata shadow capture
         if (idle_snoop_fire) begin
             for (int w = 0; w < WAYS; w++) begin
                 inst_valid_q[w] <= valid[w][snoop_in_index];
                 inst_dirty_q[w] <= dirty[w][snoop_in_index];
+            end
+        end else if (idle_pf_fire) begin
+            for (int w = 0; w < WAYS; w++) begin
+                inst_valid_q[w] <= valid[w][pf_index_q];
             end
         end
 

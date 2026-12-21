@@ -12,8 +12,9 @@
 //   3. INT_ExecCluster_InMonitor  : Strictly passive (`const VINT_ExecCluster_dv*`)
 //      INT_ExecCluster_OutMonitor   pin observers with zero Driver/Gen coupling.
 //   4. INT_ExecCluster_Checker    : Spec-derived Golden Reference Model for all
-//                                   5 ALU lanes, Port 3 branch/jump resolver,
-//                                   4x RV32M OoO shims, and 4->1 CDB arbiter.
+//                                   4 ALU lanes (Port 2 shared with RV32M),
+//                                   Port 3 branch/jump resolver, 2x RV32M OoO
+//                                   shims, and 2->1 fixed-priority CDB arbiter.
 // ============================================================================
 
 #include "VINT_ExecCluster_dv.h"
@@ -32,6 +33,11 @@
 #include <vector>
 
 namespace {
+
+constexpr int NUM_ALU_LANES    = 4;
+constexpr int NUM_MULDIV_UNITS = 2;
+constexpr int MULDIV_LANE      = 2;
+constexpr int BRANCH_LANE      = 3;
 
 // ----------------------------------------------------------------------------
 // Documented Encodings (from docs/rtl_docs_db/Execute/INT_ExecCluster.json)
@@ -80,7 +86,7 @@ enum class MdState : uint8_t {
 };
 
 // ----------------------------------------------------------------------------
-// Bit-Packing / Unpacking Helpers for Packed 5-Lane Ports
+// Bit-Packing / Unpacking Helpers for Packed 4-Lane Ports
 // ----------------------------------------------------------------------------
 inline uint8_t get_lane_op(uint32_t packed, int p) {
     return static_cast<uint8_t>((packed >> (p * 5)) & 0x1Fu);
@@ -90,12 +96,12 @@ inline void set_lane_op(uint32_t& packed, int p, uint8_t v) {
     packed |= (static_cast<uint32_t>(v & 0x1Fu) << (p * 5));
 }
 
-inline uint8_t get_lane_prd(uint64_t packed, int p) {
+inline uint8_t get_lane_prd(uint32_t packed, int p) {
     return static_cast<uint8_t>((packed >> (p * 7)) & 0x7Fu);
 }
-inline void set_lane_prd(uint64_t& packed, int p, uint8_t v) {
-    packed &= ~(0x7FULL << (p * 7));
-    packed |= (static_cast<uint64_t>(v & 0x7Fu) << (p * 7));
+inline void set_lane_prd(uint32_t& packed, int p, uint8_t v) {
+    packed &= ~(0x7Fu << (p * 7));
+    packed |= (static_cast<uint32_t>(v & 0x7Fu) << (p * 7));
 }
 
 inline uint8_t get_lane_rob(uint32_t packed, int p) {
@@ -106,18 +112,16 @@ inline void set_lane_rob(uint32_t& packed, int p, uint8_t v) {
     packed |= (static_cast<uint32_t>(v & 0x3Fu) << (p * 6));
 }
 
-inline uint8_t get_lane_bmask(uint32_t packed, int p) {
+inline uint8_t get_lane_bmask(uint16_t packed, int p) {
     return static_cast<uint8_t>((packed >> (p * 4)) & 0xFu);
 }
-inline void set_lane_bmask(uint32_t& packed, int p, uint8_t v) {
-    packed &= ~(0xFu << (p * 4));
-    packed |= (static_cast<uint32_t>(v & 0xFu) << (p * 4));
+inline void set_lane_bmask(uint16_t& packed, int p, uint8_t v) {
+    packed &= static_cast<uint16_t>(~(0xFu << (p * 4)));
+    packed |= static_cast<uint16_t>((static_cast<uint16_t>(v & 0xFu)) << (p * 4));
 }
 
-inline uint8_t popcount4(uint8_t v) {
-    uint8_t c = 0;
-    for (int i = 0; i < 4; ++i) c += ((v >> i) & 1u);
-    return c;
+inline uint8_t popcount2(uint8_t v) {
+    return static_cast<uint8_t>((v & 1u) + ((v >> 1) & 1u));
 }
 
 inline std::string fmt_bin(uint32_t val, int bits) {
@@ -256,12 +260,12 @@ struct INT_ExecCluster_InTx {
 
     uint8_t  alu_valid          = 0;
     uint32_t alu_op             = 0;
-    std::array<uint32_t, 5> alu_a{};
-    std::array<uint32_t, 5> alu_b{};
-    uint64_t alu_prd            = 0;
+    std::array<uint32_t, NUM_ALU_LANES> alu_a{};
+    std::array<uint32_t, NUM_ALU_LANES> alu_b{};
+    uint32_t alu_prd            = 0;
     uint8_t  alu_rd_we          = 0;
     uint32_t alu_rob_idx        = 0;
-    uint32_t alu_bmask          = 0;
+    uint16_t alu_bmask          = 0;
 
     uint8_t  br_en              = 0;
     uint8_t  br_is_jal          = 0;
@@ -294,7 +298,7 @@ struct INT_ExecCluster_InTx {
                     bool pred_taken, uint32_t pred_target, uint8_t ckpt,
                     uint8_t prd, uint8_t rd_we, uint8_t rob, uint8_t bmask = 0,
                     uint8_t alu3_op = ALU_ADD) {
-        set_lane(3, alu3_op, a, b, prd, rd_we, rob, bmask);
+        set_lane(BRANCH_LANE, alu3_op, a, b, prd, rd_we, rob, bmask);
         br_en          = 1;
         br_is_jal      = is_jal ? 1 : 0;
         br_is_jalr     = is_jalr ? 1 : 0;
@@ -308,7 +312,7 @@ struct INT_ExecCluster_InTx {
 
     void set_muldiv(uint8_t f3, uint32_t rs1, uint32_t rs2,
                     uint8_t prd, uint8_t rd_we, uint8_t rob, uint8_t bmask = 0) {
-        set_lane(4, ALU_ADD, rs1, rs2, prd, rd_we, rob, bmask);
+        set_lane(MULDIV_LANE, ALU_ADD, rs1, rs2, prd, rd_we, rob, bmask);
         muldiv_launch = 1;
         muldiv_funct3 = f3 & 0x7u;
     }
@@ -325,8 +329,8 @@ struct INT_ExecCluster_OutTx {
     uint8_t  muldiv_free_cnt   = 0;
 
     uint8_t  wb_alu_valid      = 0;
-    std::array<uint32_t, 5> wb_alu_data{};
-    uint64_t wb_alu_prd        = 0;
+    std::array<uint32_t, NUM_ALU_LANES> wb_alu_data{};
+    uint32_t wb_alu_prd        = 0;
     uint8_t  wb_alu_rd_we      = 0;
     uint32_t wb_alu_rob_idx    = 0;
 
@@ -392,13 +396,13 @@ public:
         push_idle(2, "POST_RESET_IDLE");
 
         // --------------------------------------------------------------------
-        // Phase 2: 5x General ALU Lanes Directed & Corner Vectors
+        // Phase 2: 4x General ALU Lanes Directed & Corner Vectors
         // --------------------------------------------------------------------
-        // 2a. Sweep all 10 valid ALU ops across all 5 lanes simultaneously
-        for (size_t base = 0; base < VALID_ALU_OPS.size(); base += 5) {
+        // 2a. Sweep all 10 valid ALU ops across all 4 lanes simultaneously
+        for (size_t base = 0; base < VALID_ALU_OPS.size(); base += NUM_ALU_LANES) {
             INT_ExecCluster_InTx tx;
-            tx.desc = "ALU_5LANE_SWEEP";
-            for (int p = 0; p < 5; ++p) {
+            tx.desc = "ALU_4LANE_SWEEP";
+            for (int p = 0; p < NUM_ALU_LANES; ++p) {
                 uint8_t op = VALID_ALU_OPS[(base + static_cast<size_t>(p)) % VALID_ALU_OPS.size()];
                 uint32_t a = dv::INT32_CORNERS[(base * 3 + static_cast<size_t>(p) * 5) % dv::INT32_CORNERS.size()];
                 uint32_t b = dv::INT32_CORNERS[(base * 7 + static_cast<size_t>(p) * 3 + 1) % dv::INT32_CORNERS.size()];
@@ -425,7 +429,7 @@ public:
         for (size_t i = 0; i < alu_corners.size(); ++i) {
             INT_ExecCluster_InTx tx;
             tx.desc = "ALU_CORNERS";
-            for (int p = 0; p < 5; ++p) {
+            for (int p = 0; p < NUM_ALU_LANES; ++p) {
                 uint8_t op = VALID_ALU_OPS[(i * 2 + static_cast<size_t>(p)) % VALID_ALU_OPS.size()];
                 tx.set_lane(p, op, alu_corners[i].first, alu_corners[i].second,
                             next_prd(), (p == 0 && (i & 1)) ? 0 : 1, next_rob(), 0);
@@ -433,21 +437,24 @@ public:
             tx_queue.push(tx);
         }
 
-        // 2c. Invalid ALU opcodes (documented as others=0) across all 5 lanes
+        // 2c. Invalid ALU opcodes (documented as others=0) across all 4 lanes
         {
-            const std::array<uint8_t, 5> inv_ops = {0b01001, 0b01010, 0b01101, 0b10000, 0b11111};
-            INT_ExecCluster_InTx tx;
-            tx.desc       = "ALU_INVALID_OPS_ZERO";
-            tx.neg_policy = dv::NegPolicy::DOC_ERROR;
-            for (int p = 0; p < 5; ++p) {
-                tx.set_lane(p, inv_ops[static_cast<size_t>(p)], 0x12345678u, 0xABCDEF01u,
-                            next_prd(), 1, next_rob(), 0);
+            const std::array<uint8_t, 4> inv_ops_a = {0b01001, 0b01010, 0b01101, 0b10000};
+            const std::array<uint8_t, 4> inv_ops_b = {0b01011, 0b01111, 0b10101, 0b11111};
+            for (const auto& inv_ops : {inv_ops_a, inv_ops_b}) {
+                INT_ExecCluster_InTx tx;
+                tx.desc       = "ALU_INVALID_OPS_ZERO";
+                tx.neg_policy = dv::NegPolicy::DOC_ERROR;
+                for (int p = 0; p < NUM_ALU_LANES; ++p) {
+                    tx.set_lane(p, inv_ops[static_cast<size_t>(p)], 0x12345678u, 0xABCDEF01u,
+                                next_prd(), 1, next_rob(), 0);
+                }
+                tx_queue.push(tx);
             }
-            tx_queue.push(tx);
         }
 
         // 2d. Individual lane isolation & prd/rob boundary values (0, 63, 127)
-        for (int p = 0; p < 5; ++p) {
+        for (int p = 0; p < NUM_ALU_LANES; ++p) {
             INT_ExecCluster_InTx tx;
             tx.desc = "ALU_SINGLE_LANE";
             tx.set_lane(p, ALU_SUB, 0x00000010u, 0x00000025u,
@@ -520,42 +527,43 @@ public:
             tx.set_branch(v.is_jal, v.is_jalr, v.f3, v.a, v.b, v.pc, v.imm,
                           v.pred_taken, v.pred_target, v.ckpt,
                           next_prd(), rd_we, next_rob(), 0, v.alu_op);
-            // Also fire parallel ALU ops on lanes 0,1,2,4 to verify independence
+            // Also fire parallel ALU ops on lanes 0, 1, 2 to verify independence
             tx.set_lane(0, ALU_ADD, v.a, v.b, next_prd(), 1, next_rob(), 0);
-            tx.set_lane(4, ALU_XOR, v.pc, v.imm, next_prd(), 1, next_rob(), 0);
+            tx.set_lane(2, ALU_XOR, v.pc, v.imm, next_prd(), 1, next_rob(), 0);
             tx_queue.push(tx);
         }
 
         // --------------------------------------------------------------------
         // Phase 4: Speculative Squash, Clear-Bit, & flush_all on ALU/Branch
         // --------------------------------------------------------------------
-        // 4a. flush_all suppresses all 5 lanes + Port 3 branch
+        // 4a. flush_all suppresses all 4 lanes + Port 3 branch
         {
             INT_ExecCluster_InTx tx;
-            tx.desc      = "FLUSH_ALL_5ALU_BR";
+            tx.desc      = "FLUSH_ALL_4ALU_BR";
             tx.flush_all = 1;
-            for (int p = 0; p < 5; ++p) {
+            for (int p = 0; p < NUM_ALU_LANES; ++p) {
                 tx.set_lane(p, ALU_ADD, 100u + static_cast<uint32_t>(p), 50u, next_prd(), 1, next_rob(), 0xF);
             }
             tx.set_branch(true, false, 0, 0, 0, 0x1000, 0x40, false, 0x1004, 2, next_prd(), 1, next_rob(), 0xF);
             tx_queue.push(tx);
         }
 
-        // 4b. Selective per-lane br_resolve_mispred across all 4 ckpt IDs
+        // 4b. Selective per-lane br_resolve_mispred across all 4 ckpt IDs (all 4 lanes exercised)
         for (uint8_t ckpt = 0; ckpt < 4; ++ckpt) {
             INT_ExecCluster_InTx tx;
             tx.desc               = "BR_SQUASH_SELECTIVE";
             tx.br_resolve_valid   = 1;
             tx.br_resolve_mispred = 1;
             tx.br_resolve_ckpt_id = ckpt;
-            uint8_t bit = static_cast<uint8_t>(1u << ckpt);
-            // Lanes 0, 2, 3 carry `bit` (squashed); lanes 1, 4 carry `~bit & 0xF` (survive)
-            tx.set_lane(0, ALU_ADD, 1, 2, next_prd(), 1, next_rob(), bit);
-            tx.set_lane(1, ALU_ADD, 3, 4, next_prd(), 1, next_rob(), static_cast<uint8_t>(~bit & 0xFu));
+            uint8_t bit  = static_cast<uint8_t>(1u << ckpt);
+            uint8_t nbit = static_cast<uint8_t>(~bit & 0xFu);
+            // Alternate which lanes carry `bit` so every lane (0..3) is both squashed and survives
+            bool alt = (ckpt & 1u) != 0;
+            tx.set_lane(0, ALU_ADD, 1, 2, next_prd(), 1, next_rob(), alt ? nbit : bit);
+            tx.set_lane(1, ALU_ADD, 3, 4, next_prd(), 1, next_rob(), alt ? bit  : nbit);
             tx.set_lane(2, ALU_SUB, 9, 5, next_prd(), 1, next_rob(), 0xFu);
             tx.set_branch(false, false, BR_BEQ, 5, 5, 0x2000, 0x10, false, 0x2004, ckpt,
-                          next_prd(), 0, next_rob(), bit);
-            tx.set_lane(4, ALU_OR, 0xF0u, 0x0Fu, next_prd(), 1, next_rob(), 0);
+                          next_prd(), 0, next_rob(), alt ? nbit : bit);
             tx_queue.push(tx);
         }
 
@@ -566,7 +574,7 @@ public:
             tx.br_resolve_valid   = 1;
             tx.br_resolve_mispred = 0;
             tx.br_resolve_ckpt_id = 2;
-            for (int p = 0; p < 5; ++p) {
+            for (int p = 0; p < NUM_ALU_LANES; ++p) {
                 tx.set_lane(p, ALU_ADD, 10u, static_cast<uint32_t>(p), next_prd(), 1, next_rob(), 0xFu);
             }
             tx.set_branch(false, false, BR_BNE, 1, 2, 0x3000, 0x20, true, 0x3020, 1,
@@ -586,7 +594,7 @@ public:
         }
 
         // --------------------------------------------------------------------
-        // Phase 5: 4x RV32M Operations, Allocation, Concurrency & 4->1 Arbiter
+        // Phase 5: 2x RV32M Operations, Allocation, Concurrency & 2->1 Arbiter
         // --------------------------------------------------------------------
         // 5a. Directed corner suite for all 8 RV32M ops (MUL*, DIV/REM* including div-by-0 & INT_MIN/-1)
         struct MdVec {
@@ -625,15 +633,17 @@ public:
             INT_ExecCluster_InTx tx;
             tx.desc = v.name;
             tx.set_muldiv(v.f3, v.rs1, v.rs2, next_prd(), 1, next_rob(), 0);
-            // Concurrently run ALU0..3 to verify Port 4 muldiv does not disturb other lanes
+            // Concurrently run ALU0, ALU1, ALU3 to verify Port 2 muldiv does not disturb other lanes
             tx.set_lane(0, ALU_ADD, v.rs1, v.rs2, next_prd(), 1, next_rob(), 0);
+            tx.set_lane(1, ALU_XOR, v.rs1, v.rs2, next_prd(), 1, next_rob(), 0);
+            tx.set_lane(3, ALU_SUB, v.rs1, v.rs2, next_prd(), 1, next_rob(), 0);
             tx_queue.push(tx);
-            // Wait enough cycles so we don't overflow all 4 units in this directed sweep
-            push_idle((v.f3 >= MD_DIV && v.rs2 != 0) ? 6 : 1, "MD_SPACE");
+            // Space launches so both RV32M units overlap without overflowing in this directed sweep
+            push_idle((v.f3 >= MD_DIV && v.rs2 != 0) ? 11 : 2, "MD_SPACE");
         }
         push_idle(25, "MD_DRAIN_5A");
 
-        // 5b. Port 4 idle launch (alu_valid[4]=0, muldiv_launch=1) must do nothing
+        // 5b. Port 2 idle launch (alu_valid[2]=0, muldiv_launch=1) must do nothing
         {
             INT_ExecCluster_InTx tx;
             tx.desc          = "MD_LAUNCH_WITHOUT_VALID";
@@ -642,8 +652,8 @@ public:
             tx_queue.push(tx);
         }
 
-        // 5c. Fill all 4 RV32M units (0->1->2->3) + 5th overflow launch (must be dropped safely)
-        for (int u = 0; u < 4; ++u) {
+        // 5c. Fill both RV32M units (0->1) + 3rd overflow launch (must be dropped safely)
+        for (int u = 0; u < NUM_MULDIV_UNITS; ++u) {
             INT_ExecCluster_InTx tx;
             tx.desc = "MD_FILL_U" + std::to_string(u);
             tx.set_muldiv(MD_DIV, 1000u + static_cast<uint32_t>(u) * 111u, 13u + static_cast<uint32_t>(u),
@@ -651,7 +661,7 @@ public:
             tx_queue.push(tx);
         }
         {
-            // All 4 units are now busy (muldiv_free == 0000)! Attempt 5th launch:
+            // Both units are now busy (muldiv_free == 00)! Attempt 3rd launch:
             INT_ExecCluster_InTx tx;
             tx.desc       = "MD_OVERFLOW_LAUNCH";
             tx.neg_policy = dv::NegPolicy::DOC_ERROR;
@@ -660,31 +670,21 @@ public:
         }
         push_idle(25, "MD_DRAIN_5C");
 
-        // 5d. Multi-way MD_SKID contention & 4->1 Fixed-Priority CDB Arbitration (0 > 1 > 2 > 3)
-        //   T+0  : launch DIV  (20c -> SKID at T+20) onto u0
-        //   T+1  : launch DIV  (20c -> SKID at T+21) onto u1
-        //   T+2..T+16 : idle (15 cycles)
-        //   T+17 : launch MUL  (3c  -> SKID at T+20) onto u2  [collides with u0 at T+20!]
-        //   T+18 : launch MUL  (3c  -> SKID at T+21) onto u3  [collides with u1 & stalled u2 at T+21!]
-        //   Expected retire order: T+20=u0, T+21=u1, T+22=u2, T+23=u3!
+        // 5d. 2-way MD_SKID contention & 2->1 Fixed-Priority CDB Arbitration (0 > 1)
+        //   T+0  : launch DIV (20c -> SKID at T+20) onto u0
+        //   T+1..T+16 : idle (16 cycles)
+        //   T+17 : launch MUL (3c  -> SKID at T+20) onto u1 [collides with u0 at T+20!]
+        //   Expected retire order: T+20=u0, T+21=u1!
         {
             INT_ExecCluster_InTx t0; t0.desc = "ARB_U0_DIV";
             t0.set_muldiv(MD_DIV, 99999u, 17u, next_prd(), 1, next_rob(), 0);
             tx_queue.push(t0);
 
-            INT_ExecCluster_InTx t1; t1.desc = "ARB_U1_DIV";
-            t1.set_muldiv(MD_REM, 88888u, 19u, next_prd(), 1, next_rob(), 0);
-            tx_queue.push(t1);
+            push_idle(16, "ARB_WAIT");
 
-            push_idle(15, "ARB_WAIT");
-
-            INT_ExecCluster_InTx t17; t17.desc = "ARB_U2_MUL_COLLIDE";
+            INT_ExecCluster_InTx t17; t17.desc = "ARB_U1_MUL_COLLIDE";
             t17.set_muldiv(MD_MUL, 1234u, 5678u, next_prd(), 1, next_rob(), 0);
             tx_queue.push(t17);
-
-            INT_ExecCluster_InTx t18; t18.desc = "ARB_U3_MUL_COLLIDE";
-            t18.set_muldiv(MD_MULHU, 0xF0000001u, 0x80000002u, next_prd(), 1, next_rob(), 0);
-            tx_queue.push(t18);
 
             push_idle(10, "ARB_DRAIN");
         }
@@ -715,7 +715,7 @@ public:
         // --------------------------------------------------------------------
         // Phase 6: RV32M Shim FSM Kill, Squash, Clear-Bit & Flush Corners
         // --------------------------------------------------------------------
-        // 6a. Launch-cycle squash (stays MD_IDLE, muldiv_free remains 1111)
+        // 6a. Launch-cycle squash (stays MD_IDLE, muldiv_free remains 11)
         {
             INT_ExecCluster_InTx tx;
             tx.desc               = "MD_LAUNCH_CYCLE_SQUASH";
@@ -861,7 +861,7 @@ public:
             push_idle(16, "MD_BUSY_CLEAR_DRAIN");
         }
 
-        // 6h. Kill on EXACT rv32m_valid cycle (cycle T+2 for MUL, cycle T+19 for DIV)
+        // 6h. Kill on EXACT rv32m_valid cycle (cycle T+2 for MUL)
         {
             INT_ExecCluster_InTx t0;
             t0.desc = "MD_MUL_EXACT_VALID_KILL";
@@ -880,8 +880,8 @@ public:
         }
 
         // 6i. MD_SKID selective squash bypass:
-        //   u0 (DIV, bmask=0001) and u1 (MUL, bmask=0010) both arrive at MD_SKID on T+20!
-        //   Wait: u1 launched at T+17 (MUL -> SKID at T+20).
+        //   u0 (DIV, bmask=0001) launched at T+0 (SKID at T+20).
+        //   u1 (MUL, bmask=0010) launched at T+17 (SKID at T+20).
         //   At T+20: assert br_squash_fire on ckpt_id=0 (squashes u0 ONLY!).
         //   u1 MUST win CDB immediately on T+20, and BOTH u0 and u1 return to MD_IDLE at T+21!
         {
@@ -985,7 +985,7 @@ public:
                 tx.desc      = "RAND_FLUSH";
             }
 
-            // Occasional br_resolve (~20% chance: half mispred squash, half clear bit)
+            // Occasional br_resolve (~20% chance: ~half mispred squash, ~half clear bit)
             if (rng.chance(20)) {
                 tx.br_resolve_valid   = 1;
                 tx.br_resolve_mispred = rng.chance(45) ? 1 : 0;
@@ -997,8 +997,8 @@ public:
                 tx.br_resolve_ckpt_id = static_cast<uint8_t>(rng.range_u32(0, 3));
             }
 
-            // Random 5 ALU lanes
-            for (int p = 0; p < 5; ++p) {
+            // Random 4 ALU lanes
+            for (int p = 0; p < NUM_ALU_LANES; ++p) {
                 if (!rng.chance(70)) continue;
 
                 uint8_t bmask = rng.chance(50) ? static_cast<uint8_t>(rng.range_u32(0, 15)) : 0;
@@ -1010,7 +1010,13 @@ public:
                 uint32_t a    = rand_operand();
                 uint32_t b    = rand_operand();
 
-                if (p == 3 && rng.chance(55)) {
+                if (p == MULDIV_LANE && rng.chance(45)) {
+                    // Port 2 RV32M launch (suppresses ALU2 writeback)
+                    uint8_t f3 = static_cast<uint8_t>(rng.range_u32(0, 7));
+                    if (f3 >= MD_DIV && rng.chance(15)) b = 0u; // div-by-0 bypass
+                    else if (f3 >= MD_DIV && rng.chance(10)) { a = 0x80000000u; b = 0xFFFFFFFFu; }
+                    tx.set_muldiv(f3, a, b, prd, rd_we, rob, bmask);
+                } else if (p == BRANCH_LANE && rng.chance(55)) {
                     // Port 3 Branch / Jump
                     int kind = rng.range_int(0, 9);
                     bool is_jal  = (kind == 7);
@@ -1026,19 +1032,13 @@ public:
                     uint8_t ckpt = static_cast<uint8_t>(rng.range_u32(0, 3));
                     tx.set_branch(is_jal, is_jalr, f3, a, b, pc, imm,
                                   pred_t, pred_tgt, ckpt, prd, rd_we, rob, bmask, op);
-                } else if (p == 4 && rng.chance(45)) {
-                    // Port 4 RV32M launch
-                    uint8_t f3 = static_cast<uint8_t>(rng.range_u32(0, 7));
-                    if (f3 >= MD_DIV && rng.chance(15)) b = 0u; // div-by-0 bypass
-                    else if (f3 >= MD_DIV && rng.chance(10)) { a = 0x80000000u; b = 0xFFFFFFFFu; }
-                    tx.set_muldiv(f3, a, b, prd, rd_we, rob, bmask);
                 } else {
                     tx.set_lane(p, op, a, b, prd, rd_we, rob, bmask);
                 }
             }
 
-            // Occasional muldiv_launch without alu_valid[4]
-            if (((tx.alu_valid >> 4) & 1u) == 0 && rng.chance(10)) {
+            // Occasional muldiv_launch without alu_valid[2]
+            if (((tx.alu_valid >> MULDIV_LANE) & 1u) == 0 && rng.chance(10)) {
                 tx.muldiv_launch = 1;
                 tx.muldiv_funct3 = static_cast<uint8_t>(rng.range_u32(0, 7));
             }
@@ -1076,16 +1076,16 @@ public:
         dut->br_resolve_mispred = tx.br_resolve_mispred & 1u;
         dut->br_resolve_ckpt_id = tx.br_resolve_ckpt_id & 0x3u;
 
-        dut->alu_valid          = tx.alu_valid & 0x1Fu;
-        dut->alu_op             = tx.alu_op & 0x1FFFFFFu;
-        for (int p = 0; p < 5; ++p) {
+        dut->alu_valid          = tx.alu_valid & 0xFu;
+        dut->alu_op             = tx.alu_op & 0xFFFFFu;
+        for (int p = 0; p < NUM_ALU_LANES; ++p) {
             dut->alu_a[p] = tx.alu_a[static_cast<size_t>(p)];
             dut->alu_b[p] = tx.alu_b[static_cast<size_t>(p)];
         }
-        dut->alu_prd            = tx.alu_prd & 0x7FFFFFFFFULL;
-        dut->alu_rd_we          = tx.alu_rd_we & 0x1Fu;
-        dut->alu_rob_idx        = tx.alu_rob_idx & 0x3FFFFFFFu;
-        dut->alu_bmask          = tx.alu_bmask & 0xFFFFFu;
+        dut->alu_prd            = tx.alu_prd & 0x0FFFFFFFu;
+        dut->alu_rd_we          = tx.alu_rd_we & 0xFu;
+        dut->alu_rob_idx        = tx.alu_rob_idx & 0xFFFFFFu;
+        dut->alu_bmask          = tx.alu_bmask & 0xFFFFu;
 
         dut->br_en              = tx.br_en & 1u;
         dut->br_is_jal          = tx.br_is_jal & 1u;
@@ -1122,16 +1122,16 @@ public:
         tx.br_resolve_mispred = dut->br_resolve_mispred & 1u;
         tx.br_resolve_ckpt_id = dut->br_resolve_ckpt_id & 0x3u;
 
-        tx.alu_valid          = dut->alu_valid & 0x1Fu;
-        tx.alu_op             = dut->alu_op & 0x1FFFFFFu;
-        for (int p = 0; p < 5; ++p) {
+        tx.alu_valid          = dut->alu_valid & 0xFu;
+        tx.alu_op             = dut->alu_op & 0xFFFFFu;
+        for (int p = 0; p < NUM_ALU_LANES; ++p) {
             tx.alu_a[static_cast<size_t>(p)] = dut->alu_a[p];
             tx.alu_b[static_cast<size_t>(p)] = dut->alu_b[p];
         }
-        tx.alu_prd            = dut->alu_prd & 0x7FFFFFFFFULL;
-        tx.alu_rd_we          = dut->alu_rd_we & 0x1Fu;
-        tx.alu_rob_idx        = dut->alu_rob_idx & 0x3FFFFFFFu;
-        tx.alu_bmask          = dut->alu_bmask & 0xFFFFFu;
+        tx.alu_prd            = dut->alu_prd & 0x0FFFFFFFu;
+        tx.alu_rd_we          = dut->alu_rd_we & 0xFu;
+        tx.alu_rob_idx        = dut->alu_rob_idx & 0xFFFFFFu;
+        tx.alu_bmask          = static_cast<uint16_t>(dut->alu_bmask & 0xFFFFu);
 
         tx.br_en              = dut->br_en & 1u;
         tx.br_is_jal          = dut->br_is_jal & 1u;
@@ -1165,16 +1165,16 @@ public:
     INT_ExecCluster_OutTx sample(uint64_t cycle) const {
         INT_ExecCluster_OutTx out;
         out.cycle             = cycle;
-        out.muldiv_free       = dut->muldiv_free & 0xFu;
+        out.muldiv_free       = dut->muldiv_free & 0x3u;
         out.muldiv_free_cnt   = dut->muldiv_free_cnt & 0x7u;
 
-        out.wb_alu_valid      = dut->wb_alu_valid & 0x1Fu;
-        for (int p = 0; p < 5; ++p) {
+        out.wb_alu_valid      = dut->wb_alu_valid & 0xFu;
+        for (int p = 0; p < NUM_ALU_LANES; ++p) {
             out.wb_alu_data[static_cast<size_t>(p)] = dut->wb_alu_data[p];
         }
-        out.wb_alu_prd        = dut->wb_alu_prd & 0x7FFFFFFFFULL;
-        out.wb_alu_rd_we      = dut->wb_alu_rd_we & 0x1Fu;
-        out.wb_alu_rob_idx    = dut->wb_alu_rob_idx & 0x3FFFFFFFu;
+        out.wb_alu_prd        = dut->wb_alu_prd & 0x0FFFFFFFu;
+        out.wb_alu_rd_we      = dut->wb_alu_rd_we & 0xFu;
+        out.wb_alu_rob_idx    = dut->wb_alu_rob_idx & 0xFFFFFFu;
 
         out.wb_br_valid       = dut->wb_br_valid & 1u;
         out.wb_br_taken       = dut->wb_br_taken & 1u;
@@ -1219,10 +1219,10 @@ public:
     bool     has_been_reset   = false;
     uint64_t wb_seq_id        = 0;
     uint8_t  exp_wb_alu_valid = 0;
-    std::array<uint32_t, 5> exp_wb_alu_data{};
-    std::array<uint8_t, 5>  exp_wb_alu_prd{};
-    std::array<uint8_t, 5>  exp_wb_alu_rd_we{};
-    std::array<uint8_t, 5>  exp_wb_alu_rob{};
+    std::array<uint32_t, NUM_ALU_LANES> exp_wb_alu_data{};
+    std::array<uint8_t, NUM_ALU_LANES>  exp_wb_alu_prd{};
+    std::array<uint8_t, NUM_ALU_LANES>  exp_wb_alu_rd_we{};
+    std::array<uint8_t, NUM_ALU_LANES>  exp_wb_alu_rob{};
 
     uint8_t  exp_wb_br_valid     = 0;
     uint8_t  exp_wb_br_taken     = 0;
@@ -1233,8 +1233,8 @@ public:
     uint8_t  exp_wb_br_exc_valid = 0;
     uint32_t exp_wb_br_exc_tval  = 0;
 
-    // 4x RV32M OoO shim models
-    std::array<MdUnitModel, 4> md{};
+    // 2x RV32M OoO shim models
+    std::array<MdUnitModel, NUM_MULDIV_UNITS> md{};
 
     // Scoreboard Counters & Coverage
     int total_checked = 0;
@@ -1249,7 +1249,7 @@ public:
     void register_coverage_bins() {
         for (uint8_t op : VALID_ALU_OPS) cov.define(std::string("alu_op/") + alu_op_name(op), 1);
         cov.define("alu_op/INVALID_OP", 1);
-        for (int p = 0; p < 5; ++p) {
+        for (int p = 0; p < NUM_ALU_LANES; ++p) {
             cov.define("alu_lane/fire_lane" + std::to_string(p), 1);
             cov.define("alu_lane/squashed_lane" + std::to_string(p), 1);
         }
@@ -1265,13 +1265,13 @@ public:
         cov.define("br/exc_misaligned_taken", 1);
         cov.define("br/misaligned_not_taken_no_exc", 1);
         for (uint8_t f3 = 0; f3 < 8; ++f3) cov.define(std::string("rv32m_op/") + md_f3_name(f3), 1);
-        for (int u = 0; u < 4; ++u) {
+        for (int u = 0; u < NUM_MULDIV_UNITS; ++u) {
             cov.define("rv32m_unit/alloc_u" + std::to_string(u), 1);
             cov.define("rv32m_unit/retire_u" + std::to_string(u), 1);
         }
         cov.define("rv32m_corner/div_by_zero", 1);
         cov.define("rv32m_corner/int_min_div_neg1", 1);
-        cov.define("rv32m_corner/all_4_busy", 1);
+        cov.define("rv32m_corner/all_2_busy", 1);
         cov.define("rv32m_corner/overflow_launch_dropped", 1);
         cov.define("rv32m_corner/cdb_contention_arb", 1);
         cov.define("rv32m_fsm/launch_squashed", 1);
@@ -1331,17 +1331,17 @@ public:
         if (has_been_reset) {
             // 1. Check combinational muldiv_free & muldiv_free_cnt
             uint8_t exp_free = 0;
-            for (int u = 0; u < 4; ++u) {
+            for (int u = 0; u < NUM_MULDIV_UNITS; ++u) {
                 if (md[static_cast<size_t>(u)].state == MdState::MD_IDLE) {
                     exp_free |= static_cast<uint8_t>(1u << u);
                 }
             }
-            uint8_t exp_free_cnt = popcount4(exp_free);
-            if (exp_free == 0) cov.hit("rv32m_corner/all_4_busy");
+            uint8_t exp_free_cnt = popcount2(exp_free);
+            if (exp_free == 0) cov.hit("rv32m_corner/all_2_busy");
 
             if (out.muldiv_free != exp_free) {
-                errs.push_back("muldiv_free exp=" + fmt_bin(exp_free, 4) +
-                               " got=" + fmt_bin(out.muldiv_free, 4));
+                errs.push_back("muldiv_free exp=" + fmt_bin(exp_free, NUM_MULDIV_UNITS) +
+                               " got=" + fmt_bin(out.muldiv_free, NUM_MULDIV_UNITS));
             }
             if (out.muldiv_free_cnt != exp_free_cnt) {
                 errs.push_back("muldiv_free_cnt exp=" + std::to_string(exp_free_cnt) +
@@ -1350,10 +1350,10 @@ public:
 
             // 2. Check registered WB ALU outputs (from previous cycle)
             if (out.wb_alu_valid != exp_wb_alu_valid) {
-                errs.push_back("wb_alu_valid exp=" + fmt_bin(exp_wb_alu_valid, 5) +
-                               " got=" + fmt_bin(out.wb_alu_valid, 5));
+                errs.push_back("wb_alu_valid exp=" + fmt_bin(exp_wb_alu_valid, NUM_ALU_LANES) +
+                               " got=" + fmt_bin(out.wb_alu_valid, NUM_ALU_LANES));
             }
-            for (int p = 0; p < 5; ++p) {
+            for (int p = 0; p < NUM_ALU_LANES; ++p) {
                 bool exp_v  = ((exp_wb_alu_valid >> p) & 1u) != 0;
                 bool got_v  = ((out.wb_alu_valid >> p) & 1u) != 0;
                 uint8_t got_we = (out.wb_alu_rd_we >> p) & 1u;
@@ -1420,14 +1420,14 @@ public:
                 }
             }
 
-            // 4. Check combinational 4->1 RV32M CDB Arbiter outputs (MD_SKID)
+            // 4. Check combinational 2->1 RV32M CDB Arbiter outputs (MD_SKID)
             //    Note: during synchronous reset=1 cycle, combinational CDB may still reflect pre-reset state
             //    if not gated by reset; skip combinational CDB check only when in.reset==1.
             int skid_requesters = 0;
             int skid_squashed   = 0;
             int grant_u         = -1;
             if (!in.reset) {
-                for (int u = 0; u < 4; ++u) {
+                for (int u = 0; u < NUM_MULDIV_UNITS; ++u) {
                     const auto& mu = md[static_cast<size_t>(u)];
                     if (mu.state == MdState::MD_SKID) {
                         bool u_squashed = br_squash_fire && ((mu.bmask & ckpt_bit) != 0);
@@ -1519,9 +1519,11 @@ public:
         // Step B: Advance Golden Reference Model Across Posedge
         // --------------------------------------------------------------------
         if (in.reset) {
-            if (has_been_reset && (exp_wb_alu_valid != 0 || md[0].state != MdState::MD_IDLE ||
-                                   md[1].state != MdState::MD_IDLE || md[2].state != MdState::MD_IDLE ||
-                                   md[3].state != MdState::MD_IDLE)) {
+            bool any_md_busy = false;
+            for (const auto& u : md) {
+                if (u.state != MdState::MD_IDLE) any_md_busy = true;
+            }
+            if (has_been_reset && (exp_wb_alu_valid != 0 || any_md_busy)) {
                 cov.hit("ctrl/mid_flight_reset");
             }
             reset_model();
@@ -1544,20 +1546,20 @@ public:
         exp_wb_br_mispred   = 0;
         exp_wb_br_exc_valid = 0;
 
-        std::array<bool, 5> lane_squashed{};
-        for (int p = 0; p < 5; ++p) {
+        std::array<bool, NUM_ALU_LANES> lane_squashed{};
+        for (int p = 0; p < NUM_ALU_LANES; ++p) {
             uint8_t bm = get_lane_bmask(in.alu_bmask, p);
             lane_squashed[static_cast<size_t>(p)] = br_squash_fire && ((bm & ckpt_bit) != 0);
         }
 
         if (!in.flush_all) {
-            for (int p = 0; p < 5; ++p) {
+            for (int p = 0; p < NUM_ALU_LANES; ++p) {
                 bool valid_in = ((in.alu_valid >> p) & 1u) != 0;
-                bool is_md_p4 = (p == 4) && (in.muldiv_launch != 0);
-                if (valid_in && !is_md_p4 && lane_squashed[static_cast<size_t>(p)]) {
+                bool is_md_p2 = (p == MULDIV_LANE) && (in.muldiv_launch != 0);
+                if (valid_in && !is_md_p2 && lane_squashed[static_cast<size_t>(p)]) {
                     cov.hit("alu_lane/squashed_lane" + std::to_string(p));
                 }
-                bool fire = valid_in && !lane_squashed[static_cast<size_t>(p)] && !is_md_p4;
+                bool fire = valid_in && !lane_squashed[static_cast<size_t>(p)] && !is_md_p2;
                 if (fire) {
                     exp_wb_alu_valid |= static_cast<uint8_t>(1u << p);
                     uint8_t op = get_lane_op(in.alu_op, p);
@@ -1574,7 +1576,7 @@ public:
                     exp_wb_alu_rob[static_cast<size_t>(p)]   = get_lane_rob(in.alu_rob_idx, p);
 
                     // Port 3 Branch & Jump Resolution
-                    if (p == 3 && in.br_en) {
+                    if (p == BRANCH_LANE && in.br_en) {
                         bool zero        = (a == b);
                         bool lt_signed   = (static_cast<int32_t>(a) < static_cast<int32_t>(b));
                         bool lt_unsigned = (a < b);
@@ -1610,7 +1612,7 @@ public:
                         exp_wb_br_exc_tval  = raw_tgt;
 
                         if (is_jump) {
-                            exp_wb_alu_data[3] = in.br_pc + 4u;
+                            exp_wb_alu_data[BRANCH_LANE] = in.br_pc + 4u;
                             if (in.br_is_jal)  cov.hit("br/JAL");
                             if (in.br_is_jalr) cov.hit("br/JALR");
                         } else {
@@ -1629,16 +1631,16 @@ public:
             }
         }
 
-        // B2. Next-cycle 4x RV32M OoO Shim FSM Transitions
-        // Determine Port 4 launch allocation (lowest-indexed MD_IDLE unit wins)
-        bool md_launch_req = (((in.alu_valid >> 4) & 1u) != 0) && (in.muldiv_launch != 0);
-        bool md_launch_ok  = md_launch_req && !lane_squashed[4] && !in.flush_all;
-        if (md_launch_req && (lane_squashed[4] || in.flush_all)) {
+        // B2. Next-cycle 2x RV32M OoO Shim FSM Transitions
+        // Determine Port 2 launch allocation (lowest-indexed MD_IDLE unit wins)
+        bool md_launch_req = (((in.alu_valid >> MULDIV_LANE) & 1u) != 0) && (in.muldiv_launch != 0);
+        bool md_launch_ok  = md_launch_req && !lane_squashed[MULDIV_LANE] && !in.flush_all;
+        if (md_launch_req && (lane_squashed[MULDIV_LANE] || in.flush_all)) {
             cov.hit("rv32m_fsm/launch_squashed");
         }
         int launch_u = -1;
         if (md_launch_ok) {
-            for (int u = 0; u < 4; ++u) {
+            for (int u = 0; u < NUM_MULDIV_UNITS; ++u) {
                 if (md[static_cast<size_t>(u)].state == MdState::MD_IDLE) {
                     launch_u = u;
                     break;
@@ -1653,7 +1655,7 @@ public:
 
         // Determine current cycle's CDB skid grant (lowest non-dropped MD_SKID unit)
         int skid_grant_u = -1;
-        for (int u = 0; u < 4; ++u) {
+        for (int u = 0; u < NUM_MULDIV_UNITS; ++u) {
             const auto& mu = md[static_cast<size_t>(u)];
             if (mu.state == MdState::MD_SKID) {
                 bool u_squashed = br_squash_fire && ((mu.bmask & ckpt_bit) != 0);
@@ -1664,7 +1666,7 @@ public:
             }
         }
 
-        for (int u = 0; u < 4; ++u) {
+        for (int u = 0; u < NUM_MULDIV_UNITS; ++u) {
             auto& mu = md[static_cast<size_t>(u)];
             bool u_squashed = br_squash_fire && ((mu.bmask & ckpt_bit) != 0);
             bool u_kill_now = (in.flush_all != 0) || u_squashed;
@@ -1672,7 +1674,7 @@ public:
             switch (mu.state) {
                 case MdState::MD_IDLE: {
                     if (u == launch_u) {
-                        uint8_t bm = get_lane_bmask(in.alu_bmask, 4);
+                        uint8_t bm = get_lane_bmask(in.alu_bmask, MULDIV_LANE);
                         if (br_clear_fire && ((bm & ckpt_bit) != 0)) {
                             bm &= static_cast<uint8_t>(~ckpt_bit);
                             cov.hit("rv32m_fsm/bmask_clear_survived");
@@ -1681,11 +1683,11 @@ public:
                         mu.seq_id       = in.seq_id;
                         mu.launch_cycle = in.cycle;
                         mu.funct3       = in.muldiv_funct3 & 0x7u;
-                        mu.rs1          = in.alu_a[4];
-                        mu.rs2          = in.alu_b[4];
-                        mu.prd          = get_lane_prd(in.alu_prd, 4);
-                        mu.rd_we        = (in.alu_rd_we >> 4) & 1u;
-                        mu.rob_idx      = get_lane_rob(in.alu_rob_idx, 4);
+                        mu.rs1          = in.alu_a[MULDIV_LANE];
+                        mu.rs2          = in.alu_b[MULDIV_LANE];
+                        mu.prd          = get_lane_prd(in.alu_prd, MULDIV_LANE);
+                        mu.rd_we        = (in.alu_rd_we >> MULDIV_LANE) & 1u;
+                        mu.rob_idx      = get_lane_rob(in.alu_rob_idx, MULDIV_LANE);
                         mu.bmask        = bm;
                         mu.killed       = false;
                         mu.result       = golden_rv32m(mu.funct3, mu.rs1, mu.rs2);
@@ -1797,11 +1799,11 @@ std::string format_trace_cols(const INT_ExecCluster_InTx& in,
     std::ostringstream oss;
     // SeqID: 10 chars
     oss << dv::fmt_seq_id(in.seq_id, in.reset != 0) << "|";
-    // ALU_V: " 11111 " (7 chars)
-    oss << " " << fmt_bin(in.alu_valid, 5) << " |";
+    // ALUV: " 1111 " (6 chars)
+    oss << " " << fmt_bin(in.alu_valid, NUM_ALU_LANES) << " |";
     // BR: " JALR " (6 chars)
     std::string br_s = "  - ";
-    if (!in.reset && ((in.alu_valid >> 3) & 1u) && in.br_en) {
+    if (!in.reset && ((in.alu_valid >> BRANCH_LANE) & 1u) && in.br_en) {
         if (in.br_is_jal)       br_s = " JAL";
         else if (in.br_is_jalr) br_s = "JALR";
         else {
@@ -1811,17 +1813,18 @@ std::string format_trace_cols(const INT_ExecCluster_InTx& in,
         }
     }
     oss << " " << br_s << " |";
-    // MDFree: " 1111(4) " (9 chars)
-    oss << " " << fmt_bin(out.muldiv_free, 4) << "(" << static_cast<int>(out.muldiv_free_cnt) << ") |";
+    // MDFree: "  11(2) " (8 chars)
+    oss << "  " << fmt_bin(out.muldiv_free, NUM_MULDIV_UNITS) << "("
+        << static_cast<int>(out.muldiv_free_cnt) << ") |";
     // MD_In: " MULHSU " (8 chars)
     std::string mdi = "   -  ";
-    if (!in.reset && ((in.alu_valid >> 4) & 1u) && in.muldiv_launch) {
+    if (!in.reset && ((in.alu_valid >> MULDIV_LANE) & 1u) && in.muldiv_launch) {
         std::string mn = md_f3_name(in.muldiv_funct3);
         mdi = std::string(6 - mn.size(), ' ') + mn;
     }
     oss << " " << mdi << " |";
-    // WB_ALU: " 11111 " (7 chars)
-    oss << " " << fmt_bin(out.wb_alu_valid, 5) << " |";
+    // WB_ALU: " 1111 " (6 chars)
+    oss << " " << fmt_bin(out.wb_alu_valid, NUM_ALU_LANES) << " |";
     // WB_BR: " T/M " (5 chars)
     std::string wbr = " - ";
     if (out.wb_br_valid) {
@@ -1855,10 +1858,10 @@ int main(int argc, char** argv) {
     dv::CycleTraceLogger       log;
 
     const std::string hdr =
-        "   Cycle    |  SeqID   | ALU_V |  BR  |  MDFree |  MD_In | WB_ALU|WB_BR|   WB_MD    | Event & Verdict";
+        "   Cycle    |  SeqID   | ALUV |  BR  | MDFree |  MD_In |WB_ALU|WB_BR|   WB_MD    | Event & Verdict";
     const std::string sep =
-        "------------+----------+-------+------+---------+--------+-------+-----+------------+-----------------------------------------";
-    if (!log.open(opt.trace_file_path, "INT_ExecCluster", opt.seed, hdr, sep, 126, 10)) {
+        "------------+----------+------+------+--------+--------+------+-----+------------+-----------------------------------------";
+    if (!log.open(opt.trace_file_path, "INT_ExecCluster", opt.seed, hdr, sep, 123, 10)) {
         std::cerr << "[ERROR] Unable to open trace file: " << opt.trace_file_path << "\n";
         return 1;
     }
@@ -1879,7 +1882,7 @@ int main(int argc, char** argv) {
         // 4. Cycle-collapsed trace logging
         const bool is_reset_row = (sampled_in.reset != 0);
         const bool collapsible  = res.ok && (is_reset_row || (!res.had_event && sampled_in.seq_id == 0));
-        const std::string ckey  = is_reset_row ? "RST" : ("IDL:" + fmt_bin(sampled_out.muldiv_free, 4));
+        const std::string ckey  = is_reset_row ? "RST" : ("IDL:" + fmt_bin(sampled_out.muldiv_free, NUM_MULDIV_UNITS));
         log.log_row(sim.cycle, collapsible, ckey, format_trace_cols(sampled_in, sampled_out), res.event_str);
 
         // 5. Rising clock edge latches inputs into DUT registers
