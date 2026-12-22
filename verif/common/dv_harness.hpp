@@ -11,6 +11,7 @@
 #include <verilated.h>
 #include <verilated_vcd_c.h>
 
+#include <array>
 #include <cstdint>
 #include <iomanip>
 #include <iostream>
@@ -131,6 +132,64 @@ public:
             tfp.reset();
         }
     }
+};
+
+// ----------------------------------------------------------------------------
+// Reusable Round-Robin Tag / Transaction-ID Pool (MSHR / ROB / AXI IDs)
+// ----------------------------------------------------------------------------
+template <size_t N>
+class TagPool {
+    static_assert(N > 0 && N <= 256, "TagPool<N> requires 1 <= N <= 256");
+
+public:
+    std::array<bool, N> in_use{};
+    size_t              next_rr = 0;
+
+    void reset() {
+        in_use.fill(false);
+        next_rr = 0;
+    }
+
+    // Allocate the next free tag in round-robin order, or -1 if full.
+    // Pass reserve=false to pick a tag while driving valid and call mark_used() on handshake.
+    int alloc(bool reserve = true) {
+        for (size_t i = 0; i < N; ++i) {
+            size_t t = (next_rr + i) % N;
+            if (!in_use[t]) {
+                next_rr = (t + 1) % N;
+                if (reserve) in_use[t] = true;
+                return static_cast<int>(t);
+            }
+        }
+        return -1;
+    }
+
+    void mark_used(size_t tag) {
+        if (tag < N) in_use[tag] = true;
+    }
+
+    void free(size_t tag) {
+        if (tag < N) in_use[tag] = false;
+    }
+
+    bool is_used(size_t tag) const { return (tag < N) ? in_use[tag] : false; }
+
+    bool any_in_use() const {
+        for (bool b : in_use) {
+            if (b) return true;
+        }
+        return false;
+    }
+
+    size_t count_in_use() const {
+        size_t n = 0;
+        for (bool b : in_use) {
+            if (b) ++n;
+        }
+        return n;
+    }
+
+    size_t count_free() const { return N - count_in_use(); }
 };
 
 // ----------------------------------------------------------------------------

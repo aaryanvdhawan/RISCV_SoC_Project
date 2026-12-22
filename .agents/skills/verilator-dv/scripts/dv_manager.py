@@ -856,6 +856,20 @@ def load_coverage_db() -> dict:
     }
 
 
+def is_active_cpp_module(mod_name: str, stage: str) -> bool:
+    """Return True if the module currently has an active C++ Verilator testbench in verif/."""
+    return (VERIF_ROOT / stage / mod_name / f"{mod_name}_tb.cpp").exists()
+
+
+def retired_replacement_tier(mod_name: str) -> str:
+    """Identify the active verification tier that superseded a retired C++ unit testbench."""
+    if (VERIF_ROOT / "formal" / mod_name / f"{mod_name}.sby").exists():
+        return "Tier 1 Formal (`sby`)"
+    if (VERIF_ROOT / "cocotb" / f"test_{mod_name}.py").exists():
+        return "Tier 4 `cocotb`"
+    return "Archived"
+
+
 def render_readme_coverage(db: dict) -> bool:
     """Refresh the <!-- COVERAGE:START --> ... <!-- COVERAGE:END --> block in verif/README.md."""
     if not VERIF_README_PATH.exists():
@@ -870,6 +884,15 @@ def render_readme_coverage(db: dict) -> bool:
     updated = db.get("updated_at") or "never"
     mods = db.get("modules", {})
 
+    active_names = [
+        k for k in sorted(mods.keys(), key=lambda x: (mods[x].get("stage", ""), x))
+        if is_active_cpp_module(k, mods[k].get("stage", "Other"))
+    ]
+    retired_names = [
+        k for k in sorted(mods.keys(), key=lambda x: (mods[x].get("stage", ""), x))
+        if not is_active_cpp_module(k, mods[k].get("stage", "Other"))
+    ]
+
     lines = [
         start_tag,
         f"*Last Updated:* `{updated}` *(auto-updated by `dv_manager.py` from `verif/coverage_db.json`)*",
@@ -883,14 +906,14 @@ def render_readme_coverage(db: dict) -> bool:
         f"| **Total Sequences Verified** | `{totals.get('lifetime_sequences', 0):,}` |",
         f"| **Total Simulation Cycles** | `{totals.get('lifetime_cycles', 0):,}` |",
         "",
-        "### Per-Module Coverage & Event Counters",
+        f"### Active C++ Unit DV Coverage & Event Counters ({len(active_names)} Units)",
         "",
         "| Stage | Module | Latest Seeds | Latest Bins (Goal Met / Total) | Latest Seqs | Lifetime Seeds | Lifetime Seqs | Lifetime Cycles | Holes |",
         "| :--- | :--- | :---: | :---: | ---: | ---: | ---: | ---: | :---: |",
     ]
 
     holes_list = []
-    for mname in sorted(mods.keys(), key=lambda k: (mods[k].get("stage", ""), k)):
+    for mname in active_names:
         m = mods[mname]
         st = m.get("stage", "Other")
         lat = m.get("latest", {})
@@ -920,7 +943,26 @@ def render_readme_coverage(db: dict) -> bool:
             lines.append(f"| `{mname}` | `{bname}` | `{hits} / {goal}` |")
     else:
         lines.append("")
-        lines.append("> All defined event bins across all verified modules meet their target goals (`0` coverage holes).")
+        lines.append("> All defined event bins across all active C++ unit DV modules meet their target goals (`0` coverage holes).")
+
+    if retired_names:
+        lines.append("")
+        lines.append("<details>")
+        lines.append(f"<summary>Retired / Migrated C++ Unit Suites ({len(retired_names)} modules — historical lifetime totals preserved above)</summary>")
+        lines.append("")
+        lines.append("| Stage | Module | Superseded By | Lifetime Seeds | Lifetime Seqs | Lifetime Cycles |")
+        lines.append("| :--- | :--- | :--- | ---: | ---: | ---: |")
+        for mname in retired_names:
+            m = mods[mname]
+            st = m.get("stage", "Other")
+            life = m.get("lifetime", {})
+            lines.append(
+                f"| `{st}` | `{mname}` | {retired_replacement_tier(mname)} "
+                f"| `{life.get('seeds_run', 0):,}` | `{life.get('sequences', 0):,}` "
+                f"| `{life.get('cycles', 0):,}` |"
+            )
+        lines.append("")
+        lines.append("</details>")
 
     lines.append(end_tag)
     new_block = "\n".join(lines)
@@ -1564,6 +1606,9 @@ def cmd_coverage(args):
         return
 
     t = db.get("totals", {})
+    include_retired = getattr(args, "include_retired", False)
+    retired_skipped = 0
+    rows_printed = 0
     print("=" * 102)
     print(f" PROJECT-WIDE LIVE DV COVERAGE | Updated: {db.get('updated_at')}")
     print(f" Lifetime Totals: {t.get('lifetime_runs',0):,} runs | {t.get('lifetime_seeds',0):,} seeds | "
@@ -1573,6 +1618,10 @@ def cmd_coverage(args):
     print("-" * 102)
     for mname in sorted(mods.keys(), key=lambda k: (mods[k].get("stage", ""), k)):
         m = mods[mname]
+        st = m.get("stage", "Other")
+        if not include_retired and not is_active_cpp_module(mname, st):
+            retired_skipped += 1
+            continue
         lat = m.get("latest", {})
         life = m.get("lifetime", {})
         bt, bm = lat.get("bins_total", 0), lat.get("bins_goal_met", 0)
@@ -1581,10 +1630,15 @@ def cmd_coverage(args):
             continue
         pct = f"{bm}/{bt} ({100*bm//bt if bt else 0}%)"
         print(
-            f" {m.get('stage',''):<10} | {mname:<16} | {pct:<12} | {lat.get('sequences',0):>9,} "
+            f" {st:<10} | {mname:<16} | {pct:<12} | {lat.get('sequences',0):>9,} "
             f"| {life.get('seeds_run',0):>10,} | {life.get('sequences',0):>11,} | {holes:>5}"
         )
+        rows_printed += 1
+    if args.holes and rows_printed == 0:
+        print(" (0 coverage holes across all active C++ DV modules)")
     print("=" * 102)
+    if retired_skipped > 0:
+        print(f" ({retired_skipped} retired C++ suites migrated to Formal/cocotb excluded; pass --include-retired to view)")
 
 
 def main():
@@ -1637,6 +1691,7 @@ def main():
     p_cov = sub.add_parser("coverage", help="Display persistent live functional coverage & event counters")
     p_cov.add_argument("-m", "--module", default=None, help="Show per-bin event counters for a single module")
     p_cov.add_argument("--holes", action="store_true", help="Show only bins/modules with coverage holes")
+    p_cov.add_argument("--include-retired", action="store_true", help="Include retired C++ suites migrated to Formal/cocotb")
     p_cov.add_argument("--render-readme", action="store_true", help="Refresh the live coverage table in verif/README.md")
 
     args = parser.parse_args()

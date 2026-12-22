@@ -4,10 +4,12 @@
 //
 // Layered Architecture:
 //   1. L2_Cache_Generator  - Directed phases + corner/GIGO + seeded random stress
-//   2. L2_Cache_Driver     - Drives s_axi_* (with s_axi_arid), snoop_inval_*,
-//                            reset, and 32-bit DRAM responder (Axi4Slave32)
+//   2. L2_Cache_Driver     - Composes verif/common v3 Axi4Master64 (native
+//                            s_axi_arid & deterministic rready/bready stalls),
+//                            snoop_inval_*, reset, and Axi4Slave32 DRAM slave
 //   3. L2_Cache_InMonitor  - Passive pin-level observer (const VL2_Cache_dv*)
 //   4. L2_Cache_OutMonitor - Passive pin-level observer (const VL2_Cache_dv*)
+//                            using v3 Axi4StabilityMonitor (RID + AW burst)
 //   5. L2_Cache_Checker    - Spec-derived golden memory, AXI4 protocol/stability,
 //                            fair AR<->AW arbitration, dual-line burst & Stream
 //                            Buffer coherency, OBL prefetcher, & coverage
@@ -273,7 +275,8 @@ public:
             r1.dram_rd_fault = fault_code; r1.dram_rd_beat = fault_beat;
             r1.fault_addr = base + 0x10U; r1.fault_mask = ~0xFU;
             r1.expect_dram_arlen = 7; r1.expect_okay_resp = true; r1.neg_policy = dv::NegPolicy::DOC_ERROR;
-            r1.desc = "P5C dual-line 2nd-line fault (demand OKAY)"; q.push(r1);
+            r1.desc = (idx == 0) ? "P5C dual-line 2nd-line fault SLVERR (demand OKAY)"
+                                 : "P5C dual-line 2nd-line fault DECERR (demand OKAY)"; q.push(r1);
             // Verify demand line WAS allocated
             auto r1_hit = mk_rd(base + 0x10U, 1, 2); r1_hit.expect_hit_pulse = true; r1_hit.expect_no_dram_ar = true;
             r1_hit.desc = "P5C demand line cached"; q.push(r1_hit);
@@ -859,6 +862,20 @@ public:
 
         if (ok) {
             pass++;
+            if (exp.desc.find("SB hit") != std::string::npos) {
+                sb_hits_observed++;
+                cov.hit("dual/sb_hit_read");
+            }
+            if (exp.desc.find("2nd-line fault") != std::string::npos) {
+                cov.hit(exp.desc.find("DECERR") != std::string::npos
+                            ? "dual/second_line_decerr_isolated"
+                            : "dual/second_line_slverr_isolated");
+            }
+            if (exp.desc.find("demand fault suppresses SB") != std::string::npos) cov.hit("dual/demand_line_fault_drops_sb");
+            if (exp.desc.find("wr invalidated SB") != std::string::npos)          cov.hit("dual/sb_inval_on_write");
+            if (exp.desc.find("snoop invalidated SB") != std::string::npos)       cov.hit("dual/sb_inval_on_snoop");
+            if (exp.desc.find("dirty L2 tag wins over stale SB") != std::string::npos) cov.hit("dual/l2_tag_beats_sb");
+            if (exp.desc.find("vb_next_conflict suppresses dual burst") != std::string::npos) cov.hit("dual/vb_next_conflict_clamps");
             std::ostringstream ev;
             ev << "COMPLETE (" << lat << "c)";
             if (exp.neg_policy == dv::NegPolicy::PURE_GIGO) ev << " -> GIGO-SAFE -> PASS";
@@ -1001,12 +1018,6 @@ class L2_Cache_OutMonitor {
 public:
     Axi4StabilityMonitor m_mon, s_mon;
 
-    // Extra stability state for s_axi_rid & m_axi_aw{len,size,burst}
-    bool    prev_rvalid = false;
-    uint8_t prev_rid    = 0;
-    bool    prev_awvalid = false;
-    uint8_t prev_awlen = 0, prev_awsize = 0, prev_awburst = 0;
-
     // Active core transaction output accumulator
     bool     tx_active = false;
     L2_OutTx cur_out{};
@@ -1027,8 +1038,6 @@ public:
         if (initialized && chk.total > 0) chk.cov.hit("reset/mid_sim_recovery");
         m_mon.reset();
         s_mon.reset();
-        prev_rvalid  = false;
-        prev_awvalid = false;
         tx_active    = false;
         snoop_wait_idle = false;
         vb_aw_active = false;
@@ -1071,51 +1080,21 @@ public:
 
         uint64_t log_seq = tx_active ? cur_out.seq_id : 0;
 
-        // 1. AXI4 stability checks on DRAM master & Core slave outputs
+        // 1. AXI4 stability checks on DRAM master & Core slave outputs (v3 covers RID & AW burst natively)
+        uint8_t cur_s_rid = static_cast<uint8_t>(d->s_axi_rid & 3U);
         for (const auto& e : {
             m_mon.check_ar(d->m_axi_arvalid, d->m_axi_arready, d->m_axi_araddr, d->m_axi_arlen, d->m_axi_arsize, d->m_axi_arburst),
-            m_mon.check_aw(d->m_axi_awvalid, d->m_axi_awready, d->m_axi_awaddr),
+            m_mon.check_aw(d->m_axi_awvalid, d->m_axi_awready, d->m_axi_awaddr, d->m_axi_awlen, d->m_axi_awsize, d->m_axi_awburst),
             m_mon.check_w(d->m_axi_wvalid, d->m_axi_wready, d->m_axi_wdata, d->m_axi_wstrb, d->m_axi_wlast),
-            s_mon.check_r(d->s_axi_rvalid, d->s_axi_rready, d->s_axi_rdata, d->s_axi_rresp, d->s_axi_rlast),
+            s_mon.check_r(d->s_axi_rvalid, d->s_axi_rready, d->s_axi_rdata, d->s_axi_rresp, d->s_axi_rlast, cur_s_rid),
             s_mon.check_b(d->s_axi_bvalid, d->s_axi_bready, d->s_axi_bresp)
         }) {
             if (!e.empty()) chk.report_protocol_fail(cyc, log_seq, e);
         }
 
-        // s_axi_rid stability while rvalid && !rready
-        if (d->s_axi_rvalid) {
-            uint8_t rid = static_cast<uint8_t>(d->s_axi_rid & 3U);
-            if (prev_rvalid && rid != prev_rid) {
-                chk.report_protocol_fail(cyc, log_seq, "s_axi_rid changed while s_axi_rvalid waited for s_axi_rready");
-            }
-            if (!d->s_axi_rready) {
-                prev_rvalid = true;
-                prev_rid    = rid;
-                chk.cov.hit("read/rready_stall_alloc");
-            } else {
-                prev_rvalid = false;
-            }
-        } else {
-            prev_rvalid = false;
-        }
-
-        // Record bready backpressure coverage
-        if (d->s_axi_bvalid && !d->s_axi_bready) {
-            chk.cov.hit("write/bready_stall_overlap");
-        }
-
-        // m_axi_aw{len,size,burst} stability while awvalid && !awready
-        if (d->m_axi_awvalid) {
-            if (prev_awvalid && (d->m_axi_awlen != prev_awlen || d->m_axi_awsize != prev_awsize || d->m_axi_awburst != prev_awburst)) {
-                chk.report_protocol_fail(cyc, log_seq, "m_axi_aw{len,size,burst} changed while awvalid waited for awready");
-            }
-            prev_awvalid = !d->m_axi_awready;
-            prev_awlen   = static_cast<uint8_t>(d->m_axi_awlen);
-            prev_awsize  = static_cast<uint8_t>(d->m_axi_awsize);
-            prev_awburst = static_cast<uint8_t>(d->m_axi_awburst);
-        } else {
-            prev_awvalid = false;
-        }
+        // Record rready/bready backpressure coverage passively from DUT pins
+        if (d->s_axi_rvalid && !d->s_axi_rready) chk.cov.hit("read/rready_stall_alloc");
+        if (d->s_axi_bvalid && !d->s_axi_bready) chk.cov.hit("write/bready_stall_overlap");
 
         // 2. Performance pulse invariants
         if (d->perf_l2_hit_pulse && d->perf_l2_miss_pulse) {
@@ -1231,42 +1210,24 @@ public:
 };
 
 // ============================================================================
-// 5. Driver (Drives Core AXI4 Master + s_axi_arid + Snoop + Reset + DRAM Slave)
+// 5. Driver (Composes v3 Axi4Master64 + Axi4Slave32 — native ARID & stalls)
 // ============================================================================
 class L2_Cache_Driver {
 public:
     Axi4Master64 master;
     Axi4Slave32  dram;
-    uint8_t      active_arid      = 0;
-    int          rready_stall_rem = 0;
-    int          bready_stall_rem = 0;
 
     explicit L2_Cache_Driver(uint32_t seed)
         : master(seed), dram(seed, Axi4SparseMemory::hash_default_byte) {}
 
     void drive_cycle(VL2_Cache_dv* dut, bool in_rst, AxiMode dm) {
         master.drive_outputs(dut, in_rst);
-        if (in_rst) {
-            dut->s_axi_arid = 0;
-            dram.drive_reset_outputs(dut);
-            rready_stall_rem = 0;
-            bready_stall_rem = 0;
-        } else {
-            dut->s_axi_arid = (master.rd_st == Axi4Master64::RdSt::AR) ? active_arid : 0;
-            if (master.rd_st == Axi4Master64::RdSt::R && rready_stall_rem > 0) {
-                dut->s_axi_rready = 0;
-            }
-            if (master.wr_st == Axi4Master64::WrSt::B && bready_stall_rem > 0) {
-                dut->s_axi_bready = 0;
-            }
-            dram.drive_outputs(dut, dm);
-        }
+        if (in_rst) dram.drive_reset_outputs(dut);
+        else        dram.drive_outputs(dut, dm);
     }
 
     void step_before_posedge(const VL2_Cache_dv* dut, bool in_rst, AxiMode dm) {
         if (in_rst) return;
-        if (master.rd_st == Axi4Master64::RdSt::R && rready_stall_rem > 0) rready_stall_rem--;
-        if (master.wr_st == Axi4Master64::WrSt::B && bready_stall_rem > 0) bready_stall_rem--;
         master.step_before_posedge(dut);
         dram.step_before_posedge(dut, dm);
     }
@@ -1417,9 +1378,8 @@ int main(int argc, char** argv) {
 
             sim.dut->snoop_inval_valid = do_snoop ? 1 : 0;
             sim.dut->snoop_inval_addr  = st.snoop_addr;
-            drv.active_arid            = st.arid & 3U;
-            drv.master.start_read({st.addr, 0, 1, false});
-            drv.master.start_write({st.aw_addr, st.wdata, st.wstrb, 1, false, false});
+            drv.master.start_read({st.addr, 0, 1, false, static_cast<uint8_t>(st.arid & 3U), 0});
+            drv.master.start_write({st.aw_addr, st.wdata, st.wstrb, 1, false, false, 0, 0});
 
             bool snoop_done = !do_snoop;
             for (int g = 0; g < 400 && (drv.master.busy() || !snoop_done || out_mon.tx_active); ++g) {
@@ -1454,14 +1414,12 @@ int main(int argc, char** argv) {
         };
         pending_expect_valid = true;
 
-        drv.rready_stall_rem = st.force_rready_stall;
-        drv.bready_stall_rem = st.force_bready_stall;
-
         if (st.kind == L2_Stim::READ) {
-            drv.active_arid = st.arid & 3U;
-            drv.master.start_read({st.addr, st.arlen, 1, st.rand_bp});
+            drv.master.start_read({st.addr, st.arlen, 1, st.rand_bp,
+                                   static_cast<uint8_t>(st.arid & 3U), st.force_rready_stall});
         } else {
-            drv.master.start_write({st.addr, st.wdata, st.wstrb, 1, st.rand_bp, st.rand_bp});
+            drv.master.start_write({st.addr, st.wdata, st.wstrb, 1, st.rand_bp, st.rand_bp,
+                                    0, st.force_bready_stall});
         }
 
         int guard = 0;
@@ -1475,30 +1433,6 @@ int main(int argc, char** argv) {
             out_mon.tx_active = false;
         }
         pending_expect_valid = false;
-
-        // Directed coverage hits for specific Phase 5 scenarios
-        if (st.desc.find("SB hit") != std::string::npos) {
-            chk.sb_hits_observed++;
-            chk.cov.hit("dual/sb_hit_read");
-        }
-        if (st.desc.find("2nd-line fault") != std::string::npos) {
-            chk.cov.hit(st.dram_rd_fault == 2 ? "dual/second_line_slverr_isolated" : "dual/second_line_decerr_isolated");
-        }
-        if (st.desc.find("demand fault suppresses SB") != std::string::npos) {
-            chk.cov.hit("dual/demand_line_fault_drops_sb");
-        }
-        if (st.desc.find("wr invalidated SB") != std::string::npos) {
-            chk.cov.hit("dual/sb_inval_on_write");
-        }
-        if (st.desc.find("snoop invalidated SB") != std::string::npos) {
-            chk.cov.hit("dual/sb_inval_on_snoop");
-        }
-        if (st.desc.find("dirty L2 tag wins over stale SB") != std::string::npos) {
-            chk.cov.hit("dual/l2_tag_beats_sb");
-        }
-        if (st.desc.find("vb_next_conflict suppresses dual burst") != std::string::npos) {
-            chk.cov.hit("dual/vb_next_conflict_clamps");
-        }
     }
 
     // Drain any in-flight Victim Buffer writeback before exit so every dirty eviction is checked

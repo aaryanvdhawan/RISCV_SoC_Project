@@ -32,13 +32,13 @@ Generators should inject malformed, illegal, or out-of-spec inputs from a weight
 
 ### Shared `verif/common/` Header Library (Reuse-First — Prioritize Completeness Over Boilerplate)
 `dv_manager.py` compiles every testbench with `-std=c++17 -O2 -I verif/common`. Always compose these header-only utilities instead of hand-rolling per-module AXI4 FSMs, random generators, or trace formatting — there is no rigid line-count cap, so prioritize thorough, complete verification of every documented feature and corner case while avoiding duplicated infrastructure:
-- `dv_harness.hpp` — `DvCliOptions`, `parse_dv_cli`, `SimContext<VDut>`, `print_dv_summary`, `fmt_hex32`/`64`/`seq_id`.
+- `dv_harness.hpp` — `DvCliOptions`, `parse_dv_cli`, `SimContext<VDut>`, `TagPool<N>` (round-robin OOO tag/ID allocator), `print_dv_summary`, `fmt_hex32`/`64`/`seq_id`.
 - `trace_logger.hpp` — `CycleTraceLogger` (cycle-collapsed `.trace` writer; zero I/O when disabled or `/dev/null`).
 - `dv_monitor.hpp` — Passive `const VDut*` monitors: `GenericHandshakeMonitor<VDut, InTx, OutTx, PinAdapter>` and `SingleCycleMonitor<VDut, InTx, OutTx, PinAdapter>`.
 - `dv_rand.hpp` — `DvRng`, `WeightedPicker<T>`, `NegPolicy`, `INT32_CORNERS`, `FP32_CORNERS`, `FP64_CORNERS`.
 - `dv_coverage.hpp` — `CoverageCollector` (black-box functional coverage event bins + `--cov-out` JSON export).
 - `fp_types.hpp` & `fp_golden.hpp` — RV32FD `FPU_Ctrl`/`FPU_RM`, `pack_fp_data_t`/`unpack_fp_data_t`, `golden_round_unit`, `golden_acu_op`, `golden_fma_op`, `golden_div_op`, `golden_fpu_top`.
-- `axi4_dv.hpp` (v2) — `apply_wstrb32`/`64`, `Axi4WaitProfile`, `FaultRule`, `Axi4SparseMemory`, fault-injecting `Axi4ReadSlave32`/`Axi4Slave32`/`Axi4Slave64`, `Axi4Master32`/`Axi4Master64` BFMs, and `Axi4StabilityMonitor` (`AR`/`AW`/`W`/`R`/`B`).
+- `axi4_dv.hpp` (v3) — `apply_wstrb32`/`64`, `Axi4WaitProfile`, `RdSchedMode`, `FaultRule`, `Axi4SparseMemory`, shared `Axi4WriteChannel`, fault-injecting `Axi4ReadSlave32`/`Axi4Slave32`/`Axi4Slave64`, multi-ID out-of-order & beat-interleaving `Axi4OooSlave64` (`IN_ORDER`, `REVERSE_OOO`, `BEAT_INTERLEAVED`, `RAND_OOO_BP`, `hold_r_beats`), multi-ID pipelined `Axi4Master32`/`Axi4Master64` BFMs (`id`, `queue_read()`, `pop_completed_read()`, `force_rready_stall`/`force_bready_stall`), and `Axi4StabilityMonitor` (`AR`+`arid`, `AW`+`len`/`size`/`burst`/`awid`, `W`, `R`+`rid`, `B`+`bid`).
 
 ### C. Driver (`<Module>_Driver`)
 - Pops the next transaction from the Generator when the DUT is ready to accept a new command (e.g., not in reset and not stalling/busy).

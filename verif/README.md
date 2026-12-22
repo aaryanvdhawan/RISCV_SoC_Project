@@ -24,19 +24,19 @@ Every unit testbench (`verif/<Stage>/<Module>/<Module>_tb.cpp`) follows a decoup
 
 ---
 
-## 2. Shared C++17 DV Library (`verif/common/`)
+## 2. Shared C++17 DV Library (`verif/common/` v3)
 
 `dv_manager.py` compiles all testbenches with `-std=c++17 -O2 -I verif/common`:
 
 | Header | Purpose |
 | :--- | :--- |
-| `dv_harness.hpp` | `parse_dv_cli` (`--seed`, `--len`, `--trace`/`--vcd`, `--trace-file`, `--cov-out`), RAII `SimContext<VDut>`, `print_dv_summary`, hex/SeqID formatters |
+| `dv_harness.hpp` | `parse_dv_cli` (`--seed`, `--len`, `--trace`/`--vcd`, `--trace-file`, `--cov-out`), RAII `SimContext<VDut>`, `TagPool<N>` (round-robin OOO tag/ID allocator), `print_dv_summary`, hex/SeqID formatters |
 | `trace_logger.hpp` | `CycleTraceLogger` — aligned, cycle-collapsed `.trace` writer (`RESET`/`IDLE`/`STALL` collapsing, zero I/O when disabled) |
 | `dv_monitor.hpp` | Passive `const VDut*` monitors: `GenericHandshakeMonitor` (multi-cycle/stalling) & `SingleCycleMonitor` (1-cycle non-stalling) |
 | `dv_rand.hpp` | `DvRng` (`pick_test_length`), `WeightedPicker<T>`, `NegPolicy`, and `INT32_CORNERS` / `FP32_CORNERS` / `FP64_CORNERS` pools |
 | `dv_coverage.hpp` | `CoverageCollector` — black-box functional coverage & event counter bins with goal thresholds and per-seed JSON export |
 | `fp_types.hpp` & `fp_golden.hpp` | Unified RV32FD types, 70-bit `fp_data_t` (`VlWide<3>`) packing, `UInt256`, `golden_round_unit`, `golden_acu_op`, `golden_fma_op`, `golden_div_op`, `golden_fpu_top` |
-| `axi4_dv.hpp` | `Axi4WaitProfile`, `Axi4SparseMemory` (32b/64b + `.hex`/`.bin` loader), `Axi4Master32`/`Axi4Master64` BFMs, fault-injecting `Axi4ReadSlave32`/`Axi4Slave32`/`Axi4Slave64`, `apply_wstrb32`/`apply_wstrb64`, and `Axi4StabilityMonitor` |
+| `axi4_dv.hpp` (v3) | `Axi4WaitProfile`, `RdSchedMode`, `FaultRule`, `Axi4SparseMemory` (32b/64b + `.hex`/`.bin` loader), shared `Axi4WriteChannel`, multi-ID pipelined `Axi4Master32`/`Axi4Master64` BFMs (`id`, `queue_read()`, deterministic `rready`/`bready` stalls), fault-injecting `Axi4ReadSlave32`/`Axi4Slave32`/`Axi4Slave64` + multi-ID out-of-order/beat-interleaving `Axi4OooSlave64`, `apply_wstrb32`/`apply_wstrb64`, and `Axi4StabilityMonitor` (`AR`+`arid`, `AW`+`len`/`size`/`burst`/`awid`, `W`, `R`+`rid`, `B`+`bid`) |
 
 ---
 
@@ -45,8 +45,8 @@ Every unit testbench (`verif/<Stage>/<Module>/<Module>_tb.cpp`) follows a decoup
 | Tier | Runner / Location | Verified Modules & Capabilities |
 | :--- | :--- | :--- |
 | **Tier 1: Formal (`sby` + `z3`/`bitwuzla`)** | `./flow.py sby` (`verif/formal/<Module>/`) | **13 suites:** `AXI_Interconnect`, `PLIC_AXI`, `GPIO_AXI`, `CLINT_AXI`, `Timer_AXI`, `CSR_File`, `TLB`, `FetchBuffer`, `BranchPredictor`, `RenameUnit`, `ROB`, `IssueQueue`, `LSQ` (exhaustive `bmc` + `prove` + `cover`; runs locally outside sandbox) |
-| **Tier 2: System Sim + ISS Co-Sim** | `./flow.py sys-sim --cosim` (`verif/System/`) | Full `RISCV_SoC_Top` 4-wide RVFI (`RVFI_NRET = 4`) lockstep verification against `rv32_iss.hpp` (`RV32IMFD` + `Sv32` PTW + volatile MMIO/CSR & async IRQ sync): **36/36 PASS** on `tests/isa/01`–`12_ooo_hazards.S` (`fast`/`slow_wr`/`rand_bp`) + **10/10 PASS** (`>= 51,000` retired insns) via `tests/gen_random_rv32.py` |
-| **Tier 3: Lean Unit C++ DV** | `dv_manager.py` (`verif/<Stage>/<Module>/`) | **13 units** (10-seed PASS): `ACU_Core`, `DIV_SQRT_Core`, `FMA_Core`, `FPU`, `RV32M`, `INT_ExecCluster`, `FP_ExecCluster`, `PRF_INT`, `PRF_FP`, `L1I_Cache`, `L1D_Cache_64`, `L2_Cache`, `Sv32_PTW` |
+| **Tier 2: System Sim + ISS Co-Sim** | `./flow.py sys-sim --cosim` (`verif/System/`) | Full `RISCV_SoC_Top` 4-wide RVFI (`RVFI_NRET = 4`) lockstep verification against `rv32_iss.hpp` (`RV32IMFD` + `Sv32` PTW + volatile MMIO/CSR & async IRQ sync): **39/39 PASS** on `tests/isa/01`–`13_perf_kernels.S` (`fast`/`slow_wr`/`rand_bp`) + **10/10 PASS** (`>= 51,000` retired insns) via `tests/gen_random_rv32.py` |
+| **Tier 3: Lean Unit C++ DV** | `dv_manager.py` (`verif/<Stage>/<Module>/`) | **13 active units** (10-seed PASS, built on `verif/common/` v3): `ACU_Core`, `DIV_SQRT_Core`, `FMA_Core`, `FPU`, `RV32M`, `INT_ExecCluster`, `FP_ExecCluster`, `PRF_INT`, `PRF_FP`, `L1I_Cache`, `L1D_Cache_64`, `L2_Cache`, `Sv32_PTW` |
 | **Tier 4: Python `cocotb`** | `./flow.py cocotb` (`verif/cocotb/`) | **2 suites:** `UART_AXI` (6/6) and `SPI_AXI` (5/5) via Verilator + `cocotbext-axi` + per-cycle `Axi4ProtocolMonitor` (auto-uses git-ignored `.venv-cocotb/`) |
 
 ---
@@ -58,23 +58,23 @@ All commands are run from the repository root (`./flow.py` automatically sources
 ### Tier 1 — Formal Verification (`./flow.py sby`, run locally outside sandbox)
 
 ```bash
-# Run all 7 SymbiYosys formal suites (bmc + prove + cover)
+# Run all 13 SymbiYosys formal suites (bmc + prove + cover)
 ./flow.py sby
 
 # Run specific formal suite(s)
-./flow.py sby CSR_File TLB
+./flow.py sby CSR_File TLB IssueQueue LSQ
 ```
 
 ### Tier 2 — System Simulation & Differential ISS Co-Simulation (`./flow.py sys-sim`)
 
 ```bash
-# Run all 11 modular RV32IMFD+Sv32 assembly tests (tests/isa/*.S) in fast AXI4 mode
+# Run all 13 modular RV32IMFD+Sv32 assembly tests (tests/isa/*.S) in fast AXI4 mode
 ./flow.py sys-sim
 
-# Run all 11 tests across all 3 AXI4 wait-state profiles (33 runs: fast, slow_wr, rand_bp)
+# Run all 13 tests across all 3 AXI4 wait-state profiles (39 runs: fast, slow_wr, rand_bp)
 ./flow.py sys-sim --all-modes
 
-# Run all 33 runs with lockstep RVFI <-> RV32IMFD+Sv32 ISS differential co-simulation
+# Run all 39 runs with lockstep RVFI <-> RV32IMFD+Sv32 ISS differential co-simulation
 ./flow.py sys-sim --cosim --all-modes
 
 # Generate and run 10 seeded random RV32IMFD programs (>= 50,000 retired instructions) under ISS co-sim
@@ -96,13 +96,14 @@ python3 .agents/skills/verilator-dv/scripts/dv_manager.py list
 # Run a single module (single seed with VCD + cycle trace)
 python3 .agents/skills/verilator-dv/scripts/dv_manager.py run L2_Cache --seed 0x20261114 --trace --io-trace
 
-# Run 10-seed parallel regression across all 9 verified units (auto-updates coverage_db.json & this README)
+# Run 10-seed parallel regression across all 13 active units (auto-updates coverage_db.json & this README)
 python3 .agents/skills/verilator-dv/scripts/dv_manager.py regress --all --num-seeds 10 --vcd-on-fail
 
 # Inspect live project-wide coverage summary, per-module counters, or coverage holes
 python3 .agents/skills/verilator-dv/scripts/dv_manager.py coverage
 python3 .agents/skills/verilator-dv/scripts/dv_manager.py coverage --module L1D_Cache_64
 python3 .agents/skills/verilator-dv/scripts/dv_manager.py coverage --holes
+python3 .agents/skills/verilator-dv/scripts/dv_manager.py coverage --include-retired
 ```
 
 ### Tier 4 — Python `cocotb` Peripheral Suites (`./flow.py cocotb`)
@@ -125,7 +126,7 @@ python3 .agents/skills/verilator-dv/scripts/dv_manager.py coverage --holes
 # 1. RTL lint (zero errors; verifies synthesis port list without -DSIMULATION)
 ./flow.py verilator lint
 
-# 2. Tier 2: Lockstep ISS co-sim on all 12 ISA tests (36 runs) + 10 random RV32IMFD programs
+# 2. Tier 2: Lockstep ISS co-sim on all 13 ISA tests (39 runs) + 10 random RV32IMFD programs
 ./flow.py sys-sim --cosim --all-modes
 ./flow.py sys-sim --cosim --random 10 --max-cycles 200000
 
@@ -146,50 +147,54 @@ python3 .agents/skills/verilator-dv/scripts/dv_manager.py regress --all --num-se
 Every `dv_manager.py run` and `regress` merges per-seed event counters into **`verif/coverage_db.json`** and automatically refreshes the tables below. Both **Latest Run** (for immediate coverage-hole detection) and **Lifetime Cumulative** counts (persistent across the project) are tracked.
 
 <!-- COVERAGE:START -->
-*Last Updated:* `2026-12-22 00:28:42 UTC` *(auto-updated by `dv_manager.py` from `verif/coverage_db.json`)*
+*Last Updated:* `2026-12-22 22:49:01 UTC` *(auto-updated by `dv_manager.py` from `verif/coverage_db.json`)*
 
 ### Project-Wide Lifetime Totals
 
 | Metric | Cumulative Lifetime Count |
 | :--- | ---: |
-| **Total Regression Runs** | `184` |
-| **Total Seeds Executed** | `1,614` |
-| **Total Sequences Verified** | `940,820` |
-| **Total Simulation Cycles** | `8,647,685` |
+| **Total Regression Runs** | `200` |
+| **Total Seeds Executed** | `1,774` |
+| **Total Sequences Verified** | `1,053,577` |
+| **Total Simulation Cycles** | `9,234,673` |
 
-### Per-Module Coverage & Event Counters
+### Active C++ Unit DV Coverage & Event Counters (13 Units)
 
 | Stage | Module | Latest Seeds | Latest Bins (Goal Met / Total) | Latest Seqs | Lifetime Seeds | Lifetime Seqs | Lifetime Cycles | Holes |
 | :--- | :--- | :---: | :---: | ---: | ---: | ---: | ---: | :---: |
-| `Commit` | **`ROB`** | `10/10` | `59/59` (100%) | `18,500` | `20` | `36,185` | `36,552` | ✅ `0` |
-| `Execute` | **`ACU_Core`** | `10/10` | `20/20` (100%) | `14,448` | `70` | `100,718` | `263,987` | ✅ `0` |
-| `Execute` | **`DIV_SQRT_Core`** | `10/10` | `17/17` (100%) | `5,614` | `70` | `39,860` | `613,360` | ✅ `0` |
-| `Execute` | **`FMA_Core`** | `10/10` | `19/19` (100%) | `8,221` | `70` | `55,465` | `281,190` | ✅ `0` |
-| `Execute` | **`FPU`** | `10/10` | `12/12` (100%) | `3,085` | `70` | `21,730` | `188,024` | ✅ `0` |
-| `Execute` | **`FP_ExecCluster`** | `10/10` | `118/118` (100%) | `7,618` | `84` | `59,546` | `128,105` | ✅ `0` |
-| `Execute` | **`INT_ExecCluster`** | `10/10` | `63/63` (100%) | `7,382` | `70` | `51,122` | `81,974` | ✅ `0` |
-| `Execute` | **`PRF_FP`** | `10/10` | `42/42` (100%) | `7,500` | `50` | `39,413` | `40,465` | ✅ `0` |
-| `Execute` | **`PRF_INT`** | `10/10` | `154/154` (100%) | `7,368` | `70` | `50,063` | `51,802` | ✅ `0` |
-| `Execute` | **`RV32M`** | `10/10` | `11/11` (100%) | `5,832` | `71` | `41,602` | `279,767` | ✅ `0` |
-| `Fetch` | **`BranchPredictor`** | `10/10` | `58/58` (100%) | `12,395` | `20` | `24,961` | `25,990` | ✅ `0` |
-| `Fetch` | **`FetchBuffer`** | `1/1` | `67/67` (100%) | `1,398` | `11` | `15,644` | `15,677` | ✅ `0` |
-| `Fetch` | **`L1I_Cache`** | `10/10` | `19/19` (100%) | `3,436` | `204` | `62,246` | `434,948` | ✅ `0` |
-| `Issue` | **`IssueQueue`** | `10/10` | `66/66` (100%) | `8,221` | `20` | `16,429` | `16,652` | ✅ `0` |
-| `Memory` | **`L1D_Cache_64`** | `10/10` | `53/53` (100%) | `8,515` | `281` | `142,843` | `1,077,469` | ✅ `0` |
-| `Memory` | **`L2_Cache`** | `10/10` | `41/41` (100%) | `4,873` | `114` | `38,507` | `421,630` | ✅ `0` |
-| `Memory` | **`Sv32_PTW`** | `10/10` | `19/19` (100%) | `2,053` | `71` | `14,398` | `140,579` | ✅ `0` |
-| `Memory` | **`TLB`** | `10/10` | `29/29` (100%) | `9,539` | `31` | `31,462` | `32,528` | ✅ `0` |
-| `Rename` | **`RenameUnit`** | `10/10` | `36/36` (100%) | `5,962` | `20` | `11,114` | `11,194` | ✅ `0` |
-| `Top_Level` | **`CLINT_AXI`** | `10/10` | `6/6` (100%) | `3,160` | `31` | `13,445` | `24,795` | ✅ `0` |
-| `Top_Level` | **`CSR_File`** | `10/10` | `30/30` (100%) | `8,956` | `21` | `18,968` | `19,635` | ✅ `0` |
-| `Top_Level` | **`PLIC_AXI`** | `10/10` | `15/16` (94%) | `2,097` | `21` | `4,440` | `15,138` | ⚠️ `1` |
-| `Top_Level` | **`SPI_AXI`** | `10/10` | `39/39` (100%) | `4,556` | `40` | `18,141` | `4,276,429` | ✅ `0` |
-| `Top_Level` | **`Timer_AXI`** | `10/10` | `36/36` (100%) | `4,736` | `32` | `15,411` | `51,083` | ✅ `0` |
-| `Top_Level` | **`UART_AXI`** | `10/10` | `36/36` (100%) | `3,261` | `52` | `17,107` | `118,712` | ✅ `0` |
+| `Execute` | **`ACU_Core`** | `10/10` | `20/20` (100%) | `14,474` | `90` | `129,595` | `339,759` | ✅ `0` |
+| `Execute` | **`DIV_SQRT_Core`** | `10/10` | `17/17` (100%) | `5,836` | `80` | `45,696` | `703,697` | ✅ `0` |
+| `Execute` | **`FMA_Core`** | `10/10` | `19/19` (100%) | `8,202` | `80` | `63,667` | `322,874` | ✅ `0` |
+| `Execute` | **`FPU`** | `10/10` | `12/12` (100%) | `3,295` | `80` | `25,025` | `216,442` | ✅ `0` |
+| `Execute` | **`FP_ExecCluster`** | `10/10` | `118/118` (100%) | `6,911` | `94` | `66,457` | `143,493` | ✅ `0` |
+| `Execute` | **`INT_ExecCluster`** | `10/10` | `63/63` (100%) | `6,802` | `80` | `57,924` | `93,423` | ✅ `0` |
+| `Execute` | **`PRF_FP`** | `10/10` | `42/42` (100%) | `7,729` | `60` | `47,142` | `48,420` | ✅ `0` |
+| `Execute` | **`PRF_INT`** | `10/10` | `154/154` (100%) | `7,734` | `80` | `57,797` | `59,818` | ✅ `0` |
+| `Execute` | **`RV32M`** | `10/10` | `11/11` (100%) | `5,890` | `81` | `47,492` | `320,241` | ✅ `0` |
+| `Fetch` | **`L1I_Cache`** | `10/10` | `19/19` (100%) | `3,411` | `214` | `65,657` | `458,298` | ✅ `0` |
+| `Memory` | **`L1D_Cache_64`** | `10/10` | `53/53` (100%) | `8,141` | `301` | `159,406` | `1,208,584` | ✅ `0` |
+| `Memory` | **`L2_Cache`** | `10/10` | `41/41` (100%) | `4,758` | `134` | `48,195` | `518,961` | ✅ `0` |
+| `Memory` | **`Sv32_PTW`** | `10/10` | `19/19` (100%) | `1,819` | `81` | `16,217` | `156,278` | ✅ `0` |
 
-#### Active Coverage Holes (Latest Run Below Goal)
+> All defined event bins across all active C++ unit DV modules meet their target goals (`0` coverage holes).
 
-| Module | Event Bin | Hits / Goal |
-| :--- | :--- | :---: |
-| `PLIC_AXI` | `reset/mid_flight` | `0 / 1` |
+<details>
+<summary>Retired / Migrated C++ Unit Suites (12 modules — historical lifetime totals preserved above)</summary>
+
+| Stage | Module | Superseded By | Lifetime Seeds | Lifetime Seqs | Lifetime Cycles |
+| :--- | :--- | :--- | ---: | ---: | ---: |
+| `Commit` | `ROB` | Tier 1 Formal (`sby`) | `20` | `36,185` | `36,552` |
+| `Fetch` | `BranchPredictor` | Tier 1 Formal (`sby`) | `20` | `24,961` | `25,990` |
+| `Fetch` | `FetchBuffer` | Tier 1 Formal (`sby`) | `11` | `15,644` | `15,677` |
+| `Issue` | `IssueQueue` | Tier 1 Formal (`sby`) | `20` | `16,429` | `16,652` |
+| `Memory` | `TLB` | Tier 1 Formal (`sby`) | `31` | `31,462` | `32,528` |
+| `Rename` | `RenameUnit` | Tier 1 Formal (`sby`) | `20` | `11,114` | `11,194` |
+| `Top_Level` | `CLINT_AXI` | Tier 1 Formal (`sby`) | `31` | `13,445` | `24,795` |
+| `Top_Level` | `CSR_File` | Tier 1 Formal (`sby`) | `21` | `18,968` | `19,635` |
+| `Top_Level` | `PLIC_AXI` | Tier 1 Formal (`sby`) | `21` | `4,440` | `15,138` |
+| `Top_Level` | `SPI_AXI` | Tier 4 `cocotb` | `40` | `18,141` | `4,276,429` |
+| `Top_Level` | `Timer_AXI` | Tier 1 Formal (`sby`) | `32` | `15,411` | `51,083` |
+| `Top_Level` | `UART_AXI` | Tier 4 `cocotb` | `52` | `17,107` | `118,712` |
+
+</details>
 <!-- COVERAGE:END -->

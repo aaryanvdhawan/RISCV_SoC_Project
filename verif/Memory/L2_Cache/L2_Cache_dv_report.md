@@ -6,11 +6,11 @@
 | :--- | :--- |
 | **Target Module** | `L2_Cache` (`Memory`) |
 | **Specification Sources** | `docs/rtl_docs_db/Memory/L2_Cache.json`, `docs/RTL_Documentation.pdf` |
-| **Testbench Source** | `verif/Memory/L2_Cache/L2_Cache_tb.cpp` |
+| **Testbench Source** | `verif/Memory/L2_Cache/L2_Cache_tb.cpp` (refactored on `verif/common/` v3, 1,461 lines) |
 | **Cycle-Collapsed I/O Trace** | `verif/Memory/L2_Cache/L2_Cache.trace` |
 | **Multi-Seed Regression Summary** | `verif/Memory/L2_Cache/build/regress/summary.json` |
 | **Coverage Database** | `verif/coverage_db.json` |
-| **Overall Status** | **PASS (10/10 seeds, 4,928/4,928 sequences, 0 failures, 41/41 coverage bins)** |
+| **Overall Status** | **PASS (10/10 seeds, 4,758/4,758 sequences, 0 failures, 41/41 coverage bins)** |
 
 ---
 
@@ -19,8 +19,8 @@
 The testbench (`verif/Memory/L2_Cache/L2_Cache_tb.cpp`) is derived strictly from the documented specification in `docs/rtl_docs_db/Memory/L2_Cache.json` without inspecting any RTL source files:
 
 1. **Generator (`L2_Cache_Generator`)**: Produces 9 directed verification phases covering every documented FSM state, datapath feature, microarchitectural optimization, boundary clamp, negative error path (`DOC_ERROR`), and malformed/corner input (`PURE_GIGO`), followed by a seeded constrained-random stress phase (`160–260` transactions per seed mixing sequential streams, hot-set thrashing, simultaneous `AR + AW` contention, snoops, idle OBL windows, faults across beats `0..7`, and zero-strobe GIGO) plus a final hot-set integrity readback sweep.
-2. **Driver (`L2_Cache_Driver`)**: Composes `dv::axi4::Axi4Master64` (plus 2-bit `s_axi_arid` driving and deterministic `s_axi_rready`/`s_axi_bready` hold-off stalls), Phase 5 snoop invalidation (`snoop_inval_*`), synchronous active-high `reset`, and a 32-bit DRAM responder (`dv::axi4::Axi4Slave32`) supporting `AXI_FAST`, `AXI_SLOW_WR`, and `AXI_RAND_BP` wait-state profiles plus line-scoped per-beat DRAM refill fault injection (`SLVERR`/`DECERR` on beats `0..7`).
-3. **Passive Pin Monitors (`L2_Cache_InMonitor`, `L2_Cache_OutMonitor`)**: Strictly decoupled observers taking only `const VL2_Cache_dv* dut`. They reconstruct `L2_InTx`/`L2_OutTx` transactions with monotonic `seq_id` from physical pin handshakes, enforce AMBA AXI4 Section A3.2.1 channel stability across `m_axi_*` (`AR`, `AW`, `W`) and `s_axi_*` (`R` including `s_axi_rid`, `B`), verify 16-byte alignment and burst attributes (`m_axi_arlen` in `{3, 7}` with 4 KB page-boundary check on dual bursts, `m_axi_awlen == 3`, `m_axi_arsize/awsize == 2`, `m_axi_arburst/awburst == 1`, `m_axi_wstrb == 4'hF`), enforce `S_IDLE` priority and fair `AR <-> AW` alternation (`last_was_ar_q`), and emit a cycle-collapsed aligned trace to `verif/Memory/L2_Cache/L2_Cache.trace`.
+2. **Driver (`L2_Cache_Driver`)**: Composes `verif/common/` v3 `dv::axi4::Axi4Master64` (native `s_axi_arid` driving and deterministic `s_axi_rready`/`s_axi_bready` hold-off stalls), Phase 5 snoop invalidation (`snoop_inval_*`), synchronous active-high `reset`, and a 32-bit DRAM responder (`dv::axi4::Axi4Slave32`) supporting `AXI_FAST`, `AXI_SLOW_WR`, and `AXI_RAND_BP` wait-state profiles plus line-scoped per-beat DRAM refill fault injection (`SLVERR`/`DECERR` on beats `0..7`).
+3. **Passive Pin Monitors (`L2_Cache_InMonitor`, `L2_Cache_OutMonitor`)**: Strictly decoupled observers taking only `const VL2_Cache_dv* dut`. They reconstruct `L2_InTx`/`L2_OutTx` transactions with monotonic `seq_id` from physical pin handshakes, enforce AMBA AXI4 Section A3.2.1 channel stability natively via `Axi4StabilityMonitor` v3 across `m_axi_*` (`AR`, `AW` including `awlen`/`awsize`/`awburst`, `W`) and `s_axi_*` (`R` including `s_axi_rid`, `B`), verify 16-byte alignment and burst attributes (`m_axi_arlen` in `{3, 7}` with 4 KB page-boundary check on dual bursts, `m_axi_awlen == 3`, `m_axi_arsize/awsize == 2`, `m_axi_arburst/awburst == 1`, `m_axi_wstrb == 4'hF`), enforce `S_IDLE` priority and fair `AR <-> AW` alternation (`last_was_ar_q`), and emit a cycle-collapsed aligned trace to `verif/Memory/L2_Cache/L2_Cache.trace`.
 4. **Checker / Scoreboard (`L2_Cache_Checker`)**: Maintains an independent byte-addressed architectural golden memory (`gold_mem`, decoupled from the DRAM slave's backing `dram.mem`) and verifies:
    - Exact 64-bit read data on every beat (1-beat Bank 0/1, 2-beat normal & wrap `(req_word_off ^ r_beat_cnt)`) and exact 2-bit `s_axi_rid == s_axi_arid` echo on every `R` beat.
    - Exact 128-bit dirty Victim Buffer writeback data against `gold_mem` on every `m_axi_aw/w/b` eviction.
@@ -52,29 +52,29 @@ All **41/41** black-box functional coverage bins met their goals across the 10-s
 
 Command executed:
 ```bash
-python3 .agents/skills/verilator-dv/scripts/dv_manager.py run L2_Cache --num-seeds 10 --vcd-on-fail
+python3 .agents/skills/verilator-dv/scripts/dv_manager.py regress --all --num-seeds 10 --vcd-on-fail
 ```
 
 | Seed | Sequences Verified | Passed | Failed | Cycles | Runtime | Status |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `0xA288B503` | 476 | 476 | 0 | 4,673 | 0.03s | **PASS** |
-| `0x55684514` | 426 | 426 | 0 | 4,294 | 0.03s | **PASS** |
-| `0xA380DE0F` | 457 | 457 | 0 | 4,627 | 0.02s | **PASS** |
-| `0x4ECEA884` | 432 | 432 | 0 | 4,354 | 0.02s | **PASS** |
-| `0x358001D5` | 558 | 558 | 0 | 5,572 | 0.02s | **PASS** |
-| `0x363F7AEE` | 511 | 511 | 0 | 5,150 | 0.02s | **PASS** |
-| `0x83374465` | 457 | 457 | 0 | 4,587 | 0.03s | **PASS** |
-| `0xFA25543A` | 528 | 528 | 0 | 5,266 | 0.03s | **PASS** |
-| `0xEDD77A56` | 536 | 536 | 0 | 5,380 | 0.02s | **PASS** |
-| `0xD9843CF1` | 547 | 547 | 0 | 5,506 | 0.03s | **PASS** |
-| **Total (10/10 Seeds)** | **4,928** | **4,928** | **0** | **49,409** | **5.56s wall** | **PASS** |
+| `0x15271E9F` | 451 | 451 | 0 | 4,538 | 0.03s | **PASS** |
+| `0x57DF2DB3` | 522 | 522 | 0 | 5,062 | 0.03s | **PASS** |
+| `0x89969188` | 475 | 475 | 0 | 4,705 | 0.03s | **PASS** |
+| `0x61BC886D` | 478 | 478 | 0 | 4,801 | 0.02s | **PASS** |
+| `0x1B5905B4` | 514 | 514 | 0 | 5,208 | 0.02s | **PASS** |
+| `0x34E83BD7` | 486 | 486 | 0 | 4,786 | 0.03s | **PASS** |
+| `0x2B7DBCBD` | 458 | 458 | 0 | 4,619 | 0.03s | **PASS** |
+| `0x58AC8E0D` | 419 | 419 | 0 | 4,276 | 0.03s | **PASS** |
+| `0xBDB14198` | 465 | 465 | 0 | 4,726 | 0.03s | **PASS** |
+| `0x8B0369DD` | 490 | 490 | 0 | 5,016 | 0.03s | **PASS** |
+| **Total (10/10 Seeds)** | **4,758** | **4,758** | **0** | **47,737** | **0.34s wall** | **PASS** |
 
-Representative single-seed trace (`0xA288B503`, `verif/Memory/L2_Cache/L2_Cache.trace`):
-- Total Simulation Cycles: `4,673`
-- Sequences Verified: `476` (`476` Passed, `0` Failed)
-- Victim Buffer Writebacks Verified: `53`
-- Dual-Line DRAM Bursts (`m_axi_arlen == 7`): `76`
-- OBL Prefetch Allocations Verified: `5`
+Representative seed (`0x15271E9F`):
+- Total Simulation Cycles: `4,538`
+- Sequences Verified: `451` (`451` Passed, `0` Failed)
+- Victim Buffer Writebacks Verified: `64`
+- Dual-Line DRAM Bursts (`m_axi_arlen == 7`): `71`
+- OBL Prefetch Allocations Verified: `3`
 - AXI4 Protocol Errors: `0`
 - Functional Coverage: `41/41` bins goal-met
 
@@ -82,4 +82,4 @@ Representative single-seed trace (`0xA288B503`, `verif/Memory/L2_Cache/L2_Cache.
 
 ## 5. Black-Box DV Findings
 
-No black-box functional, timing, coherency, or AXI4 protocol discrepancies were found. `L2_Cache` conforms to `docs/rtl_docs_db/Memory/L2_Cache.json` across all 10 randomized seeds (4,928 verified sequences, 41/41 coverage bins goal-met).
+No black-box functional, timing, coherency, or AXI4 protocol discrepancies were found. `L2_Cache` conforms to `docs/rtl_docs_db/Memory/L2_Cache.json` across all 10 randomized seeds (4,758 verified sequences, 41/41 coverage bins goal-met).
