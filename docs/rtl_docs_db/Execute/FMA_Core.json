@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Execute",
   "source_file": "rtl/Execute/FMA_Core.sv",
-  "file_sha256": "f8a0abc80e9ba74fed6b3f283681f20305aea0cfa9ac036181c12230f4a5ccff",
-  "module_sha256": "483e8a39953c0a712e7690d100e35a5ec92aec49f2685083ec2529dbd3d68dfd",
-  "last_updated": "2026-12-06 04:15 UTC",
+  "file_sha256": "185145516f0ccee5e7407fc9eccd1992efa951f497b6563acd285bc47f42b855",
+  "module_sha256": "3d0bfe3b3b2ab32b10b64c7e3832cede4babde6ff6c5fb7e76787336e5de923f",
+  "last_updated": "2026-12-22 00:10 UTC",
   "overview": "Executes IEEE-754 Single-precision (32-bit) and Double-precision (64-bit) floating-point multiplication and fused multiply-add (FMUL, FMADD, FMSUB, FNMSUB, FNMADD) inside the FPU. Maintains full 163-bit intermediate precision with a single rounding step across all five RISC-V rounding modes, using a 1-cycle combinational fast path for special inputs or zero products and a 9-state pipelined FSM (10 cycles inclusive) for finite non-zero operations.",
   "hierarchy": {
     "instantiated_by": [
@@ -48,7 +48,7 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high asynchronous reset returning the FSM to IDLE and clearing control/output registers."
+      "description": "Synchronous active-high reset returning the FSM to IDLE and clearing control/output registers."
     },
     {
       "name": "start",
@@ -121,7 +121,6 @@
       "description": "Active-high 1-cycle completion strobe (combinational on fast path, registered on FSM path)."
     }
   ],
-  "detailed_operation": "FMA_Core begins execution when `start` pulses in `IDLE`, decoding `FPUCtrl` (`5'b00010`=FMUL `+(a*b)`, `5'b10000`=FMADD `+(a*b)+c`, `5'b10001`=FMSUB `+(a*b)-c`, `5'b10010`=FNMSUB `-(a*b)+c`, `5'b10011`=FNMADD `-(a*b)-c`). During `FMUL`, `opC` and its NaN flags are completely gated off. A 1-cycle combinational fast path (`done = 1` in `IDLE`) handles NaNs, `0 * Inf` (including `0 * Inf + qNaN` raising `NV = 1` per RISC-V IEEE-754-2008), `(+Inf) + (-Inf)` (`NV = 1`), single/same-sign Infinities, `FMUL` with zero, and FMA with a zero product (`0 * b +/- c`, applying IEEE-754 Section 6.3 signed-zero rules when `c` is also zero).\n\nFinite non-zero operations traverse a 9-state FSM (`IDLE -> MUL_PP -> MUL_SUM -> ADD_LO -> ADD_HI -> LZC -> SHIFT -> SUBNORM -> ROUND -> IDLE`) completing in 10 cycles inclusive (9 clock edges). Subnormal inputs are pre-normalized in `IDLE`, nine <=18x18 partial products and `opC` alignment on the 162-bit grid execute in `MUL_PP`, CSA compression + 88-bit carry-select addition form the 106-bit product in `MUL_SUM`, split 81-bit carry-select add/sub stages (`ADD_LO`, `ADD_HI`) compute the 163-bit magnitude, three parallel 64-bit LZCs and a 163-bit barrel shifter normalize the sum (`LZC`, `SHIFT`), `SUBNORM` applies gradual-underflow right-shifting, and `ROUND` performs single-step 5-mode IEEE-754 rounding (`RNE`, `RTZ`, `RDN`, `RUP`, `RMM`), tininess-after-rounding detection, overflow saturation (`+/-Inf` vs. `+/-MAX_FINITE`), and Single-precision NaN-boxing (`32'hFFFF_FFFF` upper word).",
   "state_machines": [
     {
       "name": "state_t",
@@ -199,5 +198,6 @@
       "description": "Normalizes the 163-bit magnitude `sum_abs_q` using three instances of the internal `lzc64` helper function (zero submodule name collisions with `ACU_Core.sv`). Gradual underflow right-shifts the normalized 55-bit top + sticky vector by `min_norm_exp - norm_exp_q` (clamped at 56) before single-step IEEE-754 rounding, ensuring exact tininess-after-rounding (`UF = 0` when max subnormal rounds up to min normal) and rounding-mode-aware overflow (`+/-Inf` vs. `+/-MAX_FINITE`)."
     }
   ],
-  "documented_sha256": "483e8a39953c0a712e7690d100e35a5ec92aec49f2685083ec2529dbd3d68dfd"
+  "documented_sha256": "3d0bfe3b3b2ab32b10b64c7e3832cede4babde6ff6c5fb7e76787336e5de923f",
+  "detailed_operation": "FMA_Core begins execution when `start` pulses in `IDLE`, decoding `FPUCtrl` (`5'b00010`=FMUL `+(a*b)`, `5'b10000`=FMADD `+(a*b)+c`, `5'b10001`=FMSUB `+(a*b)-c`, `5'b10010`=FNMSUB `-(a*b)+c`, `5'b10011`=FNMADD `-(a*b)-c`). During `FMUL`, `opC` and its NaN flags are completely gated off. A 1-cycle combinational fast path (`done = 1` in `IDLE`) handles NaNs, `0 * Inf` (including `0 * Inf + qNaN` raising `NV = 1` per RISC-V IEEE-754-2008), `(+Inf) + (-Inf)` (`NV = 1`), single/same-sign Infinities, `FMUL` with zero, and FMA with a zero product (`0 * b +/- c`, applying IEEE-754 Section 6.3 signed-zero rules when `c` is also zero).\n\nFinite non-zero operations traverse a 9-state FSM (`IDLE -> MUL_PP -> MUL_SUM -> ADD_LO -> ADD_HI -> LZC -> SHIFT -> SUBNORM -> ROUND -> IDLE`) completing in 10 cycles inclusive (9 clock edges). Subnormal inputs are pre-normalized in `IDLE`, nine <=18x18 partial products and `opC` alignment on the 162-bit grid execute in `MUL_PP`, CSA compression + 88-bit carry-select addition form the 106-bit product in `MUL_SUM`, split 81-bit carry-select add/sub stages (`ADD_LO`, `ADD_HI`) compute the 163-bit magnitude, three parallel 64-bit LZCs and a 163-bit barrel shifter normalize the sum (`LZC`, `SHIFT`), `SUBNORM` applies gradual-underflow right-shifting, and `ROUND` performs single-step 5-mode IEEE-754 rounding (`RNE`, `RTZ`, `RDN`, `RUP`, `RMM`), tininess-after-rounding detection, overflow saturation (`+/-Inf` vs. `+/-MAX_FINITE`), and Single-precision NaN-boxing (`32'hFFFF_FFFF` upper word)."
 }

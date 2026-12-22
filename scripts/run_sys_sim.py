@@ -31,15 +31,14 @@ def build_sim(project_root: Path, enable_vcd: bool, rebuild: bool) -> Path:
 
     if sim_bin.is_file() and not rebuild:
         newest_src = max(
-            cpp_src.stat().st_mtime,
-            (project_root / "verif" / "System" / "rv32_iss.hpp").stat().st_mtime,
-            (common_inc / "axi4_dv.hpp").stat().st_mtime,
-            (common_inc / "dv_harness.hpp").stat().st_mtime,
-            (common_inc / "fp_golden.hpp").stat().st_mtime,
-            (project_root / "rtl" / "Top_Level" / "BootROM.sv").stat().st_mtime,
-            (project_root / "rtl" / "Top_Level" / "RISCV_Core.sv").stat().st_mtime,
-            (project_root / "rtl" / "Top_Level" / "RISCV_SoC_Top.sv").stat().st_mtime,
-            (project_root / "rtl" / "Top_Level" / "CSR_File.sv").stat().st_mtime,
+            [
+                cpp_src.stat().st_mtime,
+                (project_root / "verif" / "System" / "rv32_iss.hpp").stat().st_mtime,
+                (common_inc / "axi4_dv.hpp").stat().st_mtime,
+                (common_inc / "dv_harness.hpp").stat().st_mtime,
+                (common_inc / "fp_golden.hpp").stat().st_mtime,
+            ]
+            + [p.stat().st_mtime for p in (project_root / "rtl").rglob("*.sv")]
         )
         if sim_bin.stat().st_mtime >= newest_src:
             return sim_bin

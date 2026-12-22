@@ -800,6 +800,10 @@ def generate_config_yaml(
             "sky130_fd_sc_hd__clkdlybuf*",
             "sky130_fd_sc_hd__dlymetal6s4s_1",
         ]
+    if clock_port and scl == "sky130_fd_sc_hd":
+        # Avoid base.sdc falling back to weak SYNTH_DRIVING_CELL (inv_2/Y) on the clock port,
+        # which inflates macro clk-pin slew/delay by ~0.9 ns in max_ss and causes false in2reg hold fails.
+        config["SYNTH_CLK_DRIVING_CELL"] = "sky130_fd_sc_hd__clkbuf_16/X"
 
     # Tier / threading presets
     if tier == "tier1":
@@ -820,6 +824,12 @@ def generate_config_yaml(
         ram_safe_sta = max(2, min(n_cpus, int(ram_gb // 5)))
         config["PL_RESIZER_SETUP_REPAIR_TNS_PCT"] = 100
         config["GRT_RESIZER_SETUP_REPAIR_TNS_PCT"] = 100
+        config["PL_RESIZER_HOLD_SLACK_MARGIN"] = 0.25
+        config["GRT_RESIZER_HOLD_SLACK_MARGIN"] = 0.25
+        config["GRT_ANTENNA_REPAIR_ITERS"] = 6
+        config["DRT_ANTENNA_REPAIR_ITERS"] = 6
+        config["GRT_ANTENNA_REPAIR_MARGIN"] = 15
+        config["DRT_ANTENNA_REPAIR_MARGIN"] = 15
         config["DRT_THREADS"] = n_cpus
         config["KLAYOUT_DRC_THREADS"] = n_cpus
         config["KLAYOUT_XOR_THREADS"] = n_cpus

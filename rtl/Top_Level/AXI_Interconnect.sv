@@ -317,6 +317,7 @@ module AXI_Interconnect_core (
     r_owner_t    r_owner;
     target_t     r_target_q;
     logic        read_in_flight;
+    logic        r_finishing_now;
 
     // 32->64 read packer state (L1D reading 32-bit slaves or TGT_ERR)
     logic        r_pack_phase;
@@ -408,7 +409,7 @@ module AXI_Interconnect_core (
 
         case (ar_state)
             AR_IDLE: begin
-                if (!read_in_flight) begin
+                if (!read_in_flight || r_finishing_now) begin
                     if (m_l1d_arvalid) begin
                         ar_next_state = SERVE_L1D_AR;
                     end else if (m_ptw_arvalid) begin
@@ -556,6 +557,17 @@ module AXI_Interconnect_core (
         (r_owner == MASTER_L1D) ? m_l1d_rready :
         r_32_single_q           ? m32_rready :
                                   (r_unpack_phase && m32_rready)
+    );
+
+    // Zero-bubble AR re-arbitration trigger: high on the exact final R-beat handshake
+    // that clears read_in_flight <= 0, allowing AR_IDLE -> SERVE_*_AR with 0 bubble cycles.
+    assign r_finishing_now = read_in_flight && (
+        r_from_mainmem ? (
+            s_mainmem_rvalid && s_mainmem_rready && s_mainmem_rlast
+        ) : (
+            active_rvalid_32 && active_rready_32 && active_rlast_32 &&
+            ((r_owner != MASTER_L1D) || r_pack_phase)
+        )
     );
 
     // ------------------------------------------------------------------------

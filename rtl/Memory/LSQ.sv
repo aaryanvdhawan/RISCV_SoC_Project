@@ -148,17 +148,31 @@ module LSQ #(
     logic [LQ_DEPTH-1:0] lq_uncacheable_q;
     logic [LQ_DEPTH-1:0] lq_exc_valid_q;
 
-    logic [5:0]  lq_rob_idx_q   [0:LQ_DEPTH-1];
-    logic [6:0]  lq_prd_q       [0:LQ_DEPTH-1];
-    logic        lq_rd_we_q     [0:LQ_DEPTH-1];
-    logic        lq_rd_is_fp_q  [0:LQ_DEPTH-1];
-    logic [2:0]  lq_funct3_q    [0:LQ_DEPTH-1];
-    logic [3:0]  lq_bmask_q     [0:LQ_DEPTH-1];
-    logic [3:0]  lq_sq_tail_q   [0:LQ_DEPTH-1]; // 4-bit sq_tail snapshot at dispatch
-    logic [31:0] lq_pa_q        [0:LQ_DEPTH-1];
-    logic [7:0]  lq_mask_q      [0:LQ_DEPTH-1];
-    logic [3:0]  lq_exc_cause_q [0:LQ_DEPTH-1];
-    logic [31:0] lq_exc_tval_q  [0:LQ_DEPTH-1];
+    logic [5:0]          lq_rob_idx_q   [0:LQ_DEPTH-1];
+    logic [6:0]          lq_prd_q       [0:LQ_DEPTH-1];
+    logic                lq_rd_we_q     [0:LQ_DEPTH-1];
+    logic                lq_rd_is_fp_q  [0:LQ_DEPTH-1];
+    logic [2:0]          lq_funct3_q    [0:LQ_DEPTH-1];
+    logic [3:0]          lq_bmask_q     [0:LQ_DEPTH-1];
+    logic [SQ_DEPTH-1:0] lq_older_sq_q  [0:LQ_DEPTH-1]; // Bit s=1 iff valid SQ slot s is strictly older than LQ slot l
+    logic [SQ_DEPTH-1:0] cam_ov_q       [0:LQ_DEPTH-1]; // Registered PA[31:3] & byte-mask overlap matrix (l vs s)
+    logic [SQ_DEPTH-1:0] cam_full_q     [0:LQ_DEPTH-1]; // Registered full-coverage forwarding matrix (l vs s)
+    logic [31:0]         lq_pa_q        [0:LQ_DEPTH-1];
+    logic [7:0]          lq_mask_q      [0:LQ_DEPTH-1];
+    logic [3:0]          lq_exc_cause_q [0:LQ_DEPTH-1];
+    logic [31:0]         lq_exc_tval_q  [0:LQ_DEPTH-1];
+
+    // 1-Entry SQ-Forward Pipeline Stage (breaks CAM -> sq_data_q -> extract_load_data -> ld_wb_data)
+    logic                fwd_pipe_valid_q;
+    logic [2:0]          fwd_pipe_lq_idx_q;
+    logic [3:0]          fwd_pipe_bmask_q;
+    logic [63:0]         fwd_pipe_raw_data_q;
+    logic [2:0]          fwd_pipe_byte_off_q;
+    logic [2:0]          fwd_pipe_funct3_q;
+    logic [6:0]          fwd_pipe_prd_q;
+    logic                fwd_pipe_rd_we_q;
+    logic                fwd_pipe_rd_is_fp_q;
+    logic [5:0]          fwd_pipe_rob_idx_q;
 
     // ------------------------------------------------------------------------
     // 2. Store Queue (SQ) Storage — Structure-of-Arrays (Yosys-Formal Safe)
@@ -203,7 +217,6 @@ module LSQ #(
     logic [1:0] disp_sq_en;
     logic [3:0] disp_lq_ptr   [0:1];
     logic [3:0] disp_sq_ptr   [0:1];
-    logic [3:0] disp_ld_sqcap [0:1]; // Exact 4-bit sq_tail snapshot after older lane
     logic [3:0] lq_tail_after_disp;
     logic [3:0] sq_tail_after_disp;
 
@@ -220,7 +233,6 @@ module LSQ #(
         for (int k = 0; k < 2; k++) begin
             disp_lq_ptr[k]   = cur_lq;
             disp_sq_ptr[k]   = cur_sq;
-            disp_ld_sqcap[k] = cur_sq;
             if (disp_valid[k]) begin
                 if (disp_is_store[k]) begin
                     disp_sq_en[k]         = do_disp;
@@ -228,7 +240,6 @@ module LSQ #(
                     cur_sq                = cur_sq + 4'd1;
                 end else begin
                     disp_lq_en[k]         = do_disp;
-                    disp_ld_sqcap[k]      = cur_sq; // Captures lane 0 store if lane 0 was a store!
                     disp_lsq_idx[k*3 +: 3]= cur_lq[LQ_IDX_W-1:0];
                     cur_lq                = cur_lq + 4'd1;
                 end
@@ -297,393 +308,12 @@ module LSQ #(
     end
 
     // ------------------------------------------------------------------------
-    // 6. Store-Resolution Disambiguation Check Against Younger Executed Loads
+    // 6. Commit Clamping, Branch-Mispredict Rollback & Slot Clear Masks
     // ------------------------------------------------------------------------
-    logic [LQ_DEPTH-1:0] ld_replay_trigger;
-    always_comb begin
-        logic [2:0] s_age;
-        logic [3:0] l_sq_cnt;
-        ld_replay_trigger = '0;
-        l_sq_cnt          = 4'd0;
-        s_age             = agu_lsq_idx - sq_head_q[SQ_IDX_W-1:0];
+    wire [2:0] sq_h_idx          = sq_head_q[SQ_IDX_W-1:0];
+    wire [2:0] lq_h_idx          = lq_head_q[LQ_IDX_W-1:0];
+    wire       sq_drain_complete = dcache_resp_valid && dcache_resp_is_store && sq_draining_q;
 
-        if (agu_fire && agu_is_store && !agu_exc_valid) begin
-            for (int l = 0; l < LQ_DEPTH; l++) begin
-                l_sq_cnt = lq_sq_tail_q[l] - sq_head_q;
-                // Store is strictly older than load l iff s_age < l_sq_cnt
-                if (lq_valid_q[l] && lq_addr_valid_q[l] && lq_executed_q[l] &&
-                    !lq_exc_valid_q[l] && ({1'b0, s_age} < l_sq_cnt)) begin
-                    if ((lq_pa_q[l][31:3] == agu_pa[31:3]) &&
-                        ((lq_mask_q[l] & agu_bmask8) != 8'h00)) begin
-                        ld_replay_trigger[l] = 1'b1;
-                    end
-                end
-            end
-        end
-    end
-
-    // ------------------------------------------------------------------------
-    // 7. Store-to-Load Forwarding CAM & Safe-Load Check (Per LQ Entry)
-    // ------------------------------------------------------------------------
-    // Timing Closure Architecture (100+ MHz Sky130):
-    //   - Evaluates PA/mask overlap across all fixed (l, s) pairs in parallel
-    //     (zero dynamic sq_head_q rotation muxes on 29-bit PA or 64-bit data).
-    //   - Rotates only 1-bit flags into age order to find the youngest matching
-    //     older store and outputs a 3-bit `lq_sq_fwd_slot[l]` index (not 64-bit
-    //     data), eliminating 8x8x64-bit mux trees from the CAM.
-    logic [LQ_DEPTH-1:0] lq_older_st_unresolved;
-    logic [LQ_DEPTH-1:0] lq_sq_fwd_full;
-    logic [LQ_DEPTH-1:0] lq_sq_fwd_partial;
-    logic [SQ_IDX_W-1:0] lq_sq_fwd_slot [0:LQ_DEPTH-1];
-
-    // Fixed-index parallel PA & byte-mask overlap matrix
-    logic [SQ_DEPTH-1:0] cam_ov_mat   [0:LQ_DEPTH-1];
-    logic [SQ_DEPTH-1:0] cam_full_mat [0:LQ_DEPTH-1];
-    logic [SQ_DEPTH-1:0] sq_unres_vec;
-
-    always_comb begin
-        logic [7:0] ov_m;
-        for (int s = 0; s < SQ_DEPTH; s++) begin
-            sq_unres_vec[s] = sq_valid_q[s] && !sq_addr_valid_q[s];
-        end
-        ov_m = 8'h00;
-        for (int l = 0; l < LQ_DEPTH; l++) begin
-            for (int s = 0; s < SQ_DEPTH; s++) begin
-                ov_m = sq_mask_q[s] & lq_mask_q[l];
-                if (sq_valid_q[s] && sq_addr_valid_q[s] && lq_addr_valid_q[l] &&
-                    (sq_pa_q[s][31:3] == lq_pa_q[l][31:3]) && (ov_m != 8'h00)) begin
-                    cam_ov_mat[l][s]   = 1'b1;
-                    cam_full_mat[l][s] = (ov_m == lq_mask_q[l]);
-                end else begin
-                    cam_ov_mat[l][s]   = 1'b0;
-                    cam_full_mat[l][s] = 1'b0;
-                end
-            end
-        end
-    end
-
-    always_comb begin
-        logic [3:0]          l_sq_cnt;
-        logic [SQ_IDX_W-1:0] s_slot;
-        logic                hit_any;
-        logic                hit_full;
-        logic [SQ_IDX_W-1:0] hit_slot;
-        logic                has_unres;
-
-        s_slot = '0;
-        for (int l = 0; l < LQ_DEPTH; l++) begin
-            l_sq_cnt  = lq_sq_tail_q[l] - sq_head_q;
-            hit_any   = 1'b0;
-            hit_full  = 1'b0;
-            hit_slot  = '0;
-            has_unres = 1'b0;
-
-            // Scan older SQ entries from oldest (a=0) to youngest (a=l_sq_cnt-1)
-            // using 1-bit pre-computed CAM flags only.
-            for (int a = 0; a < SQ_DEPTH; a++) begin
-                if (a[3:0] < l_sq_cnt) begin
-                    s_slot = sq_head_q[SQ_IDX_W-1:0] + a[SQ_IDX_W-1:0];
-                    if (sq_unres_vec[s_slot]) begin
-                        has_unres = 1'b1;
-                    end
-                    if (cam_ov_mat[l][s_slot]) begin
-                        hit_any  = 1'b1;
-                        hit_full = cam_full_mat[l][s_slot];
-                        hit_slot = s_slot;
-                    end
-                end
-            end
-
-            lq_older_st_unresolved[l] = has_unres;
-            lq_sq_fwd_full[l]         = hit_any && hit_full;
-            lq_sq_fwd_partial[l]      = hit_any && !hit_full;
-            lq_sq_fwd_slot[l]         = hit_slot;
-        end
-    end
-
-    // ------------------------------------------------------------------------
-    // 8. Load Execution Selection: 1-Cycle SQ Forward vs. L1D Issue vs. SQ Drain
-    // ------------------------------------------------------------------------
-    // Helper function: extract and sign/zero-extend or NaN-box load data from 64-bit DW
-    function automatic logic [63:0] extract_load_data(
-        input logic [63:0] raw_dw,
-        input logic [2:0]  byte_off,
-        input logic [2:0]  f3,
-        input logic        is_fp
-    );
-        logic [63:0] sh;
-        sh = raw_dw >> {byte_off, 3'b000};
-        case (f3)
-            3'b000:  extract_load_data = {{56{sh[7]}},  sh[7:0]};                            // LB
-            3'b001:  extract_load_data = {{48{sh[15]}}, sh[15:0]};                           // LH
-            3'b010:  extract_load_data = is_fp ? {32'hFFFF_FFFF, sh[31:0]}
-                                               : {{32{sh[31]}}, sh[31:0]};                   // FLW / LW
-            3'b011:  extract_load_data = sh[63:0];                                           // FLD
-            3'b100:  extract_load_data = {56'b0, sh[7:0]};                                   // LBU
-            3'b101:  extract_load_data = {48'b0, sh[15:0]};                                  // LHU
-            default: extract_load_data = sh[63:0];
-        endcase
-    endfunction
-
-    // A. Pick oldest cacheable load eligible for 1-cycle SQ full forwarding
-    //    (yields ld_wb port if L1D is returning a load response on this exact cycle)
-    logic       fwd_sel_valid;
-    logic [2:0] fwd_sel_idx;
-    always_comb begin
-        logic [2:0] l_slot;
-        logic       l_sqsh;
-        l_slot        = 3'd0;
-        l_sqsh        = 1'b0;
-        fwd_sel_valid = 1'b0;
-        fwd_sel_idx   = 3'd0;
-
-        if (!flush_all && !(dcache_resp_valid && !dcache_resp_is_store)) begin
-            for (int a = 0; a < LQ_DEPTH; a++) begin
-                if (a[3:0] < lq_count) begin
-                    l_slot = lq_head_q[LQ_IDX_W-1:0] + a[LQ_IDX_W-1:0];
-                    l_sqsh = br_mispred_fire && ((lq_bmask_q[l_slot] & br_bit) != 4'b0000);
-                    if (!fwd_sel_valid && lq_valid_q[l_slot] && !l_sqsh &&
-                        lq_addr_valid_q[l_slot] && !lq_executed_q[l_slot] &&
-                        !lq_issued_q[l_slot] && !lq_exc_valid_q[l_slot] &&
-                        !lq_uncacheable_q[l_slot] && lq_sq_fwd_full[l_slot]) begin
-                        fwd_sel_valid = 1'b1;
-                        fwd_sel_idx   = l_slot;
-                    end
-                end
-            end
-        end
-    end
-
-    // B. L1D Request Arbitration:
-    //    Priority 1: Committed cacheable store drain at sq_head_q
-    //    Priority 2: ROB-head uncacheable MMIO store (after all older stores drained)
-    //    Priority 3: ROB-head uncacheable MMIO load (after all older stores drained)
-    //    Priority 4: Oldest ready cacheable load (no SQ forward/partial-overlap)
-    wire [2:0] sq_h_idx = sq_head_q[SQ_IDX_W-1:0];
-    wire [2:0] lq_h_idx = lq_head_q[LQ_IDX_W-1:0];
-
-    wire sq_head_cache_drain = !sq_draining_q && (sq_head_q != sq_comm_q) &&
-                               sq_valid_q[sq_h_idx] && sq_committed_q[sq_h_idx] &&
-                               sq_addr_valid_q[sq_h_idx] && !sq_uncacheable_q[sq_h_idx] &&
-                               !sq_exc_valid_q[sq_h_idx];
-
-    wire sq_h_sqsh           = br_mispred_fire && !sq_committed_q[sq_h_idx] &&
-                               ((sq_bmask_q[sq_h_idx] & br_bit) != 4'b0000);
-    wire lq_h_sqsh           = br_mispred_fire && ((lq_bmask_q[lq_h_idx] & br_bit) != 4'b0000);
-
-    wire sq_head_mmio_go     = !flush_all && !sq_h_sqsh && !sq_draining_q && (sq_head_q == sq_comm_q) &&
-                               sq_valid_q[sq_h_idx] && !sq_committed_q[sq_h_idx] &&
-                               sq_addr_valid_q[sq_h_idx] && sq_uncacheable_q[sq_h_idx] &&
-                               !sq_exc_valid_q[sq_h_idx] && !sq_rob_done_q[sq_h_idx] &&
-                               rob_head_valid && (sq_rob_idx_q[sq_h_idx] == rob_head_idx);
-
-    wire lq_head_mmio_go     = !flush_all && !lq_h_sqsh && !sq_draining_q && (sq_head_q == sq_comm_q) &&
-                               lq_valid_q[lq_h_idx] && lq_addr_valid_q[lq_h_idx] &&
-                               lq_uncacheable_q[lq_h_idx] && !lq_executed_q[lq_h_idx] &&
-                               !lq_issued_q[lq_h_idx] && !lq_exc_valid_q[lq_h_idx] &&
-                               rob_head_valid && (lq_rob_idx_q[lq_h_idx] == rob_head_idx);
-
-    logic       ld_dcache_sel_valid;
-    logic [2:0] ld_dcache_sel_idx;
-    always_comb begin
-        logic [2:0] l_slot;
-        logic       l_sqsh;
-        l_slot              = 3'd0;
-        l_sqsh              = 1'b0;
-        ld_dcache_sel_valid = 1'b0;
-        ld_dcache_sel_idx   = 3'd0;
-
-        if (!flush_all) begin
-            for (int a = 0; a < LQ_DEPTH; a++) begin
-                if (a[3:0] < lq_count) begin
-                    l_slot = lq_head_q[LQ_IDX_W-1:0] + a[LQ_IDX_W-1:0];
-                    l_sqsh = br_mispred_fire && ((lq_bmask_q[l_slot] & br_bit) != 4'b0000);
-                    if (!ld_dcache_sel_valid && lq_valid_q[l_slot] && !l_sqsh &&
-                        lq_addr_valid_q[l_slot] && !lq_executed_q[l_slot] &&
-                        !lq_issued_q[l_slot] && !lq_exc_valid_q[l_slot] &&
-                        !lq_uncacheable_q[l_slot] &&
-                        !lq_sq_fwd_full[l_slot] && !lq_sq_fwd_partial[l_slot]) begin
-                        ld_dcache_sel_valid = 1'b1;
-                        ld_dcache_sel_idx   = l_slot;
-                    end
-                end
-            end
-        end
-    end
-
-    logic dcache_fire_cache_st;
-    logic dcache_fire_mmio_st;
-    logic dcache_fire_mmio_ld;
-    logic dcache_fire_cache_ld;
-
-    always_comb begin
-        dcache_req_valid       = 1'b0;
-        dcache_req_is_store    = 1'b0;
-        dcache_req_uncacheable = 1'b0;
-        dcache_req_addr        = 32'b0;
-        dcache_req_pa_ppn      = 20'b0;
-        dcache_req_wstrb       = 8'h00;
-        dcache_req_wdata       = 64'b0;
-        dcache_req_lq_idx      = 3'd0;
-
-        dcache_fire_cache_st   = 1'b0;
-        dcache_fire_mmio_st    = 1'b0;
-        dcache_fire_mmio_ld    = 1'b0;
-        dcache_fire_cache_ld   = 1'b0;
-
-        if (sq_head_cache_drain) begin
-            dcache_req_valid       = 1'b1;
-            dcache_req_is_store    = 1'b1;
-            dcache_req_uncacheable = 1'b0;
-            dcache_req_addr        = sq_pa_q[sq_h_idx];
-            dcache_req_pa_ppn      = sq_pa_q[sq_h_idx][31:12];
-            dcache_req_wstrb       = sq_mask_q[sq_h_idx];
-            dcache_req_wdata       = sq_data_q[sq_h_idx];
-            dcache_fire_cache_st   = dcache_req_ready;
-        end else if (sq_head_mmio_go) begin
-            dcache_req_valid       = 1'b1;
-            dcache_req_is_store    = 1'b1;
-            dcache_req_uncacheable = 1'b1;
-            dcache_req_addr        = sq_pa_q[sq_h_idx];
-            dcache_req_pa_ppn      = sq_pa_q[sq_h_idx][31:12];
-            dcache_req_wstrb       = sq_mask_q[sq_h_idx];
-            dcache_req_wdata       = sq_data_q[sq_h_idx];
-            dcache_fire_mmio_st    = dcache_req_ready;
-        end else if (lq_head_mmio_go) begin
-            dcache_req_valid       = 1'b1;
-            dcache_req_is_store    = 1'b0;
-            dcache_req_uncacheable = 1'b1;
-            dcache_req_addr        = lq_pa_q[lq_h_idx];
-            dcache_req_pa_ppn      = lq_pa_q[lq_h_idx][31:12];
-            dcache_req_lq_idx      = lq_h_idx;
-            dcache_fire_mmio_ld    = dcache_req_ready;
-        end else if (ld_dcache_sel_valid) begin
-            dcache_req_valid       = 1'b1;
-            dcache_req_is_store    = 1'b0;
-            dcache_req_uncacheable = 1'b0;
-            dcache_req_addr        = lq_pa_q[ld_dcache_sel_idx];
-            dcache_req_pa_ppn      = lq_pa_q[ld_dcache_sel_idx][31:12];
-            dcache_req_lq_idx      = ld_dcache_sel_idx;
-            dcache_fire_cache_ld   = dcache_req_ready;
-        end
-    end
-
-    // ------------------------------------------------------------------------
-    // 9. Load Data Writeback Port (`ld_wb_*`) & ROB Completion Port (`rob_wb_*`)
-    // ------------------------------------------------------------------------
-    wire dcache_ld_resp_live = dcache_resp_valid && !dcache_resp_is_store && !flush_all &&
-                               lq_valid_q[dcache_resp_lq_idx] && lq_issued_q[dcache_resp_lq_idx] &&
-                               !(br_mispred_fire && ((lq_bmask_q[dcache_resp_lq_idx] & br_bit) != 4'b0000));
-
-    wire dcache_ld_wb_go = dcache_ld_resp_live && !dcache_resp_bus_fault;
-    wire [SQ_IDX_W-1:0] fwd_sq_slot = lq_sq_fwd_slot[fwd_sel_idx];
-    wire [LQ_IDX_W-1:0] ld_wb_idx   = dcache_ld_wb_go ? dcache_resp_lq_idx : fwd_sel_idx;
-    wire [63:0]         ld_wb_raw   = dcache_ld_wb_go ? dcache_resp_rdata  : sq_data_q[fwd_sq_slot];
-
-    always_comb begin
-        ld_wb_valid    = dcache_ld_wb_go || fwd_sel_valid;
-        ld_wb_data     = ld_wb_valid
-                         ? extract_load_data(ld_wb_raw,
-                                             lq_pa_q[ld_wb_idx][2:0],
-                                             lq_funct3_q[ld_wb_idx],
-                                             lq_rd_is_fp_q[ld_wb_idx])
-                         : 64'b0;
-        ld_wb_prd      = ld_wb_valid ? lq_prd_q[ld_wb_idx]      : 7'd0;
-        ld_wb_rd_we    = ld_wb_valid ? lq_rd_we_q[ld_wb_idx]    : 1'b0;
-        ld_wb_rd_is_fp = ld_wb_valid ? lq_rd_is_fp_q[ld_wb_idx] : 1'b0;
-        ld_wb_rob_idx  = ld_wb_valid ? lq_rob_idx_q[ld_wb_idx]  : 6'd0;
-    end
-
-    // ROB-head uncacheable MMIO completion strobe (load or store)
-    wire mmio_st_resp_done = dcache_resp_valid && dcache_resp_is_store && sq_draining_q && sq_drain_is_mmio_q;
-    wire mmio_ld_resp_done = dcache_ld_resp_live && lq_uncacheable_q[dcache_resp_lq_idx];
-
-    assign head_mmio_done      = !flush_all && (mmio_st_resp_done || mmio_ld_resp_done);
-    assign head_mmio_exc_valid = head_mmio_done && dcache_resp_bus_fault;
-    assign head_mmio_exc_cause = mmio_st_resp_done ? EXC_STORE_ACCESS : EXC_LOAD_ACCESS;
-    assign head_mmio_exc_tval  = !head_mmio_exc_valid ? 32'b0 :
-                                 mmio_st_resp_done    ? sq_pa_q[sq_h_idx] : lq_pa_q[dcache_resp_lq_idx];
-
-    // ROB Completion Arbiter (notifies ROB once per entry: safe load, clean store, fault, or replay)
-    logic       rob_wb_sel_is_st;
-    logic [2:0] rob_wb_sel_idx;
-    logic       rob_wb_sel_fire;
-
-    always_comb begin
-        logic [2:0] l_slot;
-        logic [2:0] s_slot;
-        logic       l_sqsh, s_sqsh;
-        logic       l_safe_done;
-
-        l_slot           = 3'd0;
-        s_slot           = 3'd0;
-        l_sqsh           = 1'b0;
-        s_sqsh           = 1'b0;
-        l_safe_done      = 1'b0;
-        rob_wb_sel_fire  = 1'b0;
-        rob_wb_sel_is_st = 1'b0;
-        rob_wb_sel_idx   = 3'd0;
-
-        rob_wb_valid     = 1'b0;
-        rob_wb_rob_idx   = 6'd0;
-        rob_wb_exc_valid = 1'b0;
-        rob_wb_exc_cause = 4'd0;
-        rob_wb_exc_tval  = 32'b0;
-        rob_wb_replay    = 1'b0;
-
-        if (!flush_all) begin
-            // Priority 1: Oldest LQ entry ready to notify ROB (fault, replay, or safe executed load)
-            for (int a = 0; a < LQ_DEPTH; a++) begin
-                if (a[3:0] < lq_count) begin
-                    l_slot = lq_head_q[LQ_IDX_W-1:0] + a[LQ_IDX_W-1:0];
-                    l_sqsh = br_mispred_fire && ((lq_bmask_q[l_slot] & br_bit) != 4'b0000);
-                    l_safe_done = lq_exc_valid_q[l_slot] ||
-                                  lq_replay_q[l_slot]    ||
-                                  (lq_executed_q[l_slot] && !lq_older_st_unresolved[l_slot]);
-                    if (!rob_wb_sel_fire && lq_valid_q[l_slot] && !l_sqsh &&
-                        !lq_rob_done_q[l_slot] && l_safe_done) begin
-                        rob_wb_sel_fire  = 1'b1;
-                        rob_wb_sel_is_st = 1'b0;
-                        rob_wb_sel_idx   = l_slot;
-                        rob_wb_valid     = 1'b1;
-                        rob_wb_rob_idx   = lq_rob_idx_q[l_slot];
-                        rob_wb_exc_valid = lq_exc_valid_q[l_slot];
-                        rob_wb_exc_cause = lq_exc_valid_q[l_slot] ? lq_exc_cause_q[l_slot] : 4'd0;
-                        rob_wb_exc_tval  = lq_exc_valid_q[l_slot] ? lq_exc_tval_q[l_slot]  : 32'b0;
-                        rob_wb_replay    = !lq_exc_valid_q[l_slot] && lq_replay_q[l_slot];
-                    end
-                end
-            end
-
-            // Priority 2: Oldest SQ entry ready to notify ROB (cacheable store addr resolved, or faulting store)
-            if (!rob_wb_sel_fire) begin
-                for (int a = 0; a < SQ_DEPTH; a++) begin
-                    if (a[3:0] < sq_count) begin
-                        s_slot = sq_head_q[SQ_IDX_W-1:0] + a[SQ_IDX_W-1:0];
-                        s_sqsh = br_mispred_fire && !sq_committed_q[s_slot] &&
-                                 ((sq_bmask_q[s_slot] & br_bit) != 4'b0000);
-                        if (!rob_wb_sel_fire && sq_valid_q[s_slot] && !s_sqsh &&
-                            !sq_rob_done_q[s_slot] &&
-                            (sq_exc_valid_q[s_slot] || (sq_addr_valid_q[s_slot] && !sq_uncacheable_q[s_slot]))) begin
-                            rob_wb_sel_fire  = 1'b1;
-                            rob_wb_sel_is_st = 1'b1;
-                            rob_wb_sel_idx   = s_slot;
-                            rob_wb_valid     = 1'b1;
-                            rob_wb_rob_idx   = sq_rob_idx_q[s_slot];
-                            rob_wb_exc_valid = sq_exc_valid_q[s_slot];
-                            rob_wb_exc_cause = sq_exc_valid_q[s_slot] ? sq_exc_cause_q[s_slot] : 4'd0;
-                            rob_wb_exc_tval  = sq_exc_valid_q[s_slot] ? sq_exc_tval_q[s_slot]  : 32'b0;
-                            rob_wb_replay    = 1'b0;
-                        end
-                    end
-                end
-            end
-        end
-    end
-
-    // ------------------------------------------------------------------------
-    // 10. Commit Clamping & Branch-Mispredict Tail Rollback Helpers
-    // ------------------------------------------------------------------------
     wire [3:0] act_comm_ld = flush_all ? 4'd0 :
                              (({1'b0, comm_ld_cnt} > lq_count) ? lq_count : {1'b0, comm_ld_cnt});
     wire [3:0] spec_sq_cnt = sq_tail_q - sq_comm_q;
@@ -691,8 +321,8 @@ module LSQ #(
                              (({1'b0, comm_st_cnt} > spec_sq_cnt) ? spec_sq_cnt : {1'b0, comm_st_cnt});
 
     // Compute contiguous branch-mispredict rollback tails for LQ and uncommitted SQ
-    logic [3:0] lq_tail_after_br;
-    logic [3:0] sq_tail_after_br;
+    logic [3:0]          lq_tail_after_br;
+    logic [3:0]          sq_tail_after_br;
     logic [LQ_DEPTH-1:0] lq_br_squash_mask;
     logic [SQ_DEPTH-1:0] sq_br_squash_mask;
     always_comb begin
@@ -738,10 +368,423 @@ module LSQ #(
         end
     end
 
+    // Exact masks of LQ and SQ slots invalidated or freshly allocated this cycle
+    // (used to keep registered `lq_older_sq_q` and `cam_ov_q`/`cam_full_q` exact)
+    wire sq_retire_h = sq_drain_complete && (
+        !sq_drain_is_mmio_q ||
+        (!dcache_resp_bus_fault && !flush_all && sq_valid_q[sq_h_idx] &&
+         !(br_mispred_fire && sq_br_squash_mask[sq_h_idx]))
+    );
+
+    logic [LQ_DEPTH-1:0] lq_clr_mask;
+    logic [SQ_DEPTH-1:0] sq_clr_mask;
+    logic [SQ_DEPTH-1:0] sq_cam_clr_mask;
+    always_comb begin
+        lq_clr_mask = br_mispred_fire ? lq_br_squash_mask : '0;
+        for (int k = 0; k < 4; k++) begin
+            if (k[3:0] < act_comm_ld) begin
+                lq_clr_mask[lq_head_q[LQ_IDX_W-1:0] + k[LQ_IDX_W-1:0]] = 1'b1;
+            end
+        end
+        for (int k = 0; k < 2; k++) begin
+            if (disp_lq_en[k]) begin
+                lq_clr_mask[disp_lq_ptr[k][LQ_IDX_W-1:0]] = 1'b1;
+            end
+        end
+
+        sq_clr_mask = br_mispred_fire ? sq_br_squash_mask : '0;
+        if (sq_retire_h) begin
+            sq_clr_mask[sq_h_idx] = 1'b1;
+        end
+
+        sq_cam_clr_mask = sq_clr_mask;
+        for (int k = 0; k < 2; k++) begin
+            if (disp_sq_en[k]) begin
+                sq_cam_clr_mask[disp_sq_ptr[k][SQ_IDX_W-1:0]] = 1'b1;
+            end
+        end
+    end
+
+    // ------------------------------------------------------------------------
+    // 7. Shared 8-Wide AGU PA/Mask Comparator & Disambiguation Trigger
+    // ------------------------------------------------------------------------
+    // Computes PA[31:3] and byte-mask overlap once on `agu_fire` (8 comparators
+    // instead of 64) to populate `cam_ov_q`/`cam_full_q` and `ld_replay_trigger`.
+    logic [LQ_DEPTH-1:0] agu_cmp_ov;
+    logic [LQ_DEPTH-1:0] agu_cmp_full;
+    always_comb begin
+        logic [28:0] peer_pa_dw;
+        logic [7:0]  peer_mask;
+        logic [7:0]  ov_m;
+        logic [7:0]  ld_m;
+        for (int idx = 0; idx < LQ_DEPTH; idx++) begin
+            peer_pa_dw        = agu_is_store ? lq_pa_q[idx][31:3] : sq_pa_q[idx][31:3];
+            peer_mask         = agu_is_store ? lq_mask_q[idx]     : sq_mask_q[idx];
+            ov_m              = peer_mask & agu_bmask8;
+            ld_m              = agu_is_store ? lq_mask_q[idx]     : agu_bmask8;
+            agu_cmp_ov[idx]   = (peer_pa_dw == agu_pa[31:3]) && (ov_m != 8'h00);
+            agu_cmp_full[idx] = agu_cmp_ov[idx] && (ov_m == ld_m);
+        end
+    end
+
+    logic [LQ_DEPTH-1:0] agu_st_alias_older;
+    logic [LQ_DEPTH-1:0] ld_replay_trigger;
+    always_comb begin
+        agu_st_alias_older = '0;
+        ld_replay_trigger  = '0;
+        if (agu_fire && agu_is_store && !agu_exc_valid) begin
+            for (int l = 0; l < LQ_DEPTH; l++) begin
+                if (lq_valid_q[l] && lq_addr_valid_q[l] && !lq_exc_valid_q[l] &&
+                    lq_older_sq_q[l][agu_lsq_idx] && agu_cmp_ov[l]) begin
+                    agu_st_alias_older[l] = 1'b1;
+                    if (lq_executed_q[l] || (fwd_pipe_valid_q && (fwd_pipe_lq_idx_q == l[LQ_IDX_W-1:0]))) begin
+                        ld_replay_trigger[l] = 1'b1;
+                    end
+                end
+            end
+        end
+    end
+
+    // ------------------------------------------------------------------------
+    // 8. Registered-CAM Forwarding & Safe-Load Check (Per LQ Entry)
+    // ------------------------------------------------------------------------
+    // Timing Closure Architecture (100+ MHz Sky130):
+    //   - `lq_older_st_unresolved[l]` and `lq_no_sq_ov[l]` are 2-level bitmask
+    //     reductions on registered `lq_older_sq_q[l]` and `cam_ov_q[l]` (zero
+    //     `sq_head_q` fanout or 29-bit PA compare in `rob_wb_*`/`dcache_req_*`).
+    //   - Only SQ-forward selection scans `cam_ov_q`/`cam_full_q` in circular
+    //     age order and latches into the 1-entry `fwd_pipe_*_q` stage ahead of
+    //     `extract_load_data`, keeping L1D load returns 0-extra-cycle while
+    //     closing all `reg-out` paths with >2.5 ns margin.
+    logic [LQ_DEPTH-1:0] lq_older_st_unresolved;
+    logic [LQ_DEPTH-1:0] lq_no_sq_ov;
+    logic [LQ_DEPTH-1:0] lq_sq_fwd_full;
+    logic [LQ_DEPTH-1:0] lq_sq_fwd_partial;
+    logic [SQ_IDX_W-1:0] lq_sq_fwd_slot [0:LQ_DEPTH-1];
+    logic [SQ_DEPTH-1:0] sq_unres_vec;
+
+    always_comb begin
+        logic [SQ_IDX_W-1:0] s_slot;
+        logic                hit_any;
+        logic                hit_full;
+        logic [SQ_IDX_W-1:0] hit_slot;
+
+        for (int s = 0; s < SQ_DEPTH; s++) begin
+            sq_unres_vec[s] = sq_valid_q[s] && !sq_addr_valid_q[s];
+        end
+
+        s_slot = '0;
+        for (int l = 0; l < LQ_DEPTH; l++) begin
+            lq_older_st_unresolved[l] = |(lq_older_sq_q[l] & sq_unres_vec);
+            lq_no_sq_ov[l]            = ((lq_older_sq_q[l] & cam_ov_q[l]) == '0);
+
+            hit_any  = 1'b0;
+            hit_full = 1'b0;
+            hit_slot = '0;
+            // Scan SQ slots oldest-to-youngest from sq_head_q using registered 1-bit flags
+            for (int a = 0; a < SQ_DEPTH; a++) begin
+                s_slot = sq_head_q[SQ_IDX_W-1:0] + a[SQ_IDX_W-1:0];
+                if (lq_older_sq_q[l][s_slot] && cam_ov_q[l][s_slot]) begin
+                    hit_any  = 1'b1;
+                    hit_full = cam_full_q[l][s_slot];
+                    hit_slot = s_slot;
+                end
+            end
+
+            lq_sq_fwd_full[l]    = hit_any && hit_full;
+            lq_sq_fwd_partial[l] = hit_any && !hit_full;
+            lq_sq_fwd_slot[l]    = hit_slot;
+        end
+    end
+
+    // ------------------------------------------------------------------------
+    // 9. Load Execution Selection: Pipelined SQ Forward vs. L1D Issue vs. SQ Drain
+    // ------------------------------------------------------------------------
+    // Helper function: extract and sign/zero-extend or NaN-box load data from 64-bit DW
+    function automatic logic [63:0] extract_load_data(
+        input logic [63:0] raw_dw,
+        input logic [2:0]  byte_off,
+        input logic [2:0]  f3,
+        input logic        is_fp
+    );
+        logic [63:0] sh;
+        sh = raw_dw >> {byte_off, 3'b000};
+        case (f3)
+            3'b000:  extract_load_data = {{56{sh[7]}},  sh[7:0]};                            // LB
+            3'b001:  extract_load_data = {{48{sh[15]}}, sh[15:0]};                           // LH
+            3'b010:  extract_load_data = is_fp ? {32'hFFFF_FFFF, sh[31:0]}
+                                               : {{32{sh[31]}}, sh[31:0]};                   // FLW / LW
+            3'b011:  extract_load_data = sh[63:0];                                           // FLD
+            3'b100:  extract_load_data = {56'b0, sh[7:0]};                                   // LBU
+            3'b101:  extract_load_data = {48'b0, sh[15:0]};                                  // LHU
+            default: extract_load_data = sh[63:0];
+        endcase
+    endfunction
+
+    // A. Stage 1 SQ-Forward Selection (launches into `fwd_pipe_*_q` for next-cycle `ld_wb`)
+    logic       fwd_sel_valid;
+    logic [2:0] fwd_sel_idx;
+    always_comb begin
+        logic [2:0] l_slot;
+        l_slot        = 3'd0;
+        fwd_sel_valid = 1'b0;
+        fwd_sel_idx   = 3'd0;
+
+        for (int a = 0; a < LQ_DEPTH; a++) begin
+            if (a[3:0] < lq_count) begin
+                l_slot = lq_head_q[LQ_IDX_W-1:0] + a[LQ_IDX_W-1:0];
+                if (!fwd_sel_valid && lq_valid_q[l_slot] &&
+                    lq_addr_valid_q[l_slot] && !lq_executed_q[l_slot] &&
+                    !lq_issued_q[l_slot] && !lq_exc_valid_q[l_slot] &&
+                    !lq_uncacheable_q[l_slot] && lq_sq_fwd_full[l_slot] &&
+                    !(fwd_pipe_valid_q && (fwd_pipe_lq_idx_q == l_slot))) begin
+                    fwd_sel_valid = 1'b1;
+                    fwd_sel_idx   = l_slot;
+                end
+            end
+        end
+    end
+
+    wire [SQ_IDX_W-1:0] fwd_sq_slot     = lq_sq_fwd_slot[fwd_sel_idx];
+    wire                fwd_pipe_launch = !flush_all && fwd_sel_valid &&
+                                          !lq_clr_mask[fwd_sel_idx] &&
+                                          !agu_st_alias_older[fwd_sel_idx];
+
+    // B. L1D Request Arbitration:
+    //    Priority 1: Committed cacheable store drain at sq_head_q
+    //    Priority 2: ROB-head uncacheable MMIO store (after all older stores drained)
+    //    Priority 3: ROB-head uncacheable MMIO load (after all older stores drained)
+    //    Priority 4: Oldest ready cacheable load (no older overlapping store in SQ)
+    wire sq_head_cache_drain = !sq_draining_q && (sq_head_q != sq_comm_q) &&
+                               sq_valid_q[sq_h_idx] && sq_committed_q[sq_h_idx] &&
+                               sq_addr_valid_q[sq_h_idx] && !sq_uncacheable_q[sq_h_idx] &&
+                               !sq_exc_valid_q[sq_h_idx];
+
+    wire sq_h_sqsh           = br_mispred_fire && !sq_committed_q[sq_h_idx] &&
+                               ((sq_bmask_q[sq_h_idx] & br_bit) != 4'b0000);
+    wire lq_h_sqsh           = br_mispred_fire && ((lq_bmask_q[lq_h_idx] & br_bit) != 4'b0000);
+
+    wire sq_head_mmio_go     = !flush_all && !sq_h_sqsh && !sq_draining_q && (sq_head_q == sq_comm_q) &&
+                               sq_valid_q[sq_h_idx] && !sq_committed_q[sq_h_idx] &&
+                               sq_addr_valid_q[sq_h_idx] && sq_uncacheable_q[sq_h_idx] &&
+                               !sq_exc_valid_q[sq_h_idx] && !sq_rob_done_q[sq_h_idx] &&
+                               rob_head_valid && (sq_rob_idx_q[sq_h_idx] == rob_head_idx);
+
+    wire lq_head_mmio_go     = !flush_all && !lq_h_sqsh && !sq_draining_q && (sq_head_q == sq_comm_q) &&
+                               lq_valid_q[lq_h_idx] && lq_addr_valid_q[lq_h_idx] &&
+                               lq_uncacheable_q[lq_h_idx] && !lq_executed_q[lq_h_idx] &&
+                               !lq_issued_q[lq_h_idx] && !lq_exc_valid_q[lq_h_idx] &&
+                               rob_head_valid && (lq_rob_idx_q[lq_h_idx] == rob_head_idx);
+
+    logic                ld_dcache_sel_valid;
+    logic [2:0]          ld_dcache_sel_idx;
+    logic [LQ_DEPTH-1:0] ld_dcache_oh;
+    logic [31:0]         ld_dcache_pa;
+    logic [3:0]          ld_dcache_bmask;
+    always_comb begin
+        logic [2:0] l_slot;
+        l_slot              = 3'd0;
+        ld_dcache_sel_valid = 1'b0;
+        ld_dcache_sel_idx   = 3'd0;
+        ld_dcache_oh        = '0;
+
+        for (int a = 0; a < LQ_DEPTH; a++) begin
+            if (a[3:0] < lq_count) begin
+                l_slot = lq_head_q[LQ_IDX_W-1:0] + a[LQ_IDX_W-1:0];
+                if (!ld_dcache_sel_valid && lq_valid_q[l_slot] &&
+                    lq_addr_valid_q[l_slot] && !lq_executed_q[l_slot] &&
+                    !lq_issued_q[l_slot] && !lq_exc_valid_q[l_slot] &&
+                    !lq_uncacheable_q[l_slot] && lq_no_sq_ov[l_slot] &&
+                    !(fwd_pipe_valid_q && (fwd_pipe_lq_idx_q == l_slot))) begin
+                    ld_dcache_sel_valid  = 1'b1;
+                    ld_dcache_sel_idx    = l_slot;
+                    ld_dcache_oh[l_slot] = 1'b1;
+                end
+            end
+        end
+
+        ld_dcache_pa    = 32'b0;
+        ld_dcache_bmask = 4'b0000;
+        for (int l = 0; l < LQ_DEPTH; l++) begin
+            if (ld_dcache_oh[l]) begin
+                ld_dcache_pa    |= lq_pa_q[l];
+                ld_dcache_bmask |= lq_bmask_q[l];
+            end
+        end
+    end
+
+    wire ld_dcache_live = !flush_all && ld_dcache_sel_valid &&
+                          !(br_mispred_fire && ((ld_dcache_bmask & br_bit) != 4'b0000));
+
+    wire dcache_use_sq_req = sq_head_cache_drain || sq_head_mmio_go;
+
+    always_comb begin
+        dcache_req_valid       = dcache_use_sq_req || lq_head_mmio_go || ld_dcache_live;
+        dcache_req_is_store    = dcache_use_sq_req;
+        dcache_req_uncacheable = (!sq_head_cache_drain && sq_head_mmio_go) ||
+                                 (!dcache_use_sq_req && lq_head_mmio_go);
+        dcache_req_addr        = dcache_use_sq_req ? sq_pa_q[sq_h_idx] :
+                                 lq_head_mmio_go   ? lq_pa_q[lq_h_idx] :
+                                                     ld_dcache_pa;
+        dcache_req_pa_ppn      = dcache_req_addr[31:12];
+        dcache_req_wstrb       = dcache_use_sq_req ? sq_mask_q[sq_h_idx] : 8'h00;
+        dcache_req_wdata       = dcache_use_sq_req ? sq_data_q[sq_h_idx] : 64'b0;
+        dcache_req_lq_idx      = lq_head_mmio_go   ? lq_h_idx : ld_dcache_sel_idx;
+    end
+
+    wire dcache_fire_cache_st = sq_head_cache_drain && dcache_req_ready;
+    wire dcache_fire_mmio_st  = !sq_head_cache_drain && sq_head_mmio_go && dcache_req_ready;
+    wire dcache_fire_mmio_ld  = !dcache_use_sq_req && lq_head_mmio_go && dcache_req_ready;
+    wire dcache_fire_cache_ld = !dcache_use_sq_req && !lq_head_mmio_go && ld_dcache_live && dcache_req_ready;
+
+    // ------------------------------------------------------------------------
+    // 10. Load Data Writeback Port (`ld_wb_*`) & ROB Completion Port (`rob_wb_*`)
+    // ------------------------------------------------------------------------
+    wire dcache_ld_resp_live = dcache_resp_valid && !dcache_resp_is_store && !flush_all &&
+                               lq_valid_q[dcache_resp_lq_idx] && lq_issued_q[dcache_resp_lq_idx] &&
+                               !(br_mispred_fire && ((lq_bmask_q[dcache_resp_lq_idx] & br_bit) != 4'b0000));
+
+    wire dcache_ld_wb_go = dcache_ld_resp_live && !dcache_resp_bus_fault;
+    wire fwd_pipe_sqsh   = br_mispred_fire && ((fwd_pipe_bmask_q & br_bit) != 4'b0000);
+    wire fwd_pipe_live   = fwd_pipe_valid_q && !flush_all && !fwd_pipe_sqsh &&
+                           lq_valid_q[fwd_pipe_lq_idx_q] && !lq_executed_q[fwd_pipe_lq_idx_q];
+    wire fwd_pipe_fire   = fwd_pipe_live && !dcache_ld_wb_go;
+
+    wire [63:0] ld_wb_raw   = dcache_ld_wb_go ? dcache_resp_rdata                 : fwd_pipe_raw_data_q;
+    wire [2:0]  ld_wb_boff  = dcache_ld_wb_go ? lq_pa_q[dcache_resp_lq_idx][2:0]  : fwd_pipe_byte_off_q;
+    wire [2:0]  ld_wb_f3    = dcache_ld_wb_go ? lq_funct3_q[dcache_resp_lq_idx]   : fwd_pipe_funct3_q;
+    wire        ld_wb_is_fp = dcache_ld_wb_go ? lq_rd_is_fp_q[dcache_resp_lq_idx] : fwd_pipe_rd_is_fp_q;
+
+    always_comb begin
+        ld_wb_valid    = dcache_ld_wb_go || fwd_pipe_fire;
+        ld_wb_data     = ld_wb_valid
+                         ? extract_load_data(ld_wb_raw, ld_wb_boff, ld_wb_f3, ld_wb_is_fp)
+                         : 64'b0;
+        ld_wb_prd      = dcache_ld_wb_go ? lq_prd_q[dcache_resp_lq_idx]      :
+                         fwd_pipe_fire   ? fwd_pipe_prd_q                    : 7'd0;
+        ld_wb_rd_we    = dcache_ld_wb_go ? lq_rd_we_q[dcache_resp_lq_idx]    :
+                         fwd_pipe_fire   ? fwd_pipe_rd_we_q                  : 1'b0;
+        ld_wb_rd_is_fp = dcache_ld_wb_go ? lq_rd_is_fp_q[dcache_resp_lq_idx] :
+                         fwd_pipe_fire   ? fwd_pipe_rd_is_fp_q               : 1'b0;
+        ld_wb_rob_idx  = dcache_ld_wb_go ? lq_rob_idx_q[dcache_resp_lq_idx]  :
+                         fwd_pipe_fire   ? fwd_pipe_rob_idx_q                : 6'd0;
+    end
+
+    // ROB-head uncacheable MMIO completion strobe (load or store)
+    wire mmio_st_resp_done = dcache_resp_valid && dcache_resp_is_store && sq_draining_q && sq_drain_is_mmio_q;
+    wire mmio_ld_resp_done = dcache_ld_resp_live && lq_uncacheable_q[dcache_resp_lq_idx];
+
+    assign head_mmio_done      = !flush_all && (mmio_st_resp_done || mmio_ld_resp_done);
+    assign head_mmio_exc_valid = head_mmio_done && dcache_resp_bus_fault;
+    assign head_mmio_exc_cause = mmio_st_resp_done ? EXC_STORE_ACCESS : EXC_LOAD_ACCESS;
+    assign head_mmio_exc_tval  = !head_mmio_exc_valid ? 32'b0 :
+                                 mmio_st_resp_done    ? sq_pa_q[sq_h_idx] : lq_pa_q[dcache_resp_lq_idx];
+
+    // ROB Completion Arbiter: parallel LQ (oldest-first) & SQ (fixed-index) selection
+    // with balanced 1-hot OR-reduction muxes and post-selection flush/branch-squash gate.
+    logic       rob_wb_sel_is_st;
+    logic [2:0] rob_wb_sel_idx;
+    logic       rob_wb_sel_fire;
+
+    always_comb begin
+        logic [2:0]          l_slot;
+        logic                l_safe_done;
+        logic                lq_rob_any;
+        logic [2:0]          lq_rob_idx_sel;
+        logic [LQ_DEPTH-1:0] lq_rob_oh;
+        logic                sq_rob_any;
+        logic [2:0]          sq_rob_idx_sel;
+        logic [SQ_DEPTH-1:0] sq_rob_oh;
+
+        logic [5:0]          lq_o_rob,  sq_o_rob;
+        logic                lq_o_exc,  sq_o_exc;
+        logic [3:0]          lq_o_cau,  sq_o_cau;
+        logic [31:0]         lq_o_tval, sq_o_tval;
+        logic                lq_o_rpl;
+        logic [3:0]          lq_o_bmask, sq_o_bmask;
+        logic                sq_o_comm;
+        logic                lq_o_sqsh, sq_o_sqsh;
+        logic                lq_rob_live, sq_rob_live;
+
+        l_slot         = 3'd0;
+        l_safe_done    = 1'b0;
+        lq_rob_any     = 1'b0;
+        lq_rob_idx_sel = 3'd0;
+        lq_rob_oh      = '0;
+        for (int a = 0; a < LQ_DEPTH; a++) begin
+            if (a[3:0] < lq_count) begin
+                l_slot      = lq_head_q[LQ_IDX_W-1:0] + a[LQ_IDX_W-1:0];
+                l_safe_done = lq_exc_valid_q[l_slot] ||
+                              lq_replay_q[l_slot]    ||
+                              (lq_executed_q[l_slot] && !lq_older_st_unresolved[l_slot]);
+                if (!lq_rob_any && lq_valid_q[l_slot] && !lq_rob_done_q[l_slot] && l_safe_done) begin
+                    lq_rob_any        = 1'b1;
+                    lq_rob_idx_sel    = l_slot;
+                    lq_rob_oh[l_slot] = 1'b1;
+                end
+            end
+        end
+
+        sq_rob_any     = 1'b0;
+        sq_rob_idx_sel = 3'd0;
+        sq_rob_oh      = '0;
+        for (int s = 0; s < SQ_DEPTH; s++) begin
+            if (!sq_rob_any && sq_valid_q[s] && !sq_rob_done_q[s] &&
+                (sq_exc_valid_q[s] || (sq_addr_valid_q[s] && !sq_uncacheable_q[s]))) begin
+                sq_rob_any     = 1'b1;
+                sq_rob_idx_sel = s[SQ_IDX_W-1:0];
+                sq_rob_oh[s]   = 1'b1;
+            end
+        end
+
+        lq_o_rob   = 6'd0;  lq_o_exc   = 1'b0; lq_o_cau   = 4'd0;
+        lq_o_tval  = 32'b0; lq_o_rpl   = 1'b0; lq_o_bmask = 4'b0000;
+        for (int l = 0; l < LQ_DEPTH; l++) begin
+            if (lq_rob_oh[l]) begin
+                lq_o_rob   |= lq_rob_idx_q[l];
+                lq_o_exc   |= lq_exc_valid_q[l];
+                lq_o_cau   |= lq_exc_cause_q[l];
+                lq_o_tval  |= lq_exc_tval_q[l];
+                lq_o_rpl   |= lq_replay_q[l];
+                lq_o_bmask |= lq_bmask_q[l];
+            end
+        end
+
+        sq_o_rob   = 6'd0;  sq_o_exc   = 1'b0; sq_o_cau   = 4'd0;
+        sq_o_tval  = 32'b0; sq_o_bmask = 4'b0000; sq_o_comm = 1'b0;
+        for (int s = 0; s < SQ_DEPTH; s++) begin
+            if (sq_rob_oh[s]) begin
+                sq_o_rob   |= sq_rob_idx_q[s];
+                sq_o_exc   |= sq_exc_valid_q[s];
+                sq_o_cau   |= sq_exc_cause_q[s];
+                sq_o_tval  |= sq_exc_tval_q[s];
+                sq_o_bmask |= sq_bmask_q[s];
+                sq_o_comm  |= sq_committed_q[s];
+            end
+        end
+
+        lq_o_sqsh        = br_mispred_fire && ((lq_o_bmask & br_bit) != 4'b0000);
+        sq_o_sqsh        = br_mispred_fire && !sq_o_comm && ((sq_o_bmask & br_bit) != 4'b0000);
+        lq_rob_live      = !flush_all && lq_rob_any && !lq_o_sqsh;
+        sq_rob_live      = !flush_all && !lq_rob_any && sq_rob_any && !sq_o_sqsh;
+
+        rob_wb_sel_fire  = lq_rob_live || sq_rob_live;
+        rob_wb_sel_is_st = sq_rob_live;
+        rob_wb_sel_idx   = lq_rob_any ? lq_rob_idx_sel : sq_rob_idx_sel;
+
+        rob_wb_valid     = rob_wb_sel_fire;
+        rob_wb_rob_idx   = lq_rob_any ? lq_o_rob : sq_o_rob;
+        rob_wb_exc_valid = rob_wb_sel_fire && (lq_rob_any ? lq_o_exc : sq_o_exc);
+        rob_wb_exc_cause = lq_rob_any ? (lq_o_exc ? lq_o_cau  : 4'd0)  : (sq_o_exc ? sq_o_cau  : 4'd0);
+        rob_wb_exc_tval  = lq_rob_any ? (lq_o_exc ? lq_o_tval : 32'b0) : (sq_o_exc ? sq_o_tval : 32'b0);
+        rob_wb_replay    = lq_rob_live && !lq_o_exc && lq_o_rpl;
+    end
+
+    wire [SQ_DEPTH-1:0] sq_surv_disp = sq_valid_q & ~sq_clr_mask;
+
     // ------------------------------------------------------------------------
     // 11. Sequential Control & Metadata Updates
     // ------------------------------------------------------------------------
-    wire sq_drain_complete = dcache_resp_valid && dcache_resp_is_store && sq_draining_q;
 
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -768,7 +811,16 @@ module LSQ #(
             sq_draining_q      <= 1'b0;
             sq_drain_is_mmio_q <= 1'b0;
 
-            for (int i = 0; i < LQ_DEPTH; i++) lq_bmask_q[i] <= 4'b0000;
+            fwd_pipe_valid_q   <= 1'b0;
+            fwd_pipe_lq_idx_q  <= 3'd0;
+            fwd_pipe_bmask_q   <= 4'b0000;
+
+            for (int i = 0; i < LQ_DEPTH; i++) begin
+                lq_bmask_q[i]    <= 4'b0000;
+                lq_older_sq_q[i] <= '0;
+                cam_ov_q[i]      <= '0;
+                cam_full_q[i]    <= '0;
+            end
             for (int i = 0; i < SQ_DEPTH; i++) sq_bmask_q[i] <= 4'b0000;
         end else begin
             // --- A. Committed Store Drain Completion (Always Progresses Even During Flush) ---
@@ -805,6 +857,12 @@ module LSQ #(
                 lq_replay_q      <= '0;
                 lq_uncacheable_q <= '0;
                 lq_exc_valid_q   <= '0;
+                fwd_pipe_valid_q <= 1'b0;
+                for (int l = 0; l < LQ_DEPTH; l++) begin
+                    lq_older_sq_q[l] <= '0;
+                    cam_ov_q[l]      <= '0;
+                    cam_full_q[l]    <= '0;
+                end
 
                 // Roll back SQ tail to sq_comm_q and invalidate only uncommitted SQ entries
                 sq_tail_q <= sq_comm_q;
@@ -832,30 +890,75 @@ module LSQ #(
                     sq_comm_q <= sq_comm_q + act_comm_st;
                 end
 
-                // --- D. AGU & D-TLB Resolution Updates ---
+                // --- D. AGU, D-TLB Resolution & Registered 8x8 CAM Updates ---
+                for (int l = 0; l < LQ_DEPTH; l++) begin
+                    if (lq_clr_mask[l]) begin
+                        lq_older_sq_q[l] <= '0;
+                        cam_ov_q[l]      <= '0;
+                        cam_full_q[l]    <= '0;
+                    end else begin
+                        lq_older_sq_q[l] <= lq_older_sq_q[l] & ~sq_clr_mask;
+                        cam_ov_q[l]      <= cam_ov_q[l]      & ~sq_cam_clr_mask;
+                        cam_full_q[l]    <= cam_full_q[l]    & ~sq_cam_clr_mask;
+                    end
+                end
+
                 if (agu_fire) begin
                     if (agu_is_store) begin
                         sq_addr_valid_q[agu_lsq_idx]  <= !agu_exc_valid;
                         sq_uncacheable_q[agu_lsq_idx] <= !agu_exc_valid && agu_uncache;
                         sq_exc_valid_q[agu_lsq_idx]   <= agu_exc_valid;
+                        if (!agu_exc_valid && !sq_cam_clr_mask[agu_lsq_idx]) begin
+                            for (int l = 0; l < LQ_DEPTH; l++) begin
+                                if (lq_valid_q[l] && lq_addr_valid_q[l] && !lq_clr_mask[l]) begin
+                                    cam_ov_q[l][agu_lsq_idx]   <= agu_cmp_ov[l];
+                                    cam_full_q[l][agu_lsq_idx] <= agu_cmp_full[l];
+                                end
+                            end
+                        end else begin
+                            for (int l = 0; l < LQ_DEPTH; l++) begin
+                                cam_ov_q[l][agu_lsq_idx]   <= 1'b0;
+                                cam_full_q[l][agu_lsq_idx] <= 1'b0;
+                            end
+                        end
                     end else begin
                         lq_addr_valid_q[agu_lsq_idx]  <= !agu_exc_valid;
                         lq_uncacheable_q[agu_lsq_idx] <= !agu_exc_valid && agu_uncache;
                         lq_exc_valid_q[agu_lsq_idx]   <= agu_exc_valid;
+                        if (!agu_exc_valid && !lq_clr_mask[agu_lsq_idx]) begin
+                            for (int s = 0; s < SQ_DEPTH; s++) begin
+                                cam_ov_q[agu_lsq_idx][s]   <= sq_valid_q[s] && sq_addr_valid_q[s] &&
+                                                              !sq_cam_clr_mask[s] && agu_cmp_ov[s];
+                                cam_full_q[agu_lsq_idx][s] <= sq_valid_q[s] && sq_addr_valid_q[s] &&
+                                                              !sq_cam_clr_mask[s] && agu_cmp_full[s];
+                            end
+                        end else begin
+                            cam_ov_q[agu_lsq_idx]   <= '0;
+                            cam_full_q[agu_lsq_idx] <= '0;
+                        end
                     end
                 end
 
-                // --- E. Memory-Order Replay Triggers on Younger Executed Loads ---
+                // --- E. Memory-Order Replay Triggers on Younger Executed / In-Pipe Loads ---
                 for (int l = 0; l < LQ_DEPTH; l++) begin
                     if (ld_replay_trigger[l]) begin
                         lq_replay_q[l] <= 1'b1;
                     end
                 end
 
-                // --- F. Load Forwarding, L1D Issue & L1D Load Return ---
-                if (fwd_sel_valid) begin
-                    lq_executed_q[fwd_sel_idx] <= 1'b1;
+                // --- F. Pipelined SQ Forward, L1D Issue & L1D Load Return ---
+                if (fwd_pipe_fire) begin
+                    lq_executed_q[fwd_pipe_lq_idx_q] <= 1'b1;
                 end
+                if (fwd_pipe_launch) begin
+                    fwd_pipe_valid_q  <= 1'b1;
+                    fwd_pipe_lq_idx_q <= fwd_sel_idx;
+                    fwd_pipe_bmask_q  <= br_clear_fire ? (lq_bmask_q[fwd_sel_idx] & ~br_bit)
+                                                       :  lq_bmask_q[fwd_sel_idx];
+                end else begin
+                    fwd_pipe_valid_q  <= 1'b0;
+                end
+
                 if (dcache_fire_mmio_ld) begin
                     lq_issued_q[lq_h_idx] <= 1'b1;
                 end else if (dcache_fire_cache_ld) begin
@@ -922,6 +1025,10 @@ module LSQ #(
                             lq_bmask_q[disp_lq_ptr[k][LQ_IDX_W-1:0]]       <= br_clear_fire
                                                                               ? (disp_bmask[k*4 +: 4] & ~br_bit)
                                                                               :  disp_bmask[k*4 +: 4];
+                            // Capture all valid surviving older stores (plus lane-0 store if k==1)
+                            lq_older_sq_q[disp_lq_ptr[k][LQ_IDX_W-1:0]]    <= (k == 1 && disp_sq_en[0])
+                                                                              ? (sq_surv_disp | (SQ_DEPTH'(1) << disp_sq_ptr[0][SQ_IDX_W-1:0]))
+                                                                              :  sq_surv_disp;
                         end
                         if (disp_sq_en[k]) begin
                             sq_valid_q[disp_sq_ptr[k][SQ_IDX_W-1:0]]       <= 1'b1;
@@ -943,7 +1050,7 @@ module LSQ #(
         end
     end
 
-    // --- Unreset Bulk Payload Storage (Gated by valid_q) ---
+    // --- Unreset Bulk Payload Storage (Gated by valid_q / fwd_pipe_valid_q) ---
     always_ff @(posedge clk) begin
         if (!reset && !flush_all) begin
             for (int k = 0; k < 2; k++) begin
@@ -953,7 +1060,6 @@ module LSQ #(
                     lq_rd_we_q[disp_lq_ptr[k][LQ_IDX_W-1:0]]    <= disp_rd_we[k];
                     lq_rd_is_fp_q[disp_lq_ptr[k][LQ_IDX_W-1:0]] <= disp_rd_is_fp[k];
                     lq_funct3_q[disp_lq_ptr[k][LQ_IDX_W-1:0]]   <= disp_funct3[k*3 +: 3];
-                    lq_sq_tail_q[disp_lq_ptr[k][LQ_IDX_W-1:0]]  <= disp_ld_sqcap[k];
                 end
                 if (disp_sq_en[k]) begin
                     sq_rob_idx_q[disp_sq_ptr[k][SQ_IDX_W-1:0]]  <= disp_rob_idx[k*6 +: 6];
@@ -979,6 +1085,16 @@ module LSQ #(
             if (dcache_ld_resp_live && dcache_resp_bus_fault) begin
                 lq_exc_cause_q[dcache_resp_lq_idx] <= EXC_LOAD_ACCESS;
                 lq_exc_tval_q[dcache_resp_lq_idx]  <= lq_pa_q[dcache_resp_lq_idx];
+            end
+
+            if (fwd_pipe_launch) begin
+                fwd_pipe_raw_data_q <= sq_data_q[fwd_sq_slot];
+                fwd_pipe_byte_off_q <= lq_pa_q[fwd_sel_idx][2:0];
+                fwd_pipe_funct3_q   <= lq_funct3_q[fwd_sel_idx];
+                fwd_pipe_prd_q      <= lq_prd_q[fwd_sel_idx];
+                fwd_pipe_rd_we_q    <= lq_rd_we_q[fwd_sel_idx];
+                fwd_pipe_rd_is_fp_q <= lq_rd_is_fp_q[fwd_sel_idx];
+                fwd_pipe_rob_idx_q  <= lq_rob_idx_q[fwd_sel_idx];
             end
         end
     end
@@ -1031,6 +1147,34 @@ module LSQ #(
                 assert(sq_valid_q[sq_head_q[SQ_IDX_W-1:0] + a[SQ_IDX_W-1:0]] == (a[3:0] < sq_count));
                 assert(sq_committed_q[sq_head_q[SQ_IDX_W-1:0] + a[SQ_IDX_W-1:0]] == (a[3:0] < sq_comm_pending));
             end
+            // Registered older-SQ & 8x8 CAM exact-equivalence proofs
+            for (int l = 0; l < LQ_DEPTH; l++) begin
+                assert((lq_older_sq_q[l] & ~sq_valid_q) == '0);
+                assert(lq_no_sq_ov[l] == (!lq_sq_fwd_full[l] && !lq_sq_fwd_partial[l]));
+                for (int s = 0; s < SQ_DEPTH; s++) begin
+                    assert(cam_ov_q[l][s] == (
+                        lq_valid_q[l] && lq_addr_valid_q[l] &&
+                        sq_valid_q[s] && sq_addr_valid_q[s] &&
+                        (lq_pa_q[l][31:3] == sq_pa_q[s][31:3]) &&
+                        ((lq_mask_q[l] & sq_mask_q[s]) != 8'h00)
+                    ));
+                    assert(cam_full_q[l][s] == (
+                        lq_valid_q[l] && lq_addr_valid_q[l] &&
+                        sq_valid_q[s] && sq_addr_valid_q[s] &&
+                        (lq_pa_q[l][31:3] == sq_pa_q[s][31:3]) &&
+                        ((lq_mask_q[l] & sq_mask_q[s]) != 8'h00) &&
+                        ((lq_mask_q[l] & sq_mask_q[s]) == lq_mask_q[l])
+                    ));
+                end
+            end
+            // Pipelined SQ-forward & flush writeback safety
+            if (flush_all) begin
+                assert(!ld_wb_valid);
+                assert(!rob_wb_valid);
+            end
+            if (fwd_pipe_fire) begin
+                assert(ld_wb_valid && !dcache_ld_wb_go && !flush_all && !fwd_pipe_sqsh);
+            end
             // Store-to-load forwarding & partial-overlap soundness
             if (fwd_sel_valid) begin
                 assert(lq_sq_fwd_full[fwd_sel_idx]);
@@ -1077,7 +1221,7 @@ module LSQ #(
                 end
             end
             // Cover key LSQ microarchitectural events
-            cover(fwd_sel_valid && ld_wb_valid);
+            cover(fwd_pipe_fire && ld_wb_valid);
             cover(lq_valid_q[0] && lq_sq_fwd_partial[0]);
             cover(rob_wb_valid && rob_wb_replay);
             cover(flush_all && (sq_comm_pending >= 4'd1) && (lq_count >= 4'd1));

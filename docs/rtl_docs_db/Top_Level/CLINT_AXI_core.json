@@ -1,0 +1,295 @@
+{
+  "module_name": "CLINT_AXI_core",
+  "unit_kind": "module",
+  "category": "Top_Level",
+  "source_file": "rtl/Top_Level/CLINT_AXI.sv",
+  "file_sha256": "390ad3b2cc284973d9f52e4acd1cd3fb2c0ef3fffea5c6fb4cd76034dbeb2cab",
+  "module_sha256": "e3ebcfe059442328655be28bc8b3243b88bed29fcca835fd374289cb0259e822",
+  "last_updated": "2026-12-22 00:10 UTC",
+  "overview": "Implements the flat-port core logic for the RISC-V Core-Local Interruptor (CLINT), separated from the AXI4 interface wrapper for formal verification. Provides a free-running 64-bit system timer (`mtime`), 64-bit compare register (`mtimecmp`), and machine software interrupt trigger (`msip`) mapped at 0x0200_0000 - 0x0200_FFFF.",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "CLINT_AXI",
+        "instance_name": "u_core"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [
+    {
+      "name": "ADDR_WIDTH",
+      "kind": "parameter",
+      "type": "int",
+      "default": "32",
+      "description": "AXI4 address bus width in bits (32)."
+    },
+    {
+      "name": "DATA_WIDTH",
+      "kind": "parameter",
+      "type": "int",
+      "default": "32",
+      "description": "AXI4 data bus width in bits (32)."
+    }
+  ],
+  "custom_types": [
+    {
+      "name": "r_state_t",
+      "kind": "enum",
+      "definition": "enum logic { R_IDLE, R_DATA }",
+      "description": "AXI4 read channel FSM state."
+    },
+    {
+      "name": "w_state_t",
+      "kind": "enum",
+      "definition": "enum logic [1:0] { W_IDLE, W_DATA, W_RESP }",
+      "description": "AXI4 write channel FSM state."
+    }
+  ],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock (active on rising edge); advances the 64-bit mtime counter each cycle."
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Synchronous active-high reset; clears msip and mtime to 0 and sets mtimecmp to all ones."
+    },
+    {
+      "name": "s_axi_araddr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[ADDR_WIDTH-1:0]",
+      "description": "Slave AXI4 bus: AXI4 read address."
+    },
+    {
+      "name": "s_axi_arlen",
+      "direction": "input",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": "Slave AXI4 bus: AXI4 read burst length (number of beats minus 1)."
+    },
+    {
+      "name": "s_axi_arvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Slave AXI4 bus: AXI4 read address valid."
+    },
+    {
+      "name": "s_axi_arready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Slave AXI4 bus: AXI4 read address ready."
+    },
+    {
+      "name": "s_axi_rdata",
+      "direction": "output",
+      "type": "logic",
+      "width": "[DATA_WIDTH-1:0]",
+      "description": "Slave AXI4 bus: AXI4 read data."
+    },
+    {
+      "name": "s_axi_rlast",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Slave AXI4 bus: AXI4 read last beat indicator."
+    },
+    {
+      "name": "s_axi_rvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Slave AXI4 bus: AXI4 read data valid."
+    },
+    {
+      "name": "s_axi_rready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Slave AXI4 bus: AXI4 read data ready."
+    },
+    {
+      "name": "s_axi_rresp",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Slave AXI4 bus: AXI4 read response (00=OKAY)."
+    },
+    {
+      "name": "s_axi_awaddr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[ADDR_WIDTH-1:0]",
+      "description": "Slave AXI4 bus: AXI4 write address."
+    },
+    {
+      "name": "s_axi_awlen",
+      "direction": "input",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": "Slave AXI4 bus: AXI4 write burst length (number of beats minus 1)."
+    },
+    {
+      "name": "s_axi_awvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Slave AXI4 bus: AXI4 write address valid."
+    },
+    {
+      "name": "s_axi_awready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Slave AXI4 bus: AXI4 write address ready."
+    },
+    {
+      "name": "s_axi_wdata",
+      "direction": "input",
+      "type": "logic",
+      "width": "[DATA_WIDTH-1:0]",
+      "description": "Slave AXI4 bus: AXI4 write data."
+    },
+    {
+      "name": "s_axi_wlast",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Slave AXI4 bus: AXI4 write last beat indicator."
+    },
+    {
+      "name": "s_axi_wvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Slave AXI4 bus: AXI4 write data valid."
+    },
+    {
+      "name": "s_axi_wready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Slave AXI4 bus: AXI4 write data ready."
+    },
+    {
+      "name": "s_axi_wstrb",
+      "direction": "input",
+      "type": "logic",
+      "width": "[(DATA_WIDTH/8)-1:0]",
+      "description": "Slave AXI4 bus: AXI4 write byte-enable strobes."
+    },
+    {
+      "name": "s_axi_bresp",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Slave AXI4 bus: AXI4 write response (00=OKAY)."
+    },
+    {
+      "name": "s_axi_bvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Slave AXI4 bus: AXI4 write response valid."
+    },
+    {
+      "name": "s_axi_bready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Slave AXI4 bus: AXI4 write response ready."
+    },
+    {
+      "name": "msip_irq",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Machine software interrupt request sent to the processor core."
+    },
+    {
+      "name": "mtip_irq",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Machine timer interrupt request asserted when mtime reaches or exceeds mtimecmp."
+    },
+    {
+      "name": "mtime_out",
+      "direction": "output",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": "Current 64-bit mtime counter value exported to the processor's time/timeh CSRs."
+    }
+  ],
+  "detailed_operation": "CLINT_AXI_core exposes flat AXI4 slave ports supporting single-beat and INCR burst transfers with byte-level write strobes (writes with s_axi_wstrb == 4'b0000 are ignored). The register map exposes msip (+0x0000, bit 0) for software interrupts, 64-bit mtimecmp (+0x4000 low / +0x4004 high, resetting to 0xFFFF_FFFF_FFFF_FFFF), and 64-bit mtime (+0xBFF8 low / +0xBFFC high, resetting to 0). Unmapped offsets read as zero and ignore writes with an OKAY response.\n\nEach non-reset clock cycle, mtime_q increments by 1 (next_mtime = mtime_q + 1). If software writes to mtime (+0xBFF8 or +0xBFFC), only the bytes selected by s_axi_wstrb are overridden with s_axi_wdata while unwritten bytes receive next_mtime. The combinational mtip_irq output asserts whenever mtime_q >= mtimecmp_q, and msip_irq directly reflects msip_q.",
+  "state_machines": [
+    {
+      "name": "r_state_t",
+      "state_enum": "enum logic { R_IDLE, R_DATA }",
+      "summary": "Independent AXI4 read channel FSM supporting single-beat and INCR multi-beat reads.",
+      "states": [
+        {
+          "name": "R_IDLE",
+          "encoding": "0",
+          "behavior": "Asserts s_axi_arready=1; waits for s_axi_arvalid to latch r_addr_q, r_len_q, and clear r_beat_q=0.",
+          "transitions": "R_IDLE -> R_DATA on (s_axi_arvalid && s_axi_arready)."
+        },
+        {
+          "name": "R_DATA",
+          "encoding": "1",
+          "behavior": "Asserts s_axi_rvalid=1, s_axi_rresp=2'b00, s_axi_rlast=(r_beat_q==r_len_q), and combinational s_axi_rdata for r_addr_q[15:2].",
+          "transitions": "R_DATA -> R_IDLE on (s_axi_rvalid && s_axi_rready && s_axi_rlast); otherwise increments r_beat_q and r_addr_q+=4."
+        }
+      ]
+    },
+    {
+      "name": "w_state_t",
+      "state_enum": "enum logic [1:0] { W_IDLE, W_DATA, W_RESP }",
+      "summary": "Independent AXI4 write channel FSM supporting byte-strobed single-beat and INCR burst writes.",
+      "states": [
+        {
+          "name": "W_IDLE",
+          "encoding": "0",
+          "behavior": "Asserts s_axi_awready=1; latches w_addr_q on s_axi_awvalid.",
+          "transitions": "W_IDLE -> W_DATA on (s_axi_awvalid && s_axi_awready)."
+        },
+        {
+          "name": "W_DATA",
+          "encoding": "1",
+          "behavior": "Asserts s_axi_wready=1; applies byte-masked s_axi_wstrb updates to msip, mtimecmp, or mtime when |s_axi_wstrb.",
+          "transitions": "W_DATA -> W_RESP on (s_axi_wvalid && s_axi_wready && s_axi_wlast); otherwise increments w_addr_q+=4."
+        },
+        {
+          "name": "W_RESP",
+          "encoding": "2",
+          "behavior": "Asserts s_axi_bvalid=1 and s_axi_bresp=2'b00 (OKAY).",
+          "transitions": "W_RESP -> W_IDLE on (s_axi_bvalid && s_axi_bready)."
+        }
+      ]
+    }
+  ],
+  "datapath_and_logic": [
+    {
+      "section": "Register Map",
+      "description": "Offset addr[15:2]: 0x0000 -> msip ({31'h0, msip_q}), 0x4000 -> mtimecmp[31:0], 0x4004 -> mtimecmp[63:32], 0xBFF8 -> mtime[31:0], 0xBFFC -> mtime[63:32]; all other offsets RAZ/WI with OKAY."
+    },
+    {
+      "section": "mtime Counter & Byte-Write Precedence",
+      "description": "mtime_q increments by +1 every non-reset clock cycle (next_mtime = mtime_q + 1); an AXI write to 0xBFF8/0xBFFC overrides only the bytes selected by s_axi_wstrb while unwritten bytes receive next_mtime."
+    },
+    {
+      "section": "Zero-Strobe Write Filtering",
+      "description": "Writes with s_axi_wstrb == 4'b0000 are ignored without side effects (supports 64->32 AXI_Interconnect unpacking)."
+    }
+  ],
+  "documented_sha256": "e3ebcfe059442328655be28bc8b3243b88bed29fcca835fd374289cb0259e822"
+}

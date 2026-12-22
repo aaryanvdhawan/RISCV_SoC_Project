@@ -26,8 +26,8 @@
 module IssueQueue #(
     parameter int DEPTH      = 20, // Number of IQ entries (20=INT, 16=FP, 12=MEM)
     parameter int DISPATCH_W = 4,  // Max entries dispatched per cycle (4=INT, 2=FP/MEM)
-    parameter int ISSUE_W    = 5,  // Max entries issued per cycle (5=INT, 2=FP, 1=MEM)
-    parameter int NUM_WAKEUP = 10, // Number of CDB wakeup broadcast ports
+    parameter int ISSUE_W    = 4,  // Max entries issued per cycle (4=INT, 2=FP, 1=MEM)
+    parameter int NUM_WAKEUP = 9,  // Number of CDB wakeup broadcast ports
     parameter int TAG_W      = 7,  // Physical register tag width (7b INT / zero-ext FP)
     parameter int PAYLOAD_W  = 32  // Opaque micro-op control payload width per entry
 ) (
@@ -187,27 +187,28 @@ module IssueQueue #(
     // 4. Parallel Age-Ordered Multi-Port Issue Selection (Registered Wakeup)
     // ------------------------------------------------------------------------
     // Timing Closure Architecture (100+ MHz Sky130):
-    //   - Uses registered `src*_rdy_q` (breaking the 10-port combinational
-    //     wakeup_tag -> iss_* path; wakeup updates src*_rdy_q on posedge clk).
+    //   - Uses purely registered `valid_q` & `src*_rdy_q` for `base_rdy`
+    //     (decoupling both `br_resolve_ckpt_id` and `fu_avail_cnt` from the
+    //     DEPTH x DEPTH age-matrix -> iss_payload combinational cone).
     //   - For ISSUE_W <= 2 (u_iq_fp, u_iq_mem, formal): exact global oldest-first
-    //     using one-hot `oldest_oh` vectors (no 20-deep serial priority chain).
-    //   - For ISSUE_W > 2 (u_iq_int, ISSUE_W=5): disjoint home-port assignment
+    //     using one-hot `oldest_oh` vectors gated by `rem_avail` per class.
+    //   - For ISSUE_W > 2 (u_iq_int, ISSUE_W=4): disjoint home-port assignment
     //     (`i % ISSUE_W` when allowed, else lowest allowed port bit) allows all
     //     ISSUE_W ports to run oldest-first age-matrix selection 100% in parallel
-    //     with zero inter-port collision and zero serial p=0..4 cascade, followed
-    //     by a lightweight per-class `fu_avail_cnt` prefix-count gate.
+    //     from registered state only; wide output muxes use `raw_oh` directly
+    //     while `port_sel_valid` and `iss_valid` gate post-selection on
+    //     per-class `fu_avail_cnt`, `flush_all`, and branch-mispredict squash.
     logic [DEPTH-1:0]   base_rdy;
     always_comb begin
         for (int i = 0; i < DEPTH; i++) begin
             base_rdy[i] = valid_q[i] &&
-                          !entry_squashed[i] &&
-                          src1_rdy_q[i] && src2_rdy_q[i] && src3_rdy_q[i] &&
-                          (fu_avail_cnt[fu_class_q[i]*3 +: 3] != 3'd0);
+                          src1_rdy_q[i] && src2_rdy_q[i] && src3_rdy_q[i];
         end
     end
 
     logic [DEPTH-1:0]   iss_picked_mask;
     logic [DEPTH-1:0]   port_sel_oh    [0:ISSUE_W-1];
+    logic [DEPTH-1:0]   port_data_oh   [0:ISSUE_W-1];
     logic [ISSUE_W-1:0] port_sel_valid;
 
     generate
@@ -231,34 +232,34 @@ module IssueQueue #(
                 sel_cls        = 2'd0;
                 port_sel_valid = '0;
                 for (int p = 0; p < ISSUE_W; p++) begin
-                    port_sel_oh[p] = '0;
+                    port_sel_oh[p]  = '0;
+                    port_data_oh[p] = '0;
                 end
 
-                if (!flush_all) begin
-                    for (int p = 0; p < ISSUE_W; p++) begin
-                        for (int i = 0; i < DEPTH; i++) begin
-                            elig[i] = base_rdy[i] &&
-                                      !picked[i] &&
-                                      port_mask_q[i][p] &&
-                                      (rem_avail[fu_class_q[i]] != 3'd0);
-                        end
+                for (int p = 0; p < ISSUE_W; p++) begin
+                    for (int i = 0; i < DEPTH; i++) begin
+                        elig[i] = base_rdy[i] &&
+                                  !picked[i] &&
+                                  port_mask_q[i][p] &&
+                                  (rem_avail[fu_class_q[i]] != 3'd0);
+                    end
 
-                        // Unique oldest candidate via age matrix (guaranteed 1-hot)
-                        sel_cls = 2'd0;
-                        for (int i = 0; i < DEPTH; i++) begin
-                            oldest_oh[i] = elig[i] && ((elig & older_than[i]) == '0);
-                            if (oldest_oh[i]) begin
-                                sel_cls |= fu_class_q[i];
-                            end
+                    // Unique oldest candidate via age matrix (guaranteed 1-hot)
+                    sel_cls = 2'd0;
+                    for (int i = 0; i < DEPTH; i++) begin
+                        oldest_oh[i] = elig[i] && ((elig & older_than[i]) == '0);
+                        if (oldest_oh[i]) begin
+                            sel_cls |= fu_class_q[i];
                         end
-                        found = |oldest_oh;
+                    end
+                    found = |oldest_oh;
 
-                        if (found) begin
-                            port_sel_valid[p]  = 1'b1;
-                            port_sel_oh[p]     = oldest_oh;
-                            picked             = picked | oldest_oh;
-                            rem_avail[sel_cls] = rem_avail[sel_cls] - 3'd1;
-                        end
+                    if (found) begin
+                        port_sel_valid[p]  = 1'b1;
+                        port_sel_oh[p]     = oldest_oh;
+                        port_data_oh[p]    = oldest_oh;
+                        picked             = picked | oldest_oh;
+                        rem_avail[sel_cls] = rem_avail[sel_cls] - 3'd1;
                     end
                 end
 
@@ -281,6 +282,7 @@ module IssueQueue #(
             end
 
             // All ISSUE_W ports run oldest-first selection 100% in parallel on disjoint pools
+            // using strictly registered state (zero primary-input fanin).
             logic [DEPTH-1:0]   raw_oh    [0:ISSUE_W-1];
             logic [ISSUE_W-1:0] raw_valid;
             logic [1:0]         raw_cls   [0:ISSUE_W-1];
@@ -308,7 +310,9 @@ module IssueQueue #(
                 end
             end
 
-            // Lightweight per-class resource count enforcement across parallel ports
+            // Lightweight per-class resource count enforcement across parallel ports.
+            // Output payload muxes use `raw_oh[p]` directly so `fu_avail_cnt` only
+            // gates `port_sel_valid` and `iss_picked_mask` post-selection.
             always_comb begin
                 logic [2:0]       prior_same;
                 logic [2:0]       avail_c;
@@ -316,8 +320,9 @@ module IssueQueue #(
                 picked         = '0;
                 port_sel_valid = '0;
                 for (int p = 0; p < ISSUE_W; p++) begin
-                    port_sel_oh[p] = '0;
-                    prior_same     = 3'd0;
+                    port_sel_oh[p]  = '0;
+                    port_data_oh[p] = raw_oh[p];
+                    prior_same      = 3'd0;
                     for (int q = 0; q < p; q++) begin
                         if (raw_valid[q] && (raw_cls[q] == raw_cls[p])) begin
                             prior_same = prior_same + 3'd1;
@@ -335,7 +340,8 @@ module IssueQueue #(
         end
     endgenerate
 
-    // Drive packed issue port outputs via balanced one-hot OR-reduction
+    // Drive packed issue port outputs via balanced one-hot OR-reduction;
+    // gate `iss_valid[p]` post-selection on `flush_all` and branch-mispredict squash.
     always_comb begin
         logic [5:0]           o_rob;
         logic [TAG_W-1:0]     o_prd;
@@ -349,6 +355,7 @@ module IssueQueue #(
         logic [1:0]           o_fu_cls;
         logic [3:0]           o_bmask;
         logic [PAYLOAD_W-1:0] o_payload;
+        logic                 o_squashed;
 
         for (int p = 0; p < ISSUE_W; p++) begin
             o_rob     = 6'd0;
@@ -365,7 +372,7 @@ module IssueQueue #(
             o_payload = '0;
 
             for (int i = 0; i < DEPTH; i++) begin
-                if (port_sel_oh[p][i]) begin
+                if (port_data_oh[p][i]) begin
                     o_rob     |= rob_idx_q[i];
                     o_prd     |= prd_q[i];
                     o_rd_we   |= rd_we_q[i];
@@ -381,7 +388,8 @@ module IssueQueue #(
                 end
             end
 
-            iss_valid[p]                          = !flush_all && port_sel_valid[p];
+            o_squashed                            = br_mispred_fire && ((o_bmask & br_bit) != 4'b0000);
+            iss_valid[p]                          = !flush_all && port_sel_valid[p] && !o_squashed;
             iss_rob_idx[p*6 +: 6]                 = o_rob;
             iss_prd[p*TAG_W +: TAG_W]             = o_prd;
             iss_rd_we[p]                          = o_rd_we;
@@ -492,9 +500,6 @@ module IssueQueue #(
         end
     end
 
-    // Surviving valid mask before new allocations (used for age-matrix update)
-    wire [DEPTH-1:0] surviving_valid = valid_q & ~entry_squashed & ~iss_picked_mask;
-
     // ------------------------------------------------------------------------
     // 6. Sequential State Updates (Valid, Ready Bits, Branch Masks, Age Matrix)
     // ------------------------------------------------------------------------
@@ -510,10 +515,14 @@ module IssueQueue #(
             end
         end else begin
             // --- A. Resident Entries: Clear Issued/Squashed, Latch Wakeups & Branch-Clear ---
+            // Decouple src*_rdy_q and bmask_q from entry_squashed/iss_picked_mask:
+            // valid_q already invalidates squashed/issued slots, and dispatch
+            // unconditionally overwrites ready/bmask bits upon slot allocation.
             for (int i = 0; i < DEPTH; i++) begin
                 if (entry_squashed[i] || iss_picked_mask[i]) begin
                     valid_q[i] <= 1'b0;
-                end else if (valid_q[i]) begin
+                end
+                if (valid_q[i]) begin
                     src1_rdy_q[i] <= src1_rdy_eff[i];
                     src2_rdy_q[i] <= src2_rdy_eff[i];
                     src3_rdy_q[i] <= src3_rdy_eff[i];
@@ -534,10 +543,12 @@ module IssueQueue #(
                                                     ? (disp_bmask[k*4 +: 4] & ~br_bit)
                                                     : disp_bmask[k*4 +: 4];
 
-                    // Every surviving resident entry is strictly older than this new entry
+                    // Every resident valid entry is strictly older than this new entry
+                    // (decoupled from entry_squashed/iss_picked_mask: any entry leaving
+                    // valid_q this cycle is ignored until re-allocated, when its row clears).
                     age_q[disp_slot_idx[k]] <= '0;
                     for (int j = 0; j < DEPTH; j++) begin
-                        if (surviving_valid[j]) begin
+                        if (valid_q[j]) begin
                             age_q[j][disp_slot_idx[k]] <= 1'b1;
                         end else if (!disp_alloc_mask[j]) begin
                             age_q[j][disp_slot_idx[k]] <= 1'b0;

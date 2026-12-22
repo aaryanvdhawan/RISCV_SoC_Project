@@ -1,0 +1,81 @@
+{
+  "module_name": "sram_sp_112x64_wm2",
+  "unit_kind": "module",
+  "category": "Memory",
+  "source_file": "rtl/Memory/sram_macros_behav.sv",
+  "file_sha256": "2a8554359b3ab6d425bbaf65a02fa448576b9d23cef4c12bb8f4a228b7eb23df",
+  "module_sha256": "5f91ea58c8b1ac3c5e4622ef3e06f55da37644275f477beb42c5b8b3a1196acb",
+  "last_updated": "2026-12-22 00:10 UTC",
+  "overview": "Synchronous single-port 896-byte (64 sets x 112-bit) per-way masked SRAM macro model storing both 56-bit ways per set for `BranchPredictor`'s 128-entry 2-way BTB. Allows reading both ways in 1 cycle or updating a single way using a 2-bit write mask, matching the Sky130 OpenRAM macro (`sky130_sram_896b_1rw_112x64`).",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "BranchPredictor",
+        "instance_name": "u_btb_sram"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [],
+  "custom_types": [],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock (active on rising edge)."
+    },
+    {
+      "name": "cs_n",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-low chip select"
+    },
+    {
+      "name": "we_n",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active-low write enable (0 = write, 1 = read)"
+    },
+    {
+      "name": "wmask",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Active-high per-way (56-bit) write mask"
+    },
+    {
+      "name": "addr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[5:0]",
+      "description": "6-bit set address (64 sets)"
+    },
+    {
+      "name": "din",
+      "direction": "input",
+      "type": "logic",
+      "width": "[111:0]",
+      "description": "112-bit write data (2 ways x 56-bit BTB entry)"
+    },
+    {
+      "name": "dout",
+      "direction": "output",
+      "type": "logic",
+      "width": "[111:0]",
+      "description": "112-bit synchronous read data"
+    }
+  ],
+  "state_machines": [],
+  "detailed_operation": "sram_sp_112x64_wm2 models a 64-entry by 112-bit single-port synchronous SRAM array (896 bytes total) with 1-cycle read latency and 56-bit per-way write masking. On each rising edge of clk when cs_n is low: if we_n is low, each 56-bit way slice mem[addr][w*56 +: 56] (w = 0..1) is updated with din[w*56 +: 56] only where wmask[w] is high, allowing single-way BTB allocation without disturbing the sibling way; if we_n is high, both 56-bit ways for mem[addr] are registered onto dout.",
+  "datapath_and_logic": [
+    {
+      "section": "Single-Port Per-Way Masked Read/Write Array",
+      "description": "On rising `clk` when `cs_n == 0`: if `we_n == 0`, updates each 56-bit way slice `mem[addr][w*56 +: 56]` where `wmask[w] == 1` (`w = 0..1`); if `we_n == 1`, drives `dout <= mem[addr]` (both 56-bit BTB entries for the addressed set)."
+    }
+  ],
+  "documented_sha256": "5f91ea58c8b1ac3c5e4622ef3e06f55da37644275f477beb42c5b8b3a1196acb"
+}

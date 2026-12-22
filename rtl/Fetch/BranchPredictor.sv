@@ -199,7 +199,10 @@ module BranchPredictor #(
             logic [1:0]           s_btb_type   [0:BTB_WAYS-1][0:BTB_SETS-1];
 
             wire [55:0]  upd_entry_56 = {u_btb_tag, upd_target[31:2], u_offset, upd_br_type};
-            wire         sram_wr_en   = !reset && btb_do_alloc;
+            // Only write single-port BTB SRAM on mispredict (correctly-predicted taken branches
+            // already match the SRAM entry; skipping redundant writes avoids knocking out the
+            // next cycle's BTB lookup with btb_rd_valid_q <= 0).
+            wire         sram_wr_en   = !reset && btb_do_alloc && upd_mispred;
             wire         sram_cs_n    = reset;
             wire         sram_we_n    = !sram_wr_en;
             wire [1:0]   sram_wmask   = u_alloc_way ? 2'b10 : 2'b01;

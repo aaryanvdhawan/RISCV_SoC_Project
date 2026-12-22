@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Memory",
   "source_file": "rtl/Memory/TLB.sv",
-  "file_sha256": "5e9d394bd9547bc92b0ebe8d4a464e5172e4064e7ded1da178aec0c3a053364d",
-  "module_sha256": "cf58543c10a8f96e126e16db2da66f272d8f069db476471519317f9b6bab0be5",
-  "last_updated": "2026-12-10 01:11 UTC",
+  "file_sha256": "f70639c51c274010beac994aea2bbb79f8b8550d3f059fb3e32b841b09220211",
+  "module_sha256": "3ac401c153d4b2f8a609836f3ac1d80a232325d2295e3a74ae86a3c49ed09086",
+  "last_updated": "2026-12-22 00:10 UTC",
   "overview": "Parameterized fully-associative Sv32 Translation Lookaside Buffer (default 16 entries, instantiated as split u_itlb with IS_ITLB=1 and u_dtlb with IS_ITLB=0). Provides 0-cycle Bare-mode bypass, single-cycle parallel CAM lookup for 4 KB pages and 4 MB superpages with 9-bit ASID + Global (G) matching, full RISC-V Sv32 + Svade permission and A/D checking (R/W/X/U/A/D, SUM, MXR, MPRV/MPP on D-TLB), binary Tree-PLRU replacement with duplicate overwrite and invalid-first priority, and all 4 RISC-V SFENCE.VMA invalidation modes.",
   "hierarchy": {
     "instantiated_by": [
@@ -43,14 +43,7 @@
       "description": "Entry index bit width ($clog2(ENTRIES))."
     }
   ],
-  "custom_types": [
-    {
-      "name": "tlb_entry_t",
-      "kind": "struct",
-      "definition": "struct packed { logic valid; logic global_pg; logic superpage; logic [8:0] asid; logic [19:0] vpn; logic [19:0] ppn; logic r; logic w; logic x; logic u; logic a; logic d; }",
-      "description": "Packed TLB entry storing validity, global flag, 4 MB superpage flag, 9-bit ASID, 20-bit VPN, 20-bit PPN (32-bit PA subset), and Sv32 R/W/X/U/A/D bits."
-    }
-  ],
+  "custom_types": [],
   "ports": [
     {
       "name": "clk",
@@ -292,5 +285,5 @@
       "description": "On refill_valid (when !sfence_valid), allocation prioritizes overwriting an existing matching entry, then lowest invalid index, then binary Tree-PLRU victim; PLRU updates on every refill and every translated CAM hit. SFENCE.VMA supports all 4 RISC-V modes: (rs1=0,rs2=0) flush all; (rs1=0,rs2!=0) flush non-global matching ASID; (rs1!=0,rs2=0) flush all matching VA (respecting superpage); (rs1!=0,rs2!=0) flush non-global matching both VA and ASID."
     }
   ],
-  "documented_sha256": "cf58543c10a8f96e126e16db2da66f272d8f069db476471519317f9b6bab0be5"
+  "documented_sha256": "3ac401c153d4b2f8a609836f3ac1d80a232325d2295e3a74ae86a3c49ed09086"
 }

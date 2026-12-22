@@ -314,12 +314,14 @@ module FP_ExecCluster
         end
 
         // --- 7->2 Fixed-Priority CDB Arbiter (DIV[0..1] > FMA[0..1] > ACU[0..2]) ---
+        // Port 1 grants FP-destination ops only so at most one FP->INT writeback
+        // retires per cycle (via Port 0), saving one PRF_INT write port.
         for (int s = 0; s < NUM_SUB; s++) begin
             if (skid_req[s]) begin
                 if (!f_g0) begin
                     skid_grant_c0[s] = 1'b1;
                     f_g0             = 1'b1;
-                end else if (!f_g1) begin
+                end else if (!f_g1 && !sub_rd_is_int_q[s]) begin
                     skid_grant_c1[s] = 1'b1;
                     f_g1             = 1'b1;
                 end

@@ -1,0 +1,288 @@
+{
+  "module_name": "Timer_AXI_core",
+  "unit_kind": "module",
+  "category": "Top_Level",
+  "source_file": "rtl/Top_Level/Timer_AXI.sv",
+  "file_sha256": "fe2f2af788ef776ff783d425ed64c29a8ab6758a6b51b52016dae42dfcda11c9",
+  "module_sha256": "7d4b66fea243f59718c79e5d368fd2da4db084ba25b0ccb8e37c836ed3283252",
+  "last_updated": "2026-12-22 00:10 UTC",
+  "overview": "Implements the flat-port core logic for the 32-bit programmable hardware timer and Pulse-Width Modulation (PWM) generator, separated from the AXI4 interface wrapper for formal verification. Software configures the prescaler, compare target, operating mode, and PWM duty cycle over a 32-bit AXI4 slave bus mapped at 0x1002_0000 - 0x1002_FFFF.",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "Timer_AXI",
+        "instance_name": "u_core"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [
+    {
+      "name": "ADDR_WIDTH",
+      "kind": "parameter",
+      "type": "int",
+      "default": "32",
+      "description": "AXI4 address bus width in bits (32)."
+    },
+    {
+      "name": "DATA_WIDTH",
+      "kind": "parameter",
+      "type": "int",
+      "default": "32",
+      "description": "AXI4 data bus width in bits (32)."
+    }
+  ],
+  "custom_types": [
+    {
+      "name": "r_state_t",
+      "kind": "enum",
+      "definition": "enum logic { R_IDLE, R_DATA }",
+      "description": "AXI4 read channel FSM state."
+    },
+    {
+      "name": "w_state_t",
+      "kind": "enum",
+      "definition": "enum logic [1:0] { W_IDLE, W_DATA, W_RESP }",
+      "description": "AXI4 write channel FSM state."
+    }
+  ],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock (active on rising edge)."
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Synchronous active-high reset; clears control, counter, and PWM registers and sets COMPARE to all ones."
+    },
+    {
+      "name": "s_axi_araddr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[ADDR_WIDTH-1:0]",
+      "description": "Slave AXI4 bus: AXI4 read address."
+    },
+    {
+      "name": "s_axi_arlen",
+      "direction": "input",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": "Slave AXI4 bus: AXI4 read burst length (number of beats minus 1)."
+    },
+    {
+      "name": "s_axi_arvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Slave AXI4 bus: AXI4 read address valid."
+    },
+    {
+      "name": "s_axi_arready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Slave AXI4 bus: AXI4 read address ready."
+    },
+    {
+      "name": "s_axi_rdata",
+      "direction": "output",
+      "type": "logic",
+      "width": "[DATA_WIDTH-1:0]",
+      "description": "Slave AXI4 bus: AXI4 read data."
+    },
+    {
+      "name": "s_axi_rlast",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Slave AXI4 bus: AXI4 read last beat indicator."
+    },
+    {
+      "name": "s_axi_rvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Slave AXI4 bus: AXI4 read data valid."
+    },
+    {
+      "name": "s_axi_rready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Slave AXI4 bus: AXI4 read data ready."
+    },
+    {
+      "name": "s_axi_rresp",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Slave AXI4 bus: AXI4 read response (00=OKAY)."
+    },
+    {
+      "name": "s_axi_awaddr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[ADDR_WIDTH-1:0]",
+      "description": "Slave AXI4 bus: AXI4 write address."
+    },
+    {
+      "name": "s_axi_awlen",
+      "direction": "input",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": "Slave AXI4 bus: AXI4 write burst length (number of beats minus 1)."
+    },
+    {
+      "name": "s_axi_awvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Slave AXI4 bus: AXI4 write address valid."
+    },
+    {
+      "name": "s_axi_awready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Slave AXI4 bus: AXI4 write address ready."
+    },
+    {
+      "name": "s_axi_wdata",
+      "direction": "input",
+      "type": "logic",
+      "width": "[DATA_WIDTH-1:0]",
+      "description": "Slave AXI4 bus: AXI4 write data."
+    },
+    {
+      "name": "s_axi_wlast",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Slave AXI4 bus: AXI4 write last beat indicator."
+    },
+    {
+      "name": "s_axi_wvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Slave AXI4 bus: AXI4 write data valid."
+    },
+    {
+      "name": "s_axi_wready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Slave AXI4 bus: AXI4 write data ready."
+    },
+    {
+      "name": "s_axi_wstrb",
+      "direction": "input",
+      "type": "logic",
+      "width": "[(DATA_WIDTH/8)-1:0]",
+      "description": "Slave AXI4 bus: AXI4 write byte-enable strobes."
+    },
+    {
+      "name": "s_axi_bresp",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Slave AXI4 bus: AXI4 write response (00=OKAY)."
+    },
+    {
+      "name": "s_axi_bvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Slave AXI4 bus: AXI4 write response valid."
+    },
+    {
+      "name": "s_axi_bready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Slave AXI4 bus: AXI4 write response ready."
+    },
+    {
+      "name": "pwm_out",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Pulse-Width Modulation output driven high when enabled and COUNT is below PWM_DUTY."
+    },
+    {
+      "name": "timer_irq",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Interrupt request line sent to the PLIC when a compare match occurs and interrupts are enabled."
+    }
+  ],
+  "detailed_operation": "Timer_AXI_core exposes flat AXI4 slave ports supporting single-beat and INCR burst transfers with byte-level write strobes (writes with s_axi_wstrb == 4'b0000 are ignored). The register map provides CTRL (+0x00, bits [3:0]: en, auto_reload, irq_en, pwm_en), PRESCALER (+0x04, writing resets the internal prescaler counter), COUNT (+0x08), COMPARE (+0x0C, resets to 0xFFFF_FFFF), STATUS (+0x10, bit 0 is W1C match_flag), and PWM_DUTY (+0x14).\n\nWhen CTRL.en is 1, the internal prescaler counts up to PRESCALER before generating a timer tick every (PRESCALER + 1) clock cycles. On each tick, if COUNT >= COMPARE, STATUS.match_flag is set (overriding any same-cycle W1C clear) and COUNT either resets to 0 (auto-reload mode) or CTRL.en clears to 0 (one-shot mode); otherwise COUNT increments by 1. Same-cycle AXI writes to CTRL or COUNT take precedence over the tick update, while pwm_out combinationally outputs (CTRL.pwm_en && CTRL.en && (COUNT < PWM_DUTY)).",
+  "state_machines": [
+    {
+      "name": "r_state_t",
+      "state_enum": "enum logic { R_IDLE, R_DATA }",
+      "summary": "Independent AXI4 read channel FSM supporting single-beat and INCR multi-beat reads.",
+      "states": [
+        {
+          "name": "R_IDLE",
+          "encoding": "0",
+          "behavior": "Asserts s_axi_arready=1; latches r_addr_q, r_len_q, and clears r_beat_q=0 on AR handshake.",
+          "transitions": "R_IDLE -> R_DATA on (s_axi_arvalid && s_axi_arready)."
+        },
+        {
+          "name": "R_DATA",
+          "encoding": "1",
+          "behavior": "Asserts s_axi_rvalid=1, s_axi_rresp=2'b00, s_axi_rlast=(r_beat_q==r_len_q), and combinational s_axi_rdata for r_addr_q[15:2].",
+          "transitions": "R_DATA -> R_IDLE on (s_axi_rvalid && s_axi_rready && s_axi_rlast); otherwise increments r_beat_q and r_addr_q+=4."
+        }
+      ]
+    },
+    {
+      "name": "w_state_t",
+      "state_enum": "enum logic [1:0] { W_IDLE, W_DATA, W_RESP }",
+      "summary": "Independent AXI4 write channel FSM supporting byte-strobed single-beat and INCR burst writes.",
+      "states": [
+        {
+          "name": "W_IDLE",
+          "encoding": "0",
+          "behavior": "Asserts s_axi_awready=1; latches w_addr_q on AW handshake.",
+          "transitions": "W_IDLE -> W_DATA on (s_axi_awvalid && s_axi_awready)."
+        },
+        {
+          "name": "W_DATA",
+          "encoding": "1",
+          "behavior": "Asserts s_axi_wready=1; applies byte-strobed updates to CTRL, PRESCALER (also clearing presc_cnt_q), COUNT, COMPARE, PWM_DUTY, or W1C clear to STATUS[0].",
+          "transitions": "W_DATA -> W_RESP on (s_axi_wvalid && s_axi_wready && s_axi_wlast); otherwise increments w_addr_q+=4."
+        },
+        {
+          "name": "W_RESP",
+          "encoding": "2",
+          "behavior": "Asserts s_axi_bvalid=1 and s_axi_bresp=2'b00 (OKAY).",
+          "transitions": "W_RESP -> W_IDLE on (s_axi_bvalid && s_axi_bready)."
+        }
+      ]
+    }
+  ],
+  "datapath_and_logic": [
+    {
+      "section": "Register Map",
+      "description": "Word offset addr[15:2]: +0x00 CTRL (RW [3:0] wstrb[0]: [0]=en, [1]=auto_reload, [2]=irq_en, [3]=pwm_en, reset 0), +0x04 PRESCALER (RW 32-bit, byte-strobed, reset 0; writing clears internal presc_cnt_q=0), +0x08 COUNT (RW 32-bit, byte-strobed, reset 0), +0x0C COMPARE (RW 32-bit, byte-strobed, reset 0xFFFF_FFFF), +0x10 STATUS (R/W1C bit 0 = match_flag, reset 0), +0x14 PWM_DUTY (RW 32-bit, byte-strobed, reset 0). All other offsets RAZ/WI with OKAY."
+    },
+    {
+      "section": "Prescaler, Counting & Match Semantics",
+      "description": "When CTRL.en=0, presc_cnt_q is held at 0 and count_q holds its value. When CTRL.en=1, presc_cnt_q increments each cycle until presc_cnt_q >= prescaler_q, at which point presc_cnt_q resets to 0 and a timer_tick fires: if count_q >= compare_q, status_match_q is set (taking precedence over same-cycle W1C), and either count_q resets to 0 (if CTRL.auto_reload=1) or CTRL.en clears to 0 (one-shot); otherwise count_q increments by 1. Same-cycle AXI writes to CTRL or COUNT override the tick update."
+    },
+    {
+      "section": "Zero-Strobe Write Filtering",
+      "description": "Writes with s_axi_wstrb == 4'b0000 produce no register modification and no W1C clears."
+    }
+  ],
+  "documented_sha256": "7d4b66fea243f59718c79e5d368fd2da4db084ba25b0ccb8e37c836ed3283252"
+}

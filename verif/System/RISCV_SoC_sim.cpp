@@ -36,6 +36,7 @@ void print_usage(const char* prog) {
               << "  --vcd | --trace      Enable VCD waveform dump\n"
               << "  --vcd-file <path>    VCD output path (default: verif/System/RISCV_SoC_sim.vcd)\n"
               << "  --cosim              Enable lockstep RV32IMFD+Sv32 ISS differential co-simulation\n"
+              << "  --dump-mem <A:N>     On PASS, dump N 32-bit RAM words starting at address A\n"
               << "  --no-axi-check       Disable Axi4StabilityMonitor\n";
 }
 
@@ -62,6 +63,8 @@ int main(int argc, char** argv) {
     bool        enable_vcd  = false;
     bool        enable_cosim = false;
     bool        axi_check   = true;
+    uint32_t    dump_mem_addr  = 0U;
+    uint32_t    dump_mem_words = 0U;
     std::string vcd_path    = "verif/System/RISCV_SoC_sim.vcd";
     dv::axi4::AxiMode axi_mode = dv::axi4::AXI_FAST;
 
@@ -92,6 +95,15 @@ int main(int argc, char** argv) {
             vcd_path = argv[++i];
         } else if (arg == "--cosim") {
             enable_cosim = true;
+        } else if (arg == "--dump-mem" && i + 1 < argc) {
+            std::string spec = argv[++i];
+            auto colon = spec.find(':');
+            if (colon == std::string::npos) {
+                std::cerr << "ERROR: --dump-mem requires <addr>:<words> (e.g. 0x800F0000:36)\n";
+                return 2;
+            }
+            dump_mem_addr  = static_cast<uint32_t>(std::stoul(spec.substr(0, colon), nullptr, 0));
+            dump_mem_words = static_cast<uint32_t>(std::stoul(spec.substr(colon + 1), nullptr, 0));
         } else if (arg == "--no-axi-check") {
             axi_check = false;
         } else {
@@ -265,6 +277,13 @@ int main(int argc, char** argv) {
                   << " axi_wr=" << axi_writes;
         if (enable_cosim) std::cout << " retired=" << retired_insns;
         std::cout << "\n";
+        if (dump_mem_words > 0U) {
+            std::cout << "MEM_DUMP " << dv::fmt_hex32(dump_mem_addr) << ":";
+            for (uint32_t i = 0; i < dump_mem_words; ++i) {
+                std::cout << " " << dv::fmt_hex32(ram.mem.read_u32(dump_mem_addr + i * 4U));
+            }
+            std::cout << "\n";
+        }
         return 0;
     }
 

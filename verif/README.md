@@ -146,38 +146,38 @@ python3 .agents/skills/verilator-dv/scripts/dv_manager.py regress --all --num-se
 Every `dv_manager.py run` and `regress` merges per-seed event counters into **`verif/coverage_db.json`** and automatically refreshes the tables below. Both **Latest Run** (for immediate coverage-hole detection) and **Lifetime Cumulative** counts (persistent across the project) are tracked.
 
 <!-- COVERAGE:START -->
-*Last Updated:* `2026-12-16 03:41:12 UTC` *(auto-updated by `dv_manager.py` from `verif/coverage_db.json`)*
+*Last Updated:* `2026-12-22 00:28:42 UTC` *(auto-updated by `dv_manager.py` from `verif/coverage_db.json`)*
 
 ### Project-Wide Lifetime Totals
 
 | Metric | Cumulative Lifetime Count |
 | :--- | ---: |
-| **Total Regression Runs** | `124` |
-| **Total Seeds Executed** | `1,095` |
-| **Total Sequences Verified** | `605,002` |
-| **Total Simulation Cycles** | `6,920,323` |
+| **Total Regression Runs** | `184` |
+| **Total Seeds Executed** | `1,614` |
+| **Total Sequences Verified** | `940,820` |
+| **Total Simulation Cycles** | `8,647,685` |
 
 ### Per-Module Coverage & Event Counters
 
 | Stage | Module | Latest Seeds | Latest Bins (Goal Met / Total) | Latest Seqs | Lifetime Seeds | Lifetime Seqs | Lifetime Cycles | Holes |
 | :--- | :--- | :---: | :---: | ---: | ---: | ---: | ---: | :---: |
 | `Commit` | **`ROB`** | `10/10` | `59/59` (100%) | `18,500` | `20` | `36,185` | `36,552` | ✅ `0` |
-| `Execute` | **`ACU_Core`** | `10/10` | `20/20` (100%) | `14,124` | `40` | `57,604` | `150,920` | ✅ `0` |
-| `Execute` | **`DIV_SQRT_Core`** | `10/10` | `17/17` (100%) | `5,667` | `40` | `22,525` | `344,191` | ✅ `0` |
-| `Execute` | **`FMA_Core`** | `10/10` | `19/19` (100%) | `7,955` | `40` | `31,491` | `159,803` | ✅ `0` |
-| `Execute` | **`FPU`** | `10/10` | `12/12` (100%) | `3,131` | `40` | `12,265` | `105,259` | ✅ `0` |
-| `Execute` | **`FP_ExecCluster`** | `0/1` | `111/111` (100%) | `726` | `22` | `14,440` | `31,315` | ✅ `0` |
-| `Execute` | **`INT_ExecCluster`** | `10/10` | `69/69` (100%) | `7,110` | `30` | `21,490` | `33,641` | ✅ `0` |
-| `Execute` | **`PRF_FP`** | `10/10` | `42/42` (100%) | `8,488` | `20` | `16,155` | `16,595` | ✅ `0` |
-| `Execute` | **`PRF_INT`** | `10/10` | `134/134` (100%) | `7,333` | `20` | `14,070` | `14,532` | ✅ `0` |
-| `Execute` | **`RV32M`** | `10/10` | `11/11` (100%) | `5,776` | `41` | `24,025` | `161,410` | ✅ `0` |
+| `Execute` | **`ACU_Core`** | `10/10` | `20/20` (100%) | `14,448` | `70` | `100,718` | `263,987` | ✅ `0` |
+| `Execute` | **`DIV_SQRT_Core`** | `10/10` | `17/17` (100%) | `5,614` | `70` | `39,860` | `613,360` | ✅ `0` |
+| `Execute` | **`FMA_Core`** | `10/10` | `19/19` (100%) | `8,221` | `70` | `55,465` | `281,190` | ✅ `0` |
+| `Execute` | **`FPU`** | `10/10` | `12/12` (100%) | `3,085` | `70` | `21,730` | `188,024` | ✅ `0` |
+| `Execute` | **`FP_ExecCluster`** | `10/10` | `118/118` (100%) | `7,618` | `84` | `59,546` | `128,105` | ✅ `0` |
+| `Execute` | **`INT_ExecCluster`** | `10/10` | `63/63` (100%) | `7,382` | `70` | `51,122` | `81,974` | ✅ `0` |
+| `Execute` | **`PRF_FP`** | `10/10` | `42/42` (100%) | `7,500` | `50` | `39,413` | `40,465` | ✅ `0` |
+| `Execute` | **`PRF_INT`** | `10/10` | `154/154` (100%) | `7,368` | `70` | `50,063` | `51,802` | ✅ `0` |
+| `Execute` | **`RV32M`** | `10/10` | `11/11` (100%) | `5,832` | `71` | `41,602` | `279,767` | ✅ `0` |
 | `Fetch` | **`BranchPredictor`** | `10/10` | `58/58` (100%) | `12,395` | `20` | `24,961` | `25,990` | ✅ `0` |
 | `Fetch` | **`FetchBuffer`** | `1/1` | `67/67` (100%) | `1,398` | `11` | `15,644` | `15,677` | ✅ `0` |
-| `Fetch` | **`L1I_Cache`** | `10/10` | `19/19` (100%) | `3,269` | `174` | `51,769` | `362,203` | ✅ `0` |
+| `Fetch` | **`L1I_Cache`** | `10/10` | `19/19` (100%) | `3,436` | `204` | `62,246` | `434,948` | ✅ `0` |
 | `Issue` | **`IssueQueue`** | `10/10` | `66/66` (100%) | `8,221` | `20` | `16,429` | `16,652` | ✅ `0` |
-| `Memory` | **`L1D_Cache_64`** | `10/10` | `35/35` (100%) | `6,008` | `217` | `93,902` | `649,210` | ✅ `0` |
-| `Memory` | **`L2_Cache`** | `10/10` | `24/24` (100%) | `2,321` | `51` | `13,491` | `157,128` | ✅ `0` |
-| `Memory` | **`Sv32_PTW`** | `10/10` | `19/19` (100%) | `1,819` | `41` | `8,468` | `89,731` | ✅ `0` |
+| `Memory` | **`L1D_Cache_64`** | `10/10` | `53/53` (100%) | `8,515` | `281` | `142,843` | `1,077,469` | ✅ `0` |
+| `Memory` | **`L2_Cache`** | `10/10` | `41/41` (100%) | `4,873` | `114` | `38,507` | `421,630` | ✅ `0` |
+| `Memory` | **`Sv32_PTW`** | `10/10` | `19/19` (100%) | `2,053` | `71` | `14,398` | `140,579` | ✅ `0` |
 | `Memory` | **`TLB`** | `10/10` | `29/29` (100%) | `9,539` | `31` | `31,462` | `32,528` | ✅ `0` |
 | `Rename` | **`RenameUnit`** | `10/10` | `36/36` (100%) | `5,962` | `20` | `11,114` | `11,194` | ✅ `0` |
 | `Top_Level` | **`CLINT_AXI`** | `10/10` | `6/6` (100%) | `3,160` | `31` | `13,445` | `24,795` | ✅ `0` |
