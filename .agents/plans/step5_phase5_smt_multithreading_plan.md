@@ -4,7 +4,7 @@
 
 Phase 5 upgrades the Phase 4 2-wide Out-of-Order `RV32IMFD` core into a **2-way Simultaneous Multithreading (SMT)** core (`NUM_HARTS = 2`, Hart 0 and Hart 1) capable of executing instructions from both hardware threads in the same cycle across the shared decomposed execution pool (`4× ALU`, `1× RV32M`, `3× ACU_Core`, `2× FMA_Core`, `1× DIV_SQRT_Core`, `LSU`) and caches (`L1I`, `L1D`, `L2`).
 
-By layering SMT directly onto the Phase 4 OoO substrate, the core hides long `FPU`, `SRT_Radix4_Divider`, `L1D/L2` miss, and `Sv32_PTW` latencies with minimal Sky130 area growth (~`12–18%` core stdcell overhead, `0` extra SRAM macros) — turning a single hardened physical core tile into **2 logical CPUs** before Phase 6 stamps it 2× (4 harts) or 4× (8 harts).
+By layering SMT directly onto the Phase 4 OoO substrate, the core hides long `FPU`, `SRT_Radix4_Divider`, `L1D/L2` miss, and `Sv32_PTW` latencies with minimal Sky130 area growth (~`12–18%` core stdcell overhead, `0` extra SRAM macros) — turning a single hardened physical core tile into **2 logical CPUs** before Phase 6 builds `SoC_Uncore` + Shared L3 and Phase 7 stamps the tile 2× (4 harts) or 4× (8 harts).
 
 ---
 
@@ -104,7 +104,7 @@ flowchart TB
 - **`Sv32_PTW`:** Add `hart_id` arbitration across 4 requestors (`H0/H1 D-TLB > H0/H1 I-TLB`), selecting the corresponding `satp_csr[hart_id]`.
 
 #### [MODIFY] `rtl/Top_Level/CLINT_AXI.sv` & `rtl/Top_Level/PLIC_AXI.sv`
-- Parameterize `NUM_HARTS = 2` (and ready for `4`/`8` in Phase 6):
+- Parameterize `NUM_HARTS = 2` (and ready for `4`/`8` inside Phase 6 `SoC_Uncore` and Phase 7 Multi-Core):
   - `CLINT_AXI`: per-hart `msip[h]` (`0x0000 + 4*h`) and `mtimecmp[h]` (`0x4000 + 8*h`) sharing the single global 64-bit `mtime`.
   - `PLIC_AXI`: per-hart M-mode & S-mode interrupt contexts (`2 × NUM_HARTS` contexts) so external IRQs can target Hart 0 or Hart 1 independently.
 
@@ -120,9 +120,9 @@ Grounded in the Phase 3 baseline (`1.906 mm²` stdcells flat SoC, `L2_Cache` `5.
    - PRF expansion (`64 → 96` entries INT + FP): `+240k µm²` (mitigated by 2-bank `FP_PRF` or optional OpenRAM-backed multi-bank PRF if needed).
    - `CLINT_AXI` / `PLIC_AXI` 2-hart context expansion: `+25k µm²`.
    - **Total Core Stdcell Increase:** `~+410k µm²` (~`+18%` over Phase 4 core stdcells).
-2. **Core-Tile Hardening Checkpoint (Pre-Phase 6 Dry Run):**
-   - Phase 5 is the ideal checkpoint to harden **`RISCV_Core_Tile` (`RISCV_Core` + `L1I` + `L1D` + hardened `3× ACU` / `2× FMA` / `1× DIV_SQRT` / `1× RV32M` leaf macros)** as a standalone Sky130 macro on a **`3000 × 2800 µm` (`8.40 mm²`)** die (`7` L1 SRAM macros + `7` compute leaf macros + `~2.4–2.6 mm²` core stdcells @ `~38%` util).
-   - Closing **`100 MHz` (`10.0 ns`)** on this reusable 2-hart `RISCV_Core_Tile` macro means Phase 6 Dual-Core only needs to stamp `2× RISCV_Core_Tile` alongside `L2`/`L3` without re-closing core internal paths!
+2. **Core-Tile Hardening Checkpoint (Pre-Phase 6/7 Dry Run):**
+   - Phase 5 is the ideal checkpoint to harden **`RISCV_Core_Tile` (`RISCV_Core` + `L1I` + `L1D` + hardened `3× ACU` / `2× FMA` / `2× DIV_SQRT` / `2× RV32M` leaf macros)** as a standalone Sky130 macro on a **`3000 × 2800 µm` (`8.40 mm²`)** die (`7` L1 SRAM macros + compute leaf macros + `~2.4–2.6 mm²` core stdcells @ `~38%` util).
+   - Closing **`100 MHz` (`10.0 ns`)** on this reusable 2-hart `RISCV_Core_Tile` macro means Phase 6 can plug it into `SoC_Uncore` (Stage A Hybrid Multi-Core) and Phase 7 Dual-Core only needs to stamp `2× RISCV_Core_Tile` alongside private `L2` and `L3_Bank` without re-closing core internal paths!
 3. **Timing Risk Hotspots to Guard in RTL:**
    - **Per-hart squash fanout** from `ROB0`/`ROB1` mispredict into `IQ`/`LSQ` → register the flush broadcast (`flush_h0_q`/`flush_h1_q`) cleanly or pipeline squash into the next issue cycle.
    - **96-entry `PRF_FP` read muxes** → keep the dedicated 1-cycle PRF-read stage introduced in Phase 4 and cap `MAX_FANOUT=24`.
