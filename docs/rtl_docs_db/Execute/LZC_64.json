@@ -5,7 +5,7 @@
   "source_file": "rtl/Execute/ACU_Core.sv",
   "file_sha256": "6c20ceff3f9c7941c6eaea623c66150a986f68dbf31b5c762c183928f8e9ba18",
   "module_sha256": "3a473287d9ed128cc7eacc8db5cd365ef70427ac1956f4320aafc63af742c025",
-  "last_updated": "2026-12-06 04:15 UTC",
+  "last_updated": "2026-12-22 00:10 UTC",
   "overview": "Purely combinational 64-bit Leading Zero Counter used by ACU_Core to normalize floating-point significands and integer operands. Uses a balanced 3-level hierarchical tree to count leading zeros from the most significant bit in logarithmic gate depth.",
   "hierarchy": {
     "instantiated_by": [

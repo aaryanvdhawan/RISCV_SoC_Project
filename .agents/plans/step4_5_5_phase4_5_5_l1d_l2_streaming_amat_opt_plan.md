@@ -1,7 +1,8 @@
 # Phase 4.5.5 Implementation Plan: Streaming Memory AMAT Optimization (`L1D_Cache_64` & `L2_Cache`)
 
-> **Branch & Baseline:** `ipc_opt` (`HEAD` = `176dabc`, identical memory kernel counts to `c3033d1`)
-> **Primary Objective:** Substantially reduce streaming memory AMAT on `K5` (8 KB L2-hit stream), `K6` (24 KB DRAM-miss stream), and `10_l2_cache_amat.S` (`fast` & `rand_bp`), while preserving `K4` L1D pointer-chase latency (`4.99 cyc/ld`) and keeping `L1D_Cache_64` cleanly `>= 100 MHz` on Sky130 (`p45_tier1` baseline: `+0.422 ns` / `104.4 MHz`, 0 violations; `L2_Cache` baseline: `+3.16 ns` / `146.1 MHz` r2r).
+> **Status:** **COMPLETE** (Phase 4.5.5A `1bf0d0e`, Phase 4.5.5B `929fa97`, Phase 4.5.5C `d24b852`, Holistic Closeout verified & merge-ready on `ipc_opt`)
+> **Branch & Baseline:** `ipc_opt` (`176dabc` → `d24b852`)
+> **Primary Objective:** Substantially reduce streaming memory AMAT on `K5` (8 KB L2-hit stream), `K6` (24 KB DRAM-miss stream), and `10_l2_cache_amat.S` (`fast` & `rand_bp`), while preserving `K4` L1D pointer-chase latency (`4.99 cyc/ld`) and keeping `L1D_Cache_64` and `L2_Cache` cleanly `>= 100 MHz` on Sky130.
 
 ---
 
@@ -185,6 +186,26 @@ flowchart LR
    - `run_workflow(ScriptPath=".agents/skills/verilator-dv/scripts/clean_dv_workflow.py", Args={"module": "L1D_Cache_64", "mode": "update", "num_seeds": 10})`
    - `run_workflow(ScriptPath=".agents/skills/verilator-dv/scripts/clean_dv_workflow.py", Args={"module": "L2_Cache", "mode": "update", "num_seeds": 10})`
 6. **Local Formal & Sky130 Tier 1 Signoff (Run Locally Outside Sandbox):**
-   - `./flow.py sby AXI_Interconnect` *(if Phase C is included)*
-   - `./flow.py librelane L1D_Cache_64 --tier1 --sky130-sram --tag p45_l1d_pf2` *(must close `>= 100 MHz`, 0 violations)*
-   - `./flow.py librelane L2_Cache --tier1 --sky130-sram --tag p45_l2_opt` *(must close `>= 100 MHz`, 0 violations)*
+   - `./flow.py sby AXI_Interconnect` — **PASS** (`bmc`, `prove`, `cover` 3/3)
+   - `./flow.py librelane L1D_Cache_64 --tier1 --sky130-sram --tag p45_cache_opts` — **PASS** (`+0.040 ns` / `100.4 MHz`, `0` setup/hold viols @ `nom_tt` & `min_ff`; 2nd path `+0.593 ns`)
+   - `./flow.py librelane L2_Cache --tier1 --sky130-sram --tag p45_cache_opts` — **PASS** (`+2.770 ns` / `138.3 MHz` r2r, `+2.522 ns` / `133.7 MHz` overall, `0` setup/hold viols @ `nom_tt` & `min_ff`)
+
+---
+
+## 8. Final Verified Closeout Results (`176dabc` → `d24b852` & `main` `6445ac8` → `d24b852`)
+
+| Benchmark / Kernel | `main` (`6445ac8`) | Pre-4.5.5 (`176dabc`) | Final (`d24b852`) | Speedup vs. `176dabc` | Speedup vs. `main` |
+| :--- | ---: | ---: | ---: | :---: | :---: |
+| `K4: L1D Ptr-Chase (512)` (`fast` & `dram-lat=16`) | `2,332c` | `2,556c` | **`2,556c`** (`4.99 cyc/ld`) | `1.00×` *(preserved)* | `0.91×` |
+| `K5: L2 Stream 8KB (512)` (`fast`) | `12,562c` | `6,074c` | **`5,036c`** (`9.84 cyc/ld`) | **`1.21×`** | **`2.49×`** |
+| `K5: L2 Stream 8KB (512)` (`dram-lat=16`) | — | `6,235c` | **`5,149c`** (`10.06 cyc/ld`) | **`1.21×`** | — |
+| `K6: DRAM Stream 24KB (512)` (`fast`) | `11,056c` | `9,372c` | **`6,788c`** (`13.26 cyc/ld`) | **`1.38×`** | **`1.63×`** |
+| **`K6: DRAM Stream 24KB (512)` (`dram-lat=16`)** | — | `17,692c` | **`12,091c`** (`23.62 cyc/ld`) | **`1.46×`** | — |
+| `13_perf_kernels.S` total (`fast`) | `97,867c` | `68,240c` | **`58,252c`** | **`1.17×`** | **`1.68×`** |
+| `13_perf_kernels.S` total (`dram-lat=16`) | — | — | **`98,856c`** | — | — |
+| `10_l2_cache_amat.S` (`fast`) | `45,443c` | `24,976c` | **`19,407c`** | **`1.29×`** | **`2.34×`** |
+| `10_l2_cache_amat.S` (`rand_bp`) | `45,270c` | `26,702c` | **`21,775c`** | **`1.23×`** | **`2.08×`** |
+| `10_l2_cache_amat.S` (`dram-lat=16`) | — | — | **`27,546c`** | — | — |
+
+- **Verification:** Verilator lint `0` errors; 39/39 ISA lockstep co-sim PASS; 10/10 random `RV32IMFD` co-sim PASS (`51,515` retired insns, `0` divergences); 11/11 `cocotb` PASS (`UART_AXI` 6/6, `SPI_AXI` 5/5); Clean-Room Black-Box DV 10/10 PASS on `L1D_Cache_64` & `L2_Cache`; `AXI_Interconnect` SBY 3/3 PASS; 55/55 `sv-doc-gen` units stamped & `docs/RTL_Documentation.pdf` rebuilt.
+- **Note on Optional L1D FIFO MSHR-AR Experiment:** Tested a 6-bit allocation-order age matrix in `L1D_Cache_64` (`0` lint errors, 10/10 Clean-Room DV PASS); measurement confirmed `0c` delta on `K5`/`10_l2_cache_amat.S` (`-2c` on `K6`), because `+2` lookahead prefetches rather than MSHR AR round-robin caused the non-sequential ordering in `10_l2_cache_amat.S`. Reverted cleanly to `d24b852` to preserve the verified `p45_cache_opts` silicon runs without redundant LibreLane churn.
