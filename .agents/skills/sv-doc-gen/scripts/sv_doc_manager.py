@@ -54,17 +54,23 @@ CATEGORY_ORDER = [
     "Top_Level",
     "Fetch",
     "Decode",
+    "Rename",
+    "Issue",
     "Execute",
     "Memory",
+    "Commit",
     "Other",
 ]
 
 CATEGORY_DESCRIPTIONS = {
     "Top_Level": "SoC integration, top-level CPU pipeline, hazard control, interconnect, and bus interfaces.",
-    "Fetch": "Instruction fetch stage and L1 instruction cache subsystem.",
-    "Decode": "Instruction decode, control unit, immediate sign extension, and integer/FP register files.",
-    "Execute": "Arithmetic logic unit (ALU), floating-point unit (FPU/ACU), and RV32M multiply/divide units.",
-    "Memory": "Data memory access stage and L1 data cache subsystem.",
+    "Fetch": "Instruction fetch stage, branch prediction, fetch buffer, and L1 instruction cache subsystem.",
+    "Decode": "Instruction decode, control unit, immediate sign extension, and legacy register files.",
+    "Rename": "Out-of-order register renaming, speculative/architected RAT, branch checkpoints, and free lists.",
+    "Issue": "Out-of-order distributed issue queues, wakeup, and age-ordered select logic.",
+    "Execute": "Physical register files, ALU/RV32M clusters, and decomposed floating-point execution cluster.",
+    "Memory": "Load-store queue, L1/L2 caches, Sv32 TLBs, and hardware page table walker.",
+    "Commit": "Reorder buffer (ROB), in-order retirement, and precise exception/CSR serialization.",
     "Other": "Auxiliary memory models, peripherals, and support modules.",
 }
 

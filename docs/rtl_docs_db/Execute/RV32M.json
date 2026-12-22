@@ -10,8 +10,8 @@
   "hierarchy": {
     "instantiated_by": [
       {
-        "parent_module": "RISCV_Core",
-        "instance_name": "rv32m_unit"
+        "parent_module": "INT_ExecCluster",
+        "instance_name": "u_rv32m"
       }
     ],
     "submodules": [

@@ -3,10 +3,10 @@
   "unit_kind": "module",
   "category": "Memory",
   "source_file": "rtl/Memory/L2_Cache.sv",
-  "file_sha256": "67c1c2dc9723857997ef2fbc64fcb086f84a687d4c24d3478105409d0de9f620",
-  "module_sha256": "cf5998331154a85d81534aa85d0e85d83ef9dc7813bbf1928a0986393d964f37",
-  "last_updated": "2026-12-10 02:37 UTC",
-  "overview": "16 KB 4-way set-associative Unified Physically-Indexed Physically-Tagged (PIPT) write-back L2 cache with OpenRAM-backed data and tag arrays, 3-bit tree-PLRU replacement, a decoupled 1-entry 128-bit dirty Victim Buffer with read priority and same-address coherency guard, an optional Hardware One-Block-Lookahead (OBL) Tagged Prefetcher clamped to 4 KB physical page boundaries, and a Phase 5 dual-core snoop invalidation hook. Exposes a 64-bit AXI4 slave port toward AXI_Interconnect and a parameterized 32-bit (default) or 64-bit AXI4 master port toward external main memory.",
+  "file_sha256": "2017f334f15af9bf5f4563eeae8faacb8b4b0a8317841142eb3802fba6efdddc",
+  "module_sha256": "02e1845c0bb8addf32bf51ea896d01bfd01e98c14dc546b525e3d52845dfc907",
+  "last_updated": "2026-12-21 23:29 UTC",
+  "overview": "16 KB 4-way set-associative Unified Physically-Indexed Physically-Tagged (PIPT) write-back L2 cache with OpenRAM-backed data and tag arrays, 3-bit tree-PLRU replacement, fair AR<->AW core-side arbitration, a decoupled 1-entry 128-bit dirty Victim Buffer with direct S_TAG_RESP fast-path push and same-address coherency guard, overlapped S_ALLOCATE/S_WRITE_HIT AXI response beats, a stride-gated dual-line (32 B / 2*M_BEATS) DRAM burst refill + 1-entry 128-bit Next-Line Stream Buffer (sb), an optional Hardware One-Block-Lookahead (OBL) Tagged Prefetcher with a 2-cycle S_IDLE cooldown clamped to 4 KB physical page boundaries, and a Phase 5 dual-core snoop invalidation hook. Exposes a 64-bit AXI4 slave port toward AXI_Interconnect and a parameterized 32-bit (default) or 64-bit AXI4 master port toward external main memory.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -54,7 +54,7 @@
       "kind": "parameter",
       "type": "bit",
       "default": "1'b1",
-      "description": "Enables (1) or disables (0) the Hardware One-Block-Lookahead (OBL) Tagged Prefetcher."
+      "description": "Enables (1) or disables (0) the 4 KB page-clamped Hardware OBL Tagged Prefetcher (2-cycle idle cooldown) and the stride-gated dual-line (32 B) DRAM burst + 1-entry Next-Line Stream Buffer."
     },
     {
       "name": "SETS",
@@ -120,6 +120,13 @@
       "description": "Bit width of DRAM-side AXI4 beat counters."
     },
     {
+      "name": "M_RBEAT_W",
+      "kind": "localparam",
+      "type": "int",
+      "default": "M_BEAT_W + 1",
+      "description": "Bit width of DRAM-side refill read beat counter (`M_BEAT_W + 1`: 3 bits for 32-bit up to 8 beats, 2 bits for 64-bit up to 4 beats) supporting both 1-line and dual-line bursts."
+    },
+    {
       "name": "M_AXSIZE",
       "kind": "localparam",
       "type": "logic [2:0]",
@@ -157,6 +164,13 @@
       "description": "Synchronous active-high reset; clears all valid/dirty/prefetched/PLRU metadata, victim buffer, and FSMs."
     },
     {
+      "name": "s_axi_arid",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Core-side AXI4 2-bit read transaction ID latched on AR handshake (supports L1D 4-entry MSHR tagging)."
+    },
+    {
       "name": "s_axi_araddr",
       "direction": "input",
       "type": "logic",
@@ -182,7 +196,14 @@
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Core-side AXI4 read address ready; high in S_IDLE when no snoop invalidation is pending."
+      "description": "Core-side AXI4 read address ready; high in S_IDLE when no snoop invalidation is pending and fair AR<->AW alternation (`!(last_was_ar_q && s_axi_awvalid)`) grants AR."
+    },
+    {
+      "name": "s_axi_rid",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Core-side AXI4 2-bit read response transaction ID echoing the latched s_axi_arid on R beats."
     },
     {
       "name": "s_axi_rdata",
@@ -210,7 +231,7 @@
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Core-side AXI4 read data valid (asserted in S_R_RESP)."
+      "description": "Core-side AXI4 read data valid (asserted in S_R_RESP, and also on beat 0 during S_ALLOCATE for demand read refills)."
     },
     {
       "name": "s_axi_rready",
@@ -245,7 +266,7 @@
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Core-side AXI4 write address ready; high in S_IDLE when no snoop invalidation or AR request is pending."
+      "description": "Core-side AXI4 write address ready; high in S_IDLE when no snoop invalidation is pending and fair AR<->AW alternation (`last_was_ar_q || !s_axi_arvalid`) grants AW."
     },
     {
       "name": "s_axi_wdata",
@@ -294,7 +315,7 @@
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Core-side AXI4 write response valid (asserted in S_B_RESP)."
+      "description": "Core-side AXI4 write response valid (asserted in S_B_RESP, and overlapped with OKAY response during S_WRITE_HIT and write-miss S_ALLOCATE)."
     },
     {
       "name": "s_axi_bready",
@@ -315,7 +336,7 @@
       "direction": "output",
       "type": "logic",
       "width": "[7:0]",
-      "description": "DRAM-side AXI4 read burst length minus 1 (M_BEATS - 1: 3 for 32-bit, 1 for 64-bit)."
+      "description": "DRAM-side AXI4 read burst length minus 1: `M_BEATS - 1` (3 for 32-bit, 1 for 64-bit) for single 16 B line refills, or `2*M_BEATS - 1` (7 for 32-bit, 3 for 64-bit) for stride-gated 32 B dual-line refills when ENABLE_OBL_PREFETCH=1."
     },
     {
       "name": "m_axi_arsize",
@@ -357,7 +378,7 @@
       "direction": "input",
       "type": "logic",
       "width": "[1:0]",
-      "description": "DRAM-side AXI4 refill read response; any non-OKAY beat suppresses cache allocation and propagates to core."
+      "description": "DRAM-side AXI4 refill read response; any non-OKAY beat on the demand line (`0..M_BEATS-1`) suppresses cache allocation and propagates to core; non-OKAY on the second line (`M_BEATS..2*M_BEATS-1`) of a dual-line burst silently drops the Stream Buffer entry without faulting the demand line."
     },
     {
       "name": "m_axi_rlast",
@@ -504,14 +525,14 @@
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "1-cycle registered pulse asserted on every demand read or write hit in S_TAG_CHECK."
+      "description": "1-cycle registered pulse asserted in S_TAG_RESP on every demand read/write L2 tag hit or demand read Next-Line Stream Buffer (`sb`) hit."
     },
     {
       "name": "perf_l2_miss_pulse",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "1-cycle registered pulse asserted on every demand read or write miss in S_TAG_CHECK."
+      "description": "1-cycle registered pulse asserted in S_TAG_RESP on every demand read/write miss (excluding Stream Buffer hits)."
     },
     {
       "name": "perf_l2_prefetch_pulse",
@@ -530,8 +551,8 @@
         {
           "name": "S_IDLE",
           "encoding": "0",
-          "behavior": "Accepts requests in strict priority order: snoop_inval_valid > s_axi_arvalid > s_axi_awvalid > pending OBL prefetch (pf_pending). Immediately launches synchronous Tag + Data SRAM read for snoop, AR, or prefetch.",
-          "transitions": "-> S_TAG_CHECK on snoop/AR/prefetch; -> S_W_RECV on AW handshake."
+          "behavior": "Accepts requests in priority order: `snoop_inval_valid` (clears `pf_pending` and `pf_idle_cnt_q`) > fair alternating `s_axi_arvalid` / `s_axi_awvalid` (via `last_was_ar_q`, preventing AR from starving L1D dirty writebacks) > pending OBL prefetch (`ENABLE_OBL_PREFETCH && pf_pending && pf_idle_cnt_q >= 2`). Increments `pf_idle_cnt_q` up to 2 on consecutive idle cycles without snoop/AR/AW traffic. Immediately launches synchronous Tag + Data SRAM read for snoop, AR, or eligible prefetch.",
+          "transitions": "-> S_TAG_CHECK on snoop/AR/eligible prefetch; -> S_W_RECV on AW handshake."
         },
         {
           "name": "S_W_RECV",
@@ -542,55 +563,55 @@
         {
           "name": "S_TAG_CHECK",
           "encoding": "2",
-          "behavior": "Captures synchronous Tag SRAM (way_tag_q) and 4-way Data SRAM (data_dout_q) outputs into local flip-flops to break the half-cycle negedge-SRAM to combinational-mux critical path.",
+          "behavior": "Captures synchronous Tag SRAM (way_tag_q), 4-way Data SRAM (data_dout_q), and per-set FF metadata (`set_valid_q`, `set_dirty_q`, `set_prefetched_q`, `set_plru_q`) into local flip-flops to break the half-cycle negedge-SRAM to combinational-mux critical path.",
           "transitions": "Unconditionally -> S_TAG_RESP."
         },
         {
           "name": "S_TAG_RESP",
           "encoding": "3",
-          "behavior": "Evaluates 4-way tag comparison against registered way_tag_q and computes PLRU victim way. Updates PLRU and OBL prefetch queue on demand hits (to prefetched lines) and demand misses (clamped to req_set != 8'hFF). Latches 128-bit read data from data_dout_q on read hit or victim line on miss.",
-          "transitions": "Snoop: -> S_MISS_PREP (dirty hit) or S_IDLE; Prefetch: -> S_IDLE (hit) or S_MISS_PREP (miss); Demand Hit: -> S_R_RESP (read) or S_WRITE_HIT (write); Demand Miss: -> S_MISS_PREP."
+          "behavior": "Evaluates 4-way tag comparison (`tag_hit`), Stream Buffer hit (`sb_hit_read`, checked only on demand read tag misses with `!vb_addr_conflict`), and PLRU victim way. Invalidates `sb_valid_q` on any matching snoop, write, or tag hit. On demand read miss (`!tag_hit`), tracks `last_miss_*_q` for stride-gated dual-line burst detection (`can_dual_now`). Fast-paths dirty Victim Buffer pushes directly from `S_TAG_RESP` whenever `!vb_valid`, skipping `S_MISS_PREP` on non-conflicting misses and dirty snoops.",
+          "transitions": "Snoop: -> S_IDLE (miss, clean hit, or dirty hit with !vb_valid) or S_MISS_PREP (dirty hit with vb_valid); Prefetch: -> S_IDLE (tag hit or sb match), S_REFILL_AR (fast path), or S_MISS_PREP (VB stall); Demand Tag Hit: -> S_R_RESP (read) or S_WRITE_HIT (write); Stream Buffer Hit (`sb_hit_read`): -> S_ALLOCATE (clean victim or !vb_valid) or S_MISS_PREP (dirty victim & vb_valid); Full-Line Write Miss: -> S_ALLOCATE (fast path) or S_MISS_PREP; Other Demand Miss: -> S_REFILL_AR (fast path, single or dual burst) or S_MISS_PREP."
         },
         {
           "name": "S_WRITE_HIT",
           "encoding": "4",
-          "behavior": "Writes modified bytes from wr_buf_data/wr_buf_strb into Bank 0 and/or Bank 1 of sel_way_q in a single cycle (breaking Tag-SRAM-to-Data-SRAM combinational timing).",
-          "transitions": "-> S_B_RESP unconditionally."
+          "behavior": "Writes modified bytes from wr_buf_data/wr_buf_strb into Bank 0 and/or Bank 1 of sel_way_q in 1 cycle while simultaneously asserting `s_axi_bvalid = 1` (`s_axi_bresp = 2'b00`).",
+          "transitions": "-> S_IDLE if s_axi_bready; else -> S_B_RESP (holding B stable until handshake)."
         },
         {
           "name": "S_MISS_PREP",
           "encoding": "5",
-          "behavior": "If victim_dirty_q is set, waits for !vb_valid and pushes the 128-bit dirty victim into the Victim Buffer. Then waits for !vb_addr_conflict (if target line is draining in VB) before proceeding.",
-          "transitions": "Snoop -> S_IDLE after VB push; Full-line write miss (wr_buf_strb == 16'hFFFF) -> S_ALLOCATE directly (skipping DRAM read); Otherwise -> S_REFILL_AR."
+          "behavior": "Fallback stall state entered only when `vb_valid == 1` (for a dirty victim) or `vb_addr_conflict == 1` (for a clean victim). When `victim_dirty_q && !vb_valid`, pushes the 128-bit dirty victim into the Victim Buffer and advances in the same cycle.",
+          "transitions": "Snoop -> S_IDLE after VB push; Full-line write miss or Stream Buffer hit (`miss_skip_refill_q`) -> S_ALLOCATE once VB clears/no conflict; Otherwise -> S_REFILL_AR (selecting dual-line burst iff `ENABLE_OBL_PREFETCH && !req_is_write && !req_is_prefetch && req_seq_stream_q && (req_set != 8'hFF) && !vb_next_conflict`)."
         },
         {
           "name": "S_REFILL_AR",
           "encoding": "6",
-          "behavior": "Drives 16-byte aligned m_axi_arvalid/araddr/arlen/arsize/arburst to external DRAM.",
+          "behavior": "Drives 16-byte aligned `m_axi_arvalid`/`araddr`/`arsize`/`arburst` with `m_axi_arlen = refill_is_dual_q ? (2*M_BEATS - 1) : (M_BEATS - 1)`. On `m_axi_arready` with `refill_is_dual_q == 1`, clears any prior `sb_valid_q` before filling `sb_data_q`.",
           "transitions": "-> S_REFILL_R when m_axi_arready is sampled high."
         },
         {
           "name": "S_REFILL_R",
           "encoding": "7",
-          "behavior": "Receives M_BEATS refill beats into refill_buf[127:0] and latches first non-OKAY m_axi_rresp if any beat faults.",
-          "transitions": "On m_axi_rvalid && m_axi_rlast: if refill error, suppresses allocation and -> S_IDLE (prefetch), S_B_RESP (write), or S_R_RESP (read); else -> S_ALLOCATE."
+          "behavior": "Receives beats `0..M_BEATS-1` into `refill_buf[127:0]` (tracking demand error `refill_err_q`/`refill_rresp_q`) and, on dual-line bursts, beats `M_BEATS..2*M_BEATS-1` into `sb_data_q[127:0]` (tracking `sb_err_q`). On `m_axi_rlast`, commits `sb_valid_q <= 1` for `{req_tag, req_set + 1}` iff dual burst completed with no demand error and no second-line error.",
+          "transitions": "On m_axi_rvalid && m_axi_rlast: if demand-line error, suppresses allocation and -> S_IDLE (prefetch), S_B_RESP (write), or S_R_RESP (read); else -> S_ALLOCATE."
         },
         {
           "name": "S_ALLOCATE",
           "encoding": "8",
-          "behavior": "Writes merged 128-bit alloc_line into Bank 0/1 of sel_way_q and {2'b00, req_tag} into u_tag_sram in 1 cycle; sets valid=1, dirty=req_is_write, prefetched=req_is_prefetch, and updates PLRU.",
-          "transitions": "-> S_IDLE (prefetch), S_B_RESP (write), or S_R_RESP (demand read)."
+          "behavior": "Writes merged 128-bit alloc_line into Bank 0/1 of sel_way_q and {2'b00, req_tag} into u_tag_sram in 1 cycle; sets valid=1, dirty=req_is_write, prefetched=req_is_prefetch, and updates PLRU. Simultaneously overlaps core-side AXI response: asserts `s_axi_rvalid = 1` with beat 0 directly from registered `refill_buf` (for demand reads) or `s_axi_bvalid = 1` (`OKAY`, for writes).",
+          "transitions": "Prefetch -> S_IDLE; Write -> S_IDLE (if s_axi_bready) or S_B_RESP; Demand Read -> S_IDLE (if s_axi_rready && req_len[0]==0), S_R_RESP with r_beat_cnt=1 (if s_axi_rready && req_len[0]==1), or S_R_RESP with r_beat_cnt=0 (if !s_axi_rready)."
         },
         {
           "name": "S_R_RESP",
           "encoding": "9",
-          "behavior": "Streams 1 or 2 registered 64-bit beats from resp_line onto s_axi_rdata/rresp/rlast/rvalid.",
+          "behavior": "Streams remaining registered 64-bit beat(s) from resp_line onto s_axi_rdata/rresp/rlast/rvalid.",
           "transitions": "-> S_IDLE when s_axi_rready completes the final beat (r_beat_cnt == req_len[0])."
         },
         {
           "name": "S_B_RESP",
           "encoding": "10",
-          "behavior": "Asserts s_axi_bvalid with resp_err on the core-side write response channel.",
+          "behavior": "Holds s_axi_bvalid with resp_err on the core-side write response channel on write-miss refill errors or when S_WRITE_HIT/S_ALLOCATE saw !s_axi_bready.",
           "transitions": "-> S_IDLE when s_axi_bready is sampled high."
         }
       ]
@@ -603,7 +624,7 @@
         {
           "name": "VB_IDLE",
           "encoding": "0",
-          "behavior": "Waits for push_vb_now from S_MISS_PREP; latches 16B-aligned victim address and 128-bit data into vb_addr/vb_data and sets vb_valid=1.",
+          "behavior": "Waits for push_vb_now (directly from S_TAG_RESP fast path or S_MISS_PREP fallback); latches 16B-aligned victim address and 128-bit data into vb_addr/vb_data and sets vb_valid=1 (also invalidating sb_valid_q if the evicted dirty address matches the Stream Buffer).",
           "transitions": "-> VB_AW on push_vb_now."
         },
         {
@@ -637,13 +658,13 @@
       "description": "Invalid ways (lowest index 0..3) are allocated first; once all 4 ways are valid, 3-bit binary Tree-PLRU selects the victim way. Full-line write misses (wr_buf_strb == 16'hFFFF, e.g. L1D dirty writebacks) skip the DRAM read refill and directly allocate the 128-bit write buffer after evicting any dirty victim and resolving VB address conflicts. Partial-line write misses refill from DRAM and byte-merge wr_buf_data via wr_buf_strb."
     },
     {
-      "section": "Hardware OBL Tagged Prefetcher (4 KB Page-Clamped)",
-      "description": "When ENABLE_OBL_PREFETCH=1, any demand miss or first demand hit to a line with prefetched[way][set]==1 (which clears the tag bit) enqueues a 1-entry pending prefetch for {req_tag, req_set + 8'd1} provided req_set != 8'hFF (preventing cross-page prefetches past 4 KB physical page boundaries). Prefetches launch only when S_IDLE has no pending snoop, AR, or AW request, silently drop on hit or DRAM error, and allocate with dirty=0 and prefetched=1."
+      "section": "Stride-Gated Dual-Line (32 B) DRAM Burst, 1-Entry Next-Line Stream Buffer & OBL Prefetcher (4 KB Clamped)",
+      "description": "When ENABLE_OBL_PREFETCH=1, L2_Cache combines two complementary 4 KB page-clamped prefetch mechanisms: (1) Stride-Gated Dual-Line DRAM Burst + 1-Entry 128-bit Next-Line Stream Buffer (`sb_valid_q`/`sb_tag_q`/`sb_set_q`/`sb_data_q`): on consecutive sequential demand read misses (`{req_tag, req_set} == {last_miss_tag_q, last_miss_set_q + 1}`, `req_set != 8'hFF`, `!vb_next_conflict`), L2 issues a single `2*M_BEATS` (32 B) AXI4 INCR burst\u2014halving DRAM first-beat latency\u2014filling demand line N into `refill_buf` and line N+1 into `sb_data_q` (silently dropping `sb` on any second-line bus error without faulting line N). Subsequent demand reads missing L2 tags but matching `sb` (`sb_hit_read`, with `!vb_addr_conflict`) install directly into L2 (`S_ALLOCATE`) with zero DRAM access and pulse `perf_l2_hit_pulse`. Coherency is strictly enforced by checking L2 tags before `sb`, gating dual bursts on `!vb_next_conflict`, and invalidating `sb_valid_q` on any matching snoop, write, L2 tag hit, or dirty Victim Buffer eviction (`push_vb_now`). (2) Background OBL Tagged Prefetcher: enqueues `{req_tag, req_set + 1}` (`req_set != 8'hFF`) on demand misses (when not launching a dual burst) or first demand hits to `prefetched == 1` lines, launching only after 2 consecutive idle cycles in `S_IDLE` (`pf_idle_cnt_q >= 2`) so streaming bursts are never blocked by redundant prefetches."
     },
     {
-      "section": "Decoupled Victim Buffer & Coherency Guard",
-      "description": "Dirty evictions are buffered in a 1-entry 128-bit Victim Buffer that drains over m_axi_aw/w/b concurrently with demand refills on m_axi_ar/r. A same-address coherency guard (vb_addr_conflict = vb_valid && vb_addr == req_line_addr) stalls S_MISS_PREP until the Victim Buffer finishes draining to DRAM, guaranteeing read-after-eviction consistency."
+      "section": "Fair AR<->AW Arbitration, Overlapped AXI Responses & Decoupled Victim Buffer",
+      "description": "In `S_IDLE`, `snoop_inval_valid` has highest priority, followed by fair 1-bit alternating `AR` vs. `AW` arbitration (`last_was_ar_q`) so continuous L1D MSHR reads cannot starve L1D dirty Victim Buffer writebacks. Dirty L2 evictions push directly into the 1-entry 128-bit Victim Buffer from `S_TAG_RESP` whenever `!vb_valid`, skipping `S_MISS_PREP` (which only stalls when `vb_valid == 1` or `vb_addr_conflict == 1`). On cache allocation and write hits, `S_ALLOCATE` overlaps beat-0 read delivery directly from registered `refill_buf` (or `OKAY` write response for write misses), and `S_WRITE_HIT` overlaps `OKAY` write response\u2014falling back to `S_R_RESP` / `S_B_RESP` only for beat 1 or when `s_axi_rready`/`s_axi_bready` is low (strictly preserving AMBA AXI4 Section A3.2.1 stability)."
     }
   ],
-  "documented_sha256": "cf5998331154a85d81534aa85d0e85d83ef9dc7813bbf1928a0986393d964f37"
+  "documented_sha256": "02e1845c0bb8addf32bf51ea896d01bfd01e98c14dc546b525e3d52845dfc907"
 }

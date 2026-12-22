@@ -8,12 +8,7 @@
   "last_updated": "2026-12-07 00:00 UTC",
   "overview": "Coordinates data forwarding, pipeline stalls, and instruction flushes across the 5-stage processor pipeline so instructions execute in the right order without reading stale register values. It forwards results directly to the Execute stage for both integer and floating-point operands, inserts bubbles for load-use hazards and multi-cycle math operations, freezes all stages during cache misses, and clears speculative instructions on branches or traps.",
   "hierarchy": {
-    "instantiated_by": [
-      {
-        "parent_module": "RISCV_Core",
-        "instance_name": "hazard_unit"
-      }
-    ],
+    "instantiated_by": [],
     "submodules": []
   },
   "parameters": [],

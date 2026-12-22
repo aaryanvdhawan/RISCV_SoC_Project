@@ -8,12 +8,7 @@
   "last_updated": "2026-12-06 04:15 UTC",
   "overview": "64-bit floating-point register bank holding the 32 architectural floating-point registers (`f0`-`f31`) for single- and double-precision math. It supports three simultaneous combinational reads (for fused multiply-add instructions) and one synchronous write port with same-cycle write-through forwarding.",
   "hierarchy": {
-    "instantiated_by": [
-      {
-        "parent_module": "RISCV_Core",
-        "instance_name": "fp_reg_file"
-      }
-    ],
+    "instantiated_by": [],
     "submodules": []
   },
   "parameters": [],

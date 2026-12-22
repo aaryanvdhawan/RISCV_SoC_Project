@@ -52,11 +52,13 @@ module AXI_Interconnect_core (
     output logic [1:0]  m_ptw_bresp,
     output logic        m_ptw_bvalid,
 
-    // Master: L1D (64-bit, Read/Write)
+    // Master: L1D (64-bit, Read/Write, 2-bit MSHR ARID/RID)
+    input  logic [1:0]  m_l1d_arid,
     input  logic [31:0] m_l1d_araddr,
     input  logic [7:0]  m_l1d_arlen,
     input  logic        m_l1d_arvalid,
     output logic        m_l1d_arready,
+    output logic [1:0]  m_l1d_rid,
     output logic [63:0] m_l1d_rdata,
     output logic        m_l1d_rlast,
     output logic        m_l1d_rvalid,
@@ -232,11 +234,13 @@ module AXI_Interconnect_core (
     input  logic        s_spi_bvalid,
     output logic        s_spi_bready,
 
-    // Slave: MainMem / L2_Cache (64-bit, RW)
+    // Slave: MainMem / L2_Cache (64-bit, RW, 2-bit MSHR ARID/RID)
+    output logic [1:0]  s_mainmem_arid,
     output logic [31:0] s_mainmem_araddr,
     output logic [7:0]  s_mainmem_arlen,
     output logic        s_mainmem_arvalid,
     input  logic        s_mainmem_arready,
+    input  logic [1:0]  s_mainmem_rid,
     input  logic [63:0] s_mainmem_rdata,
     input  logic        s_mainmem_rlast,
     input  logic        s_mainmem_rvalid,
@@ -313,6 +317,7 @@ module AXI_Interconnect_core (
     r_owner_t    r_owner;
     target_t     r_target_q;
     logic        read_in_flight;
+    logic        r_finishing_now;
 
     // 32->64 read packer state (L1D reading 32-bit slaves or TGT_ERR)
     logic        r_pack_phase;
@@ -325,6 +330,7 @@ module AXI_Interconnect_core (
     logic        r_word_sel_q;    // araddr[2] for single 32-bit beat selection
 
     // Internal DECERR read burst beat counter
+    logic [1:0]  r_arid_q;
     logic [7:0]  err_r_len_q;
     logic [7:0]  err_r_beat_q;
 
@@ -374,6 +380,7 @@ module AXI_Interconnect_core (
     assign s_gpio_araddr    = active_araddr;
     assign s_timer_araddr   = active_araddr;
     assign s_spi_araddr     = active_araddr;
+    assign s_mainmem_arid   = (ar_state == SERVE_L1D_AR) ? m_l1d_arid : 2'd0;
     assign s_mainmem_araddr = active_araddr;
 
     assign s_bootrom_arlen  = active_arlen_32;
@@ -402,7 +409,7 @@ module AXI_Interconnect_core (
 
         case (ar_state)
             AR_IDLE: begin
-                if (!read_in_flight) begin
+                if (!read_in_flight || r_finishing_now) begin
                     if (m_l1d_arvalid) begin
                         ar_next_state = SERVE_L1D_AR;
                     end else if (m_ptw_arvalid) begin
@@ -508,6 +515,7 @@ module AXI_Interconnect_core (
     wire        mainmem_rlast32 = r_32_single_q ? s_mainmem_rlast : (s_mainmem_rlast && r_unpack_phase);
 
     // Master R-Channel Outputs
+    assign m_l1d_rid    = r_from_mainmem ? s_mainmem_rid : r_arid_q;
     assign m_l1d_rdata  = r_from_mainmem ? s_mainmem_rdata : {active_rdata_32, r_lo_buf};
     assign m_l1d_rlast  = r_from_mainmem ? s_mainmem_rlast : (active_rlast_32 && r_pack_phase);
     assign m_l1d_rresp  = r_from_mainmem ? s_mainmem_rresp
@@ -549,6 +557,17 @@ module AXI_Interconnect_core (
         (r_owner == MASTER_L1D) ? m_l1d_rready :
         r_32_single_q           ? m32_rready :
                                   (r_unpack_phase && m32_rready)
+    );
+
+    // Zero-bubble AR re-arbitration trigger: high on the exact final R-beat handshake
+    // that clears read_in_flight <= 0, allowing AR_IDLE -> SERVE_*_AR with 0 bubble cycles.
+    assign r_finishing_now = read_in_flight && (
+        r_from_mainmem ? (
+            s_mainmem_rvalid && s_mainmem_rready && s_mainmem_rlast
+        ) : (
+            active_rvalid_32 && active_rready_32 && active_rlast_32 &&
+            ((r_owner != MASTER_L1D) || r_pack_phase)
+        )
     );
 
     // ------------------------------------------------------------------------
@@ -726,6 +745,7 @@ module AXI_Interconnect_core (
             r_unpack_phase <= 1'b0;
             r_32_single_q  <= 1'b0;
             r_word_sel_q   <= 1'b0;
+            r_arid_q       <= 2'd0;
             err_r_len_q    <= 8'd0;
             err_r_beat_q   <= 8'd0;
 
@@ -740,6 +760,7 @@ module AXI_Interconnect_core (
                 read_in_flight <= 1'b1;
                 r_owner        <= MASTER_L1D;
                 r_target_q     <= ar_target;
+                r_arid_q       <= m_l1d_arid;
                 r_pack_phase   <= 1'b0;
                 r_lo_resp      <= 2'b00;
                 r_unpack_phase <= 1'b0;
@@ -908,6 +929,17 @@ module AXI_Interconnect (
     axi4_if.master s_mainmem
 );
 
+    // Tie off unused arid/rid on 32-bit peripherals & read-only masters
+    assign m_l1i.rid      = 2'd0;
+    assign m_ptw.rid      = 2'd0;
+    assign s_bootrom.arid = 2'd0;
+    assign s_clint.arid   = 2'd0;
+    assign s_plic.arid    = 2'd0;
+    assign s_uart.arid    = 2'd0;
+    assign s_gpio.arid    = 2'd0;
+    assign s_timer.arid   = 2'd0;
+    assign s_spi.arid     = 2'd0;
+
     AXI_Interconnect_core u_core (
         .clk               (clk),
         .reset             (reset),
@@ -940,10 +972,12 @@ module AXI_Interconnect (
         .m_ptw_bresp       (m_ptw.bresp),
         .m_ptw_bvalid      (m_ptw.bvalid),
 
+        .m_l1d_arid        (m_l1d.arid),
         .m_l1d_araddr      (m_l1d.araddr),
         .m_l1d_arlen       (m_l1d.arlen),
         .m_l1d_arvalid     (m_l1d.arvalid),
         .m_l1d_arready     (m_l1d.arready),
+        .m_l1d_rid         (m_l1d.rid),
         .m_l1d_rdata       (m_l1d.rdata),
         .m_l1d_rlast       (m_l1d.rlast),
         .m_l1d_rvalid      (m_l1d.rvalid),
@@ -1112,10 +1146,12 @@ module AXI_Interconnect (
         .s_spi_bvalid      (s_spi.bvalid),
         .s_spi_bready      (s_spi.bready),
 
+        .s_mainmem_arid    (s_mainmem.arid),
         .s_mainmem_araddr  (s_mainmem.araddr),
         .s_mainmem_arlen   (s_mainmem.arlen),
         .s_mainmem_arvalid (s_mainmem.arvalid),
         .s_mainmem_arready (s_mainmem.arready),
+        .s_mainmem_rid     (s_mainmem.rid),
         .s_mainmem_rdata   (s_mainmem.rdata),
         .s_mainmem_rlast   (s_mainmem.rlast),
         .s_mainmem_rvalid  (s_mainmem.rvalid),

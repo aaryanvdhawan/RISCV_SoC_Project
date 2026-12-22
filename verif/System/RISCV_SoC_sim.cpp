@@ -36,6 +36,7 @@ void print_usage(const char* prog) {
               << "  --vcd | --trace      Enable VCD waveform dump\n"
               << "  --vcd-file <path>    VCD output path (default: verif/System/RISCV_SoC_sim.vcd)\n"
               << "  --cosim              Enable lockstep RV32IMFD+Sv32 ISS differential co-simulation\n"
+              << "  --dump-mem <A:N>     On PASS, dump N 32-bit RAM words starting at address A\n"
               << "  --no-axi-check       Disable Axi4StabilityMonitor\n";
 }
 
@@ -62,6 +63,8 @@ int main(int argc, char** argv) {
     bool        enable_vcd  = false;
     bool        enable_cosim = false;
     bool        axi_check   = true;
+    uint32_t    dump_mem_addr  = 0U;
+    uint32_t    dump_mem_words = 0U;
     std::string vcd_path    = "verif/System/RISCV_SoC_sim.vcd";
     dv::axi4::AxiMode axi_mode = dv::axi4::AXI_FAST;
 
@@ -92,6 +95,15 @@ int main(int argc, char** argv) {
             vcd_path = argv[++i];
         } else if (arg == "--cosim") {
             enable_cosim = true;
+        } else if (arg == "--dump-mem" && i + 1 < argc) {
+            std::string spec = argv[++i];
+            auto colon = spec.find(':');
+            if (colon == std::string::npos) {
+                std::cerr << "ERROR: --dump-mem requires <addr>:<words> (e.g. 0x800F0000:36)\n";
+                return 2;
+            }
+            dump_mem_addr  = static_cast<uint32_t>(std::stoul(spec.substr(0, colon), nullptr, 0));
+            dump_mem_words = static_cast<uint32_t>(std::stoul(spec.substr(colon + 1), nullptr, 0));
         } else if (arg == "--no-axi-check") {
             axi_check = false;
         } else {
@@ -202,31 +214,40 @@ int main(int argc, char** argv) {
         sim.cycle++;
 
         if (enable_cosim && dut->rvfi_valid) {
-            dv::iss::RvfiCommit dut_c{};
-            dut_c.hart_id     = static_cast<uint8_t>(dut->rvfi_hart_id);
-            dut_c.order       = static_cast<uint64_t>(dut->rvfi_order);
-            dut_c.insn        = static_cast<uint32_t>(dut->rvfi_insn);
-            dut_c.trap        = (dut->rvfi_trap != 0);
-            dut_c.trap_cause  = static_cast<uint32_t>(dut->rvfi_trap_cause);
-            dut_c.mode        = static_cast<uint8_t>(dut->rvfi_mode);
-            dut_c.pc_rdata    = static_cast<uint32_t>(dut->rvfi_pc_rdata);
-            dut_c.pc_wdata    = static_cast<uint32_t>(dut->rvfi_pc_wdata);
-            dut_c.rd_addr     = static_cast<uint8_t>(dut->rvfi_rd_addr);
-            dut_c.rd_wdata    = static_cast<uint64_t>(dut->rvfi_rd_wdata);
-            dut_c.rd_is_fp    = (dut->rvfi_rd_is_fp != 0);
-            dut_c.mem_addr    = static_cast<uint32_t>(dut->rvfi_mem_addr);
-            dut_c.mem_rmask   = static_cast<uint8_t>(dut->rvfi_mem_rmask);
-            dut_c.mem_wmask   = static_cast<uint8_t>(dut->rvfi_mem_wmask);
-            dut_c.mem_rdata   = static_cast<uint64_t>(dut->rvfi_mem_rdata);
-            dut_c.mem_wdata   = static_cast<uint64_t>(dut->rvfi_mem_wdata);
-            dut_c.csr_mstatus = static_cast<uint32_t>(dut->rvfi_csr_mstatus);
-            dut_c.csr_fflags  = static_cast<uint8_t>(dut->rvfi_csr_fflags);
-            dut_c.csr_satp    = static_cast<uint32_t>(dut->rvfi_csr_satp);
+            constexpr int RVFI_NRET = 4;
+            for (int k = 0; k < RVFI_NRET; ++k) {
+                if (((dut->rvfi_valid >> k) & 1U) == 0U) continue;
+                dv::iss::RvfiCommit dut_c{};
+                dut_c.hart_id     = static_cast<uint8_t>((dut->rvfi_hart_id >> (k * 4)) & 0xFU);
+                dut_c.order       = (static_cast<uint64_t>(dut->rvfi_order[2 * k + 1]) << 32) |
+                                    static_cast<uint64_t>(dut->rvfi_order[2 * k]);
+                dut_c.insn        = static_cast<uint32_t>(dut->rvfi_insn[k]);
+                dut_c.trap        = (((dut->rvfi_trap >> k) & 1U) != 0U);
+                dut_c.trap_cause  = static_cast<uint32_t>(dut->rvfi_trap_cause[k]);
+                dut_c.mode        = static_cast<uint8_t>((dut->rvfi_mode >> (k * 2)) & 0x3U);
+                dut_c.pc_rdata    = static_cast<uint32_t>(dut->rvfi_pc_rdata[k]);
+                dut_c.pc_wdata    = static_cast<uint32_t>(dut->rvfi_pc_wdata[k]);
+                dut_c.rd_addr     = static_cast<uint8_t>((dut->rvfi_rd_addr >> (k * 5)) & 0x1FU);
+                dut_c.rd_wdata    = (static_cast<uint64_t>(dut->rvfi_rd_wdata[2 * k + 1]) << 32) |
+                                    static_cast<uint64_t>(dut->rvfi_rd_wdata[2 * k]);
+                dut_c.rd_is_fp    = (((dut->rvfi_rd_is_fp >> k) & 1U) != 0U);
+                dut_c.mem_addr    = static_cast<uint32_t>(dut->rvfi_mem_addr[k]);
+                dut_c.mem_rmask   = static_cast<uint8_t>((dut->rvfi_mem_rmask >> (k * 8)) & 0xFFU);
+                dut_c.mem_wmask   = static_cast<uint8_t>((dut->rvfi_mem_wmask >> (k * 8)) & 0xFFU);
+                dut_c.mem_rdata   = (static_cast<uint64_t>(dut->rvfi_mem_rdata[2 * k + 1]) << 32) |
+                                    static_cast<uint64_t>(dut->rvfi_mem_rdata[2 * k]);
+                dut_c.mem_wdata   = (static_cast<uint64_t>(dut->rvfi_mem_wdata[2 * k + 1]) << 32) |
+                                    static_cast<uint64_t>(dut->rvfi_mem_wdata[2 * k]);
+                dut_c.csr_mstatus = static_cast<uint32_t>(dut->rvfi_csr_mstatus[k]);
+                dut_c.csr_fflags  = static_cast<uint8_t>((dut->rvfi_csr_fflags >> (k * 5)) & 0x1FU);
+                dut_c.csr_satp    = static_cast<uint32_t>(dut->rvfi_csr_satp[k]);
 
-            dv::iss::RvfiCommit exp_c = iss.step(dut_c.hart_id, dut_c);
-            cosim_err = dv::iss::Rv32Iss::compare(sim.cycle, dut_c, exp_c);
+                dv::iss::RvfiCommit exp_c = iss.step(dut_c.hart_id, dut_c);
+                cosim_err = dv::iss::Rv32Iss::compare(sim.cycle, dut_c, exp_c);
+                if (!cosim_err.empty()) break;
+                retired_insns++;
+            }
             if (!cosim_err.empty()) break;
-            retired_insns++;
         }
 
         if (tohost_hit) break;
@@ -256,6 +277,13 @@ int main(int argc, char** argv) {
                   << " axi_wr=" << axi_writes;
         if (enable_cosim) std::cout << " retired=" << retired_insns;
         std::cout << "\n";
+        if (dump_mem_words > 0U) {
+            std::cout << "MEM_DUMP " << dv::fmt_hex32(dump_mem_addr) << ":";
+            for (uint32_t i = 0; i < dump_mem_words; ++i) {
+                std::cout << " " << dv::fmt_hex32(ram.mem.read_u32(dump_mem_addr + i * 4U));
+            }
+            std::cout << "\n";
+        }
         return 0;
     }
 

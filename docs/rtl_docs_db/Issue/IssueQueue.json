@@ -1,0 +1,424 @@
+{
+  "module_name": "IssueQueue",
+  "unit_kind": "module",
+  "category": "Issue",
+  "source_file": "rtl/Issue/IssueQueue.sv",
+  "file_sha256": "80e012bfb90be885bdcfe29295e6932134ca5396943100f6e57de3cacbf4e976",
+  "module_sha256": "d674bbcf3fff2bd3a462f4c9c6505aebd7cb5fb59790e8041e31a3cfcda33082",
+  "last_updated": "2026-12-21 22:30 UTC",
+  "overview": "Parameterized Out-of-Order Merged-PRF Issue Queue (Stage 6: ISS) instantiated across the integer (`20e / 4D / 4I`), floating-point (`16e / 2D / 2I`), and memory (`12e / 2D / 1I`) clusters. Uses non-compacting storage with dual-ended free-slot allocation, a `DEPTH x DEPTH` strict age matrix for oldest-first multi-port selection (exact global oldest-first for `ISSUE_W <= 2`; parallel disjoint home-port age-matrix selection from strictly registered state with post-selection per-class resource-count and branch-squash gating for `ISSUE_W > 2`), domain-qualified (INT vs FP) 3-source registered wakeup across `NUM_WAKEUP` CDB ports, 3-bit per-class resource availability gating (`fu_avail_cnt`), registered-only dispatch backpressure (`disp_ready`), and 4-bit branch checkpoint mask (`bmask`) partial squash.",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_Core",
+        "instance_name": "u_iq_int"
+      },
+      {
+        "parent_module": "RISCV_Core",
+        "instance_name": "u_iq_fp"
+      },
+      {
+        "parent_module": "RISCV_Core",
+        "instance_name": "u_iq_mem"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [
+    {
+      "name": "DEPTH",
+      "kind": "parameter",
+      "type": "int",
+      "default": "20",
+      "description": "Number of IQ entries (20=INT, 16=FP, 12=MEM)"
+    },
+    {
+      "name": "DISPATCH_W",
+      "kind": "parameter",
+      "type": "int",
+      "default": "4",
+      "description": "Max entries dispatched per cycle (4=INT, 2=FP/MEM)"
+    },
+    {
+      "name": "ISSUE_W",
+      "kind": "parameter",
+      "type": "int",
+      "default": "4",
+      "description": "Max entries issued per cycle (4=INT, 2=FP, 1=MEM)"
+    },
+    {
+      "name": "NUM_WAKEUP",
+      "kind": "parameter",
+      "type": "int",
+      "default": "9",
+      "description": "Number of CDB wakeup broadcast ports"
+    },
+    {
+      "name": "TAG_W",
+      "kind": "parameter",
+      "type": "int",
+      "default": "7",
+      "description": "Physical register tag width (7b INT / zero-ext FP)"
+    },
+    {
+      "name": "PAYLOAD_W",
+      "kind": "parameter",
+      "type": "int",
+      "default": "32",
+      "description": "Opaque micro-op control payload width per entry"
+    },
+    {
+      "name": "IDX_W",
+      "kind": "localparam",
+      "type": "int",
+      "default": "$clog2(DEPTH)",
+      "description": "Entry index width (5b for DEPTH=20)"
+    },
+    {
+      "name": "DEPTH_U6",
+      "kind": "localparam",
+      "type": "logic [5:0]",
+      "default": "DEPTH[5:0]",
+      "description": "6-bit unsigned representation of queue capacity `DEPTH`."
+    },
+    {
+      "name": "DISPATCH_U6",
+      "kind": "localparam",
+      "type": "logic [5:0]",
+      "default": "DISPATCH_W[5:0]",
+      "description": "6-bit unsigned representation of maximum per-cycle dispatch width `DISPATCH_W`."
+    }
+  ],
+  "custom_types": [],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock"
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Synchronous active-high reset"
+    },
+    {
+      "name": "flush_all",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Full pipeline flush (trap / replay / serial)"
+    },
+    {
+      "name": "br_resolve_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "High when a checkpointed branch resolves"
+    },
+    {
+      "name": "br_resolve_mispred",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "1=squash entries with bmask[ckpt_id], 0=clear bit"
+    },
+    {
+      "name": "br_resolve_ckpt_id",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Resolving branch checkpoint ID [0..3]"
+    },
+    {
+      "name": "fu_avail_cnt",
+      "direction": "input",
+      "type": "logic",
+      "width": "[11:0]",
+      "description": "Saturating free unit count per FU class [0..3]"
+    },
+    {
+      "name": "wakeup_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "[NUM_WAKEUP-1:0]",
+      "description": "High when CDB port w broadcasts a ready tag"
+    },
+    {
+      "name": "wakeup_is_fp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[NUM_WAKEUP-1:0]",
+      "description": "Domain of CDB port w (1=FP, 0=INT)"
+    },
+    {
+      "name": "wakeup_tag",
+      "direction": "input",
+      "type": "logic",
+      "width": "[NUM_WAKEUP*TAG_W-1:0]",
+      "description": "Physical register tag broadcast on port w"
+    },
+    {
+      "name": "disp_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "[DISPATCH_W-1:0]",
+      "description": "Per-lane dispatch valid mask"
+    },
+    {
+      "name": "disp_ready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High when IQ has >= DISPATCH_W free slots (registered)"
+    },
+    {
+      "name": "disp_rob_idx",
+      "direction": "input",
+      "type": "logic",
+      "width": "[DISPATCH_W*6-1:0]",
+      "description": "Assigned 6-bit ROB index per lane"
+    },
+    {
+      "name": "disp_prd",
+      "direction": "input",
+      "type": "logic",
+      "width": "[DISPATCH_W*TAG_W-1:0]",
+      "description": "Destination physical register tag per lane"
+    },
+    {
+      "name": "disp_rd_we",
+      "direction": "input",
+      "type": "logic",
+      "width": "[DISPATCH_W-1:0]",
+      "description": "Destination write enable per lane"
+    },
+    {
+      "name": "disp_rd_is_fp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[DISPATCH_W-1:0]",
+      "description": "Destination register domain (1=FP, 0=INT)"
+    },
+    {
+      "name": "disp_src1_tag",
+      "direction": "input",
+      "type": "logic",
+      "width": "[DISPATCH_W*TAG_W-1:0]",
+      "description": "Source 1 physical register tag"
+    },
+    {
+      "name": "disp_src1_is_fp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[DISPATCH_W-1:0]",
+      "description": "Source 1 domain (1=FP, 0=INT)"
+    },
+    {
+      "name": "disp_src1_rdy",
+      "direction": "input",
+      "type": "logic",
+      "width": "[DISPATCH_W-1:0]",
+      "description": "Source 1 initial ready bit (1 if ready/unused)"
+    },
+    {
+      "name": "disp_src2_tag",
+      "direction": "input",
+      "type": "logic",
+      "width": "[DISPATCH_W*TAG_W-1:0]",
+      "description": "Source 2 physical register tag"
+    },
+    {
+      "name": "disp_src2_is_fp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[DISPATCH_W-1:0]",
+      "description": "Source 2 domain (1=FP, 0=INT)"
+    },
+    {
+      "name": "disp_src2_rdy",
+      "direction": "input",
+      "type": "logic",
+      "width": "[DISPATCH_W-1:0]",
+      "description": "Source 2 initial ready bit (1 if ready/unused)"
+    },
+    {
+      "name": "disp_src3_tag",
+      "direction": "input",
+      "type": "logic",
+      "width": "[DISPATCH_W*TAG_W-1:0]",
+      "description": "Source 3 physical register tag (always FP)"
+    },
+    {
+      "name": "disp_src3_rdy",
+      "direction": "input",
+      "type": "logic",
+      "width": "[DISPATCH_W-1:0]",
+      "description": "Source 3 initial ready bit (1 if ready/unused)"
+    },
+    {
+      "name": "disp_port_mask",
+      "direction": "input",
+      "type": "logic",
+      "width": "[DISPATCH_W*ISSUE_W-1:0]",
+      "description": "Allowed issue port bitmask per lane"
+    },
+    {
+      "name": "disp_fu_class",
+      "direction": "input",
+      "type": "logic",
+      "width": "[DISPATCH_W*2-1:0]",
+      "description": "FU resource class [0..3] per lane"
+    },
+    {
+      "name": "disp_bmask",
+      "direction": "input",
+      "type": "logic",
+      "width": "[DISPATCH_W*4-1:0]",
+      "description": "4-bit speculative branch checkpoint mask per lane"
+    },
+    {
+      "name": "disp_payload",
+      "direction": "input",
+      "type": "logic",
+      "width": "[DISPATCH_W*PAYLOAD_W-1:0]",
+      "description": "Opaque micro-op control payload per lane"
+    },
+    {
+      "name": "iss_valid",
+      "direction": "output",
+      "type": "logic",
+      "width": "[ISSUE_W-1:0]",
+      "description": "High when issue port p launches an op"
+    },
+    {
+      "name": "iss_rob_idx",
+      "direction": "output",
+      "type": "logic",
+      "width": "[ISSUE_W*6-1:0]",
+      "description": "Issued op ROB index per port"
+    },
+    {
+      "name": "iss_prd",
+      "direction": "output",
+      "type": "logic",
+      "width": "[ISSUE_W*TAG_W-1:0]",
+      "description": "Issued op destination physical tag per port"
+    },
+    {
+      "name": "iss_rd_we",
+      "direction": "output",
+      "type": "logic",
+      "width": "[ISSUE_W-1:0]",
+      "description": "Issued op destination write enable per port"
+    },
+    {
+      "name": "iss_rd_is_fp",
+      "direction": "output",
+      "type": "logic",
+      "width": "[ISSUE_W-1:0]",
+      "description": "Issued op destination domain per port"
+    },
+    {
+      "name": "iss_src1_tag",
+      "direction": "output",
+      "type": "logic",
+      "width": "[ISSUE_W*TAG_W-1:0]",
+      "description": "Issued op source 1 physical tag (to PRF_INT/FP)"
+    },
+    {
+      "name": "iss_src1_is_fp",
+      "direction": "output",
+      "type": "logic",
+      "width": "[ISSUE_W-1:0]",
+      "description": "Issued op source 1 domain"
+    },
+    {
+      "name": "iss_src2_tag",
+      "direction": "output",
+      "type": "logic",
+      "width": "[ISSUE_W*TAG_W-1:0]",
+      "description": "Issued op source 2 physical tag (to PRF_INT/FP)"
+    },
+    {
+      "name": "iss_src2_is_fp",
+      "direction": "output",
+      "type": "logic",
+      "width": "[ISSUE_W-1:0]",
+      "description": "Issued op source 2 domain"
+    },
+    {
+      "name": "iss_src3_tag",
+      "direction": "output",
+      "type": "logic",
+      "width": "[ISSUE_W*TAG_W-1:0]",
+      "description": "Issued op source 3 physical FP tag (to PRF_FP)"
+    },
+    {
+      "name": "iss_fu_class",
+      "direction": "output",
+      "type": "logic",
+      "width": "[ISSUE_W*2-1:0]",
+      "description": "Issued op FU resource class [0..3]"
+    },
+    {
+      "name": "iss_bmask",
+      "direction": "output",
+      "type": "logic",
+      "width": "[ISSUE_W*4-1:0]",
+      "description": "Issued op branch checkpoint mask (post-clear)"
+    },
+    {
+      "name": "iss_payload",
+      "direction": "output",
+      "type": "logic",
+      "width": "[ISSUE_W*PAYLOAD_W-1:0]",
+      "description": "Issued op opaque control payload"
+    },
+    {
+      "name": "iq_count",
+      "direction": "output",
+      "type": "logic",
+      "width": "[5:0]",
+      "description": "Current number of valid IQ entries [0..DEPTH]"
+    },
+    {
+      "name": "iq_empty",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High when IQ has 0 valid entries"
+    },
+    {
+      "name": "iq_full",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High when IQ has DEPTH valid entries"
+    }
+  ],
+  "state_machines": [],
+  "datapath_and_logic": [
+    {
+      "section": "Domain-Qualified 3-Source Registered Wakeup",
+      "description": "Each resident entry tracks physical register tags (`src1_tag`, `src2_tag`, `src3_tag`), source domains (`src1_is_fp`, `src2_is_fp`; `src3` is always FP), and registered ready bits (`src1_rdy_q`, `src2_rdy_q`, `src3_rdy_q`). On every cycle, all `NUM_WAKEUP` CDB ports (`wakeup_valid[w]`, `wakeup_is_fp[w]`, `wakeup_tag[w]`) are compared against both resident entries and newly dispatched lanes. A source matches iff `wakeup_valid[w] && (wakeup_is_fp[w] == src_is_fp) && (wakeup_tag[w] == src_tag)`. To close 100+ MHz Sky130 timing, issue selection reads registered `src*_rdy_q` only (breaking the combinational `wakeup_tag -> iss_*` path), while wakeups latch into `src*_rdy_q` on the rising clock edge for surviving resident entries (`srcX_rdy_q || sX_hit`) and newly dispatched entries (`disp_srcX_rdy || disp_sX_hit`) so woken ops become eligible to issue on the next cycle."
+    },
+    {
+      "section": "Parallel Age-Matrix Multi-Port Issue Selection & Resource Tracking",
+      "description": "Maintains a `DEPTH x DEPTH` strict age matrix `age_q` where `age_q[i][j] == 1` iff valid entry `i` is strictly older than valid entry `j`. Base readiness is purely registered: `base_rdy[i] = valid_q[i] && src1_rdy_q[i] && src2_rdy_q[i] && src3_rdy_q[i]`, decoupling both `br_resolve_ckpt_id` and `fu_avail_cnt` from the `DEPTH x DEPTH` age matrix. For `ISSUE_W <= 2` (`u_iq_fp`, `u_iq_mem`), ports `0..ISSUE_W-1` select sequentially with exact global oldest-first priority using 1-hot `oldest_oh[i] = elig[i] && ((elig & older_than[i]) == 0)` gated by `rem_avail[fu_class_q[i]] != 0` and decrementing `rem_avail[sel_cls]`. For `ISSUE_W > 2` (`u_iq_int`, `ISSUE_W=4`), each entry receives a disjoint 1-hot home port (`i % ISSUE_W` if allowed by `port_mask_q[i]`, else the lowest set bit of `port_mask_q[i]` for dedicated Branch/RV32M lanes); all `ISSUE_W` ports run oldest-first age-matrix selection 100% in parallel from registered state only (`raw_oh[p]`), wide output muxes use `port_data_oh[p] = raw_oh[p]` directly, and `port_sel_valid[p]`/`iss_picked_mask` enforce per-class `fu_avail_cnt` via `prior_same < avail_c` post-selection. Packed `iss_*` outputs are formed via balanced one-hot OR-reduction with `iss_valid[p]` gated post-selection on `!flush_all && port_sel_valid[p] && !o_squashed` (`o_squashed = br_mispred_fire && ((o_bmask & br_bit) != 0)`) and `iss_bmask` cleared of `br_resolve_ckpt_id` on `br_clear_fire`."
+    },
+    {
+      "section": "Registered-Only Dual-Ended Dispatch Allocation & Relative Age Ordering",
+      "description": "Computes `iq_count = popcount(valid_q)` and asserts `disp_ready = ((DEPTH - iq_count) >= DISPATCH_W)` strictly from registered `valid_q` (zero combinational loop with issue/wakeup). Allocation fires (`do_disp`) when `disp_valid != 0 && disp_ready && !flush_all && !(br_resolve_valid && br_resolve_mispred)`. To halve priority-encoder depth, even incoming lanes (`k=0,2,...`) scan free slots in `valid_q` bottom-up (`0 .. DEPTH-1`) while odd lanes (`k=1,3,...`) scan top-down (`DEPTH-1 .. 0`), guaranteed disjoint whenever `disp_ready == 1` (and never reusing slots being freed on the same cycle). Every resident valid entry `j` (`valid_q[j]`, decoupled from `entry_squashed` and `iss_picked_mask`) sets `age_q[j][new_slot] <= 1`, new slots clear their own row `age_q[new_slot] <= 0`, and among same-cycle dispatched lanes `a < b`, `age_q[slot_a][slot_b] <= 1` and `age_q[slot_b][slot_a] <= 0`."
+    },
+    {
+      "section": "Full Flush & 4-Bit Branch Checkpoint Mask Squash/Clear",
+      "description": "On `reset || flush_all`, clears `valid_q`, ready bits, `bmask_q`, and `age_q` to 0 and forces `iss_valid = 0`. On `br_resolve_valid && br_resolve_mispred`, any resident entry `i` with `bmask_q[i][br_resolve_ckpt_id] == 1` clears `valid_q[i] <= 0` on the rising clock edge, incoming dispatch is suppressed, and `iss_valid[p]` is gated post-selection (`!o_squashed`) so no squashed op ever issues while keeping `br_resolve_ckpt_id` off the age-matrix and `iss_payload` paths. Resident `src*_rdy_q`, `bmask_q`, and `age_q` updates are decoupled from `entry_squashed` and `iss_picked_mask` because `valid_q` invalidates squashed/issued slots and dispatch overwrites them upon slot reuse. On `br_resolve_valid && !br_resolve_mispred`, bit `br_resolve_ckpt_id` is cleared from `bmask_q` of resident entries, newly dispatched entries, and same-cycle issued `iss_bmask` outputs."
+    }
+  ],
+  "documented_sha256": "d674bbcf3fff2bd3a462f4c9c6505aebd7cb5fb59790e8041e31a3cfcda33082",
+  "detailed_operation": "IssueQueue holds up to `DEPTH` (default 20) renamed micro-ops in non-compacting slots with an exact `DEPTH x DEPTH` age matrix (`age_q[i][j] = 1` when entry `i` is strictly older than `j`). Up to `DISPATCH_W` (default 4) incoming ops allocate disjoint free slots via dual-ended bottom-up (even lanes) and top-down (odd lanes) scanning when `disp_ready` (`DEPTH - iq_count >= DISPATCH_W`), `!flush_all`, and no branch mispredict is active, snooping the `NUM_WAKEUP` (default 9) domain-qualified CDB wakeup ports on dispatch so no wakeups are missed. Every cycle, resident entries snoop the same wakeup bus and latch updated ready bits `src*_rdy_q` on the rising clock edge; `base_rdy` evaluates strictly on registered `valid_q && src1_rdy_q && src2_rdy_q && src3_rdy_q` (keeping `wakeup_tag`, `br_resolve_ckpt_id`, and `fu_avail_cnt` off the age-matrix critical path for 100+ MHz timing). For `ISSUE_W <= 2`, ports select sequentially in exact global oldest-first order via `(elig & older_than[i]) == 0` while decrementing `rem_avail[fu_class]`; for `ISSUE_W > 2` (default `4` for INT), entries map to disjoint 1-hot home ports (`i % ISSUE_W` when allowed, else lowest allowed port bit) so all ports perform oldest-first age-matrix selection in parallel from registered state (`raw_oh[p]`), driving wide output muxes directly while `port_sel_valid` applies the per-class `fu_avail_cnt` prefix-count gate and `iss_valid` gates post-selection on `!flush_all` and branch-mispredict squash (`!o_squashed`). Issued and squashed slots clear `valid_q` on the next rising clock edge while `src*_rdy_q`, `bmask_q`, and `age_q` remain decoupled from `entry_squashed`/`iss_picked_mask`; correct branch resolutions clear bit `br_resolve_ckpt_id` from all resident, dispatched, and issued `bmask` fields."
+}

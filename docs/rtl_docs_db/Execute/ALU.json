@@ -10,8 +10,8 @@
   "hierarchy": {
     "instantiated_by": [
       {
-        "parent_module": "RISCV_Core",
-        "instance_name": "alu"
+        "parent_module": "INT_ExecCluster",
+        "instance_name": "u_alu"
       }
     ],
     "submodules": []

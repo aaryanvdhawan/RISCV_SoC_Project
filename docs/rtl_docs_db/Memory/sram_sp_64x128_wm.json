@@ -10,6 +10,14 @@
   "hierarchy": {
     "instantiated_by": [
       {
+        "parent_module": "L1I_Cache",
+        "instance_name": "u_data_sram_lo"
+      },
+      {
+        "parent_module": "L1I_Cache",
+        "instance_name": "u_data_sram_hi"
+      },
+      {
         "parent_module": "L1D_Cache_64",
         "instance_name": "u_data_sram"
       }

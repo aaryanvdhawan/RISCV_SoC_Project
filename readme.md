@@ -17,27 +17,27 @@ This project is/was being developed using Google Gemini IE Generative AI. I am u
 
 ## Status Snapshot
 
-*Checkpoint: December 10, 2026* — Phases 0–3 complete; Phases 4–8 roadmap & workplans finalized (Phase 4 2-Wide OoO next).
+*Checkpoint: December 15, 2026* — **Phase 4 (4-Wide, 10-Stage Out-of-Order Core) functionally complete + leaf RTL `100 MHz` timing closure complete** (`OutOfOrderCore` ready to merge to `main`; remaining Tier 2 macro hardening, core floorplan & Phase 4.5 IPC/area optimizations move to `ipc_opt`).
 
-- **RTL**: single-core privileged `RV32IMFD` 5-stage SoC (`M`/`S`/`U` modes, precise traps, `Sv32` split I/D-TLB + hardware `Sv32_PTW`, zero-synonym VIPT `L1I`/`L1D`, 16 KB unified PIPT `L2_Cache` with OBL prefetcher, AXI4 interconnect, `CLINT`/`PLIC`/`UART`/`GPIO`/`Timer`/`SPI`, `BootROM` self-test).
-- **Docs**: 42/42 RTL units documented and compiled into `docs/RTL_Documentation.pdf`.
-- **Verification**: 16 units pass 10-seed black-box C++ DV, 3 proven formally (`sby`), 33/33 system-sim runs pass (`01`–`11_sv32_vm`).
-- **Physical**: Sky130 `100 MHz` baseline for `FPU` (`105.8 MHz`), `ALU`, `RV32M`, `L1I_Cache`, `L1D_Cache_64`, `TLB`, `Sv32_PTW`, `L2_Cache` (`135.6 MHz`), and 16-macro `RISCV_SoC_Top` (`11.20 mm²`) with OpenRAM macros.
-- **Planned**: 2-wide OoO (Phase 4), 2-way SMT (Phase 5), Dual/Quad-Core + Private L2/Shared L3 + `RV32A`/HTM + HyperRAM/RMII/ULPI (Phase 6), On-Die Hybrid GPU (Phase 7), and No-FPGA Verilator OS/GUI Emulation (Phase 8).
+- **RTL**: 4-wide, 10-stage Out-of-Order privileged `RV32IMFD` + `Sv32` SoC (`BranchPredictor` BTB/Gshare/RAS, 4 KB 128-bit VIPT `L1I_Cache`, 16-entry `FetchBuffer`, 4-wide `RenameUnit` w/ 4 branch checkpoints, 64-entry 9-WB `ROB`, 3× `IssueQueue`, `PRF_INT` `80×32` / `PRF_FP` `64×64`, `INT_ExecCluster` `5× ALU + 4× RV32M`, `FP_ExecCluster` `3× ACU + 2× FMA + 2× DIV_SQRT`, 16-entry split `LSQ` w/ store-to-load forwarding & disambiguation replay, 4-MSHR non-blocking `L1D_Cache_64`, `Sv32` split I/D-TLB + `Sv32_PTW`, 16 KB unified PIPT `L2_Cache` w/ OBL prefetcher, AXI4 interconnect, `CLINT`/`PLIC`/`UART`/`GPIO`/`Timer`/`SPI`, `BootROM` self-test, and SoC-wide synchronous resets).
+- **Performance (Verified vs. Phase 3 In-Order `main`)**: **`1.83×`** speedup on `10_l2_cache_amat.S` (`45,443`c → `24,883`c), **`3.23×`** speedup on 5-seed random `RV32IMFD` (`0.205` → `0.672` IPC), and **`1.71` IPC** on `12_ooo_hazards.S` ALU ILP kernel.
+- **Verification (4-Tier Stack)**: **13** SymbiYosys formal suites PASS (`sby` + `z3`/`bitwuzla`), **36/36** ISA + **10/10** random `RV32IMFD` (~51.2k retired insns, 0 divergences) lockstep RVFI co-sim PASS, **13** black-box 10-seed C++ unit DV suites PASS, and **2** Python `cocotb` peripheral suites PASS (`UART_AXI` 6/6, `SPI_AXI` 5/5).
+- **Physical (Sky130 `100 MHz` @ `nom_tt_025C_1v80`)**: All Phase 4 OoO leaf modules closed `>= 100 MHz` R2R (`IssueQueue` `101.3 MHz`, `LSQ` `101.7 MHz`, `BranchPredictor` `>100 MHz`, `L1D_Cache_64` `110.6 MHz`, `ROB` `109.8 MHz`, `FetchBuffer` `281.9 MHz`, `L1I_Cache` `275.6 MHz`, `PRF_FP` `118.5 MHz`, `INT_ExecCluster` `100.0 MHz`, `L2_Cache` `135.6 MHz`), `RV32M` passed full 9-corner Tier 2 GDSII signoff (`130.5 MHz`), and `ACU_Core`/`FMA_Core`/`DIV_SQRT_Core` passed `100+ MHz` `nom_tt` + DRC/LVS.
+- **Next (`ipc_opt` branch)**: Finish Tier 2 FP leaf macro signoff & core floorplan, then Phase 4.5 `IPC × Fmax` optimizations (width right-sizing, early ALU wakeup/bypass, L1D prefetcher), followed by 2-way SMT (Phase 5), Multi-Core + L3 + `RV32A`/HTM + I/O (Phase 6), On-Die Hybrid GPU (Phase 7), and Verilator OS/GUI Emulation (Phase 8).
 
 ## Repository Map
 
 | Folder / File | What's inside | Details |
 | --- | --- | --- |
-| [`rtl/`](rtl) | SystemVerilog sources by subsystem (Top_Level, Fetch, Decode, Execute, Memory, Other) | [rtl/README.md](rtl/README.md) |
-| [`docs/`](docs) | RTL documentation database, compiled PDF, course material | [docs/README.md](docs/README.md) |
-| [`verif/`](verif) | Black-box Verilator C++ DV, SymbiYosys formal, system simulation, coverage | [verif/README.md](verif/README.md), [formal](verif/formal/README.md) |
-| [`tests/`](tests) | RISC-V assembly test programs and assembler | [tests/README.md](tests/README.md) |
+| [`rtl/`](rtl) | SystemVerilog sources by subsystem (`Top_Level`, `Fetch`, `Decode`, `Rename`, `Issue`, `Execute`, `Memory`, `Commit`, `Other`) | [rtl/README.md](rtl/README.md) |
+| [`docs/`](docs) | RTL documentation database, compiled PDF, roadmap | [docs/README.md](docs/README.md) |
+| [`verif/`](verif) | 4-Tier verification: SymbiYosys formal, ISS co-sim, black-box C++ DV, `cocotb`, coverage | [verif/README.md](verif/README.md), [formal](verif/formal/README.md) |
+| [`tests/`](tests) | RISC-V `RV32IMFD`+`Sv32` assembly ISA tests (`01`–`12`), assembler, random generator | [tests/README.md](tests/README.md) |
 | [`Testbenches/`](Testbenches) | Legacy standalone SystemVerilog testbenches | [Testbenches/README.md](Testbenches/README.md) |
-| [`LibreLane/`](LibreLane) | Sky130 RTL-to-GDSII runs and PPA baseline | [LibreLane/README.md](LibreLane/README.md) |
-| [`OpenRAM/`](OpenRAM) | SRAM macro configs, wrappers, generated macros | [OpenRAM/README.md](OpenRAM/README.md) |
-| [`scripts/`](scripts) | `flow.py` backends, toolchain setup, VS Code tooling | [scripts/README.md](scripts/README.md) |
-| [`.agents/`](.agents) | Agent skills (`sv-doc-gen`, `verilator-dv`) and live engineering context | [.agents/README.md](.agents/README.md) |
+| [`LibreLane/`](LibreLane) | Sky130 RTL-to-GDSII runs, parallel batch PPA, and silicon baseline | [LibreLane/README.md](LibreLane/README.md) |
+| [`OpenRAM/`](OpenRAM) | Sky130 SRAM macro configs, wrappers, generated macros (L1I, L1D, L2, BTB) | [OpenRAM/README.md](OpenRAM/README.md) |
+| [`scripts/`](scripts) | `flow.py` backends, parallel LibreLane dispatcher, toolchain setup, VS Code tooling | [scripts/README.md](scripts/README.md) |
+| [`.agents/`](.agents) | Agent skills (`sv-doc-gen`, `verilator-dv`), phase plans, and live engineering context | [.agents/README.md](.agents/README.md) |
 | [`flow.py`](flow.py), [`setup.sh`](setup.sh), [`env.sh`](env.sh), [`sram_config.py`](sram_config.py) | Unified CLI, toolchain installer, environment, example SRAM config | [scripts/README.md](scripts/README.md) |
 
 ## Roadmap
@@ -48,7 +48,8 @@ This project is/was being developed using Google Gemini IE Generative AI. I am u
 | 1 | PPA optimization (`FPU`, `RV32M`, L1 caches) and Sky130 characterization | Complete |
 | 2 | Privileged architecture, interrupts, error handling, MMIO peripherals | Complete |
 | 3 | Unified PIPT `L2_Cache` and `Sv32` VIPT virtual memory (TLBs + hardware PTW) | Complete |
-| 4 | 2-wide Out-of-Order execution, BTB/Gshare/RAS, non-blocking L1D MSHRs, leaf macro hardening | Planned |
+| 4 | 4-wide, 10-stage Out-of-Order core, BTB/Gshare/RAS, split LSQ, 4-MSHR L1D, leaf `100 MHz` timing closure | **Functional + Leaf Timing Complete** *(macro signoff & floorplan → `ipc_opt`)* |
+| 4.5 | PD-guided `IPC × Fmax` optimization (`PRF_INT`/ALU width trim, early ALU wakeup/bypass, L1D prefetcher) | Next (`ipc_opt`) |
 | 5 | 2-way Simultaneous Multithreading (SMT) + hardened 2-hart `RISCV_Core_Tile` | Planned |
 | 6 | Dual/Quad-Core, Private L2 + Scalable Shared L3, `RV32A` → Best-Effort HTM, HyperRAM, RMII Ethernet, ULPI USB | Planned |
 | 7 | On-Die Hybrid GPU on Shared L3 (2D blitter/DPI scanout + 4-lane SIMD/SIMT micro-shader) | Planned |
@@ -59,13 +60,14 @@ Full checklists: [docs/ROADMAP.md](docs/ROADMAP.md).
 ## Quick Start
 
 ```bash
-./setup.sh                          # install Verilator, LibreLane, OpenRAM, Sky130 PDK (Debian/Ubuntu/WSL2)
-source ./env.sh                     # load environment in a new shell
-./flow.py verilator lint            # lint the RTL
-./flow.py verilator RV32M           # run a unit DV testbench
-./flow.py sys-sim --all-modes       # system simulation of tests/isa programs
-./flow.py sby                       # formal verification
-./flow.py rtl/Execute/ALU.sv --test --synth --no-clock   # LibreLane synthesis
+./setup.sh                                             # install Verilator, LibreLane, OpenRAM, Sky130 PDK
+source ./env.sh                                        # load environment in a new shell
+./flow.py verilator lint                               # lint the RTL (0 errors)
+./flow.py sys-sim --cosim --all-modes                  # 36/36 lockstep RVFI <-> ISS co-sim runs
+./flow.py sys-sim --cosim --random 10                  # 10 seeded random RV32IMFD co-sim programs
+./flow.py sby                                          # 13 SymbiYosys formal suites (local)
+./flow.py cocotb                                       # Python cocotb peripheral suites (UART/SPI)
+./flow.py batch --preset phase4 --tier1 -j 4           # parallel Sky130 LibreLane PPA batch
 ```
 
 Toolchain details and every `flow.py` subcommand: [scripts/README.md](scripts/README.md).

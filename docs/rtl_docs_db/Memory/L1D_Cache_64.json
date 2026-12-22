@@ -3,10 +3,10 @@
   "unit_kind": "module",
   "category": "Memory",
   "source_file": "rtl/Memory/L1D_Cache_64.sv",
-  "file_sha256": "e4ca2dc2575d7fb29b29fde5652a7bfdb8a729f54facdfbd7ec4e73d00891dcd",
-  "module_sha256": "106a30c7716857fe8554465ab8a6204334e2e842ed4f99273e73f98399ccf94a",
-  "last_updated": "2026-12-09 03:53 UTC",
-  "overview": "4KB 4-way set-associative write-back, write-allocate L1 Data Cache (64 sets x 4 ways x 16-byte lines) for the Memory (MEM) stage. Built around synchronous single-port Data and Tag SRAM macros (`sram_sp_64x128_wm` and `sram_sp_88x64_wm4`), it resolves cacheable load and store hits in 3 cycles (`IDLE -> TAG_CHECK -> TAG_RESP`) with registered hit data, stall, and miss-pulse outputs, uses Pseudo-LRU replacement with a decoupled writeback victim buffer to overlap dirty evictions with refills, and supports uncacheable single-beat MMIO bypass over a 64-bit AXI4 master interface.",
+  "file_sha256": "99f48b3cbc671b534c5e8f5642b7a959c79fe0c09aa3dcf4c4a44aae9533d5f5",
+  "module_sha256": "f1e3f9079d64ef8c13b7ad062718f18d323fd8f6674b0fea9a4ccba22c3afb5f",
+  "last_updated": "2026-12-21 23:14 UTC",
+  "overview": "4KB 4-way set-associative non-blocking write-back, write-allocate L1 Data Cache (64 sets x 4 ways x 16-byte lines, Zero-Synonym VIPT) with a 4-entry Miss Status Holding Register (MSHR) table (`NUM_MSHR = 4`, up to `MSHR_SUB_DEPTH = 4` merged requests per MSHR) for hit-under-miss, miss-under-miss, secondary-miss merging with in-order FIFO drain/store-merging, out-of-order/beat-interleaved 2-bit AXI4 `ARID`/`RID` refill return, and a 4 KB page-clamped stride-gated +2 hardware prefetcher (`ENABLE_PREFETCH = 1`). Preserves the registered `IDLE -> TAG_CHECK -> TAG_RESP` 3-cycle hit pipeline over synchronous single-port Tag and Data SRAM macros (`sram_sp_88x64_wm4` and `4x sram_sp_64x128_wm`) while splitting MSHR allocation (`MISS_ALLOC`) and clean snoop invalidation (`SNOOP_INVAL`) onto full posedge cycles for 100+ MHz Sky130 timing, compresses MSHR refill installation (skipping `INST_TAG_RD`, clean `INST_DECIDE`, and `!vb_busy` `VB_CAP_0` plus direct `MISS_ALLOC -> INST_DRAIN` chaining), includes a decoupled 1-entry 128-bit dirty Victim Buffer with per-MSHR coherency hazard gating, serializes uncacheable single-beat MMIO after MSHR+VB quiescence, and provides a Phase 6A `snoop_inval_*` invalidation/writeback hook.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -18,7 +18,7 @@
       {
         "module_type": "sram_sp_88x64_wm4",
         "instance_name": "u_tag_sram",
-        "description": "704-byte (64x88-bit) per-way masked synchronous single-port Tag SRAM macro storing all four 22-bit way tags per set (replaces 5,632 tag flip-flops and 4x 64:1 tag mux trees)."
+        "description": "704-byte (64x88-bit) per-way masked synchronous single-port Tag SRAM macro storing all four 22-bit physical way tags per set."
       },
       {
         "module_type": "sram_sp_64x128_wm",
@@ -31,114 +31,169 @@
     {
       "name": "ADDR_WIDTH",
       "kind": "parameter",
-      "type": "int/untyped",
+      "type": "int",
       "default": "32",
-      "description": "Width of the CPU and AXI4 byte address buses (default `32`)."
+      "description": "Width of the CPU, snoop, and AXI4 byte address buses (default `32`)."
     },
     {
       "name": "DATA_WIDTH",
       "kind": "parameter",
-      "type": "int/untyped",
+      "type": "int",
       "default": "64",
       "description": "Width of the CPU and AXI4 read/write data buses in bits (default `64`)."
     },
     {
       "name": "SETS",
       "kind": "parameter",
-      "type": "int/untyped",
+      "type": "int",
       "default": "64",
-      "description": "Number of associative cache sets (default `64`, yielding 4KB total capacity)."
+      "description": "Number of associative cache sets (default `64`, yielding 4KB total capacity and 1KB/way <= 4KB page size for Zero-Synonym VIPT)."
     },
     {
       "name": "WAYS",
       "kind": "parameter",
-      "type": "int/untyped",
+      "type": "int",
       "default": "4",
       "description": "Number of associative ways per set (default `4`)."
     },
     {
+      "name": "NUM_MSHR",
+      "kind": "parameter",
+      "type": "int",
+      "default": "4",
+      "description": "Number of Miss Status Holding Register entries supporting concurrent outstanding cache-line refills (default `4`, producing 2-bit AXI4 `ARID`/`RID`)."
+    },
+    {
+      "name": "MSHR_SUB_DEPTH",
+      "kind": "parameter",
+      "type": "int",
+      "default": "4",
+      "description": "Maximum number of queued CPU requests (1 primary + up to 3 merged secondary misses) per MSHR entry before parking/backpressuring."
+    },
+    {
+      "name": "REQ_TAG_W",
+      "kind": "parameter",
+      "type": "int",
+      "default": "3",
+      "description": "Bit width of `cpu_req_tag` / `cpu_resp_tag` echoed on out-of-order completions (default `3`, matching the 8-entry LSQ Load Queue index `lq_idx[2:0]`)."
+    },
+    {
+      "name": "ENABLE_PREFETCH",
+      "kind": "parameter",
+      "type": "bit",
+      "default": "1'b1",
+      "description": "1 = enable 4 KB page-clamped tagged OBL hardware prefetcher"
+    },
+    {
       "name": "LINE_SIZE_BITS",
       "kind": "localparam",
-      "type": "implicit",
+      "type": "int",
       "default": "128",
       "description": "Cache line size in bits (`128` bits = 16 bytes)."
     },
     {
       "name": "DATA_BYTES",
       "kind": "localparam",
-      "type": "implicit",
+      "type": "int",
       "default": "DATA_WIDTH / 8",
-      "description": "Number of bytes per data word (`DATA_WIDTH / 8` = 8 bytes)."
+      "description": "Number of bytes per data doubleword (`DATA_WIDTH / 8` = 8 bytes)."
     },
     {
       "name": "OFFSET_BITS",
       "kind": "localparam",
-      "type": "implicit",
+      "type": "int",
       "default": "$clog2(LINE_SIZE_BITS / 8)",
       "description": "Number of byte-offset bits within a 16-byte cache line (`$clog2(16)` = 4 bits)."
     },
     {
       "name": "INDEX_BITS",
       "kind": "localparam",
-      "type": "implicit",
+      "type": "int",
       "default": "$clog2(SETS)",
       "description": "Number of set-index bits (`$clog2(SETS)` = 6 bits)."
     },
     {
       "name": "TAG_BITS",
       "kind": "localparam",
-      "type": "implicit",
+      "type": "int",
       "default": "ADDR_WIDTH - INDEX_BITS - OFFSET_BITS",
-      "description": "Number of address tag bits (`ADDR_WIDTH - INDEX_BITS - OFFSET_BITS` = 22 bits)."
+      "description": "Number of physical address tag bits (`ADDR_WIDTH - INDEX_BITS - OFFSET_BITS` = 22 bits)."
     },
     {
       "name": "WORD_BITS",
       "kind": "localparam",
-      "type": "implicit",
+      "type": "int",
       "default": "$clog2(DATA_BYTES)",
       "description": "Number of byte-offset bits within a single `DATA_WIDTH` word (`$clog2(DATA_BYTES)` = 3 bits)."
     },
     {
       "name": "WORDS_PER_LINE",
       "kind": "localparam",
-      "type": "implicit",
+      "type": "int",
       "default": "LINE_SIZE_BITS / DATA_WIDTH",
-      "description": "Number of `DATA_WIDTH` words per 128-bit cache line (`128 / 64` = 2 words)."
+      "description": "Number of `DATA_WIDTH` doublewords per 128-bit cache line (`128 / 64` = 2 words)."
     },
     {
       "name": "OFFSET_W_BITS",
       "kind": "localparam",
-      "type": "implicit",
+      "type": "int",
       "default": "(WORDS_PER_LINE > 1) ? $clog2(WORDS_PER_LINE) : 1",
       "description": "Bit width of the word selector offset within a cache line (`1` bit)."
     },
     {
       "name": "AXI_BEATS",
       "kind": "localparam",
-      "type": "implicit",
+      "type": "int",
       "default": "LINE_SIZE_BITS / DATA_WIDTH",
       "description": "Number of AXI4 burst beats per cache line transfer (`LINE_SIZE_BITS / DATA_WIDTH` = 2 beats)."
     },
     {
       "name": "BEAT_BITS",
       "kind": "localparam",
-      "type": "implicit",
+      "type": "int",
       "default": "(AXI_BEATS > 1) ? $clog2(AXI_BEATS) : 1",
       "description": "Bit width of the AXI burst beat counter (`1` bit)."
+    },
+    {
+      "name": "MSHR_ID_W",
+      "kind": "localparam",
+      "type": "int",
+      "default": "$clog2(NUM_MSHR)",
+      "description": "Bit width of MSHR entry index and AXI4 `ARID`/`RID` tags (`2` bits for 4 MSHRs)."
+    },
+    {
+      "name": "SUB_PTR_W",
+      "kind": "localparam",
+      "type": "int",
+      "default": "$clog2(MSHR_SUB_DEPTH)",
+      "description": "Bit width of per-MSHR sub-entry FIFO index (`2` bits for 4 sub-entries)."
+    },
+    {
+      "name": "SUB_CNT_W",
+      "kind": "localparam",
+      "type": "int",
+      "default": "$clog2(MSHR_SUB_DEPTH + 1)",
+      "description": "Bit width of per-MSHR sub-entry occupancy counter (`3` bits, holding values `0..4`)."
     }
   ],
   "custom_types": [
     {
       "name": "state_t",
       "kind": "enum",
-      "definition": "enum logic [3:0] { IDLE, TAG_CHECK, TAG_RESP, VB_CAP_0, VB_CAP_1, VB_COMMIT, AXI_AR_START, AXI_R_WAIT, ALLOCATE, UC_AR_START, UC_R_WAIT, UC_AW_START, UC_W_WAIT, UC_B_WAIT, UC_RESP }",
-      "description": "4-bit main cache, refill & uncacheable MMIO bypass FSM enumeration (`IDLE`, `TAG_CHECK`, `TAG_RESP`, `VB_CAP_0`, `VB_CAP_1`, `VB_COMMIT`, `AXI_AR_START`, `AXI_R_WAIT`, `ALLOCATE`, `UC_AR_START`, `UC_R_WAIT`, `UC_AW_START`, `UC_W_WAIT`, `UC_B_WAIT`, `UC_RESP`)."
+      "definition": "enum logic [4:0] { IDLE, TAG_CHECK, TAG_RESP, MISS_ALLOC, INST_DRAIN, INST_TAG_RD, INST_DECIDE, VB_CAP_0, VB_CAP_1, VB_COMMIT, INST_WRITE_0, INST_WRITE_1, SNOOP_CHECK, SNOOP_INVAL, UC_AR_START, UC_R_WAIT, UC_AW_START, UC_W_WAIT, UC_B_WAIT, UC_RESP, PF_TAG_CHECK, PF_ALLOC }",
+      "description": "5-bit main cache lookup, MSHR allocation/drain/install, dirty victim capture, snoop invalidation, uncacheable MMIO bypass, and tagged OBL prefetch FSM enumeration."
     },
     {
       "name": "vb_state_t",
       "kind": "enum",
       "definition": "enum logic [1:0] { VB_IDLE, VB_AW_START, VB_W_WAIT, VB_B_WAIT }",
-      "description": "2-bit independent 1-entry writeback victim buffer FSM enumeration (`VB_IDLE`, `VB_AW_START`, `VB_W_WAIT`, `VB_B_WAIT`) draining dirty lines over AXI4 AW/W/B in parallel with demand refills and CPU hits."
+      "description": "2-bit independent 1-entry writeback victim buffer FSM enumeration draining dirty lines over AXI4 AW/W/B in parallel with MSHR refills and CPU hits."
+    },
+    {
+      "name": "mshr_state_t",
+      "kind": "enum",
+      "definition": "enum logic [1:0] { MSHR_FREE, MSHR_AR_WAIT, MSHR_R_WAIT, MSHR_FILL_DONE }",
+      "description": "2-bit per-MSHR entry lifecycle enumeration tracking free slots, pending AXI AR issue, active AXI R beat reception, and completed fills awaiting drain/install."
     }
   ],
   "ports": [
@@ -154,49 +209,49 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Synchronous active-high reset; invalidates all lines and resets both FSMs."
+      "description": "Synchronous active-high reset; invalidates all cache lines, clears all 4 MSHRs, and resets all FSMs."
     },
     {
       "name": "cpu_req_addr",
       "direction": "input",
       "type": "logic",
       "width": "[ADDR_WIDTH-1:0]",
-      "description": "32-bit byte address from the MEM stage."
+      "description": "32-bit byte address from CPU/LSQ (bits `[9:4]` select virtual set index, bit `[3]` selects 64-bit word offset, bits `[11:10]` form low physical tag bits; upper VA bits `[31:12]` are replaced by `cpu_pa_ppn`)."
     },
     {
       "name": "cpu_pa_ppn",
       "direction": "input",
       "type": "logic",
       "width": "[19:0]",
-      "description": "Physical Page Number from D-TLB (PA[31:12])"
+      "description": "Translated 20-bit Physical Page Number from D-TLB (`PA[31:12]`)."
     },
     {
       "name": "cpu_tlb_hit",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "1 when D-TLB translation is valid (including Bare mode)"
+      "description": "1 when D-TLB translation is valid (including Bare mode); when 0, the request is ignored without consuming `cpu_req_ready`."
     },
     {
       "name": "cpu_page_fault",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "1 on D-TLB/PTW page or access fault (suppresses op, clears stall)"
+      "description": "1 on D-TLB/PTW page or access fault; suppresses request acceptance, SRAM access, MSHR allocation, and AXI traffic."
     },
     {
       "name": "cpu_req_valid",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high load or store request from the MEM stage."
+      "description": "Active-high load or store request valid; accepted on rising clock edge when `cpu_req_valid && cpu_tlb_hit && !cpu_page_fault && cpu_req_ready`."
     },
     {
       "name": "cpu_uncacheable",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Active-high flag selecting uncacheable single-beat MMIO bypass."
+      "description": "Active-high flag selecting non-allocating single-beat uncacheable MMIO bypass (serialized after all active MSHRs and Victim Buffer drain)."
     },
     {
       "name": "cpu_write_en",
@@ -210,49 +265,105 @@
       "direction": "input",
       "type": "logic",
       "width": "[(DATA_WIDTH/8)-1:0]",
-      "description": "8-bit byte-lane write mask for sub-word and full-word stores."
+      "description": "8-bit byte-lane write strobe mask for sub-word, word, and doubleword stores."
     },
     {
       "name": "cpu_write_data",
       "direction": "input",
       "type": "logic",
       "width": "[DATA_WIDTH-1:0]",
-      "description": "64-bit store data from the MEM stage."
+      "description": "64-bit lane-aligned store data."
     },
     {
-      "name": "cpu_read_data",
+      "name": "cpu_req_tag",
+      "direction": "input",
+      "type": "logic",
+      "width": "[REQ_TAG_W-1:0]",
+      "description": "3-bit caller transaction tag (e.g. LSQ Load Queue index `lq_idx[2:0]`) captured on request acceptance and echoed on `cpu_resp_tag` upon completion."
+    },
+    {
+      "name": "cpu_req_ready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High when L1D is in `IDLE` with no higher-priority MSHR install, parked request, or active snoop pending; combinational-loop-free (independent of `cpu_req_*` inputs)."
+    },
+    {
+      "name": "cpu_resp_valid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "1-cycle completion strobe asserted in `TAG_RESP` (cache hit), `INST_DRAIN` (once per drained demand MSHR sub-entry in FIFO order; never asserted for unmerged background prefetch fills), or `UC_RESP` (MMIO completion)."
+    },
+    {
+      "name": "cpu_resp_is_store",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "1 when the completing response is a store, 0 when it is a load."
+    },
+    {
+      "name": "cpu_resp_tag",
+      "direction": "output",
+      "type": "logic",
+      "width": "[REQ_TAG_W-1:0]",
+      "description": "Echoed `cpu_req_tag` identifying the completing out-of-order load or store."
+    },
+    {
+      "name": "cpu_resp_data",
       "direction": "output",
       "type": "logic",
       "width": "[DATA_WIDTH-1:0]",
-      "description": "64-bit load data returned on a cache hit or uncacheable read."
+      "description": "64-bit doubleword load data on clean load completion (`0` on store completion or when `cpu_resp_bus_fault == 1`)."
     },
     {
-      "name": "dcache_stall",
+      "name": "cpu_resp_bus_fault",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "Active-high pipeline stall asserted while a memory request is in flight."
-    },
-    {
-      "name": "cpu_bus_fault",
-      "direction": "output",
-      "type": "logic",
-      "width": "1",
-      "description": "1-cycle pulse indicating an AXI4 bus error on refill or MMIO access."
+      "description": "1 when the completing MSHR refill or uncacheable MMIO transaction encountered an AXI4 `RRESP != 2'b00` or `BRESP != 2'b00` error."
     },
     {
       "name": "perf_miss_pulse",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "1-cycle registered pulse asserted on the cycle immediately following a cacheable miss in `TAG_CHECK` (excludes MMIO bypass)."
+      "description": "1-cycle registered pulse asserted on the cycle immediately following a demand cacheable request's first miss in `TAG_CHECK` (fires once per missing demand request; excludes parked retries, MMIO bypass, and background prefetches)."
+    },
+    {
+      "name": "mshr_busy",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High whenever one or more MSHR entries are non-`MSHR_FREE`."
+    },
+    {
+      "name": "snoop_inval_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Reserved Phase 6A physical-address snoop invalidation request (tie `0` in single-core Phase 4)."
+    },
+    {
+      "name": "snoop_inval_addr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[ADDR_WIDTH-1:0]",
+      "description": "32-bit physical address of the 16-byte cache line to invalidate (and write back via Victim Buffer if dirty)."
+    },
+    {
+      "name": "snoop_inval_ready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High when L1D is in `IDLE` with all MSHRs free and no parked requests, accepting `snoop_inval_valid` on this cycle."
     },
     {
       "name": "m_axi_awaddr",
       "direction": "output",
       "type": "logic",
       "width": "[ADDR_WIDTH-1:0]",
-      "description": "AXI4 write address for dirty victim evictions or MMIO stores."
+      "description": "AXI4 write address: 16-byte aligned victim address for dirty writebacks, or 8-byte aligned physical address for MMIO stores."
     },
     {
       "name": "m_axi_awvalid",
@@ -273,21 +384,21 @@
       "direction": "output",
       "type": "logic",
       "width": "[7:0]",
-      "description": "AXI4 write burst length (`0` for MMIO, `1` for 16-byte writeback)."
+      "description": "AXI4 write burst length (`0` for 1-beat MMIO store, `1` for 2-beat 16-byte dirty victim writeback)."
     },
     {
       "name": "m_axi_awsize",
       "direction": "output",
       "type": "logic",
       "width": "[2:0]",
-      "description": "AXI4 write beat size (8 bytes)."
+      "description": "AXI4 write beat size (`3'b011` = 8 bytes)."
     },
     {
       "name": "m_axi_awburst",
       "direction": "output",
       "type": "logic",
       "width": "[1:0]",
-      "description": "AXI4 write burst type (`INCR`)."
+      "description": "AXI4 write burst type (`2'b01` = `INCR`)."
     },
     {
       "name": "m_axi_wdata",
@@ -301,7 +412,7 @@
       "direction": "output",
       "type": "logic",
       "width": "[(DATA_WIDTH/8)-1:0]",
-      "description": "8-bit AXI4 write byte strobe mask."
+      "description": "8-bit AXI4 write byte strobe (`8'hFF` for dirty victim writebacks; exact `cpu_write_strb` for MMIO stores)."
     },
     {
       "name": "m_axi_wlast",
@@ -329,7 +440,7 @@
       "direction": "input",
       "type": "logic",
       "width": "[1:0]",
-      "description": "2-bit AXI4 write response status."
+      "description": "2-bit AXI4 write response status (checked for `!= 2'b00` on uncacheable MMIO writes)."
     },
     {
       "name": "m_axi_bvalid",
@@ -346,18 +457,25 @@
       "description": "AXI4 write response ready handshake output."
     },
     {
+      "name": "m_axi_arid",
+      "direction": "output",
+      "type": "logic",
+      "width": "[$clog2(NUM_MSHR)-1:0]",
+      "description": "2-bit AXI4 read transaction ID (`0..3` identifying the requesting MSHR entry; `0` for uncacheable MMIO reads). Held stable while `m_axi_arvalid && !m_axi_arready`."
+    },
+    {
       "name": "m_axi_araddr",
       "direction": "output",
       "type": "logic",
       "width": "[ADDR_WIDTH-1:0]",
-      "description": "AXI4 read address for cache refills or MMIO loads."
+      "description": "AXI4 read address: 16-byte aligned physical address for MSHR line refills, or 8-byte aligned physical address for MMIO reads."
     },
     {
       "name": "m_axi_arvalid",
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "AXI4 read address valid handshake output."
+      "description": "AXI4 read address valid handshake output (registered via `ar_busy_q` for MSHRs to guarantee AMBA AXI4 A3.2.1 stability)."
     },
     {
       "name": "m_axi_arready",
@@ -371,42 +489,49 @@
       "direction": "output",
       "type": "logic",
       "width": "[7:0]",
-      "description": "AXI4 read burst length (`0` for MMIO, `1` for 16-byte refill)."
+      "description": "AXI4 read burst length (`0` for 1-beat MMIO load, `1` for 2-beat 16-byte MSHR line refill)."
     },
     {
       "name": "m_axi_arsize",
       "direction": "output",
       "type": "logic",
       "width": "[2:0]",
-      "description": "AXI4 read beat size (8 bytes)."
+      "description": "AXI4 read beat size (`3'b011` = 8 bytes)."
     },
     {
       "name": "m_axi_arburst",
       "direction": "output",
       "type": "logic",
       "width": "[1:0]",
-      "description": "AXI4 read burst type (`INCR`)."
+      "description": "AXI4 read burst type (`2'b01` = `INCR`)."
+    },
+    {
+      "name": "m_axi_rid",
+      "direction": "input",
+      "type": "logic",
+      "width": "[$clog2(NUM_MSHR)-1:0]",
+      "description": "2-bit AXI4 read response ID routing incoming beats into the matching MSHR entry (`0..3`); supports arbitrary out-of-order bursts and beat-interleaved returns."
     },
     {
       "name": "m_axi_rdata",
       "direction": "input",
       "type": "logic",
       "width": "[DATA_WIDTH-1:0]",
-      "description": "64-bit AXI4 read data beat from memory."
+      "description": "64-bit AXI4 read data beat from lower memory."
     },
     {
       "name": "m_axi_rresp",
       "direction": "input",
       "type": "logic",
       "width": "[1:0]",
-      "description": "2-bit AXI4 read response status."
+      "description": "2-bit AXI4 read response status; any beat with `!= 2'b00` latches a sticky fault flag for that MSHR or MMIO read."
     },
     {
       "name": "m_axi_rlast",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "AXI4 read last-beat indicator."
+      "description": "AXI4 read last-beat indicator transitioning the matching MSHR from `MSHR_R_WAIT` to `MSHR_FILL_DONE`."
     },
     {
       "name": "m_axi_rvalid",
@@ -420,103 +545,145 @@
       "direction": "output",
       "type": "logic",
       "width": "1",
-      "description": "AXI4 read data ready handshake output."
+      "description": "AXI4 read data ready handshake output; asserted whenever `state == UC_R_WAIT` or at least one MSHR is in `MSHR_R_WAIT`."
     }
   ],
   "state_machines": [
     {
       "name": "state_t",
-      "state_enum": "enum logic [3:0] { IDLE, TAG_CHECK, TAG_RESP, VB_CAP_0, VB_CAP_1, VB_COMMIT, AXI_AR_START, AXI_R_WAIT, ALLOCATE, UC_AR_START, UC_R_WAIT, UC_AW_START, UC_W_WAIT, UC_B_WAIT, UC_RESP }",
-      "summary": "15-state synchronous Tag+Data SRAM cache, refill & uncacheable MMIO bypass controller managing 3-cycle cacheable hits (`IDLE -> TAG_CHECK -> TAG_RESP`), dirty victim capture (`VB_CAP_0 -> VB_CAP_1 -> VB_COMMIT`), 2-beat AXI4 line refills (`AXI_AR_START -> AXI_R_WAIT -> ALLOCATE`), and single-beat non-allocating MMIO bypass (`UC_AR_START -> UC_R_WAIT -> UC_RESP` and `UC_AW_START -> UC_W_WAIT -> UC_B_WAIT -> UC_RESP`).",
+      "state_enum": "enum logic [4:0] { IDLE, TAG_CHECK, TAG_RESP, MISS_ALLOC, INST_DRAIN, INST_TAG_RD, INST_DECIDE, VB_CAP_0, VB_CAP_1, VB_COMMIT, INST_WRITE_0, INST_WRITE_1, SNOOP_CHECK, SNOOP_INVAL, UC_AR_START, UC_R_WAIT, UC_AW_START, UC_W_WAIT, UC_B_WAIT, UC_RESP, PF_TAG_CHECK, PF_ALLOC }",
+      "summary": "22-state main cache controller arbitrating MSHR fill drains/installs, parked requests, snoop invalidations, new CPU lookups, and lowest-priority tagged OBL prefetch probes while keeping the 3-cycle registered hit pipeline (`IDLE -> TAG_CHECK -> TAG_RESP`), isolating MSHR CAM/allocation (`MISS_ALLOC`) and clean snoop invalidation (`SNOOP_INVAL`) onto full posedge cycles, and deferring dirty victim capture (`VB_CAP_0 -> VB_CAP_1 -> VB_COMMIT`) until MSHR install time.",
       "states": [
         {
           "name": "IDLE",
           "encoding": "0",
-          "behavior": "When `cpu_req_valid == 1`, asserts `dcache_stall = 1` and latches request fields (`req_tag_reg`, `req_index_reg`, `req_offset_reg`, `req_write_en_reg`, `req_write_strb_reg`, `req_write_data_reg`) plus pre-read metadata shadows. For cacheable requests (`!cpu_uncacheable`), simultaneously issues a synchronous Tag SRAM read and speculative 4-way Data SRAM read. For uncacheable requests (`cpu_uncacheable == 1`), keeps Tag/Data SRAMs idle and clears `uc_err_q <= 0`. When `cpu_req_valid == 0`, drives `dcache_stall = 0`.",
-          "transitions": "If `cpu_req_valid == 1`: transitions to `UC_AW_START` (`cpu_uncacheable && cpu_write_en`), `UC_AR_START` (`cpu_uncacheable && !cpu_write_en`), or `TAG_CHECK` (`!cpu_uncacheable`); otherwise remains in `IDLE`."
+          "behavior": "Arbitrates work in strict priority order: (1) any completed MSHR in `MSHR_FILL_DONE` (round-robin via `inst_rr_ptr_q`), pre-latching `inst_valid_q`, `inst_dirty_q`, and `inst_plru_q` metadata shadows for `mshr_index[mshr_fill_done_id]`, (2) parked uncacheable MMIO (`pend_uc_valid_q`) once `!mshr_any_active && !vb_busy`, (3) parked cacheable retry (`pend_req_valid_q && mshr_event_q`), (4) `snoop_inval_valid` when `!mshr_any_active` (`snoop_inval_ready = 1`; clears `pf_pend_q`), (5) new translated CPU request (`cpu_req_valid && cpu_tlb_hit && !cpu_page_fault && cpu_req_ready`; clears `pf_pend_q` if uncacheable), and (6) queued background prefetch candidate (`ENABLE_PREFETCH && pf_pend_q && (mshr_free_cnt >= 2)` when no higher-priority work or new CPU request is active). For Priority 1 with `mshr_sub_cnt == 0` (unmerged prefetch fill), silently frees the MSHR on `mshr_err == 1` or skips `INST_DRAIN` straight to `INST_TAG_RD` on clean fill. For new/retried cacheable lookups, launches parallel `u_tag_sram` and 4-way `u_data_sram` reads and latches request/valid/prefetched shadows. For Priority 6, launches `u_tag_sram` read at `pf_index_q`, latches `inst_tag_q`/`inst_index_q`/`inst_valid_q`, and clears `pf_pend_q`.",
+          "transitions": "Priority 1 -> `INST_DRAIN` (`mshr_sub_cnt > 0`), `INST_TAG_RD` (`mshr_sub_cnt == 0 && !mshr_err`), or stays `IDLE` (`mshr_sub_cnt == 0 && mshr_err`, freeing MSHR); Priority 2 (quiescent) -> `UC_AW_START`/`UC_AR_START`; Priority 3 (event) -> `TAG_CHECK`; Priority 4 -> `SNOOP_CHECK`; Priority 5 -> `TAG_CHECK` (cacheable), `UC_AW_START`/`UC_AR_START` (quiescent MMIO), or stays `IDLE` with `pend_uc_valid_q <= 1` (non-quiescent MMIO); Priority 6 -> `PF_TAG_CHECK`."
         },
         {
           "name": "TAG_CHECK",
           "encoding": "1",
-          "behavior": "Unconditionally holds `dcache_stall = 1'b1` (pure FSM state decode, decoupled from Tag SRAM output) and keeps Data SRAM write enables idle. Evaluates 4-way 1-hot tag match (`hit_ways[w] = req_valid_q[w] && (way_tag[w] == req_tag_reg)`, `hit = |hit_ways`) using `u_tag_sram.dout`. On hit (`hit == 1`), updates `plru[req_index_reg]`, sets `dirty[hit_way_idx][req_index_reg] <= 1'b1` (for stores), registers `hit_way_idx_q <= hit_way_idx`, and (for loads) latches the 1-hot selected `sram_dout[0:3]` word into `hit_rdata_q`. On miss (`hit == 0`), sets registered `perf_miss_pulse_q <= 1'b1` (pulsing `perf_miss_pulse` high for 1 cycle on the next clock), selects `victim_way` via invalid-way priority or `req_plru_q`, and latches `victim_way_reg <= victim_way` and `evict_tag_reg <= way_tag[victim_way]`.",
-          "transitions": "On hit: transitions to `TAG_RESP`. On miss: transitions to `VB_CAP_0` if `req_valid_q[victim_way] && req_dirty_q[victim_way]`, or directly to `AXI_AR_START` if clean/invalid."
+          "behavior": "Deasserts `cpu_req_ready = 0`. Performs minimal negedge-SRAM half-cycle work: evaluates local 4-way 1-hot tag match (`hit_ways[w] = req_valid_q[w] && (way_tag[w] == req_tag_reg)`), captures all 4 ways of `sram_dout` into `data_dout_q[0..3]`, registers `hit_way_idx_q` on hit, and pulses registered `perf_miss_pulse_q <= !hit && !req_was_retry_q`. Does NOT perform PLRU/dirty writes or MSHR CAM lookup in this half-cycle.",
+          "transitions": "If `hit == 1` -> `TAG_RESP`; else (`!hit`) -> `MISS_ALLOC`."
         },
         {
           "name": "TAG_RESP",
           "encoding": "2",
-          "behavior": "1-cycle registered hit-completion stage: unconditionally deasserts `dcache_stall = 1'b0` (pure flop decode). For load hits (`!req_write_en_reg`), drives `cpu_read_data = hit_rdata_q` (registered flop output). For store hits (`req_write_en_reg`), performs the byte-masked Data SRAM write (`wmask = req_write_strb_reg`, `din = req_write_data_reg`, `addr = {req_index_reg, req_offset_reg}`) into way `hit_way_idx_q`.",
+          "behavior": "1-cycle registered hit completion stage on a full posedge cycle: asserts `cpu_resp_valid = 1`, `cpu_resp_is_store = req_write_en_reg`, `cpu_resp_tag = req_id_reg`, `cpu_resp_bus_fault = 0`, and `cpu_resp_data = req_write_en_reg ? 0 : data_dout_q[hit_way_idx_q]`. Updates `plru[req_index_reg]`; for store hits, executes the byte-masked write (`wmask = req_write_strb_reg`) into `u_data_sram[hit_way_idx_q]` at `{req_index_reg, req_offset_reg}` and sets `dirty[hit_way_idx_q][req_index_reg] <= 1`. Tagged prefetch trigger: if `req_prefetched_q[hit_way_idx_q] == 1`, clears `prefetched[hit_way_idx_q][req_index_reg] <= 0` and, when `ENABLE_PREFETCH && ({req_tag_reg[1:0], req_index_reg} != 8'hFF) && !snoop_inval_valid`, queues line `+2` (or `8'hFF` at page line `8'hFE`) within the same 4 KB page into `pf_pend_q`/`pf_tag_q`/`pf_index_q`.",
           "transitions": "Unconditionally returns to `IDLE` on the next clock edge."
         },
         {
-          "name": "VB_CAP_0",
+          "name": "MISS_ALLOC",
           "encoding": "3",
-          "behavior": "Holds `dcache_stall = 1'b1`. Waits if a prior dirty victim is still draining (`vb_state != VB_IDLE`); once `vb_state == VB_IDLE`, issues a local synchronous SRAM read for beat 0 of `victim_way_reg` at `{req_index_reg, 1'b0}`.",
-          "transitions": "When `vb_state == VB_IDLE`, transitions to `VB_CAP_1`; otherwise waits in `VB_CAP_0`."
+          "behavior": "Full 10 ns posedge cycle for 4-entry MSHR CAM matching (`{mshr_tag[m], mshr_index[m]} == {req_tag_reg, req_index_reg}`) and allocation: (1) if `mshr_match_hit && (mshr_sub_cnt[mshr_match_id] < MSHR_SUB_DEPTH)`, appends a secondary-miss sub-entry and increments `mshr_sub_cnt`; if the matched MSHR was a background prefetch (`mshr_is_pf == 1`), clears `mshr_is_pf <= 0` (promoting it to a demand fill), updates `last_miss_*_q`, and queues same-page line `+2` (or `8'hFF` at `8'hFE`) into `pf_pend_q` if `req_can_pf && !snoop_inval_valid`; (2) else if `!mshr_match_hit && mshr_free_valid`, allocates the lowest-indexed free MSHR in `MSHR_AR_WAIT` with `mshr_sub_cnt <= 1`, `mshr_is_pf <= 0`, and for non-retry misses updates `last_miss_*_q` and queues same-page line `+2` (or `8'hFF` at `8'hFE`) into `pf_pend_q` only when a sequential `+1` demand miss stride is confirmed (`req_seq_stride && req_can_pf && !snoop_inval_valid`); (3) otherwise (all 4 MSHRs occupied or matching MSHR sub-queue full), parks the request (`pend_req_valid_q <= 1`, `mshr_event_q <= 0`). When a completed demand MSHR awaits (`mshr_fill_done_valid && mshr_sub_cnt[mshr_fill_done_id] != 0`), directly chains into `INST_DRAIN` by latching `inst_*_q` and pre-capturing `inst_valid_q`/`inst_dirty_q`/`inst_plru_q`.",
+          "transitions": "If `mshr_fill_done_valid && mshr_sub_cnt[mshr_fill_done_id] != 0` -> `INST_DRAIN`; else -> `IDLE`."
+        },
+        {
+          "name": "INST_DRAIN",
+          "encoding": "4",
+          "behavior": "Drains queued sub-entries `0 .. mshr_sub_cnt[inst_mshr_id_q]-1` of the completed MSHR strictly in FIFO order (1 sub-entry per cycle), asserting `cpu_resp_valid = 1` with each sub-entry's `is_store`, `tag`, `bus_fault = mshr_err`, and `data` (from `mshr_data` word 0/1 on clean load, `0` on store or fault). For each clean store sub-entry, merges `sub_wdata` bytes enabled by `sub_wstrb` into `mshr_data[inst_mshr_id_q]` and sets `mshr_dirty <= 1` so subsequent merged loads in the same MSHR immediately observe the updated bytes. Simultaneously pre-reads `u_tag_sram` at `inst_index_q` (idle SRAM during drain), evaluates PLRU victim `inst_victim_way` and `inst_victim_is_dirty` purely from registered `inst_valid_q`/`inst_dirty_q`/`inst_plru_q`, and latches `inst_victim_way_q <= inst_victim_way`.",
+          "transitions": "Stays in `INST_DRAIN` incrementing `inst_sub_idx_q` until the last sub-entry drains. On the last sub-entry: if `mshr_err == 1`, skips SRAM installation, frees the MSHR (`MSHR_FREE`), sets `mshr_event_q <= 1`, and returns to `IDLE`; else if `inst_victim_is_dirty == 1`, transitions directly to `INST_DECIDE` (skipping `INST_TAG_RD`); else (clean victim), transitions directly to `INST_WRITE_0` (skipping both `INST_TAG_RD` and `INST_DECIDE`)."
+        },
+        {
+          "name": "INST_TAG_RD",
+          "encoding": "5",
+          "behavior": "Used for unmerged prefetch fills (`mshr_sub_cnt == 0 && !mshr_err`). Reads `u_tag_sram` at `inst_index_q`, evaluates PLRU victim from pre-latched `inst_valid_q`/`inst_dirty_q`/`inst_plru_q`, and registers `inst_victim_way_q <= inst_victim_way`.",
+          "transitions": "If `inst_victim_is_dirty == 1` -> `INST_DECIDE`; else (clean victim) -> `INST_WRITE_0`."
+        },
+        {
+          "name": "INST_DECIDE",
+          "encoding": "6",
+          "behavior": "Reached only for guaranteed dirty victims with `inst_victim_way_q` already registered and `u_tag_sram.dout` valid from `INST_DRAIN` or `INST_TAG_RD`. Captures `inst_evict_tag_q <= way_tag[inst_victim_way_q]` in a minimal 4:1 half-cycle mux; if `!vb_busy`, simultaneously launches the beat-0 `u_data_sram[inst_victim_way_q]` read at `{inst_index_q, 1'b0}` (skipping `VB_CAP_0`).",
+          "transitions": "If `!vb_busy` -> `VB_CAP_1`; else -> `VB_CAP_0`."
+        },
+        {
+          "name": "VB_CAP_0",
+          "encoding": "7",
+          "behavior": "Waits until `!vb_busy` (any prior Victim Buffer writeback finishes); once free, issues a local Data SRAM read for beat 0 of `inst_victim_way_q` at `{inst_index_q, 1'b0}`.",
+          "transitions": "When `!vb_busy`, transitions to `VB_CAP_1`; otherwise waits in `VB_CAP_0`."
         },
         {
           "name": "VB_CAP_1",
-          "encoding": "4",
-          "behavior": "Holds `dcache_stall = 1'b1`. Captures beat 0 (`vb_data[63:0] <= sram_dout[victim_way_reg]`) and simultaneously issues the local synchronous SRAM read for beat 1 of `victim_way_reg` at `{req_index_reg, 1'b1}`.",
-          "transitions": "Unconditionally transitions to `VB_COMMIT` on the next clock edge."
+          "encoding": "8",
+          "behavior": "Captures beat 0 (`vb_data[63:0] <= sram_dout[inst_victim_way_q]`) and reads beat 1 of `inst_victim_way_q` at `{inst_index_q, 1'b1}`.",
+          "transitions": "Unconditionally transitions to `VB_COMMIT`."
         },
         {
           "name": "VB_COMMIT",
-          "encoding": "5",
-          "behavior": "Holds `dcache_stall = 1'b1`. Captures beat 1 (`vb_data[127:64] <= sram_dout[victim_way_reg]`), latches `vb_addr <= {evict_tag_reg, req_index_reg, 4'b0000}`, clears `valid[victim_way_reg][req_index_reg] <= 0` and `dirty[victim_way_reg][req_index_reg] <= 0`, and triggers `vb_state` to transition from `VB_IDLE` to `VB_AW_START`.",
-          "transitions": "Unconditionally transitions to `AXI_AR_START` on the next clock edge so demand refill overlaps with background victim writeback."
+          "encoding": "9",
+          "behavior": "Captures beat 1 (`vb_data[127:64] <= sram_dout[inst_victim_way_q]`), latches `vb_addr <= {inst_evict_tag_q, inst_index_q, 4'b0000}`, clears `valid[inst_victim_way_q][inst_index_q] <= 0`, `dirty <= 0`, and `prefetched <= 0`, and launches `vb_state` (`VB_IDLE -> VB_AW_START`).",
+          "transitions": "If `vb_for_snoop_q == 1` -> clears `vb_for_snoop_q` and returns to `IDLE`; else -> `INST_WRITE_0`."
         },
         {
-          "name": "AXI_AR_START",
-          "encoding": "6",
-          "behavior": "Holds `dcache_stall = 1'b1`. Asserts `m_axi_arvalid = 1'b1` with aligned target address `{req_tag_reg, req_index_reg, 4'b0000}` unless a coherency hazard exists (`vb_addr_conflict = (vb_state != VB_IDLE) && (vb_addr == m_axi_araddr)`), in which case `m_axi_arvalid` is held low until the conflicting victim writeback completes.",
-          "transitions": "When `!vb_addr_conflict && m_axi_arready`, resets `beat_count <= 0` and transitions to `AXI_R_WAIT`."
+          "name": "INST_WRITE_0",
+          "encoding": "10",
+          "behavior": "Writes beat 0 (`mshr_data[inst_mshr_id_q][63:0]`, `wmask = 8'hFF`) into `u_data_sram[inst_victim_way_q]` at `{inst_index_q, 1'b0}` and simultaneously writes `inst_tag_q` into `u_tag_sram` at `inst_index_q` (`tag_wmask = 4'b0001 << inst_victim_way_q`).",
+          "transitions": "Unconditionally transitions to `INST_WRITE_1`."
         },
         {
-          "name": "AXI_R_WAIT",
-          "encoding": "7",
-          "behavior": "Holds `dcache_stall = 1'b1`. Asserts `m_axi_rready = 1'b1`, writes each incoming `m_axi_rdata` beat directly into `victim_way_reg`'s Data SRAM at `{req_index_reg, beat_count}` with `wmask = 8'hFF`, and latches `refill_err_q <= 1'b1` if `m_axi_rresp != 2'b00`.",
-          "transitions": "On `m_axi_rvalid`: if `m_axi_rlast` is asserted, transitions to `ALLOCATE`; otherwise increments `beat_count`."
+          "name": "INST_WRITE_1",
+          "encoding": "11",
+          "behavior": "Writes beat 1 (`mshr_data[inst_mshr_id_q][127:64]`, `wmask = 8'hFF`) into `u_data_sram[inst_victim_way_q]` at `{inst_index_q, 1'b1}`, sets `valid <= 1`, `dirty <= mshr_dirty[inst_mshr_id_q]`, `prefetched <= mshr_is_pf[inst_mshr_id_q]`, updates `plru[inst_index_q]`, frees the MSHR (`MSHR_FREE`, clearing `mshr_sub_cnt`/`mshr_dirty`/`mshr_err`/`mshr_is_pf`), and sets `mshr_event_q <= 1`.",
+          "transitions": "Unconditionally returns to `IDLE`."
         },
         {
-          "name": "ALLOCATE",
-          "encoding": "8",
-          "behavior": "If `!refill_err_q`: holds `dcache_stall = 1'b1`, writes `req_tag_reg` into `u_tag_sram` at `req_index_reg` with `tag_wmask = 4'b0001 << victim_way_reg`, sets `valid <= 1'b1`, `dirty <= 1'b0`, and updates `plru[req_index_reg]`. If `refill_err_q == 1'b1`: suppresses Tag SRAM write and `plru` update, invalidates `valid[victim_way_reg][req_index_reg] <= 1'b0` and `dirty[victim_way_reg][req_index_reg] <= 1'b0` (since `AXI_R_WAIT` overwrote the victim's Data SRAM beats), asserts `cpu_bus_fault = 1'b1` and `dcache_stall = 1'b0` for 1 cycle, and clears `refill_err_q <= 1'b0`.",
-          "transitions": "Unconditionally returns to `IDLE` on the next clock edge (on clean refill, the stalled CPU request re-enters `IDLE -> TAG_CHECK -> TAG_RESP` as a hit; on bus fault, the CPU advances with `cpu_bus_fault = 1`)."
+          "name": "SNOOP_CHECK",
+          "encoding": "12",
+          "behavior": "Evaluates 4-way physical tag match for `snoop_inval_addr` against `u_tag_sram.dout` and `inst_valid_q` in a minimal half-cycle cone. On any hit (clean or dirty), latches `inst_victim_way_q <= snoop_hit_way_idx` and `inst_evict_tag_q <= inst_tag_q`; on a dirty hit, sets `vb_for_snoop_q <= 1`.",
+          "transitions": "On dirty hit -> `VB_CAP_0`; on clean hit -> `SNOOP_INVAL`; on snoop miss -> `IDLE`."
+        },
+        {
+          "name": "SNOOP_INVAL",
+          "encoding": "13",
+          "behavior": "Full posedge cycle clearing `valid[inst_victim_way_q][inst_index_q] <= 0` and `prefetched[inst_victim_way_q][inst_index_q] <= 0` for a clean snoop hit.",
+          "transitions": "Unconditionally returns to `IDLE` on the next clock edge."
         },
         {
           "name": "UC_AR_START",
-          "encoding": "9",
-          "behavior": "Holds `dcache_stall = 1'b1`. Waits until `!vb_busy`, then asserts `m_axi_arvalid = 1'b1` with 8-byte aligned `m_axi_araddr = {req_tag_reg, req_index_reg, req_offset_reg, 3'b000}`, `m_axi_arlen = 8'd0` (single beat), `m_axi_arsize = 3'b011`, and `m_axi_arburst = 2'b01`.",
-          "transitions": "When `!vb_busy && m_axi_arready`, transitions to `UC_R_WAIT`."
+          "encoding": "14",
+          "behavior": "Entered only when `!mshr_any_active && !vb_busy`. Asserts `m_axi_arvalid = 1` with `m_axi_arid = 0`, 8-byte aligned `m_axi_araddr = {req_tag_reg, req_index_reg, req_offset_reg, 3'b000}`, `m_axi_arlen = 8'd0`, `m_axi_arsize = 3'b011`, and `m_axi_arburst = 2'b01`.",
+          "transitions": "When `m_axi_arready` is asserted, transitions to `UC_R_WAIT`."
         },
         {
           "name": "UC_R_WAIT",
-          "encoding": "10",
-          "behavior": "Holds `dcache_stall = 1'b1` and asserts `m_axi_rready = 1'b1`. On `m_axi_rvalid`, latches `uc_rdata_q <= m_axi_rdata` and `uc_err_q <= (m_axi_rresp != 2'b00)`.",
+          "encoding": "15",
+          "behavior": "Asserts `m_axi_rready = 1`. On `m_axi_rvalid`, latches `uc_rdata_q <= m_axi_rdata` and `uc_err_q <= (m_axi_rresp != 2'b00)`.",
           "transitions": "When `m_axi_rvalid` is asserted, transitions to `UC_RESP`."
         },
         {
           "name": "UC_AW_START",
-          "encoding": "11",
-          "behavior": "Holds `dcache_stall = 1'b1`. Waits until `!vb_busy` (preventing AW/W/B collision with victim buffer), then asserts `m_axi_awvalid = 1'b1` with 8-byte aligned `m_axi_awaddr = {req_tag_reg, req_index_reg, req_offset_reg, 3'b000}`, `m_axi_awlen = 8'd0` (single beat), `m_axi_awsize = 3'b011`, and `m_axi_awburst = 2'b01`.",
-          "transitions": "When `!vb_busy && m_axi_awready`, transitions to `UC_W_WAIT`."
+          "encoding": "16",
+          "behavior": "Entered only when `!mshr_any_active && !vb_busy`. Asserts `m_axi_awvalid = 1` with 8-byte aligned `m_axi_awaddr = {req_tag_reg, req_index_reg, req_offset_reg, 3'b000}`, `m_axi_awlen = 8'd0`, `m_axi_awsize = 3'b011`, and `m_axi_awburst = 2'b01`.",
+          "transitions": "When `m_axi_awready` is asserted, transitions to `UC_W_WAIT`."
         },
         {
           "name": "UC_W_WAIT",
-          "encoding": "12",
-          "behavior": "Holds `dcache_stall = 1'b1`. Asserts `m_axi_wvalid = 1'b1`, `m_axi_wlast = 1'b1`, `m_axi_wdata = req_write_data_reg`, and `m_axi_wstrb = req_write_strb_reg`.",
+          "encoding": "17",
+          "behavior": "Asserts `m_axi_wvalid = 1`, `m_axi_wlast = 1`, `m_axi_wdata = req_write_data_reg`, and `m_axi_wstrb = req_write_strb_reg`.",
           "transitions": "When `m_axi_wready` is asserted, transitions to `UC_B_WAIT`."
         },
         {
           "name": "UC_B_WAIT",
-          "encoding": "13",
-          "behavior": "Holds `dcache_stall = 1'b1` and asserts `m_axi_bready = 1'b1`. On `m_axi_bvalid`, latches `uc_err_q <= (m_axi_bresp != 2'b00)`.",
+          "encoding": "18",
+          "behavior": "Asserts `m_axi_bready = 1`. On `m_axi_bvalid`, latches `uc_err_q <= (m_axi_bresp != 2'b00)`.",
           "transitions": "When `m_axi_bvalid` is asserted, transitions to `UC_RESP`."
         },
         {
           "name": "UC_RESP",
-          "encoding": "14",
-          "behavior": "Completes the uncacheable MMIO access for 1 cycle: deasserts `dcache_stall = 1'b0`, drives `cpu_bus_fault = uc_err_q`, and drives `cpu_read_data = (!req_write_en_reg && !uc_err_q) ? uc_rdata_q : 64'h0`. Clears `uc_err_q <= 1'b0`.",
+          "encoding": "19",
+          "behavior": "Completes the uncacheable MMIO access for 1 cycle: asserts `cpu_resp_valid = 1`, `cpu_resp_is_store = req_write_en_reg`, `cpu_resp_tag = req_id_reg`, `cpu_resp_bus_fault = uc_err_q`, and `cpu_resp_data = (!req_write_en_reg && !uc_err_q) ? uc_rdata_q : 64'h0`. Clears `uc_err_q <= 0`.",
+          "transitions": "Unconditionally returns to `IDLE` on the next clock edge."
+        },
+        {
+          "name": "PF_TAG_CHECK",
+          "encoding": "20",
+          "behavior": "Reuses the `snoop_hit` 4-way comparator (`inst_valid_q[w] && (way_tag[w] == inst_tag_q)`) to check whether the queued prefetch line is already present in L1D; drops redundant prefetches without allocating an MSHR or asserting `perf_miss_pulse`.",
+          "transitions": "If `snoop_hit == 1` -> `IDLE`; else (`!snoop_hit`) -> `PF_ALLOC`."
+        },
+        {
+          "name": "PF_ALLOC",
+          "encoding": "21",
+          "behavior": "Full 10 ns posedge cycle allocating a background prefetch MSHR (`mshr_state <= MSHR_AR_WAIT`, `mshr_is_pf <= 1`, `mshr_sub_cnt <= 0`, `mshr_dirty <= 0`, `mshr_err <= 0`) into the lowest-indexed free MSHR iff `!pf_mshr_match_hit && !pf_vb_conflict && (mshr_free_cnt >= 2)` (reserving at least 1 MSHR for demand misses); otherwise silently drops the prefetch candidate.",
           "transitions": "Unconditionally returns to `IDLE` on the next clock edge."
         }
       ]
@@ -524,12 +691,12 @@
     {
       "name": "vb_state_t",
       "state_enum": "enum logic [1:0] { VB_IDLE, VB_AW_START, VB_W_WAIT, VB_B_WAIT }",
-      "summary": "4-state decoupled background AXI4 writeback FSM draining the 1-entry 128-bit dirty victim buffer (`vb_addr`, `vb_data`) concurrently with demand refills (`AR`/`R`) and subsequent CPU cache hits.",
+      "summary": "4-state decoupled background AXI4 writeback FSM draining the 1-entry 128-bit dirty victim buffer (`vb_addr`, `vb_data`) concurrently with MSHR refills (`AR`/`R`) and CPU hits.",
       "states": [
         {
           "name": "VB_IDLE",
           "encoding": "0",
-          "behavior": "Victim buffer is empty and available (`vb_busy = 0`); AXI4 write channels (`awvalid`, `wvalid`, `bready`) are deasserted.",
+          "behavior": "Victim buffer is empty and available (`vb_busy = 0`); AXI4 write channels (`awvalid`, `wvalid`, `bready`) are deasserted (unless used by uncacheable MMIO).",
           "transitions": "When main FSM executes `VB_COMMIT`, transitions to `VB_AW_START`."
         },
         {
@@ -548,33 +715,68 @@
           "name": "VB_B_WAIT",
           "encoding": "3",
           "behavior": "Asserts `m_axi_bready = 1'b1` waiting for the AXI4 write response confirming dirty victim commit to lower memory.",
-          "transitions": "When `m_axi_bvalid` is asserted, transitions back to `VB_IDLE` (clearing `vb_busy` and any `vb_addr_conflict`)."
+          "transitions": "When `m_axi_bvalid` is asserted, transitions back to `VB_IDLE` (clearing `vb_busy` and any per-MSHR `vb_conflict`)."
+        }
+      ]
+    },
+    {
+      "name": "mshr_state_t",
+      "state_enum": "enum logic [1:0] { MSHR_FREE, MSHR_AR_WAIT, MSHR_R_WAIT, MSHR_FILL_DONE }",
+      "summary": "4-state per-MSHR entry lifecycle managed concurrently across all 4 entries by `MISS_ALLOC`/`PF_ALLOC` (allocation), the background AXI4 `AR` issue engine (`ar_busy_q`), the background AXI4 `R` beat receiver (indexed by `m_axi_rid`), and the main FSM (`IDLE`/`INST_DRAIN` -> `INST_WRITE_1`).",
+      "states": [
+        {
+          "name": "MSHR_FREE",
+          "encoding": "0",
+          "behavior": "Slot is unused and eligible for primary demand miss (`MISS_ALLOC`) or background prefetch (`PF_ALLOC`, requiring `mshr_free_cnt >= 2`) allocation (`mshr_free_vec[m] = 1`).",
+          "transitions": "Allocated in `MISS_ALLOC` (`sub_cnt = 1`, `is_pf = 0`) or `PF_ALLOC` (`sub_cnt = 0`, `is_pf = 1`) -> `MSHR_AR_WAIT`."
+        },
+        {
+          "name": "MSHR_AR_WAIT",
+          "encoding": "1",
+          "behavior": "Holds missing line `{mshr_tag[m], mshr_index[m]}` and queued sub-entries; eligible for background round-robin AXI4 `AR` lock (`ar_busy_q`) whenever `!mshr_vb_conflict_vec[m]` and `state != VB_COMMIT`.",
+          "transitions": "When `ar_busy_q && (ar_mshr_id_q == m) && m_axi_arready`, resets `mshr_beat[m] <= 0` and transitions to `MSHR_R_WAIT`."
+        },
+        {
+          "name": "MSHR_R_WAIT",
+          "encoding": "2",
+          "behavior": "Awaiting 2 incoming AXI4 `R` beats tagged with `m_axi_rid == m` (supports out-of-order and beat-interleaved returns). Writes beat 0 to `mshr_data[m][63:0]`, beat 1 to `mshr_data[m][127:64]`, and latches sticky `mshr_err[m] <= 1` on any beat with `m_axi_rresp != 2'b00`. Secondary misses matching `{mshr_tag[m], mshr_index[m]}` may still merge into `mshr_sub_cnt[m]`.",
+          "transitions": "When `(state != UC_R_WAIT) && m_axi_rvalid && mshr_any_r_wait && (m_axi_rid == m) && m_axi_rlast`, transitions to `MSHR_FILL_DONE`."
+        },
+        {
+          "name": "MSHR_FILL_DONE",
+          "encoding": "3",
+          "behavior": "Both AXI4 refill beats are buffered in `mshr_data[m]` (or `mshr_err[m] == 1`). Awaits main FSM Priority-1 selection in `IDLE` (`INST_DRAIN` when `mshr_sub_cnt > 0`, or direct `INST_TAG_RD` / silent error drop when `mshr_sub_cnt == 0`). Secondary demand misses matching this line before `IDLE` selects it still merge cleanly into its sub-entry queue in `MISS_ALLOC` (promoting an unmerged prefetch to a demand fill).",
+          "transitions": "Cleared back to `MSHR_FREE` in `IDLE` (unmerged prefetch with `mshr_err == 1`), on the final cycle of `INST_DRAIN` (demand fill with `mshr_err == 1`), or upon completing `INST_WRITE_1` (clean fill)."
         }
       ]
     }
   ],
   "datapath_and_logic": [
     {
-      "section": "Parallel Tag+Data SRAM Lookup & Registered Hit Response (`IDLE -> TAG_CHECK -> TAG_RESP`)",
-      "description": "Eliminates the 5,632-FF tag array and 4x 64:1 tag muxes by storing all four 22-bit way tags per set in a single synchronous `sram_sp_88x64_wm4` macro (`u_tag_sram`). In `IDLE`, every cacheable request (`cpu_req_valid && !cpu_uncacheable`) reads `u_tag_sram` and all 4 `sram_sp_64x128_wm` data ways in parallel while pre-latching request fields and per-set `valid`/`dirty`/`plru` shadows. In `TAG_CHECK` (`dcache_stall = 1` unconditionally), 4-way 1-hot tag comparison (`hit_ways[0:3]`) evaluates local hit/miss and registers `hit_way_idx_q`, `hit_rdata_q` (for loads), `dirty` (for stores), `plru`, and `perf_miss_pulse_q` (on miss) so zero combinational paths from `u_tag_sram.dout` leave the cache or drive Data SRAM write enables. In `TAG_RESP`, `dcache_stall` deasserts (`0`), load hits drive registered `cpu_read_data = hit_rdata_q`, and store hits commit the masked Data SRAM write into `hit_way_idx_q` in `3c` total hit latency."
+      "section": "Parallel Tag+Data SRAM Lookup & Registered 3-Cycle Hit Pipeline (`IDLE -> TAG_CHECK -> TAG_RESP`)",
+      "description": "Stores all four 22-bit physical way tags per set in a single synchronous `sram_sp_88x64_wm4` macro (`u_tag_sram`) and data in four `sram_sp_64x128_wm` macros (`u_data_sram[0:3]`). In `IDLE`, every accepted cacheable request reads `u_tag_sram` and all 4 data ways in parallel while pre-latching request fields and per-set `valid`/`prefetched` shadows. In `TAG_CHECK`, 4-way 1-hot tag comparison (`hit_ways[0:3]`) evaluates local hit/miss, captures all 4 raw `sram_dout[0:3]` doublewords into `data_dout_q[0:3]` (avoiding a 4:1 data mux in the negedge-SRAM half-cycle), registers `hit_way_idx_q` on hit and `perf_miss_pulse_q` on first demand miss, and routes hits to `TAG_RESP` and misses to `MISS_ALLOC`. In `TAG_RESP`, `cpu_resp_valid = 1` returns `data_dout_q[hit_way_idx_q]` (loads) or commits the byte-masked Data SRAM write (stores), updates `dirty` and `plru` on a full posedge cycle, and triggers tagged OBL prefetching on first demand hit to a prefetched line \u2014 completing hits in 3 cycles (`IDLE` + `TAG_CHECK` + `TAG_RESP`), even while all 4 MSHRs are active (hit-under-miss)."
     },
     {
-      "section": "Tree-Based Pseudo-LRU (PLRU) Victim Selection",
-      "description": "Maintains a 3-bit binary PLRU tree (`plru[SETS]`) per set: bit 0 selects left (ways 0/1) vs. right (ways 2/3) subtree, bit 1 selects between ways 0 and 1, and bit 2 selects between ways 2 and 3. Prioritizes any invalid way (`!req_valid_q[w]`) before consulting `req_plru_q`."
+      "section": "4-Entry Non-Blocking MSHR Table, Secondary-Miss Merging & Out-of-Order AXI4 ARID/RID",
+      "description": "Supports up to `NUM_MSHR = 4` concurrent outstanding cache-line refills (`m_axi_arid` / `m_axi_rid` = `0..3`) and up to `MSHR_SUB_DEPTH = 4` merged requests per MSHR. On a demand miss, `TAG_CHECK` transitions to `MISS_ALLOC` (a dedicated full 10 ns posedge cycle) to run the 4-entry MSHR CAM and allocate/merge/park before returning to `IDLE` (`cpu_req_ready = 1` on the next cycle) for miss-under-miss and hit-under-miss. On a secondary miss matching an active MSHR's `{tag, index}`, appends the request into that MSHR's FIFO sub-entry queue without issuing another AXI read. If all 4 MSHRs are occupied or a matching MSHR's sub-entry queue is full, the already-accepted request is parked (`pend_req_valid_q = 1`, holding `cpu_req_ready = 0`) while `IDLE` continues draining/installing completed MSHRs (`mshr_event_q = 1`) and automatically retries the parked lookup once an MSHR frees (deadlock-free). A registered background AR arbiter (`ar_busy_q`) enforces AMBA AXI4 Section A3.2.1 AR stability, and the independent R receiver routes incoming beats by `m_axi_rid` into per-MSHR 128-bit flip-flop buffers (handling arbitrary out-of-order and beat-interleaved returns without contending for SRAM ports). In `INST_DRAIN`, sub-entries complete in strict FIFO order (1/cycle), merging store bytes into `mshr_data` so younger merged loads immediately observe older merged stores to the same line before `INST_WRITE_0/1` writes the final line into SRAM."
     },
     {
-      "section": "Decoupled 1-Entry Writeback Victim Buffer & Coherency Guard",
-      "description": "On a dirty miss in `TAG_CHECK`, captures both 64-bit beats of the evicted victim line locally from SRAM into a 128-bit buffer (`VB_CAP_0 -> VB_CAP_1 -> VB_COMMIT`, 3 local cycles if buffer is free) and immediately overlaps the demand AXI4 `AR`/`R` refill with the background `vb_state_t` `AW`/`W`/`B` eviction. Subsequent CPU hits (`IDLE -> TAG_CHECK -> TAG_RESP`) execute with `dcache_stall = 0` in `TAG_RESP` while `AW`/`W`/`B` finishes draining. A coherency comparator (`vb_addr_conflict = (vb_state != VB_IDLE) && (vb_addr == m_axi_araddr)`) stalls `m_axi_arvalid` if a new miss requests the exact line currently in the victim buffer until `m_axi_bvalid` completes. Exact zero-AXI-read-wait-state latencies: `3c` Load Hit, `3c` Store Hit, `9c` clean miss (`IDLE` + `TAG_CHECK` + `AR` + 2x `R` + `ALLOCATE` + `IDLE` + `TAG_CHECK` + `TAG_RESP`), and `12c` dirty miss with idle victim buffer (`9c` + 3c `VB_CAP_0/1/COMMIT`)."
+      "section": "4 KB Page-Clamped Stride-Gated +2 Hardware Prefetcher (`ENABLE_PREFETCH = 1`)",
+      "description": "Implements a 1-entry registered prefetch queue (`pf_pend_q`, `pf_tag_q`, `pf_index_q`) and sequential stride tracker (`last_miss_valid_q`, `last_miss_tag_q`, `last_miss_index_q`) triggered on three events when `ENABLE_PREFETCH == 1`, `!snoop_inval_valid`, and the current line is not the last line of the 4 KB page (`{req_tag_reg[1:0], req_index_reg} != 8'hFF`, preserving `PA[31:12]` without D-TLB re-translation), targeting `page_line + 2` (clamped to `8'hFF` when `page_line == 8'hFE`): (1) primary demand miss allocation in `MISS_ALLOC` (excluding retries) only after confirming a sequential `+1` demand miss stride within the same 4 KB page (`req_seq_stride`), (2) first demand hit in `TAG_RESP` to a line with `prefetched == 1` (clearing `prefetched <= 0`), and (3) demand merge in `MISS_ALLOC` into an in-flight prefetch MSHR (`mshr_is_pf == 1`, clearing `mshr_is_pf <= 0` and updating `last_miss_*_q`). Cancelled on snoop or uncacheable MMIO acceptance. Launches at lowest priority (Priority 6) in `IDLE` only when no demand/snoop/fill/parked work is pending and `mshr_free_cnt >= 2` (always reserving >=1 MSHR for demand misses). `PF_TAG_CHECK` probes `u_tag_sram` and drops lines already cached; `PF_ALLOC` drops lines matching an active MSHR or dirty Victim Buffer (`pf_mshr_match_hit || pf_vb_conflict`) or allocates a free MSHR with `mshr_is_pf = 1` and `mshr_sub_cnt = 0` (never pulsing `perf_miss_pulse`). Unmerged prefetch fills install cleanly via `INST_TAG_RD` (jumping straight to `INST_WRITE_0` when clean or `INST_DECIDE` when dirty, setting `prefetched <= 1`, asserting no `cpu_resp_valid`), or silently drop and free the MSHR if `mshr_err == 1`."
     },
     {
-      "section": "Uncacheable MMIO Bypass & AXI4 Bus Fault Propagation",
-      "description": "When `cpu_uncacheable == 1` in `IDLE`, the cache bypasses Tag/Data SRAM lookup and allocation, waits for any in-flight victim buffer drain (`!vb_busy`) without disturbing active victim-buffer AXI4 signals, and executes a single-beat (`arlen=0`/`awlen=0`) 64-bit AXI4 read or write using the exact `cpu_write_strb` and `cpu_write_data`, returning `cpu_read_data` and `cpu_bus_fault` in `UC_RESP` (`dcache_stall = 0`) without touching `valid`, `dirty`, or `plru`. For cacheable refills, any `m_axi_rresp != 2'b00` during `AXI_R_WAIT` sets `refill_err_q`, suppressing Tag SRAM allocation and `plru` updates in `ALLOCATE` while invalidating `valid`/`dirty` of the overwritten victim way and pulsing `cpu_bus_fault = 1` with `dcache_stall = 0` for 1 cycle."
+      "section": "Compressed MSHR Install, Deferred PLRU Victim Eviction, Decoupled Victim Buffer & Per-MSHR Coherency Guard",
+      "description": "Victim selection and dirty eviction are deferred until MSHR install time, guaranteeing that AXI4 refill bus faults (`mshr_err == 1`) never evict or corrupt any existing cache line. Metadata shadows (`inst_valid_q`, `inst_dirty_q`, `inst_plru_q`) are pre-captured on the `IDLE -> INST_DRAIN` (or direct `MISS_ALLOC -> INST_DRAIN`) transition while `INST_DRAIN` simultaneously pre-reads `u_tag_sram` and latches `inst_victim_way_q`. Clean demand fills jump directly `INST_DRAIN -> INST_WRITE_0 -> INST_WRITE_1` (skipping both `INST_TAG_RD` and `INST_DECIDE`); dirty demand fills jump `INST_DRAIN -> INST_DECIDE`, capture `inst_evict_tag_q <= way_tag[inst_victim_way_q]` using the registered way select, and if `!vb_busy` immediately read beat 0 of the dirty victim and advance directly to `VB_CAP_1 -> VB_COMMIT` (skipping `VB_CAP_0`). `VB_COMMIT` launches the background `vb_state_t` AXI4 `AW`/`W`/`B` writeback while the main FSM installs the new line (`INST_WRITE_0 -> INST_WRITE_1`). Each MSHR entry checks `mshr_vb_conflict_vec[m] = vb_busy && (vb_addr == mshr_line_addr[m])`, blocking AR issue only for the conflicting MSHR while other non-conflicting MSHRs continue issuing ARs freely."
     },
     {
-      "section": "Zero-Synonym VIPT Tagging & TLB/Fault Gating",
-      "description": "SRAM indexing remains virtual (cpu_req_addr[9:4], cpu_req_addr[3], subset of 4 KB page offset), while 22-bit tag comparison, Tag SRAM storage, and AXI refill/uncacheable addresses use physical tag = {cpu_pa_ppn, cpu_req_addr[11:10]}. In IDLE, requests enter TAG_CHECK or UC_* only when req_translated_valid = (cpu_req_valid && cpu_tlb_hit && !cpu_page_fault). On TLB miss (!cpu_tlb_hit && !cpu_page_fault), dcache_stall stays 1 in IDLE without launching a lookup or AXI request. On cpu_page_fault==1, dcache_stall drops to 0 in IDLE and suppresses allocation/store/MMIO."
+      "section": "Uncacheable MMIO Serialization, AXI4 Bus Faults & Zero-Synonym VIPT Gating",
+      "description": "SRAM indexing uses virtual bits `cpu_req_addr[9:4]` and `cpu_req_addr[3]` (within the 4 KB page offset), while 22-bit physical tags and AXI addresses use `{cpu_pa_ppn, cpu_req_addr[11:10]}`. Requests with `!cpu_tlb_hit || cpu_page_fault` are ignored without triggering SRAM, MSHR, or AXI activity. Uncacheable requests (`cpu_uncacheable == 1`) are accepted in `IDLE` and serialized after all active MSHRs and the Victim Buffer drain (`!mshr_any_active && !vb_busy`, parking in `pend_uc_valid_q` if busy), then execute a single-beat (`arlen=0`/`awlen=0`, `arid=0`) 64-bit AXI4 read or write without modifying cache metadata, completing in `UC_RESP` with `cpu_resp_bus_fault = uc_err_q`. On an MSHR refill fault (`m_axi_rresp != 2'b00` on either beat), demand fills (`mshr_sub_cnt > 0`) return `cpu_resp_valid = 1`, `cpu_resp_bus_fault = 1`, `cpu_resp_data = 0` for every waiting sub-entry in `INST_DRAIN` and free the MSHR without modifying SRAM, while unmerged prefetch fills (`mshr_sub_cnt == 0`) are silently dropped in `IDLE` without asserting `cpu_resp_valid`."
+    },
+    {
+      "section": "Reserved Phase 6A Snoop Invalidation Hook (`snoop_inval_*`)",
+      "description": "When `snoop_inval_valid == 1` and `snoop_inval_ready == 1` (`IDLE` with all MSHRs free and no parked requests), clears `pf_pend_q`, reads `u_tag_sram` at `snoop_inval_addr[9:4]`, and checks `snoop_inval_addr[31:10]` in `SNOOP_CHECK`. On a clean hit, transitions to `SNOOP_INVAL` to clear `valid <= 0` and `prefetched <= 0` on a full posedge cycle before returning to `IDLE`; on a dirty hit, captures and writes back the line through `VB_CAP_0 -> VB_CAP_1 -> VB_COMMIT` (clearing `valid`, `dirty`, and `prefetched`) before returning to `IDLE`; on a miss, returns to `IDLE` unchanged."
     }
   ],
-  "documented_sha256": "106a30c7716857fe8554465ab8a6204334e2e842ed4f99273e73f98399ccf94a",
-  "detailed_operation": "L1D_Cache_64 organizes 4KB into 64 sets of 4 ways with 16-byte (2 x 64-bit) lines. In IDLE, a cacheable request (cpu_req_valid && !cpu_uncacheable) asserts dcache_stall = 1, latches request fields, and reads the shared 64x88-bit Tag SRAM (u_tag_sram) and all four 128x64-bit Data SRAMs (u_data_sram[0:3]) in parallel. In TAG_CHECK, dcache_stall remains unconditionally 1 while 4-way tag comparison evaluates hit/miss locally: on a hit, it updates dirty (for stores) and the 3-bit tree PLRU state, registers hit_way_idx_q and (for loads) hit_rdata_q, and transitions to TAG_RESP. In TAG_RESP, dcache_stall deasserts to 0 (3 total cycles for cacheable hits): loads drive registered cpu_read_data = hit_rdata_q, while stores perform the byte-masked Data SRAM write (wmask = req_write_strb_reg) into hit_way_idx_q before returning to IDLE.\n\nOn a miss in TAG_CHECK, registered perf_miss_pulse fires on the following cycle and an invalid way or PLRU victim is chosen. If the victim is valid and dirty, VB_CAP_0/1/COMMIT reads both 64-bit beats into a 128-bit victim buffer and launches a background AXI4 writeback (vb_state_t) while the main FSM immediately proceeds to AXI_AR_START -> AXI_R_WAIT -> ALLOCATE to fetch the missing line in a 2-beat INCR burst (stalling AR only if vb_addr_conflict detects the victim buffer is draining the exact same line). Any AXI read error in AXI_R_WAIT invalidates the overwritten victim way in ALLOCATE and pulses cpu_bus_fault with dcache_stall = 0. Uncacheable requests (cpu_uncacheable == 1) bypass the SRAMs, wait for !vb_busy, execute a single-beat AXI4 read or write, and complete in UC_RESP."
+  "documented_sha256": "f1e3f9079d64ef8c13b7ad062718f18d323fd8f6674b0fea9a4ccba22c3afb5f",
+  "detailed_operation": "L1D_Cache_64 organizes 4KB into 64 sets of 4 ways with 16-byte (2 x 64-bit) lines using Zero-Synonym VIPT addressing (virtual index `cpu_req_addr[9:4]`, word offset `cpu_req_addr[3]`, 22-bit physical tag `{cpu_pa_ppn, cpu_req_addr[11:10]}`). In `IDLE`, new translated requests (`cpu_req_valid && cpu_tlb_hit && !cpu_page_fault`) are accepted via `cpu_req_ready` (which is independent of `cpu_req_*` inputs). Cacheable requests launch parallel `u_tag_sram` and 4-way `u_data_sram` reads and enter `TAG_CHECK`.\n\nIn `TAG_CHECK`, 4-way tag comparison runs locally and all 4 Data SRAM outputs register directly into `data_dout_q[0:3]`: (1) on a cache hit (including hit-under-4-misses), transitions to `TAG_RESP`, which asserts `cpu_resp_valid = 1` with `data_dout_q[hit_way_idx_q]` (or performs the byte-masked Data SRAM store write), updates `dirty`/`plru`, and triggers a same-page `+2` prefetch (clamped to `8'hFF` at `8'hFE`) if the hit line had `prefetched == 1` (3 total hit cycles); (2) on a cache miss, pulses `perf_miss_pulse` (if not a retry) and transitions to `MISS_ALLOC` on a full posedge cycle to run the 4-entry MSHR CAM: secondary misses merge into a matching MSHR with `< MSHR_SUB_DEPTH` entries (promoting an in-flight prefetch MSHR and queueing same-page line `+2`), primary misses allocate a free MSHR in `MSHR_AR_WAIT` (updating `last_miss_*_q` and queueing same-page line `+2` only upon confirming a sequential `+1` demand miss stride when `ENABLE_PREFETCH == 1`), and full-MSHR/sub-queue-full misses park in `pend_req_valid_q` (holding `cpu_req_ready = 0`) until an MSHR completes and triggers retry. If a completed demand MSHR (`mshr_sub_cnt > 0`) is already waiting in `MSHR_FILL_DONE` during `MISS_ALLOC`, the FSM chains directly `MISS_ALLOC -> INST_DRAIN` instead of returning to `IDLE`.\n\nWhen `ENABLE_PREFETCH == 1` and `IDLE` has no higher-priority work or CPU requests and `mshr_free_cnt >= 2`, a queued 4 KB page-clamped prefetch candidate probes `u_tag_sram` (`PF_TAG_CHECK -> PF_ALLOC`), allocating a background MSHR (`mshr_is_pf = 1`, `mshr_sub_cnt = 0`) if not cached, not already in an MSHR, and not colliding with the Victim Buffer. An independent background AR engine (`ar_busy_q`) issues AXI4 2-beat INCR reads tagged with 2-bit `m_axi_arid` (`0..3`), skipping any MSHR whose line address matches an active dirty Victim Buffer writeback (`mshr_vb_conflict_vec`). An independent R receiver stores incoming beats by `m_axi_rid` into per-MSHR 128-bit buffers, supporting arbitrary out-of-order bursts and beat interleaving. When an MSHR reaches `MSHR_FILL_DONE`, `IDLE` (Priority 1) or `MISS_ALLOC` pre-captures `inst_valid_q`/`inst_dirty_q`/`inst_plru_q`: demand fills (`mshr_sub_cnt > 0`) enter `INST_DRAIN` (completing merged sub-entries in strict FIFO order, merging stores into `mshr_data`, pre-reading `u_tag_sram`, latching `inst_victim_way_q`, and reporting `cpu_resp_bus_fault = 1` without SRAM allocation on AXI error), while unmerged prefetch fills (`mshr_sub_cnt == 0`) either silently drop on AXI error or skip `INST_DRAIN` to `INST_TAG_RD`. Clean victims jump directly `INST_DRAIN`/`INST_TAG_RD` -> `INST_WRITE_0 -> INST_WRITE_1`; dirty victims enter `INST_DECIDE` (capturing `way_tag[inst_victim_way_q]` and skipping `VB_CAP_0` directly to `VB_CAP_1` whenever `!vb_busy`), evict through the decoupled 128-bit Victim Buffer (`VB_CAP_1 -> VB_COMMIT`), and write the final line, tag, `dirty`, and `prefetched` bits into SRAM (`INST_WRITE_0/1`). Uncacheable MMIO requests (`cpu_uncacheable == 1`) serialize behind `!mshr_any_active && !vb_busy` before executing single-beat AXI4 reads/writes and completing in `UC_RESP`. The reserved `snoop_inval_*` port invalidates clean hits via `SNOOP_CHECK -> SNOOP_INVAL` and writes back+invalidates dirty hits via the Victim Buffer when all MSHRs are idle."
 }

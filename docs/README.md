@@ -12,7 +12,7 @@ Return to the [main README](../readme.md).
 ## RTL Documentation Database
 
 - The JSON database is the **single source of truth** for black-box DV: testbenches are derived only from it (see [`verif/`](../verif/README.md)).
-- Stages mirror [`rtl/`](../rtl/README.md): `Top_Level`, `Fetch`, `Decode`, `Execute`, `Memory`, `Other`. It also includes formal `*_core` wrappers (`AXI_Interconnect_core`, `PLIC_AXI_core`, `GPIO_AXI_core`) and `axi4_if`.
+- Stages mirror [`rtl/`](../rtl/README.md): `Top_Level`, `Fetch`, `Decode`, `Rename`, `Issue`, `Execute`, `Memory`, `Commit`, `Other`. It also includes formal `*_core` wrappers (`AXI_Interconnect_core`, `PLIC_AXI_core`, `GPIO_AXI_core`) and `axi4_if`.
 - Do not hand-edit generated files; use the `sv-doc-gen` skill CLI:
 
 ```bash

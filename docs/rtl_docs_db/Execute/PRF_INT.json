@@ -1,0 +1,121 @@
+{
+  "module_name": "PRF_INT",
+  "unit_kind": "module",
+  "category": "Execute",
+  "source_file": "rtl/Execute/PRF_INT.sv",
+  "file_sha256": "7ea7cb339a54ef1337f48320b28720e63b1a6be90d41557ea1f1ed2239d6489b",
+  "module_sha256": "fa8331fd83f57b49aa657ee3fdb4a75399f9f0105020ebe45d4a5a698390f76b",
+  "last_updated": "2026-12-21 19:03 UTC",
+  "overview": "80-entry, 32-bit Integer Physical Register File (`12R / 8W` default) for Stage 7 (RR) and Stage 9 (WB) of the 4-wide, 10-stage OoO core. Replicates storage across two identical `p1..p79` banks (`bank_a` serving lower read ports `0..5`, `bank_b` serving upper read ports `6..11`) to halve read-mux fanout for 100 MHz Sky130 timing, hardwires `p0` to `32'b0`, ignores out-of-range writes (`>= 80`), and provides same-cycle write-to-read bypass forwarding across all 8 write ports.",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_Core",
+        "instance_name": "u_prf_int"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [
+    {
+      "name": "ENTRIES",
+      "kind": "parameter",
+      "type": "int",
+      "default": "80",
+      "description": "Physical integer register count (p0..p79)"
+    },
+    {
+      "name": "NUM_READ_PORTS",
+      "kind": "parameter",
+      "type": "int",
+      "default": "12",
+      "description": "4x ALU/RV32M (8R) + LSU (2R) + FP0_INT/SFENCE (1R) + ROB serial (1R)"
+    },
+    {
+      "name": "NUM_WRITE_PORTS",
+      "kind": "parameter",
+      "type": "int",
+      "default": "8",
+      "description": "4x ALU + 1x RV32M + 1x LSU load + 1x FP->INT + 1x CSR"
+    },
+    {
+      "name": "TAG_W",
+      "kind": "localparam",
+      "type": "int",
+      "default": "7",
+      "description": "7-bit physical register tag width"
+    },
+    {
+      "name": "BANK_B",
+      "kind": "localparam",
+      "type": "int",
+      "default": "NUM_READ_PORTS / 2",
+      "description": "Split read ports evenly across replicated banks (6 + 6)"
+    }
+  ],
+  "custom_types": [],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock"
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Synchronous active-high reset (clears p1..p79 to 0)"
+    },
+    {
+      "name": "raddr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[NUM_READ_PORTS*7-1:0]",
+      "description": "12 x 7-bit physical register read addresses"
+    },
+    {
+      "name": "rdata",
+      "direction": "output",
+      "type": "logic",
+      "width": "[NUM_READ_PORTS*32-1:0]",
+      "description": "12 x 32-bit read data (with same-cycle WB bypass)"
+    },
+    {
+      "name": "we",
+      "direction": "input",
+      "type": "logic",
+      "width": "[NUM_WRITE_PORTS-1:0]",
+      "description": "8 x 1-bit write enables (default NUM_WRITE_PORTS=8)"
+    },
+    {
+      "name": "waddr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[NUM_WRITE_PORTS*7-1:0]",
+      "description": "8 x 7-bit physical register write addresses (default NUM_WRITE_PORTS=8)"
+    },
+    {
+      "name": "wdata",
+      "direction": "input",
+      "type": "logic",
+      "width": "[NUM_WRITE_PORTS*32-1:0]",
+      "description": "8 x 32-bit write data (default NUM_WRITE_PORTS=8)"
+    }
+  ],
+  "state_machines": [],
+  "datapath_and_logic": [
+    {
+      "section": "2-Copy Replicated Storage & Hardwired Zero p0",
+      "description": "Stores 32-bit physical integer registers `p1..p79` identically in `bank_a` (read by ports `0..BANK_B-1`, default `0..5`) and `bank_b` (read by ports `BANK_B..NUM_READ_PORTS-1`, default `6..11`). On synchronous `reset`, clears all entries `p1..p79` in both banks to `32'b0`. Any read of `raddr == 0` or `raddr >= ENTRIES (80)` returns `32'b0`; any write with `waddr == 0` or `waddr >= ENTRIES` is ignored."
+    },
+    {
+      "section": "8-Port Synchronous Write & Same-Cycle Write-to-Read Bypass",
+      "description": "On each non-reset rising edge of `clk`, every active write port `w in 0..NUM_WRITE_PORTS-1` (default `0..7`) with `we[w] == 1 && waddr[w] != 0 && waddr[w] < ENTRIES` updates both `bank_a[waddr[w]]` and `bank_b[waddr[w]]`. If multiple write ports target the same physical register in the same cycle, the highest port index `w` wins. Combinational reads on each port `r in 0..NUM_READ_PORTS-1` (default `0..11`) check all 8 active write ports and forward `wdata[w]` on exact address match (highest matching `w` wins), guaranteeing zero-bubble WB-to-RR forwarding."
+    }
+  ],
+  "documented_sha256": "fa8331fd83f57b49aa657ee3fdb4a75399f9f0105020ebe45d4a5a698390f76b",
+  "detailed_operation": "PRF_INT implements an 80 x 32-bit physical integer register file with 12 combinational read ports (`raddr[r*7 +: 7]` -> `rdata[r*32 +: 32]`) and 8 synchronous write ports (`we[w]`, `waddr[w*7 +: 7]`, `wdata[w*32 +: 32]`). Register `p0` is hardwired to zero and out-of-range addresses (`>= 80`) read as zero and ignore writes. Two identical flip-flop banks (`bank_a` for read ports 0..5, `bank_b` for read ports 6..11) are cleared to zero on synchronous `reset` and updated identically on every rising clock edge. Combinational reads incorporate same-cycle write-to-read bypass across all 8 write ports, with higher write port indices taking priority on same-cycle write-address collisions."
+}

@@ -152,7 +152,22 @@ def setup_environment(
     for key, val in env.items():
         os.environ[key] = val
 
+    # cocotb Virtual Environment (used exclusively by run_cocotb.py; scrub if auto-activated in shell)
+    cocotb_venv = env.get("COCOTB_VENV", str(project_root / ".venv-cocotb"))
+    env["COCOTB_VENV"] = cocotb_venv
+    os.environ["COCOTB_VENV"] = cocotb_venv
+
+    cocotb_venv_resolved = str(Path(cocotb_venv).resolve())
+    cocotb_bin_resolved = str((Path(cocotb_venv) / "bin").resolve())
+    active_venv = env.get("VIRTUAL_ENV", "")
+    if active_venv and str(Path(active_venv).resolve()) == cocotb_venv_resolved:
+        env.pop("VIRTUAL_ENV", None)
+        os.environ.pop("VIRTUAL_ENV", None)
+        env.pop("VIRTUAL_ENV_PROMPT", None)
+        os.environ.pop("VIRTUAL_ENV_PROMPT", None)
+
     # Prepend required binary paths to PATH (Nix EDA profile & /usr/local ahead of ~/.local and /usr)
+    # and strip .venv-cocotb/bin so it never shadows system/Nix python3 or EDA tools.
     bin_paths = [
         str(home / ".nix-profile/bin"),
         "/nix/var/nix/profiles/default/bin",
@@ -161,7 +176,10 @@ def setup_environment(
         "/usr/bin",
     ]
     current_path = env.get("PATH", "")
-    path_parts = [p for p in current_path.split(":") if p and p not in bin_paths]
+    path_parts = [
+        p for p in current_path.split(":")
+        if p and p not in bin_paths and str(Path(p).resolve()) != cocotb_bin_resolved
+    ]
     path_parts = bin_paths + path_parts
     current_path = ":".join(path_parts)
     env["PATH"] = current_path
@@ -179,11 +197,6 @@ def setup_environment(
     env["OPENRAM_TECH"] = openram_tech
     os.environ["OPENRAM_HOME"] = openram_home
     os.environ["OPENRAM_TECH"] = openram_tech
-
-    # cocotb Virtual Environment
-    cocotb_venv = env.get("COCOTB_VENV", str(project_root / ".venv-cocotb"))
-    env["COCOTB_VENV"] = cocotb_venv
-    os.environ["COCOTB_VENV"] = cocotb_venv
 
     # Python Path (keep user site-packages out of PYTHONPATH so stdlib is never shadowed)
     python_paths = [str(project_root)]

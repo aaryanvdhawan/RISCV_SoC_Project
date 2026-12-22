@@ -1,0 +1,478 @@
+{
+  "module_name": "BranchPredictor",
+  "unit_kind": "module",
+  "category": "Fetch",
+  "source_file": "rtl/Fetch/BranchPredictor.sv",
+  "file_sha256": "88b33cce060de08f291ce85c2e8e1ce00062344310250b91301d71f50d58898e",
+  "module_sha256": "7c86e14f979252d4f851741c7ec0476940a490c7245a810d2970ba84576ac3cf",
+  "last_updated": "2026-12-21 19:03 UTC",
+  "overview": "4-wide fetch-block speculative branch predictor combining a 128-entry 2-way set-associative Branch Target Buffer (BTB, 64 sets x 2 ways with 1-bit PLRU, backed by OpenRAM macro `sram_sp_112x64_wm2` with pre-registered posedge tag/offset/type shadow arrays and mispredict-only SRAM writes, or an FF fallback when `USE_BTB_SRAM=0`), a 1024-entry Gshare Pattern History Table (256 rows x 4 slots x 2-bit saturating counters read in parallel with BTB), and an 8-entry circular Return Address Stack (RAS) per hart. Supports 1-cycle branch mispredict recovery via a 4-slot checkpoint table (or direct pre-branch state rollback) and precise trap recovery from committed GHR/RAS state, with `NUM_HARTS` parameterized for Phase 5 SMT.",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_Core",
+        "instance_name": "u_branch_predictor"
+      }
+    ],
+    "submodules": [
+      {
+        "module_type": "sram_sp_112x64_wm2",
+        "instance_name": "u_btb_sram",
+        "description": "Single-port 64 x 112-bit OpenRAM BTB payload macro (`{way1[55:0], way0[55:0]}`, 2x56-bit way-masked writes) read one cycle ahead on `fetch_next_pc[9:4]` and written only on mispredicting BTB updates (`BTB_SRAM_EN = 1`)."
+      }
+    ]
+  },
+  "parameters": [
+    {
+      "name": "NUM_HARTS",
+      "kind": "parameter",
+      "type": "int",
+      "default": "1",
+      "description": "Number of hardware threads (1=Phase 4, 2=Phase 5 SMT)"
+    },
+    {
+      "name": "BTB_SETS",
+      "kind": "parameter",
+      "type": "int",
+      "default": "64",
+      "description": "Number of BTB sets (2 ways -> 128 total entries)"
+    },
+    {
+      "name": "GSHARE_ROWS",
+      "kind": "parameter",
+      "type": "int",
+      "default": "256",
+      "description": "Number of 4-slot Gshare rows (256 x 4 = 1024 counters)"
+    },
+    {
+      "name": "RAS_DEPTH",
+      "kind": "parameter",
+      "type": "int",
+      "default": "8",
+      "description": "Depth of per-hart Return Address Stack"
+    },
+    {
+      "name": "NUM_CKPTS",
+      "kind": "parameter",
+      "type": "int",
+      "default": "4",
+      "description": "Number of branch speculative checkpoints"
+    },
+    {
+      "name": "USE_BTB_SRAM",
+      "kind": "parameter",
+      "type": "bit",
+      "default": "1'b1",
+      "description": "1=back 64-set BTB with sram_sp_112x64_wm2 macro; 0=FF array"
+    },
+    {
+      "name": "BR_COND",
+      "kind": "localparam",
+      "type": "logic [1:0]",
+      "default": "2'b00",
+      "description": "Conditional branch (BEQ/BNE/BLT/BGE/BLTU/BGEU)"
+    },
+    {
+      "name": "BR_JAL",
+      "kind": "localparam",
+      "type": "logic [1:0]",
+      "default": "2'b01",
+      "description": "Unconditional direct jump (non-call JAL)"
+    },
+    {
+      "name": "BR_CALL",
+      "kind": "localparam",
+      "type": "logic [1:0]",
+      "default": "2'b10",
+      "description": "Function call (JAL/JALR with rd in {x1, x5})"
+    },
+    {
+      "name": "BR_RET",
+      "kind": "localparam",
+      "type": "logic [1:0]",
+      "default": "2'b11",
+      "description": "Function return (JALR with rs1 in {x1, x5}, rd == x0)"
+    },
+    {
+      "name": "BTB_WAYS",
+      "kind": "localparam",
+      "type": "int",
+      "default": "2",
+      "description": "Associativity of the Fetch-Block BTB (fixed at 2 ways per set)."
+    },
+    {
+      "name": "BTB_IDX_W",
+      "kind": "localparam",
+      "type": "int",
+      "default": "$clog2(BTB_SETS)",
+      "description": "6 bits for 64 sets"
+    },
+    {
+      "name": "BTB_TAG_W",
+      "kind": "localparam",
+      "type": "int",
+      "default": "32 - 4 - BTB_IDX_W",
+      "description": "22 bits (pc[31:10])"
+    },
+    {
+      "name": "ROW_IDX_W",
+      "kind": "localparam",
+      "type": "int",
+      "default": "$clog2(GSHARE_ROWS)",
+      "description": "8 bits for 256 rows"
+    },
+    {
+      "name": "RAS_PTR_W",
+      "kind": "localparam",
+      "type": "int",
+      "default": "$clog2(RAS_DEPTH)",
+      "description": "3 bits for 8 entries"
+    },
+    {
+      "name": "H_MAX",
+      "kind": "localparam",
+      "type": "int",
+      "default": "(NUM_HARTS > 1) ? NUM_HARTS : 1",
+      "description": "Effective per-hart array dimension (at least 1)."
+    },
+    {
+      "name": "RAS_PTR_ONE",
+      "kind": "localparam",
+      "type": "logic [RAS_PTR_W-1:0]",
+      "default": "{{(RAS_PTR_W-1){1'b0}}, 1'b1}",
+      "description": "Width-matched constant 1 for RAS top-of-stack pointer arithmetic."
+    },
+    {
+      "name": "RAS_CNT_ONE",
+      "kind": "localparam",
+      "type": "logic [RAS_PTR_W:0]",
+      "default": "{{RAS_PTR_W{1'b0}}, 1'b1}",
+      "description": "Width-matched constant 1 for RAS occupancy counter arithmetic."
+    },
+    {
+      "name": "RAS_CNT_MAX",
+      "kind": "localparam",
+      "type": "logic [RAS_PTR_W:0]",
+      "default": "RAS_DEPTH[RAS_PTR_W:0]",
+      "description": "Maximum saturated RAS entry count (`RAS_DEPTH`)."
+    },
+    {
+      "name": "BTB_SRAM_EN",
+      "kind": "localparam",
+      "type": "bit",
+      "default": "USE_BTB_SRAM && (BTB_SETS == 64)",
+      "description": "Effective enable selecting the `sram_sp_112x64_wm2` BTB backend (active when `USE_BTB_SRAM == 1` and `BTB_SETS == 64`; otherwise falls back to flip-flop BTB storage)."
+    },
+    {
+      "name": "HART_W",
+      "kind": "localparam",
+      "type": "int",
+      "default": "1",
+      "description": "Bit width of internal clamped hart index (1 bit supporting 1..2 harts)."
+    }
+  ],
+  "custom_types": [],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock"
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Synchronous active-high reset"
+    },
+    {
+      "name": "fetch_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "High when frontend queries a valid fetch block"
+    },
+    {
+      "name": "fetch_advance",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "High when fetch block is accepted (advances spec GHR/RAS)"
+    },
+    {
+      "name": "fetch_hart",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Active fetch hart ID (0 in Phase 4)"
+    },
+    {
+      "name": "fetch_pc",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "Fetch PC (word-aligned; pc[3:2] is starting slot in 16B line)"
+    },
+    {
+      "name": "fetch_next_pc",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "Lookahead next-cycle fetch PC for synchronous BTB SRAM read"
+    },
+    {
+      "name": "pred_btb_hit",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High when an eligible BTB entry matches at slot >= pc[3:2]"
+    },
+    {
+      "name": "pred_taken",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High when predicted branch is taken"
+    },
+    {
+      "name": "pred_br_offset",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Slot offset [0..3] of predicted branch (3 if no BTB hit)"
+    },
+    {
+      "name": "pred_br_type",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Predicted branch type (0=COND, 1=JAL, 2=CALL, 3=RET)"
+    },
+    {
+      "name": "pred_target",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "Predicted next fetch PC (branch target if taken, else next 16B line)"
+    },
+    {
+      "name": "pred_valid_mask",
+      "direction": "output",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "Per-slot validity mask [3:0] for 4-wide FetchBuffer enqueue"
+    },
+    {
+      "name": "pred_ghr_out",
+      "direction": "output",
+      "type": "logic",
+      "width": "[9:0]",
+      "description": "Pre-branch speculative GHR snapshot (carried into FetchBuffer/RN)"
+    },
+    {
+      "name": "pred_ras_tos_out",
+      "direction": "output",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "Pre-branch speculative RAS top-of-stack pointer snapshot"
+    },
+    {
+      "name": "pred_ras_cnt_out",
+      "direction": "output",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "Pre-branch speculative RAS valid entry count snapshot"
+    },
+    {
+      "name": "ckpt_save_en",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "High to save branch pre-state into checkpoint slot"
+    },
+    {
+      "name": "ckpt_save_id",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Checkpoint slot index [0..NUM_CKPTS-1]"
+    },
+    {
+      "name": "ckpt_save_hart",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Hart ID for checkpoint save (0 in Phase 4)"
+    },
+    {
+      "name": "ckpt_save_ghr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[9:0]",
+      "description": "Pre-branch GHR snapshot saved from FetchBuffer"
+    },
+    {
+      "name": "ckpt_save_ras_tos",
+      "direction": "input",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "Pre-branch RAS TOS snapshot saved from FetchBuffer"
+    },
+    {
+      "name": "ckpt_save_ras_cnt",
+      "direction": "input",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "Pre-branch RAS count snapshot saved from FetchBuffer"
+    },
+    {
+      "name": "upd_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "High when a branch/jump resolves and trains predictor"
+    },
+    {
+      "name": "upd_hart",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Hart ID of resolving branch (0 in Phase 4)"
+    },
+    {
+      "name": "upd_pc",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "PC of the resolving branch instruction"
+    },
+    {
+      "name": "upd_target",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": "Actual target PC of the resolving branch (word-aligned)"
+    },
+    {
+      "name": "upd_br_type",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Actual branch type (0=COND, 1=JAL, 2=CALL, 3=RET)"
+    },
+    {
+      "name": "upd_taken",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Actual branch outcome (1=taken, 0=not taken)"
+    },
+    {
+      "name": "upd_mispred",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "High when branch was mispredicted (triggers spec GHR/RAS rollback)"
+    },
+    {
+      "name": "upd_use_ckpt",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "High to rollback from ckpt[upd_ckpt_id], low to use upd_ghr/ras directly"
+    },
+    {
+      "name": "upd_ckpt_id",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Checkpoint slot ID associated with mispredicted branch"
+    },
+    {
+      "name": "upd_ghr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[9:0]",
+      "description": "Pre-branch GHR used when upd_valid trains Gshare (and direct rollback)"
+    },
+    {
+      "name": "upd_ras_tos",
+      "direction": "input",
+      "type": "logic",
+      "width": "[2:0]",
+      "description": "Pre-branch RAS TOS for direct rollback (when upd_use_ckpt=0)"
+    },
+    {
+      "name": "upd_ras_cnt",
+      "direction": "input",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "Pre-branch RAS count for direct rollback (when upd_use_ckpt=0)"
+    },
+    {
+      "name": "comm_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "High when a branch/jump commits in-order at ROB head"
+    },
+    {
+      "name": "comm_hart",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Hart ID of committing branch (0 in Phase 4)"
+    },
+    {
+      "name": "comm_br_type",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Committed branch type (0=COND, 1=JAL, 2=CALL, 3=RET)"
+    },
+    {
+      "name": "comm_taken",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Committed branch outcome (1=taken, 0=not taken)"
+    },
+    {
+      "name": "trap_flush_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "High on precise trap/pipeline flush (restores committed GHR/RAS)"
+    },
+    {
+      "name": "trap_flush_hart",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Hart ID of trap flush (0 in Phase 4)"
+    }
+  ],
+  "state_machines": [],
+  "datapath_and_logic": [
+    {
+      "section": "4-Wide Fetch-Block BTB Lookup (SRAM + Shadow Tags) & Earliest-Branch Selection",
+      "description": "Indexes the 2-way, 64-set BTB by 16-byte fetch-block address `fetch_pc[9:4]` and compares 22-bit tags `fetch_pc[31:10]`. When `BTB_SRAM_EN == 1`, `u_btb_sram` (`sram_sp_112x64_wm2`, storing `{way1[55:0], way0[55:0]}` with 56-bit `{tag[21:0], target[29:0], offset[1:0], type[1:0]}`) and a compact posedge shadow FF array (`s_btb_tag`, `s_btb_offset`, `s_btb_type`) are pre-read in lockstep on `fetch_next_pc[9:4]` on every cycle that does not perform an SRAM write (`sram_wr_en = !reset && btb_do_alloc && upd_mispred`). This keeps tag compare, Gshare, and RAS on the full 10 ns posedge cycle while `sram_dout` supplies only the 2:1 way-selected targets (`sram_dout[33:4]` and `sram_dout[89:60]`). Lookup data is valid iff `btb_f_data_valid = btb_rd_valid_q && (btb_rd_idx_q == fetch_pc[9:4])` (or constant `1` in FF fallback mode `BTB_SRAM_EN == 0`). A way is eligible iff `btb_f_data_valid && btb_valid[w][idx] && (f_w_tag == fetch_pc[31:10]) && (f_w_off >= fetch_pc[3:2])`. When both ways are eligible in the same 16B block, the way with the smaller offset wins (tie broken in favor of Way 0). `pred_btb_hit = fetch_valid && (w0_elig || w1_elig)`. When `!pred_btb_hit`, `pred_br_offset = 2'd3` and `pred_br_type = BR_COND (2'b00)`."
+    },
+    {
+      "section": "Parallel 1024-Entry Gshare Direction Prediction & Target/Mask Generation",
+      "description": "Reads the 4-slot PHT row `gshare_pht[fetch_pc[11:4] ^ spec_ghr[9:2]]` in parallel with BTB lookup, then selects the 2-bit counter at slot `hit_off ^ spec_ghr[1:0]`. On reset, all 1024 counters initialize to `2'b01` (weakly not-taken). `pred_taken` is `1` iff `pred_btb_hit` and either `hit_type != BR_COND` or `counter[1] == 1`. When `pred_taken == 1`, `pred_target` is `ras_stack[hart][spec_ras_tos - 1]` if `hit_type == BR_RET && spec_ras_cnt != 0`, otherwise `{hit_target, 2'b00}`. When `pred_taken == 0`, `pred_target` is the next 16B line `{fetch_pc[31:4] + 28'd1, 4'b0000}`. Per-slot validity `pred_valid_mask[i]` (for `i in 0..3`) is `fetch_valid && (i >= fetch_pc[3:2]) && (!pred_taken || i <= hit_off)`. Pre-branch snapshots `pred_ghr_out`, `pred_ras_tos_out`, and `pred_ras_cnt_out` always reflect the current hart's `spec_ghr`, `spec_ras_tos`, and `spec_ras_cnt` before any shift/push/pop."
+    },
+    {
+      "section": "BTB & Gshare Training (EX Stage, Mispredict-Only SRAM Writes)",
+      "description": "When `upd_valid == 1` (and `!reset`): computes `u_btb_idx = upd_pc[9:4]`, `u_btb_tag = upd_pc[31:10]`, `u_offset = upd_pc[3:2]`. In FF mode (`BTB_SRAM_EN == 0`), checks exact match `(valid && tag == u_btb_tag && offset == u_offset)` directly; in SRAM mode (`BTB_SRAM_EN == 1`), checks opportunistically against the pre-registered `f_w0/1_{tag,off}_q` when `btb_rd_valid_q && (btb_rd_idx_q == u_btb_idx)` to avoid a second 64:1 read mux. Allocation way `u_alloc_way` selects the matching way, else first invalid way (`!valid[0]` -> Way 0, else `!valid[1]` -> Way 1), else `btb_plru[u_btb_idx]`. Whenever `btb_do_alloc = upd_valid && (u_hit_w0 || u_hit_w1 || upd_taken || upd_br_type != BR_COND)`, sets `btb_valid[u_alloc_way][u_btb_idx] <= 1` and `btb_plru[u_btb_idx] <= ~u_alloc_way`. In SRAM mode, single-port `u_btb_sram` and shadow arrays `s_btb_{tag,offset,type}` are written ONLY on mispredict (`sram_wr_en = !reset && btb_do_alloc && upd_mispred`, which also sets `btb_rd_valid_q <= 0` for the next cycle), preventing correctly-predicted branch updates from colliding with the next cycle's BTB fetch read. Never-taken conditional misses do not allocate in BTB. When `upd_br_type == BR_COND`, updates `gshare_pht[upd_pc[11:4] ^ upd_ghr[9:2]][upd_pc[3:2] ^ upd_ghr[1:0]]` with 2-bit saturating increment (`upd_taken == 1`) or decrement (`upd_taken == 0`). When `!upd_valid && fetch_valid && fetch_advance && pred_btb_hit`, updates `btb_plru[f_btb_idx] <= ~hit_way1`."
+    },
+    {
+      "section": "Speculative GHR/RAS Updates, 4-Slot Checkpoints & Recovery Priority",
+      "description": "Checkpoint save (`ckpt_save_en == 1`) stores `{ckpt_save_ghr, ckpt_save_ras_tos, ckpt_save_ras_cnt}` into `ckpt_*[s_hart][ckpt_save_id]`. Commit (`comm_valid == 1`) independently updates `comm_ghr` (shifts `comm_taken` on `BR_COND`) and `comm_ras_tos`/`comm_ras_cnt` (increments on `BR_CALL` saturating `cnt` at `RAS_DEPTH=8`; decrements on `BR_RET` if `cnt != 0`). Speculative `spec_ghr`/`spec_ras_tos`/`spec_ras_cnt` updates per hart with strict priority: (1) `trap_flush_valid`: restores `comm_ghr`/`comm_ras_tos`/`comm_ras_cnt` (incorporating a same-cycle `comm_valid` on the same hart if asserted); (2) `upd_valid && upd_mispred`: selects base state from `ckpt_*[upd_ckpt_id]` if `upd_use_ckpt == 1` else `{upd_ghr, upd_ras_tos, upd_ras_cnt}`, shifts `upd_taken` into `spec_ghr` if `upd_br_type == BR_COND`, pushes `{upd_pc[31:2], 2'b00} + 4` to `ras_stack[base_tos]` if `upd_br_type == BR_CALL`, or pops if `upd_br_type == BR_RET && base_cnt != 0`; (3) `fetch_valid && fetch_advance && pred_btb_hit`: shifts `pred_taken` on `BR_COND`, pushes `{fetch_pc[31:4], hit_off, 2'b00} + 4` at `spec_ras_tos` on `BR_CALL`, or pops on `BR_RET` if `spec_ras_cnt != 0`. Note: `ras_stack` is a single circular data array per hart; entries below `comm_ras_tos` remain intact across `trap_flush_valid` unless >8 speculative calls wrapped the stack."
+    }
+  ],
+  "documented_sha256": "7c86e14f979252d4f851741c7ec0476940a490c7245a810d2970ba84576ac3cf",
+  "detailed_operation": "BranchPredictor predicts control flow for a 4-wide (16-byte aligned) instruction fetch block during IF1, and updates tables and history synchronously on the rising edge of `clk`. On `reset`, all BTB valid bits, PLRU bits, `btb_rd_valid_q`, speculative/committed/checkpointed GHRs, and RAS pointers/counts clear to 0, while all 1024 Gshare counters initialize to `2'b01` (weakly not-taken). When `BTB_SRAM_EN == 1` (`USE_BTB_SRAM && BTB_SETS == 64`), the 64-set x 2-way BTB target payload is backed by synchronous single-port `sram_sp_112x64_wm2` (`u_btb_sram`), pre-read one cycle ahead on `fetch_next_pc[9:4]` in lockstep with pre-registered posedge shadow arrays (`s_btb_tag`, `s_btb_offset`, `s_btb_type`); SRAM and shadow writes fire only on mispredicting BTB updates (`sram_wr_en = !reset && btb_do_alloc && upd_mispred`), avoiding read-port collisions on correctly-predicted branches. During lookup, the BTB validates `btb_f_data_valid` (`btb_rd_valid_q && btb_rd_idx_q == fetch_pc[9:4]` in SRAM mode, `1` in FF mode), matches `fetch_pc[31:10]`, and filters for entries with `br_offset >= fetch_pc[3:2]`, choosing the smallest eligible `br_offset` when both ways hit (Way 0 breaks ties). In parallel, the 256x4 Gshare PHT reads the 4-counter row indexed by `fetch_pc[11:4] ^ spec_ghr[9:2]` and selects counter `hit_off ^ spec_ghr[1:0]`. Conditional hits are taken when `counter[1] == 1`; `BR_JAL`, `BR_CALL`, and `BR_RET` hits are unconditionally taken, with `BR_RET` sourcing its target from `ras_stack[spec_ras_tos - 1]` when `spec_ras_cnt != 0`. `pred_valid_mask[3:0]` masks out slots prior to `fetch_pc[3:2]` and slots strictly after a predicted-taken branch. On `fetch_valid && fetch_advance`, speculative GHR/RAS advance unless overridden on the same cycle by higher-priority `trap_flush_valid` (restoring committed history) or `upd_valid && upd_mispred` (restoring pre-branch checkpoint or direct state and applying the actual resolved branch outcome). Training on `upd_valid` updates BTB and Gshare regardless of `trap_flush_valid`, and `comm_valid` advances committed GHR/RAS state in program order."
+}

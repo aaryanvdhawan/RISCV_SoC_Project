@@ -1,0 +1,23 @@
+[tasks]
+bmc
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 6
+cover: mode cover
+cover: depth 8
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+read -formal -DFORMAL LSQ.sv
+read -formal -DFORMAL LSQ_formal.sv
+prep -top LSQ_formal
+memory_map
+opt -fast
+
+[files]
+rtl/Memory/LSQ.sv
+verif/formal/LSQ/LSQ_formal.sv

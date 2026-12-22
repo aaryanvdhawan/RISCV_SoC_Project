@@ -60,27 +60,27 @@ module RISCV_SoC_Top #(
     output logic                  spi_cs_n
 `ifdef SIMULATION
     ,
-    // Simulation-only RVFI-style Commit Port (zero synthesis overhead)
-    output logic                  rvfi_valid,
-    output logic [3:0]            rvfi_hart_id,
-    output logic [63:0]           rvfi_order,
-    output logic [31:0]           rvfi_insn,
-    output logic                  rvfi_trap,
-    output logic [31:0]           rvfi_trap_cause,
-    output logic [1:0]            rvfi_mode,
-    output logic [31:0]           rvfi_pc_rdata,
-    output logic [31:0]           rvfi_pc_wdata,
-    output logic [4:0]            rvfi_rd_addr,
-    output logic [63:0]           rvfi_rd_wdata,
-    output logic                  rvfi_rd_is_fp,
-    output logic [31:0]           rvfi_mem_addr,
-    output logic [7:0]            rvfi_mem_rmask,
-    output logic [7:0]            rvfi_mem_wmask,
-    output logic [63:0]           rvfi_mem_rdata,
-    output logic [63:0]           rvfi_mem_wdata,
-    output logic [31:0]           rvfi_csr_mstatus,
-    output logic [4:0]            rvfi_csr_fflags,
-    output logic [31:0]           rvfi_csr_satp
+    // Simulation-only 4-Wide RVFI Commit Port (zero synthesis overhead; lane k at [k*W +: W])
+    output logic [3:0]            rvfi_valid,
+    output logic [15:0]           rvfi_hart_id,
+    output logic [255:0]          rvfi_order,
+    output logic [127:0]          rvfi_insn,
+    output logic [3:0]            rvfi_trap,
+    output logic [127:0]          rvfi_trap_cause,
+    output logic [7:0]            rvfi_mode,
+    output logic [127:0]          rvfi_pc_rdata,
+    output logic [127:0]          rvfi_pc_wdata,
+    output logic [19:0]           rvfi_rd_addr,
+    output logic [255:0]          rvfi_rd_wdata,
+    output logic [3:0]            rvfi_rd_is_fp,
+    output logic [127:0]          rvfi_mem_addr,
+    output logic [31:0]           rvfi_mem_rmask,
+    output logic [31:0]           rvfi_mem_wmask,
+    output logic [255:0]          rvfi_mem_rdata,
+    output logic [255:0]          rvfi_mem_wdata,
+    output logic [127:0]          rvfi_csr_mstatus,
+    output logic [19:0]           rvfi_csr_fflags,
+    output logic [127:0]          rvfi_csr_satp
 `endif
 );
 
@@ -239,10 +239,12 @@ module RISCV_SoC_Top #(
         .clk                    (clk),
         .reset                  (reset),
 
+        .s_axi_arid             (core_mainmem_bus.arid),
         .s_axi_araddr           (core_mainmem_bus.araddr),
         .s_axi_arlen            (core_mainmem_bus.arlen),
         .s_axi_arvalid          (core_mainmem_bus.arvalid),
         .s_axi_arready          (core_mainmem_bus.arready),
+        .s_axi_rid              (core_mainmem_bus.rid),
         .s_axi_rdata            (core_mainmem_bus.rdata),
         .s_axi_rresp            (core_mainmem_bus.rresp),
         .s_axi_rlast            (core_mainmem_bus.rlast),

@@ -11,7 +11,7 @@
     "instantiated_by": [
       {
         "parent_module": "RISCV_Core",
-        "instance_name": "control_unit"
+        "instance_name": "u_ctrl"
       }
     ],
     "submodules": []

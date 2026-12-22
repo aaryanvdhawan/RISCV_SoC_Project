@@ -7,11 +7,13 @@ Python backends behind the top-level [`flow.py`](../flow.py) dispatcher, plus to
 | File | Purpose |
 | --- | --- |
 | [`flow_utils.py`](flow_utils.py) | Shared helpers; `setup_environment()` sources `env.sh` |
-| [`run_librelane.py`](run_librelane.py) | LibreLane RTL-to-GDSII / synthesis runs |
+| [`run_librelane.py`](run_librelane.py) | LibreLane Tier 1 / Tier 2 RTL-to-GDSII / synthesis runs |
+| [`run_librelane_batch.py`](run_librelane_batch.py) | Parallel LibreLane batch dispatcher with live RAM/step dashboard & Markdown PPA summary (`./flow.py batch`) |
 | [`run_openram.py`](run_openram.py) | OpenRAM SRAM macro compilation |
 | [`run_verilator.py`](run_verilator.py) | Verilator DV, standalone testbenches, lint |
-| [`run_sys_sim.py`](run_sys_sim.py) | C++ system simulation on `tests/isa` programs |
-| [`run_sby.py`](run_sby.py) | SymbiYosys formal runs |
+| [`run_sys_sim.py`](run_sys_sim.py) | C++ system simulation & lockstep RVFI ↔ ISS co-simulation on `tests/isa` + random programs |
+| [`run_sby.py`](run_sby.py) | SymbiYosys formal runs (`z3` / `bitwuzla`) |
+| [`run_cocotb.py`](run_cocotb.py) | Python `cocotb` + Verilator peripheral suites (`UART_AXI`, `SPI_AXI`) |
 | [`setup_sv_pathfinder.py`](setup_sv_pathfinder.py) | VS Code / slang / sv-pathfinder configuration |
 
 ## Toolchain Setup (Linux / WSL2)
@@ -45,11 +47,13 @@ source ./env.sh             # Load PATH, PDK_ROOT, OPENRAM_HOME, and PYTHONPATH 
 
 | Subcommand | Backend Script | What It Automates |
 | --- | --- | --- |
-| `librelane <files...>` *(or `./flow.py <file.sv>` shorthand)* | `scripts/run_librelane.py` | Generates `config.yaml` and run directories (`LibreLane/<module>/test_run/` for `--test` or `LibreLane/<module>/run/` for `--prod`), configures clocks (`--clock`, `--no-clock`, `--clock-period`) and floorplan density/utilization (`--core-util`, `--density`), supports multi-file tops (`-m`) and `--dry-run`, and runs Yosys synthesis (`--synth`) or full RTL-to-GDSII (`--full`). |
+| `librelane <files...>` *(or `./flow.py <file.sv>` shorthand)* | `scripts/run_librelane.py` | Generates `config.yaml` and run directories (`LibreLane/<module>/test_run/` for `--test` or `LibreLane/<module>/run/` for `--prod`), supports `--tier1` (fast Mid-PnR + CTS) and `--tier2` (9-corner full RTL-to-GDSII), `--sky130-sram`, `--dry-run`, and custom SDC/pin-order files. |
+| `batch [modules...]` | `scripts/run_librelane_batch.py` | Runs parallel LibreLane jobs (`-j N`, `--preset phase4|phase4-stdcell|phase4-leaf`) with live per-job step/RAM monitoring and writes a Markdown PPA summary table. |
 | `pathfinder` *(alias: `ide`)* | `scripts/setup_sv_pathfinder.py` | Scans `rtl/**/*.sv`, topologically sorts dependencies, writes `.vscode/rtl.f` (leaving `--top` unset so every independent RTL root elaborates together), configures `.slang/server.json`, `.vscode/extensions.json`, and `.vscode/settings.json`, and auto-detects `Yosys` (`read_slang`) for `sv-pathfinder.schematicRuntimePath` (with optional `--install-oss-cad`, `--include-tb`, `--top`, and `--compiler`). |
 | `verilator` | `scripts/run_verilator.py` | Runs documented C++ DV testbenches (via `dv_manager.py`), standalone `.sv` testbenches (`verilator --binary --trace`), or RTL lint (`lint`) with **VCD waveform generation enabled by default** (`verif/<Stage>/<Module>/build/<Module>_waveform.vcd` or `obj_dir/<tb>/<name>.vcd`; disable with `--no-vcd` or copy via `--vcd-out`). |
-| `sys-sim` | `scripts/run_sys_sim.py` | Runs scalable C++ system simulation (`RISCV_SoC_sim`) on `tests/isa/*.S` (`.hex`/`.bin`) across `fast`, `slow_wr`, and `rand_bp` AXI4 profiles (`--all-modes`). |
-| `sby` *(alias: `formal`)* | `scripts/run_sby.py` | Runs SymbiYosys (`sby` + `z3`) formal verification suites (`verif/formal/<Module>/`) with compact live progress & mid-run failure alerts. |
+| `sys-sim` | `scripts/run_sys_sim.py` | Runs scalable C++ system simulation & lockstep RVFI ↔ `RV32IMFD`+`Sv32` ISS co-simulation (`--cosim`) on `tests/isa/*.S` (`--all-modes`) and seeded random programs (`--random N`). |
+| `sby` *(alias: `formal`)* | `scripts/run_sby.py` | Runs all 13 SymbiYosys (`sby` + `z3`/`bitwuzla`) formal verification suites (`verif/formal/<Module>/`) with compact live progress & mid-run failure alerts. |
+| `cocotb` | `scripts/run_cocotb.py` | Runs Python `cocotb` + Verilator peripheral suites (`verif/cocotb/`) with continuous AXI4 protocol monitoring using `.venv-cocotb/`. |
 | `openram` | `scripts/run_openram.py` | Compiles Sky130 SRAM macros via OpenRAM. |
 
 ```bash

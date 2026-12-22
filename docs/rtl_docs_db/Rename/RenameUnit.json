@@ -1,0 +1,377 @@
+{
+  "module_name": "RenameUnit",
+  "unit_kind": "module",
+  "category": "Rename",
+  "source_file": "rtl/Rename/RenameUnit.sv",
+  "file_sha256": "f2212d7133a4c8dca1fb4165ad4c5382827ed3848bf16c0196d8b3b6c1727602",
+  "module_sha256": "b2f89aab64006a93b6df2129cef766c8d9c3abe03f8edd1c8025f9f108ba25d2",
+  "last_updated": "2026-12-12 23:31 UTC",
+  "overview": "4-wide Out-of-Order register renaming unit (Stage 4: RN) implementing 32-entry INT (7-bit p0..p79) and FP (6-bit p0..p63) Speculative and Architected RATs, 6-pair intra-bundle RAW and WAW dependency bypass, 4-slot speculative branch checkpointing with older-checkpoint mask reclamation (stalling Rename when all 4 checkpoints are busy), and 64-slot circular-FIFO Free Lists (`48` initially free INT regs `p32..p79`, `32` initially free FP regs `p32..p63`) with `arch_fl_head` pointers for leak-proof 1-cycle branch mispredict and trap recovery.",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_Core",
+        "instance_name": "u_rename"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [
+    {
+      "name": "INT_PRF_ENTRIES",
+      "kind": "parameter",
+      "type": "int",
+      "default": "80",
+      "description": "Number of INT physical registers (p0..p79; 48 free)"
+    },
+    {
+      "name": "FP_PRF_ENTRIES",
+      "kind": "parameter",
+      "type": "int",
+      "default": "64",
+      "description": "Number of FP physical registers (p0..p63; 32 free)"
+    },
+    {
+      "name": "FL_DEPTH",
+      "kind": "parameter",
+      "type": "int",
+      "default": "64",
+      "description": "Power-of-2 circular Free List FIFO depth (> max free)"
+    },
+    {
+      "name": "NUM_CKPTS",
+      "kind": "parameter",
+      "type": "int",
+      "default": "4",
+      "description": "Number of speculative branch checkpoints"
+    },
+    {
+      "name": "INT_TAG_W",
+      "kind": "localparam",
+      "type": "int",
+      "default": "7",
+      "description": "7-bit physical tag for up to 128 INT regs (0..79)"
+    },
+    {
+      "name": "FP_TAG_W",
+      "kind": "localparam",
+      "type": "int",
+      "default": "6",
+      "description": "6-bit physical tag for up to 64 FP regs (0..63)"
+    },
+    {
+      "name": "FL_PTR_W",
+      "kind": "localparam",
+      "type": "int",
+      "default": "$clog2(FL_DEPTH)",
+      "description": "6 bits for FL_DEPTH=64"
+    },
+    {
+      "name": "INT_INIT_FREE",
+      "kind": "localparam",
+      "type": "int",
+      "default": "INT_PRF_ENTRIES - 32",
+      "description": "48 initially free INT regs (p32..p79)"
+    },
+    {
+      "name": "FP_INIT_FREE",
+      "kind": "localparam",
+      "type": "int",
+      "default": "FP_PRF_ENTRIES - 32",
+      "description": "32 initially free FP regs (p32..p63)"
+    }
+  ],
+  "custom_types": [],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock"
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Synchronous active-high reset"
+    },
+    {
+      "name": "rn_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "Valid instruction mask for lanes [3:0] (lane 0 oldest)"
+    },
+    {
+      "name": "rn_disp_ready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "High when downstream DISP stage can accept bundle"
+    },
+    {
+      "name": "rn_rs1_arch",
+      "direction": "input",
+      "type": "logic",
+      "width": "[19:0]",
+      "description": "4 x 5-bit architectural rs1 indices"
+    },
+    {
+      "name": "rn_rs2_arch",
+      "direction": "input",
+      "type": "logic",
+      "width": "[19:0]",
+      "description": "4 x 5-bit architectural rs2 indices"
+    },
+    {
+      "name": "rn_rs3_arch",
+      "direction": "input",
+      "type": "logic",
+      "width": "[19:0]",
+      "description": "4 x 5-bit architectural rs3 indices (FP FMA)"
+    },
+    {
+      "name": "rn_rd_arch",
+      "direction": "input",
+      "type": "logic",
+      "width": "[19:0]",
+      "description": "4 x 5-bit architectural rd indices"
+    },
+    {
+      "name": "rn_rs1_is_fp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "1 if lane k rs1 reads FP RAT, 0 if INT RAT"
+    },
+    {
+      "name": "rn_rs2_is_fp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "1 if lane k rs2 reads FP RAT, 0 if INT RAT"
+    },
+    {
+      "name": "rn_rs3_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "1 if lane k uses FP rs3 (FMA)"
+    },
+    {
+      "name": "rn_rd_we",
+      "direction": "input",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "1 if lane k writes destination register rd"
+    },
+    {
+      "name": "rn_rd_is_fp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "1 if lane k destination is FP, 0 if INT"
+    },
+    {
+      "name": "rn_is_branch",
+      "direction": "input",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "1 if lane k is a branch/jump allocating a checkpoint"
+    },
+    {
+      "name": "rn_ready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High when Rename can accept the current bundle"
+    },
+    {
+      "name": "rn_out_valid",
+      "direction": "output",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "Renamed valid mask forwarded to DISP (`rn_valid & {4{rn_ready}}`)"
+    },
+    {
+      "name": "rn_prs1",
+      "direction": "output",
+      "type": "logic",
+      "width": "[27:0]",
+      "description": "4 x 7-bit physical rs1 tags (FP zero-extended in bit 6)"
+    },
+    {
+      "name": "rn_prs2",
+      "direction": "output",
+      "type": "logic",
+      "width": "[27:0]",
+      "description": "4 x 7-bit physical rs2 tags (FP zero-extended in bit 6)"
+    },
+    {
+      "name": "rn_prs3",
+      "direction": "output",
+      "type": "logic",
+      "width": "[23:0]",
+      "description": "4 x 6-bit physical FP rs3 tags (0 when !rn_rs3_valid)"
+    },
+    {
+      "name": "rn_prd_new",
+      "direction": "output",
+      "type": "logic",
+      "width": "[27:0]",
+      "description": "4 x 7-bit newly allocated physical rd tags (0 if no alloc)"
+    },
+    {
+      "name": "rn_prd_old",
+      "direction": "output",
+      "type": "logic",
+      "width": "[27:0]",
+      "description": "4 x 7-bit previous physical rd tags for commit reclaim"
+    },
+    {
+      "name": "rn_alloc_rd",
+      "direction": "output",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "1 if lane k actually allocated a new physical register"
+    },
+    {
+      "name": "rn_ckpt_id",
+      "direction": "output",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": "4 x 2-bit allocated checkpoint ID for each branch lane"
+    },
+    {
+      "name": "rn_ckpt_mask",
+      "direction": "output",
+      "type": "logic",
+      "width": "[15:0]",
+      "description": "4 x 4-bit active speculative branch mask per lane (post-lane)"
+    },
+    {
+      "name": "br_resolve_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "High when a checkpointed branch resolves in EX"
+    },
+    {
+      "name": "br_resolve_mispred",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "High on branch mispredict (restores checkpoint)"
+    },
+    {
+      "name": "br_resolve_ckpt_id",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Checkpoint slot ID of the resolving branch"
+    },
+    {
+      "name": "comm_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "Valid retiring lanes [3:0] (lane 0 oldest)"
+    },
+    {
+      "name": "comm_rd_we",
+      "direction": "input",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "1 if retiring lane wrote a destination register"
+    },
+    {
+      "name": "comm_rd_is_fp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "1 if retiring lane destination is FP, 0 if INT"
+    },
+    {
+      "name": "comm_rd_arch",
+      "direction": "input",
+      "type": "logic",
+      "width": "[19:0]",
+      "description": "4 x 5-bit retiring architectural rd indices"
+    },
+    {
+      "name": "comm_prd_new",
+      "direction": "input",
+      "type": "logic",
+      "width": "[27:0]",
+      "description": "4 x 7-bit retiring new physical rd tags"
+    },
+    {
+      "name": "comm_prd_old",
+      "direction": "input",
+      "type": "logic",
+      "width": "[27:0]",
+      "description": "4 x 7-bit retiring old physical rd tags to reclaim"
+    },
+    {
+      "name": "trap_flush_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "High on precise trap/pipeline flush (restores Arch RAT & FL)"
+    },
+    {
+      "name": "stall_fl_empty",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High when incoming bundle stalls due to Free List exhaustion"
+    },
+    {
+      "name": "stall_ckpt_full",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High when incoming bundle stalls due to 4 checkpoints full"
+    },
+    {
+      "name": "int_fl_free_cnt",
+      "direction": "output",
+      "type": "logic",
+      "width": "[5:0]",
+      "description": "Current number of free INT physical registers [0..48]"
+    },
+    {
+      "name": "fp_fl_free_cnt",
+      "direction": "output",
+      "type": "logic",
+      "width": "[5:0]",
+      "description": "Current number of free FP physical registers [0..32]"
+    },
+    {
+      "name": "ckpt_busy_out",
+      "direction": "output",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": "Current 4-bit bitmap of occupied branch checkpoint slots"
+    }
+  ],
+  "state_machines": [],
+  "datapath_and_logic": [
+    {
+      "section": "4-Wide Intra-Bundle RAW/WAW Renaming & x0 Hardwiring",
+      "description": "Unpacks 4 lanes (lane 0 oldest to lane 3 youngest). Effective INT write enable is `eff_int_we[k] = rn_valid[k] && rn_rd_we[k] && !rn_rd_is_fp[k] && (rd_arch[k] != 5'd0)` (x0 is hardwired to p0 and never allocates); effective FP write enable is `eff_fp_we[k] = rn_valid[k] && rn_rd_we[k] && rn_rd_is_fp[k]` (f0 is writable). Prefix popcounts index the 64-slot circular Free Lists from `spec_int_fl_head_q` and `spec_fp_fl_head_q`. Lanes cascade sequentially from 0 to 3: each lane reads `rs1`, `rs2`, `rs3` (FP only; forced 0 when `!rn_rs3_valid[k]`), and `prd_old` from the RAT state produced by lanes `0..k-1` (capturing all 6 intra-bundle RAW and WAW pairs), then writes its newly popped `prd_new` into the running RAT and increments the running Free List head. Non-allocating lanes output `rn_alloc_rd[k] = 0`, `rn_prd_new[k] = 0`, `rn_prd_old[k] = 0`. FP physical tags are zero-extended in bit 6 on 7-bit ports (`rn_prs1`, `rn_prs2`, `rn_prd_new`, `rn_prd_old`)."
+    },
+    {
+      "section": "Free List & 4-Slot Branch Checkpoint Availability / Stalls",
+      "description": "Because `FL_DEPTH = 64` strictly exceeds maximum free register counts (`48` INT, `32` FP), `int_fl_free_cnt = (int_fl_tail_q - spec_int_fl_head_q) mod 64` and `fp_fl_free_cnt = (fp_fl_tail_q - spec_fp_fl_head_q) mod 64` are exact without wrap ambiguity. `stall_fl_empty = (rn_valid != 0) && (int_fl_free_cnt < req_int_cnt || fp_fl_free_cnt < req_fp_cnt)`. `stall_ckpt_full = (rn_valid != 0) && (free_ckpt_cnt < req_ckpt_cnt)` where `free_ckpt_cnt` counts zeros in `ckpt_busy_q[3:0]` and `req_ckpt_cnt` counts `rn_valid[k] && rn_is_branch[k]`. `rn_ready = rn_disp_ready && int_fl_avail && fp_fl_avail && ckpt_avail && !trap_flush_valid && !(br_resolve_valid && br_resolve_mispred)`. `rn_out_valid = rn_ready ? rn_valid : 4'b0000`. Branch lanes in the same bundle receive ascending lowest-index free checkpoint slots from `ckpt_busy_q`; each slot saves the post-lane Speculative RAT (`int_rat_after[k]`, `fp_rat_after[k]`, including `JAL`/`JALR`'s own `rd` write), post-lane Free List heads, and `ckpt_older_mask[c]` (all busy slots strictly older than that branch, with any same-cycle non-mispredict `br_resolve_ckpt_id` bit cleared). `rn_ckpt_mask[k]` reports the 4-bit running busy mask immediately after lane `k`."
+    },
+    {
+      "section": "Commit Reclaim & Recovery Priority (Trap > Mispredict > Rename)",
+      "description": "On `reset`, both Speculative and Architected RATs map `r -> r` (`0..31`), INT Free List loads `p32..p79` at indices `0..47` (`spec/arch_head = 0`, `tail = 48`), FP Free List loads `p32..p63` at indices `0..31` (`spec/arch_head = 0`, `tail = 32`), and `ckpt_busy_q = 0`. Every cycle (`!reset`), `comm_valid[3:0]` updates `arch_int_rat`/`arch_fp_rat` in ascending lane order `0..3`, writes reclaimed `comm_prd_old` entries into `int_fl_mem`/`fp_fl_mem` starting at `fl_tail_q`, and advances both `fl_tail_q` and `arch_fl_head_q` by the committed write count. Speculative state updates with strict priority: (1) `trap_flush_valid`: copies `arch_*_rat_next` and `arch_*_fl_head_next` (including same-cycle commits) into speculative RAT/heads and clears `ckpt_busy_q <= 0`; (2) `br_resolve_valid && br_resolve_mispred`: restores speculative RAT and FL heads from `ckpt_*[br_resolve_ckpt_id]`, sets `ckpt_busy_q <= ckpt_older_mask[br_resolve_ckpt_id]` (preserving strictly older checkpoints while freeing the mispredicted branch and all younger checkpoints); (3) normal cycle: if `br_resolve_valid` (correct prediction), clears `br_resolve_ckpt_id` from `ckpt_busy_q` and all `ckpt_older_mask[*]`; if `rn_fire`, commits `int_rat_after[3]`/`fp_rat_after[3]`, `int_fl_head_after[3]`/`fp_fl_head_after[3]`, and newly allocated checkpoints."
+    }
+  ],
+  "documented_sha256": "b2f89aab64006a93b6df2129cef766c8d9c3abe03f8edd1c8025f9f108ba25d2",
+  "detailed_operation": "RenameUnit maps up to 4 decoded RV32IMFD instructions per cycle from architectural registers (`x0..x31`, `f0..f31`) to physical registers (`p0..p79` INT, `p0..p63` FP). On reset, architectural registers map 1:1 to `p0..p31`, while `p32..p79` (48 INT) and `p32..p63` (32 FP) populate 64-entry power-of-2 circular-FIFO Free Lists. During renaming, lanes 0..3 cascade combinationally so younger lanes observe older lanes' newly allocated `prd_new` for both source RAW reads and destination WAW `prd_old` chaining; INT writes to `x0` are suppressed (`p0` hardwired zero), whereas FP writes to `f0` allocate normally. Up to 4 branches in a single bundle allocate lowest-indexed free checkpoint slots from `ckpt_busy_q`, saving post-lane RAT and Free List heads (so `JAL`/`JALR` destination updates survive rollback) plus an `older_mask` tracking strictly older checkpoints; if insufficient Free List entries or checkpoints exist, `rn_ready` deasserts (`rn_out_valid = 4'b0`). At commit (`comm_valid[3:0]`), the Architected RAT updates in order, `comm_prd_old` returns to the Free List tail, and `arch_fl_head` advances in lockstep. On `trap_flush_valid`, speculative RAT and Free List heads restore from post-commit architectural state in 1 cycle; on `br_resolve_valid && br_resolve_mispred`, speculative state restores from `ckpt[br_resolve_ckpt_id]` and `ckpt_busy_q` resets to `ckpt_older_mask[br_resolve_ckpt_id]`."
+}

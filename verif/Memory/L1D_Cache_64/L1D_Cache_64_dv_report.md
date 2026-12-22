@@ -1,58 +1,96 @@
-# Black-Box Design Verification Report: `L1D_Cache_64`
+# L1D_Cache_64 Black-Box Design Verification Report
 
-- **Target Module**: `L1D_Cache_64` (4KB 4-Way Set-Associative 64-Bit Write-Back / Write-Allocate Synchronous Tag+Data SRAM L1 Data Cache with 3-Cycle Registered Hit Pipeline, Zero-Synonym VIPT Physical Tagging, D-TLB/Page-Fault Gating, Decoupled 1-Entry Writeback Victim Buffer, Uncacheable MMIO Bypass, and AXI4 Bus Fault Propagation)
-- **Stage / Category**: `Memory`
-- **Verification Verdict**: **PASS** (`10 / 10` seeds passed, `4,814` sequences verified, `0` failures)
-- **Specification Sources**:
-  - `docs/rtl_docs_db/Memory/L1D_Cache_64.json`
-  - `docs/RTL_Documentation.pdf`
-- **Testbench File**: `verif/Memory/L1D_Cache_64/L1D_Cache_64_tb.cpp`
-- **Representative Trace File**: `verif/Memory/L1D_Cache_64/L1D_Cache_64.trace`
+## 1. Overview & Verification Artifacts
 
----
-
-## 1. Layered Testbench Architecture
-
-1. **`L1D_Cache_64_Generator`**: Generates directed + boundary + seeded constrained-random CPU+D-TLB memory sequences (`410`–`542` sequences per seed) covering:
-   - **A–H (Cacheable Core & Victim Buffer)**: 3-cycle registered load/store hits (`IDLE -> TAG_CHECK -> TAG_RESP`), byte-lane `cpu_write_strb` masks (including `0x00`), cold read/write misses (`9c` clean miss), 4-way PLRU dirty evictions (`12c` with idle VB), decoupled background VB draining with concurrent `3c` CPU hits, VB-full stalls in `VB_CAP_0`, same-address `vb_addr_conflict` coherency hazards (load & store), and `Set 63` boundary.
-   - **I (Uncacheable MMIO Bypass & VB Serialization)**: Single-beat (`arlen=0`/`awlen=0`) 8-byte-aligned uncacheable reads (`4c`) and writes (`5c`) with arbitrary byte offsets and strobes (`0xFF`, `0x0F`, `0xF0`, `0x01`, `0x00`, `0x5A`), non-allocation proof (cacheable load after UC store/load must miss in `9c`), UC read/write serialization while the Victim Buffer is draining (`AXI_SLOW_WR`), and deterministic `UC_AW_START` overlap with a stalled `VB_AW_START` (`AXI_FIXED` AW backpressure >= 10 cycles).
-   - **J (AXI4 Bus Fault Propagation & Allocation Suppression)**: `SLVERR (2'b10)` and `DECERR (2'b11)` injection on UC reads (`4c`, `cpu_bus_fault=1`, `cpu_read_data=0`), UC writes (`5c`, `cpu_bus_fault=1`), cacheable clean load/store refill faults on beat 0 / beat 1 / both beats (`6c`, allocation suppressed), cacheable dirty miss refill faults (`9c`, dirty victim preserved), and **J6** clean valid victim + refill fault (`Set 13`, verifying overwritten clean victim invalidation so subsequent reads refetch coherent memory).
-   - **L (Zero-Synonym VIPT Physical Tagging & D-TLB/Page-Fault Gating)**:
-     - **L1 (Non-Identity Translation & Dirty Writeback to PA)**: 4-way dirty fill and 5th-PPN eviction using non-identity `cpu_pa_ppn` mappings, verifying dirty victims write back to physical address `{cpu_pa_ppn, va[11:4], 4'b0000}` rather than virtual address.
-     - **L2 (Zero-Synonym VIPT Aliasing & `va[11:10]` Tag Bits)**: Different virtual pages mapped to the same `cpu_pa_ppn` hit the same cache line in `3c`; all four `va[11:10]` quadrants sharing the same set and `cpu_pa_ppn` resolve as 4 distinct physical tags without false aliasing.
-     - **L3 (Same VA, Different PPN)**: Identical `cpu_req_addr` with different `cpu_pa_ppn` values never falsely hit each other.
-     - **L4 (Translated Uncacheable MMIO)**: Non-identity `cpu_pa_ppn` uncacheable reads/writes verify AXI4 `AR`/`AW` use `{cpu_pa_ppn, va[11:3], 3'b000}`.
-     - **L5 (TLB Miss Stalling)**: Multi-cycle `!cpu_tlb_hit && !cpu_page_fault` stalls (with stale `cpu_pa_ppn` during wait cycles) across cold/warm loads, warm stores, uncacheable MMIO, and concurrent Victim Buffer draining; verifies `dcache_stall = 1`, zero AXI/lookup launch during wait, and exact post-resolution latencies.
-     - **L6 (Page Fault Suppression)**: Immediate (`tlb_hit=0, pf=1`), permission-fault (`tlb_hit=1, pf=1`), and delayed post-PTW page faults on cacheable loads/stores and uncacheable MMIO; verifies `dcache_stall = 0` in `IDLE` (`1c` post-resolution), zero AXI/VB activity, `cpu_bus_fault = 0`, `cpu_read_data = 0`, and suppressed allocation/store/MMIO.
-   - **K (Weighted Constrained-Random Stress)**: Mixed cacheable + uncacheable reads/writes with VIPT non-identity VA remapping, randomized TLB miss wait cycles (`1..4c`), randomized immediate/permission/delayed page faults, and randomized AXI4 error injection across `AXI_FAST`, `AXI_SLOW_WR`, and `AXI_RAND_BP`.
-2. **`L1D_Cache_64_Driver` & `L1D_AxiSlave64`**:
-   - Drives CPU pins (`cpu_req_addr`, `cpu_req_valid`, `cpu_uncacheable`, `cpu_write_en`, `cpu_write_strb`, `cpu_write_data`) and D-TLB pins (`cpu_pa_ppn`, `cpu_tlb_hit`, `cpu_page_fault`, including multi-cycle TLB miss waits with stale `cpu_pa_ppn`), holding request pins stable while `dcache_stall == 1`.
-   - Independent dual-channel 64-bit AXI4 slave supporting `AXI_FAST`, `AXI_SLOW_WR`, `AXI_FIXED`, `AXI_RAND_BP`, and per-transaction `SLVERR`/`DECERR` injection on `m_axi_rresp` (beat 0, beat 1, both) and `m_axi_bresp` (single-beat UC writes).
-3. **Passive `InMonitor` & `OutMonitor` (`const VL1D_Cache_64_dv* dut`)**:
-   - Strictly decoupled from Driver/Generator; observes CPU pins, D-TLB pins (`cpu_pa_ppn`, `cpu_tlb_hit`, `cpu_page_fault`), `cpu_bus_fault`, `perf_miss_pulse`, and all 5 AXI4 channels passively every cycle, verifies CPU pin stability during stalls and D-TLB pin stability after translation resolution, and logs cycle-collapsed activity when `--io-trace` is enabled.
-4. **`L1D_Cache_64_Checker`**:
-   - Physical-address-indexed byte-accurate golden memory model (`Axi4SparseMemory`), AXI4 `AW`/`AR`/`W` stability and physical-address checks (`Axi4StabilityMonitor`), TLB-miss idle-stall invariants, page-fault suppression checks, `vb_addr_conflict` and `!vb_busy` UC serialization checks, registered `perf_miss_pulse` timing & exact-count checks (`0` on hits, UC & page faults; `1` on cacheable misses at `resolve_cycle + 2`), `cpu_bus_fault` and `cpu_read_data == 0` checks, allocation-suppression checks, and exact zero-wait-state post-resolution latency checks (`1c` page fault, `3c` hit, `4c` UC read, `5c` UC write, `6c`/`9c` faulting refill, `9c`/`12c` clean/dirty miss).
+| Field | Value |
+| :--- | :--- |
+| **Target Module** | `L1D_Cache_64` |
+| **Subsystem / Stage** | `Memory` |
+| **Verification Mode** | Clean-Room Black-Box DV — Update Run (strict RTL isolation; derived solely from documentation) |
+| **Specification Sources** | `docs/rtl_docs_db/Memory/L1D_Cache_64.json`, `docs/RTL_Documentation.pdf` |
+| **Testbench Source** | `verif/Memory/L1D_Cache_64/L1D_Cache_64_tb.cpp` |
+| **Representative Trace** | `verif/Memory/L1D_Cache_64/L1D_Cache_64.trace` (seed `0x251A40EC`) |
+| **Regression Summary JSON** | `verif/Memory/L1D_Cache_64/build/regress/summary.json` |
+| **Overall Verdict** | **PASS (10 / 10 seeds passed, 8,356 sequences verified, 0 failures, 53 / 53 coverage bins met)** |
 
 ---
 
-## 2. Multi-Seed Regression Summary
+## 2. Layered Black-Box Testbench Architecture
 
-- **Command**: `python3 .agents/skills/verilator-dv/scripts/dv_manager.py run L1D_Cache_64 --num-seeds 10 --vcd-on-fail`
-- **Seeds Run**: `10 / 10` (`0xD07F02B0`, `0x924B9C60`, `0x92A6E1B7`, `0x35CC14C9`, `0x89DDE7A6`, `0x92A49AFA`, `0x13F4787B`, `0xAA1800F4`, `0x1CEC2F18`, `0x4A344219`)
-- **Seeds Passed / Failed**: `10 PASS` / `0 FAIL`
-- **Total Sequences Verified**: `4,814`
-- **Functional Coverage**: `25 / 25` bins goal-met (`verif/coverage_db.json`)
+`verif/Memory/L1D_Cache_64/L1D_Cache_64_tb.cpp` implements a decoupled 4-component Verilator C++17 testbench reusing shared utilities from `verif/common/` (`dv_harness.hpp`, `dv_rand.hpp`, `dv_coverage.hpp`, `trace_logger.hpp`, `axi4_dv.hpp`):
 
-| Test Category | Status | Notes |
-| :--- | :---: | :--- |
-| **A–H. Cacheable Hits/Misses, PLRU, VB Drain, Coherency Guard** | **PASS** | All `3c` registered hits (`IDLE -> TAG_CHECK -> TAG_RESP`), `9c`/`12c` clean/dirty misses, registered `perf_miss_pulse` at `resolve_cycle + 2`, concurrent hits during VB, VB-full stalls, and `vb_addr_conflict` pass. |
-| **I. Uncacheable MMIO Bypass & VB Serialization** | **PASS** | `4c` UC read, `5c` UC write, 8-byte alignment, byte strobes, non-allocation, `perf_miss_pulse = 0`, and deterministic `UC_AW_START`/`VB_AW_START` overlap pass. |
-| **J1–J6. UC Faults, Refill Faults & Clean Victim Invalidation** | **PASS** | `cpu_bus_fault = 1`, `cpu_read_data = 0`, `4c`/`5c`/`6c`/`9c` latencies, allocation suppression, and clean-victim invalidation in `ALLOCATE` pass. |
-| **L1–L6. Zero-Synonym VIPT Tagging, TLB Miss & Page Fault Gating** | **PASS** | Non-identity physical tagging & dirty writeback to PA, VA aliasing hits, `va[11:10]` tag disambiguation, translated MMIO, multi-cycle TLB-miss stalling, and immediate/permission/delayed page-fault suppression all pass. |
-| **K. Weighted Constrained-Random Stress** | **PASS** | All 10 seeds pass with zero AXI4 protocol violations, zero TLB/VIPT mismatches, zero data mismatches, and zero deadlocks. |
+1. **Generator (`L1D_Cache_64_Generator`)**: Combines 11 directed/corner-case phases — updated for the **4 KB page-clamped stride-gated +2 hardware prefetcher (`ENABLE_PREFETCH = 1`)**, compressed MSHR refill installation, and `MISS_ALLOC -> INST_DRAIN` direct chaining (Sub-Phase 4C and expanded Phase 11 Sub-Phases 11A–11I) — with a seeded constrained-random stress phase (`dv::DvRng` + `dv::WeightedPicker` + `dv::FP64_CORNERS`, random length `250..420` per seed, including 4–7-line sequential stride streams and randomized unmerged `+2` prefetch fault injection) and explicit `DOC_ERROR` negative/fault injection.
+2. **Driver & Multi-ID AXI4 Slave BFM (`L1D_Cache_64_Driver` + `Axi4OooSlave64`)**:
+   - Assigns monotonically increasing `seq_id` and manages a unique in-flight 3-bit `cpu_req_tag` pool (`0..7`).
+   - Provides a 4-ID out-of-order and beat-interleaving 64-bit AXI4 slave supporting `IN_ORDER`, `REVERSE_OOO`, `BEAT_INTERLEAVED`, `RAND_OOO_BP`, and `AXI_SLOW_WR` wait profiles plus per-beat `RRESP` (`EXOKAY`/`SLVERR`/`DECERR`) and `BRESP` fault injection.
+   - Uses a 3-cycle quiescence streak in `WAIT_QUIESCENT` so queued `IDLE` Priority-6 background prefetches (`IDLE -> PF_TAG_CHECK -> PF_ALLOC`) cleanly launch and drain between phases.
+3. **Passive Pin-Level Monitor (`L1D_Cache_64_PassiveMonitor`)**:
+   - Connected strictly to `const VL1D_Cache_64_dv* dut` with zero coupling to the Generator or Driver.
+   - Reconstructs accepted CPU requests, `cpu_resp_*` completions, `snoop_inval_*` handshakes, `perf_miss_pulse`, `mshr_busy`, and all AXI4 `AR`/`R`/`AW`/`W`/`B` beats directly from DUT pins.
+   - Enforces AMBA AXI4 Section A3.2.1 channel stability (including `m_axi_arid` and `m_axi_awlen`/`awsize`/`awburst`), 16B/8B alignment, burst length/size/type invariants, per-MSHR Victim Buffer coherency guard, MMIO quiescence serialization, and post-reset quiescence.
+   - Logs cycle-collapsed activity via `dv::CycleTraceLogger` to `verif/Memory/L1D_Cache_64/L1D_Cache_64.trace`.
+4. **Independent Golden Checker / Scoreboard (`L1D_Cache_64_Checker`)**:
+   - Maintains independent `golden_dram`, `axi_backed_dram` (for synchronous mid-flight reset recovery), `golden_mmio`, dirty-line tracking, per-ARID active read tracking, passive demand-vs-background-prefetch AR classification, per-phase AR address audit (required & forbidden AR assertions), passive `MISS_ALLOC -> INST_DRAIN` direct-chaining observation (`prev_perf_miss_pulse && cpu_resp_valid`), and demand-vs-unmerged-prefetch fault classification derived solely from `docs/rtl_docs_db/Memory/L1D_Cache_64.json`.
+   - Verifies exact 64-bit load data, zeroed store/fault `cpu_resp_data`, echoed `cpu_resp_tag` and `cpu_resp_is_store`, exact `cpu_resp_bus_fault`, silent dropping of unmerged prefetch faults (zero spurious `cpu_resp_valid` and zero victim evictions), byte-exact dirty victim writebacks (`awlen=1, wstrb=0xFF`), 3-cycle hit latency (`IDLE -> TAG_CHECK -> TAG_RESP`), `perf_miss_pulse` counts, `mshr_busy` liveness, and 53 functional coverage bins (`verif/coverage_db.json`).
 
 ---
 
-## 3. Black-Box DV Findings
+## 3. Verified Test Plan & Functional Coverage
 
-- **None.** All 10 randomized seeds (`4,814` sequences) and all `25 / 25` functional coverage bins passed cleanly against the updated Zero-Synonym VIPT & TLB/Fault Gating specification in `docs/rtl_docs_db/Memory/L1D_Cache_64.json`.
+All **53 / 53** black-box functional coverage bins (35 baseline + `mshr/miss_alloc_direct_drain` + 17 stride-gated `+2` prefetcher bins) reached their goal across the 10-seed regression:
+
+| Phase | Verified Features & Corner Cases | Status |
+| :--- | :--- | :---: |
+| **Phase 1** | Isolated cold load miss (verifying 0 spurious prefetch without `+1` stride), 3-cycle hit pipeline (`IDLE -> TAG_CHECK -> TAG_RESP`), word 0/1 & unaligned byte offsets `addr[2:0]`, all 16 byte-lane write strobes (single-byte, halfword, word, sparse, full `0xFF`, zero `0x00`), non-sequential write-allocate store miss (0 prefetch), `cpu_req_ready` combinational-loop-freedom check | PASS |
+| **Phase 2** | Zero-Synonym VIPT aliasing (different upper VA `[31:12]`, same `cpu_pa_ppn` -> 3-cycle hit), same VA with different `cpu_pa_ppn` (distinct physical lines), low physical tag bits `addr[11:10]`, boundary sets `0` and `63` (including 4 KB page-end `0x0FF0`) | PASS |
+| **Phase 3** | 4-way associativity & invalid-way priority (0 evictions while `< 4` ways valid), 3-bit tree PLRU dirty victim eviction via decoupled 128-bit Victim Buffer (`awlen=1, wstrb=0xFF`), clean victim eviction (0 writebacks) | PASS |
+| **Phase 4** | 4 concurrent outstanding MSHRs (`m_axi_arid` `0..3`), **hit-under-4-misses** (3-cycle out-of-order hits while all 4 MSHRs held in flight), **reverse out-of-order** AXI `RID` return, **beat-interleaved** AXI `RID` return across 4 active refills, and **Sub-Phase 4C `MISS_ALLOC -> INST_DRAIN` direct chaining** | PASS |
+| **Phase 5** | Secondary-miss merging (`MSHR_SUB_DEPTH = 4`, single demand AXI AR), strict FIFO `INST_DRAIN` with in-place store-to-load byte forwarding, sub-entry queue full parking (5th request to same line -> automatic retry), all-4-MSHRs-full parking (5th distinct line -> deadlock-free retry with single `perf_miss_pulse`) | PASS |
+| **Phase 6** | Victim Buffer coherency hazard (`mshr_vb_conflict_vec` blocking conflicting MSHR AR until VB `BVALID`), concurrent non-conflicting MSHR AR bypass while VB busy, back-to-back dirty victim evictions (`VB_CAP_0` stall waiting for `!vb_busy`) | PASS |
+| **Phase 7** | Uncacheable MMIO (`cpu_uncacheable=1`) single-beat (`arlen=0, arid=0` / `awlen=0`) reads & partial/zero/full stores, serialization behind active MSHRs and slow Victim Buffer (`!mshr_any_active && !vb_busy`), MMIO read `RRESP` and write `BRESP` faults (`SLVERR`, `DECERR`, `EXOKAY`) | PASS |
+| **Phase 8** | AXI4 refill bus faults (`SLVERR` beat 0, `DECERR` beat 1, `EXOKAY` beat 0) on full dirty set -> deferred eviction preserves all 4 dirty ways (0 writebacks, 0 SRAM corruption); fault on 4-sub-entry merged MSHR + clean 5th parked retry | PASS |
+| **Phase 9** | Phase 6A `snoop_inval_*` hook: snoop miss, clean hit invalidation (`SNOOP_CHECK -> SNOOP_INVAL`, 0 WB, next load misses), dirty hit invalidation + VB writeback, `snoop_inval_ready` gating while `mshr_busy == 1`, simultaneous snoop-over-CPU priority in `IDLE`, back-to-back dirty snoops under slow VB | PASS |
+| **Phase 10** | Negative / `DOC_ERROR` suppression for `cpu_tlb_hit == 0` and `cpu_page_fault == 1` (cacheable & uncacheable loads/stores -> zero responses, zero AXI traffic, zero `perf_miss_pulse`); mid-flight synchronous `reset` recovery while MSHRs active (all lines invalidated, stride tracker reset, clean post-reset operation) | PASS |
+| **Phase 11** | **4 KB Page-Clamped Stride-Gated +2 Hardware Prefetcher (`ENABLE_PREFETCH = 1`)**: (11A.1) non-sequential suppression (isolated, `+2`, `-1`, and cross-4 KB-page misses emit 0 prefetch); (11A.2) confirmed `+1` demand miss stride triggers `+2` prefetch (`0x000, 0x010 -> pf 0x030`, forbidding `0x020`); (11A.3–11A.4) tagged load/store hit `+2` chain (`0x030 -> 0x050 -> 0x070`, `prefetched` 1→0) & no re-trigger on 2nd hit; (11B.1–11B.6) cross-1 KB intra-page `+2` prefetch (`0x03D0, 0x03E0 -> 0x0400 -> 0x0420`), `0xFE -> 0xFF` clamping on both stride miss and prefetched hit, and `0xFF` 4 KB boundary clamping (`-/-> 0x1000`) on miss, hit, and merge; (11C) demand merge & promotion (`mshr_is_pf` 1→0, `+2` queueing, `prefetched == 0`, and `last_miss_*_q` update verified by subsequent `+1` stride); (11D) redundant prefetch drops in `PF_TAG_CHECK` (already cached) & `PF_ALLOC` (`pf_mshr_match_hit` with `mshr_free_cnt >= 2`, `pf_vb_conflict`); (11E) MSHR reservation (`mshr_free_cnt >= 2` reserves ≥1 MSHR for demand misses); (11F) prefetch cancellation on uncacheable MMIO & snoop + clean snoop invalidation of prefetched line; (11G) unmerged prefetch AXI `SLVERR`/`DECERR` silent drop (0 spurious responses, 0 dirty evictions) + promoted prefetch fault propagation; (11H) clean unmerged prefetch evicting a dirty victim via VB; (11I) parked demand retry (`req_was_retry_q == 1`) does not re-queue prefetch even on a `+1` stride | PASS |
+| **Phase 12** | Seeded constrained-random heavy stress (`RAND_OOO_BP` + periodic `AXI_SLOW_WR` bursts) mixing cacheable loads/stores, 4–7-line sequential stride streams (including 4 KB page-straddling streams), VIPT upper-VA randomization, MMIO R/W, snoops, TLB/page-fault suppression, demand refill faults, and unmerged `+2` prefetch faults, followed by full 24-line readback sweep | PASS |
+
+---
+
+## 4. Multi-Seed Regression Results
+
+Command executed:
+```bash
+python3 .agents/skills/verilator-dv/scripts/dv_manager.py run L1D_Cache_64 --num-seeds 10 --vcd-on-fail --io-trace
+```
+
+| Seed | Status | Sequences Verified | Passed | Failed | Cycles | Runtime |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `0x251A40EC` | **PASS** | 903 | 903 | 0 | 7,030 | 0.05s |
+| `0x6D57E377` | **PASS** | 801 | 801 | 0 | 6,310 | 0.05s |
+| `0x060B86D8` | **PASS** | 929 | 929 | 0 | 7,565 | 0.05s |
+| `0xE5D22318` | **PASS** | 892 | 892 | 0 | 7,066 | 0.05s |
+| `0x7B778C9D` | **PASS** | 767 | 767 | 0 | 6,356 | 0.04s |
+| `0xDD7110F6` | **PASS** | 920 | 920 | 0 | 7,599 | 0.04s |
+| `0x5EA80431` | **PASS** | 704 | 704 | 0 | 5,447 | 0.04s |
+| `0xCF315508` | **PASS** | 858 | 858 | 0 | 6,650 | 0.04s |
+| `0x363BF86C` | **PASS** | 825 | 825 | 0 | 6,478 | 0.04s |
+| `0xAEDDF9E6` | **PASS** | 757 | 757 | 0 | 6,138 | 0.04s |
+| **Total (10 Seeds)** | **10 / 10 PASS** | **8,356** | **8,356** | **0** | **66,639** | **0.44s** |
+
+Representative seed (`0x251A40EC`) highlights:
+- **3-Cycle Cache Hits**: 318
+- **Perf Miss Pulses**: 538
+- **AXI Line Refills (AR)**: 524 (Peak Concurrent ARs: 4)
+- **Background Prefetch ARs**: 33
+- **Dirty Victim WBs (AW)**: 123
+- **Uncacheable MMIO (R/W)**: 28 / 21
+- **Out-of-Order Responses**: 131
+- **VB Non-Conflict Bypass ARs**: 25
+- **Snoops Accepted**: 54
+- **Functional Coverage Bins Met**: 53 / 53 (100%)
+
+---
+
+## 5. Black-Box DV Findings
+
+**None.** All 10 randomized seeds (8,356 verified sequences across 66,639 total simulation cycles) passed with zero data mismatches, zero protocol violations, and 53 / 53 functional coverage bins satisfied against `docs/rtl_docs_db/Memory/L1D_Cache_64.json`.

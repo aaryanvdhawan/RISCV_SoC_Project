@@ -37,7 +37,7 @@ module CSR_File_formal (
     input logic        fpu_fflags_we,
     input logic [4:0]  fpu_fflags_in,
 
-    input logic        instret_inc,
+    input logic [2:0]  instret_inc,
     input logic        l1i_miss_inc,
     input logic        l1d_miss_inc,
     input logic [63:0] mtime_in
@@ -225,10 +225,10 @@ module CSR_File_formal (
                     assert(csr_rdata == ($past(csr_rdata) + 32'd1));
                 end
 
-                // minstret increments by instret_inc unless explicitly written
+                // minstret increments by instret_inc [0..4] unless explicitly written
                 if ($past(csr_addr == 12'hB02) && (csr_addr == 12'hB02) &&
                     !$past(csr_commit && csr_we && !csr_illegal && !trap_valid && !mret_valid && !sret_valid && (csr_addr == 12'hB02))) begin
-                    assert(csr_rdata == ($past(csr_rdata) + {31'd0, $past(instret_inc)}));
+                    assert(csr_rdata == ($past(csr_rdata) + {29'd0, $past(instret_inc)}));
                 end
 
                 // fflags sticky OR accumulation when fpu_fflags_we is set and no CSR write to fflags/fcsr

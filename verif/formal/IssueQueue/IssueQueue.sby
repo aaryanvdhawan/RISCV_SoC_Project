@@ -1,0 +1,26 @@
+[tasks]
+bmc
+prove
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 6
+prove: mode prove
+prove: depth 2
+cover: mode cover
+cover: depth 8
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+read -formal -DFORMAL IssueQueue.sv
+read -formal -DFORMAL IssueQueue_formal.sv
+prep -top IssueQueue_formal
+memory_map
+opt -fast
+
+[files]
+rtl/Issue/IssueQueue.sv
+verif/formal/IssueQueue/IssueQueue_formal.sv

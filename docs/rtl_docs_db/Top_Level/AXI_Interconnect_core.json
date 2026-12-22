@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/AXI_Interconnect.sv",
-  "file_sha256": "d2f0510a18049b6b0f69b9a971fefff53eca8e73c2e52d7dd65cb9ab6170872e",
-  "module_sha256": "17d4c76c98e0df61fc2ae1d0674d60c40cd96f5aeb9abcafee5d3d158e28a113",
-  "last_updated": "2026-12-09 03:32 UTC",
+  "file_sha256": "1bfd6e56ce6f273f8102c3b62e6e8cafa9bfe7178726b4d7d1daeb239da1f746",
+  "module_sha256": "bcdf4f9c27faca90d0139f6dd024d0ab33d6f7e3ad2651a253dfad02857344b9",
+  "last_updated": "2026-12-21 23:44 UTC",
   "overview": "Flat-port AXI4 crossbar core that connects the processor's instruction and data caches to eight memory and peripheral targets. It provides the underlying arbitration, address decoding, 64-to-32-bit data width conversion for the data cache, and decode-error handling in a synthesis- and formal-verification-friendly interface.",
   "hierarchy": {
     "instantiated_by": [
@@ -241,6 +241,13 @@
       "description": "PTW master write response valid (tied 0; read-only master)."
     },
     {
+      "name": "m_l1d_arid",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Master L1D cache AXI4 2-bit read transaction ID (MSHR index 0..3)."
+    },
+    {
       "name": "m_l1d_araddr",
       "direction": "input",
       "type": "logic",
@@ -267,6 +274,13 @@
       "type": "logic",
       "width": "1",
       "description": "Master L1D cache AXI4 interface (64-bit RW): AXI4 read address ready."
+    },
+    {
+      "name": "m_l1d_rid",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Master L1D cache AXI4 2-bit read response transaction ID echoed from L2_Cache or peripheral."
     },
     {
       "name": "m_l1d_rdata",
@@ -1389,6 +1403,13 @@
       "description": "Slave SPI AXI4 interface (0x1003_0000): AXI4 write response ready."
     },
     {
+      "name": "s_mainmem_arid",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Slave Main Memory (L2_Cache) AXI4 2-bit read transaction ID forwarded from L1D MSHRs (0 for L1I/PTW)."
+    },
+    {
       "name": "s_mainmem_araddr",
       "direction": "output",
       "type": "logic",
@@ -1415,6 +1436,13 @@
       "type": "logic",
       "width": "1",
       "description": "Slave Main Memory AXI4 interface (0x8000_0000): AXI4 read address ready."
+    },
+    {
+      "name": "s_mainmem_rid",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Slave Main Memory (L2_Cache) AXI4 2-bit read response transaction ID returned to m_l1d_rid."
     },
     {
       "name": "s_mainmem_rdata",
@@ -1631,8 +1659,8 @@
         {
           "name": "AR_IDLE",
           "encoding": "2'd0",
-          "behavior": "Waits for m_l1d.arvalid or m_l1i.arvalid while !read_in_flight (strict priority to m_l1d).",
-          "transitions": "AR_IDLE -> SERVE_L1D_AR or SERVE_L1I_AR when !read_in_flight."
+          "behavior": "Waits for `m_l1d_arvalid`, `m_ptw_arvalid`, or `m_l1i_arvalid` (strict priority `L1D > PTW > L1I`) while `!read_in_flight || r_finishing_now` (zero-bubble re-arbitration on the exact final R-beat handshake that clears `read_in_flight <= 1'b0`, preserving `!(read_in_flight && ar_state != AR_IDLE)`).",
+          "transitions": "AR_IDLE -> SERVE_L1D_AR, SERVE_PTW_AR, or SERVE_L1I_AR when `!read_in_flight || r_finishing_now`."
         },
         {
           "name": "SERVE_L1D_AR",
@@ -1686,14 +1714,14 @@
       "description": "Decodes the upper 4 bits of `active_araddr` (`[31:28]`): `4'h0` selects `s_bootrom` (`target_bootrom`) and `4'h8` selects `s_mainmem` (`target_mainmem`)."
     },
     {
-      "section": "Single-Transaction Lockout (`read_in_flight`)",
-      "description": "Asserts `read_in_flight` upon completion of an `AR` handshake and holds it until the active slave completes the final beat of the read burst (`rvalid && rready && rlast`), preventing interleaved read bursts."
+      "section": "Single-Transaction Lockout (`read_in_flight`) & Zero-Bubble AR Re-Arbitration",
+      "description": "Asserts `read_in_flight` upon completion of an `AR` handshake and holds it until the active slave completes the final beat of the read burst (`r_finishing_now`), preventing interleaved read bursts. On the exact final R-beat handshake (`r_finishing_now == 1`), `AR_IDLE` immediately transitions to `SERVE_*_AR` on the same clock edge that clears `read_in_flight <= 1'b0`, eliminating the 1-cycle turnaround bubble between back-to-back reads while preserving the inductive invariant `!(read_in_flight && (ar_state != AR_IDLE))`."
     },
     {
       "section": "Direct Write Channel Routing",
       "description": "Since `L1I_Cache` and `BootROM_AXI` are read-only, all AXI write channels (`AW`, `W`, `B`) are wired directly between `m_l1d` and `s_mainmem`, while `s_bootrom` write inputs (`awvalid`, `wvalid`) are tied off to zero."
     }
   ],
-  "documented_sha256": "17d4c76c98e0df61fc2ae1d0674d60c40cd96f5aeb9abcafee5d3d158e28a113",
+  "documented_sha256": "bcdf4f9c27faca90d0139f6dd024d0ab33d6f7e3ad2651a253dfad02857344b9",
   "detailed_operation": "AXI_Interconnect_core implements the 2-master by 8-slave AXI4 crossbar logic using flattened signal ports. The read address arbiter (ar_state_t) gives strict priority to the 64-bit L1D master (m_l1d) over the 32-bit L1I master (m_l1i) and holds a single-outstanding-read lock (read_in_flight) until the active burst's final beat (rvalid && rready && rlast), routing read data back to the latched r_owner while packing pairs of 32-bit slave beats into 64-bit m_l1d beats.\n\nWrite transactions originate solely from m_l1d and are sequenced by w_state_t (W_IDLE, W_DATA, W_RESP), which unpacks each 64-bit write beat into two 32-bit slave beats (lower then upper word). Address decoding routes requests to BootROM (0x0000_0000-0x01FF_FFFF, read-only), CLINT (0x0200_0000-0x0200_FFFF), PLIC (0x0C00_0000-0x0CFF_FFFF), UART (0x1000_0000-0x1000_FFFF), GPIO (0x1001_0000-0x1001_FFFF), Timer (0x1002_0000-0x1002_FFFF), SPI (0x1003_0000-0x1003_FFFF), and Main Memory (0x8000_0000-0xFFFF_FFFF), returning DECERR (2'b11) for unmapped addresses or writes to BootROM."
 }

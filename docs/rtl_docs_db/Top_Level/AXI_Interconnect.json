@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/AXI_Interconnect.sv",
-  "file_sha256": "d2f0510a18049b6b0f69b9a971fefff53eca8e73c2e52d7dd65cb9ab6170872e",
-  "module_sha256": "325b460faca59b7d035810bc9cb3c0c6482a46b403bf7585eb317db36f09bc25",
-  "last_updated": "2026-12-09 03:32 UTC",
+  "file_sha256": "1bfd6e56ce6f273f8102c3b62e6e8cafa9bfe7178726b4d7d1daeb239da1f746",
+  "module_sha256": "df8c503851bdf67ed831e3333e4fbfc15c04e066b5e18b0dc2dfa0e701ea1f84",
+  "last_updated": "2026-12-21 23:44 UTC",
   "overview": "Routes memory and peripheral requests from the processor's instruction and data caches to eight on-chip and external targets over the AXI4 system bus. It arbitrates between simultaneous instruction fetches and data accesses, converts between the data cache's 64-bit bus and the 32-bit peripheral/memory buses, and returns a decode error for invalid addresses or attempted writes to read-only Boot ROM.",
   "hierarchy": {
     "instantiated_by": [
@@ -239,6 +239,6 @@
       "description": "Since `L1I_Cache` and `BootROM_AXI` are read-only, all AXI write channels (`AW`, `W`, `B`) are wired directly between `m_l1d` and `s_mainmem`, while `s_bootrom` write inputs (`awvalid`, `wvalid`) are tied off to zero."
     }
   ],
-  "documented_sha256": "325b460faca59b7d035810bc9cb3c0c6482a46b403bf7585eb317db36f09bc25",
+  "documented_sha256": "df8c503851bdf67ed831e3333e4fbfc15c04e066b5e18b0dc2dfa0e701ea1f84",
   "detailed_operation": "AXI_Interconnect wraps AXI_Interconnect_core to adapt SystemVerilog axi4_if modports into a 2-master by 8-slave AXI4 crossbar. On the read path, an AR arbiter FSM grants strict priority to m_l1d over m_l1i and enforces a single-outstanding-read lock (read_in_flight) until the active burst completes (rvalid && rready && rlast), tracking the owning master in r_owner. Reads targeting 64-bit m_l1d are packed from two 32-bit slave beats into each 64-bit master beat, whereas 32-bit m_l1i reads pass through directly.\n\nOn the write path, only m_l1d issues write transactions; a dedicated write FSM (W_IDLE, W_DATA, W_RESP) decodes awaddr, forwards the request to the selected 32-bit slave, and unpacks each 64-bit write beat into two sequential 32-bit slave beats (lower then upper 32 bits) before returning bresp. Address decoding maps BootROM (0x0000_0000-0x01FF_FFFF), CLINT (0x0200_0000-0x0200_FFFF), PLIC (0x0C00_0000-0x0CFF_FFFF), UART (0x1000_0000-0x1000_FFFF), GPIO (0x1001_0000-0x1001_FFFF), Timer (0x1002_0000-0x1002_FFFF), SPI (0x1003_0000-0x1003_FFFF), and Main Memory (0x8000_0000-0xFFFF_FFFF); any unmapped address or write attempt to read-only BootROM is routed to an internal DECERR (2'b11) error responder."
 }

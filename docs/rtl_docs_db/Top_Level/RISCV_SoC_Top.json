@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/RISCV_SoC_Top.sv",
-  "file_sha256": "4b8e6b943c76e6a091a56b6de7164652dbc46eaa57b1f6ffc09e2fbb35a4b5ee",
-  "module_sha256": "9996e44abbb22ac4cc10a6f75fb234ddc4627b8657ffec3d4c9786adc81487f3",
-  "last_updated": "2026-12-12 03:51 UTC",
+  "file_sha256": "025a25064a122106f0619dae6c3b09581ab4dd61c1c5c76fe054b967af4e50e0",
+  "module_sha256": "84690f41cd06c3579e487fd6ce0bbb348626bc040b4b93692d0b500f6db38ef9",
+  "last_updated": "2026-12-15 02:46 UTC",
   "overview": "Complete, synthesizable RISC-V System-on-Chip (SoC) integrating the 5-stage RV32IMFD processor core with six memory-mapped peripherals (CLINT, PLIC, UART, GPIO, Timer/PWM, and SPI Master) and an external AXI4 main memory interface. It exposes standard flat Verilog pins for external memory and peripheral I/O so ASIC synthesis and simulation tools can elaborate the entire chip cleanly.",
   "hierarchy": {
     "instantiated_by": [],
@@ -370,6 +370,6 @@
       "description": "Continuously maps all master-driven (`araddr`, `arlen`, `arvalid`, `rready`, `awaddr`, `awlen`, `awvalid`, `wdata`, `wlast`, `wvalid`, `wstrb`, `bready`) and slave-driven (`arready`, `rdata`, `rlast`, `rvalid`, `rresp`, `awready`, `wready`, `bresp`, `bvalid`) signals between `ext_mainmem_bus` and flat top-level pins with zero added latency."
     }
   ],
-  "documented_sha256": "9996e44abbb22ac4cc10a6f75fb234ddc4627b8657ffec3d4c9786adc81487f3",
+  "documented_sha256": "84690f41cd06c3579e487fd6ce0bbb348626bc040b4b93692d0b500f6db38ef9",
   "detailed_operation": "RISCV_SoC_Top instantiates RISCV_Core (u_riscv_core) alongside seven internal axi4_if buses bridging the core's AXI4 master ports to six on-chip peripherals and external main memory. CLINT_AXI (u_clint, 0x0200_0000) drives msip_irq, mtip_irq, and 64-bit mtime_val into the core, while PLIC_AXI (u_plic, 0x0C00_0000) aggregates interrupt lines from UART_AXI (IRQ 1, 0x1000_0000), GPIO_AXI (IRQ 2, 0x1001_0000), Timer_AXI (IRQ 3, 0x1002_0000), and SPI_AXI (IRQ 4, 0x1003_0000) to drive meip_irq and seip_irq.\n\nFor off-chip main memory (0x8000_0000+), RISCV_SoC_Top flattens all five channels of ext_mainmem_bus (AR, R, AW, W, B) to standard m_axi_* top-level ports with zero added latency, allowing Yosys/slang and LibreLane ASIC flows to synthesize the SoC without top-level SystemVerilog interface ports."
 }
