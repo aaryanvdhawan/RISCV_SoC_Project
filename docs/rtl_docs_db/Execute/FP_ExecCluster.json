@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Execute",
   "source_file": "rtl/Execute/FP_ExecCluster.sv",
-  "file_sha256": "f596008689a5788de653bd7683b81f8b3309ac0ac8b116b03de981527a8c2be0",
-  "module_sha256": "38847fefa12e4dbe1d7d26db5120dbc831dc9d75f889d3c6b327aa5197f145a9",
-  "last_updated": "2026-12-21 19:03 UTC",
+  "file_sha256": "84adf93d0e7c4fe40d1f345e1c19eeb372f558372f62da58f65e131c59c9d64d",
+  "module_sha256": "f74de37296d9d0d78be93c10b3b8d75903b39cd138bdc21f475e0dd8eee430ef",
+  "last_updated": "2026-12-23 03:09 UTC",
   "overview": "Decomposed Out-of-Order Floating-Point Execution Cluster (Stage 8 EX -> Stage 9 WB) instantiating 3x `ACU_Core`, 2x `FMA_Core`, and 2x `DIV_SQRT_Core` (7 concurrent IEEE-754 RV32F/D subcores) behind an asymmetric 2-wide issue interface (Port 0: 3R FMA/ACU/DIV; Port 1: 2R ACU/DIV), independent per-subcore OoO shims (`FP_IDLE -> FP_LAUNCH -> FP_BUSY -> FP_SKID`) with branch-mask kill-on-completion, and a 7->2 fixed-priority FP CDB writeback arbiter (`DIV_SQRT > FMA > ACU`, with Port 1 restricted to FP-destination ops so at most one FP->INT writeback retires per cycle).",
   "hierarchy": {
     "instantiated_by": [
@@ -92,18 +92,18 @@
       "description": "Synchronous active-high reset"
     },
     {
-      "name": "flush_all",
+      "name": "flush_hart",
       "direction": "input",
       "type": "logic",
-      "width": "1",
-      "description": "Full pipeline flush (trap / replay / serial)"
+      "width": "[1:0]",
+      "description": "Per-hart full pipeline flush (trap / replay / serial)"
     },
     {
-      "name": "frm_in",
+      "name": "frm_in_h",
       "direction": "input",
       "type": "logic",
-      "width": "[2:0]",
-      "description": "Dynamic rounding mode from CSR fcsr.frm"
+      "width": "[5:0]",
+      "description": "2 x 3-bit dynamic rounding modes {frm_h1, frm_h0}"
     },
     {
       "name": "br_resolve_valid",
@@ -111,6 +111,13 @@
       "type": "logic",
       "width": "1",
       "description": "High when a checkpointed branch resolves"
+    },
+    {
+      "name": "br_resolve_hart",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Hart ID of resolving branch [0..1]"
     },
     {
       "name": "br_resolve_mispred",
@@ -408,20 +415,20 @@
         {
           "name": "FP_LAUNCH",
           "encoding": "2'b01",
-          "behavior": "Asserts `sub_free[s] = 0` and drives `sub_start[s] = 1` for 1 cycle on the registered operands unless `flush_all || sub_squashed[s] || sub_killed_q[s]`.",
+          "behavior": "Asserts `sub_free[s] = 0` and drives `sub_start[s] = 1` for 1 cycle on the registered operands unless `sub_squashed[s] || sub_killed_q[s]` (where `sub_squashed[s]` checks per-hart `flush_hart[sub_rob_idx_q[s][5]]` or matching-hart `br_mispred_fire`).",
           "transitions": "If flushed/squashed/killed, suppresses `start` and returns immediately to `FP_IDLE`; else if `sub_done[s] == 1` (1-cycle ACU fast-path ops such as FSGNJ/FMINMAX/FCMP/FMV/FCLASS), latches `sub_res_q`/`sub_fflags_q` and transitions to `FP_SKID`; else transitions to `FP_BUSY`."
         },
         {
           "name": "FP_BUSY",
           "encoding": "2'b10",
-          "behavior": "Asserts `sub_free[s] = 0` while waiting for the leaf subcore's `sub_done[s]`. On `flush_all || sub_squashed[s]`, sets `sub_killed_q[s] <= 1` (or returns directly to `FP_IDLE` if `sub_done[s]` fires simultaneously).",
-          "transitions": "When `sub_done[s] == 1`: if `sub_killed_q[s] || flush_all || sub_squashed[s]`, drops result and returns to `FP_IDLE`; otherwise latches `sub_res_q[s] <= sub_res[s]` and `sub_fflags_q[s] <= sub_fflags[s]` and transitions to `FP_SKID`."
+          "behavior": "Asserts `sub_free[s] = 0` while waiting for the leaf subcore's `sub_done[s]`. On matching-hart `sub_squashed[s]`, sets `sub_killed_q[s] <= 1` (or returns directly to `FP_IDLE` if `sub_done[s]` fires simultaneously).",
+          "transitions": "When `sub_done[s] == 1`: if `sub_killed_q[s] || sub_squashed[s]`, drops result and returns to `FP_IDLE`; otherwise latches `sub_res_q[s] <= sub_res[s]` and `sub_fflags_q[s] <= sub_fflags[s]` and transitions to `FP_SKID`."
         },
         {
           "name": "FP_SKID",
           "encoding": "2'b11",
           "behavior": "Asserts `sub_free[s] = 0` and requests the 7->2 fixed-priority FP CDB arbiter unless flushed/squashed/killed. Port 0 grants the highest-priority valid requesting slot regardless of destination domain; Port 1 grants the next-highest-priority requesting slot with `sub_rd_is_int_q[s] == 0` (FP-destination only, capping FP->INT retirements at 1/cycle). When granted on CDB port 0 or 1, combinational `wb_fp_*` outputs drive `sub_res_q[s]`, `sub_fflags_q[s]`, and sideband metadata.",
-          "transitions": "Returns to `FP_IDLE` on the next clock edge when `skid_grant_c0[s] || skid_grant_c1[s]` or on `flush_all || sub_squashed[s] || sub_killed_q[s]`; otherwise holds result safely in `FP_SKID`."
+          "transitions": "Returns to `FP_IDLE` on the next clock edge when `skid_grant_c0[s] || skid_grant_c1[s]` or on `sub_squashed[s] || sub_killed_q[s]`; otherwise holds result safely in `FP_SKID`."
         }
       ]
     }
@@ -429,13 +436,13 @@
   "datapath_and_logic": [
     {
       "section": "Asymmetric 2-Wide Dispatch, Classification & Unpacking",
-      "description": "Classifies valid non-flushed, non-squashed ops (`fpu_ctrl != FPU_INVALID = 5'b11111`): `FMA` class = `FPU_FMUL (5'b00010)` or `fpu_ctrl[4:2] == 3'b100` (`FPU_FMADD/FMSUB/FNMSUB/FNMADD`); `DIV` class = `FPU_FDIV (5'b00011)` or `FPU_FSQRT (5'b01011)`; `ACU` class = all other valid `FPU_*` encodings (`FADD=00000`, `FSUB=00001`, `FSGNJ=00100`, `FMINMAX=00101`, `FCVT_SD=01000`, `FCMP=10100`, `FCVT_F2I=11000`, `FCVT_I2F=11010`, `FMV_CLASS=11100`, `FMV_I2F=11110`). Port 0 allocates the lowest-indexed free subcore matching its class (`DIV[0..1]`, `FMA[0..1]`, or `ACU[0..2]`). Port 1 only launches `DIV` or `ACU` ops (ignoring `FMA` class), allocating the lowest-indexed free subcore NOT already claimed by Port 0 so two ACUs or two DIV_SQRTs can launch concurrently on the same cycle. Operands unpack via `fp_pkg::unpack_fp` (checking RISC-V single-precision NaN-boxing `raw[63:32] == 32'hFFFF_FFFF`, using `rs2_subop` as `opA` source format on `FPU_FCVT_SD`, and latching raw `opA[31:0]` for `FMV.X.W`); dynamic rounding mode `funct3 == 3'b111` resolves to `frm_in`."
+      "description": "Classifies valid non-flushed, non-squashed ops (`fpu_ctrl != FPU_INVALID = 5'b11111`), where each port's owning hart is `p0_rob_idx[5]` / `p1_rob_idx[5]`: `FMA` class = `FPU_FMUL (5'b00010)` or `fpu_ctrl[4:2] == 3'b100` (`FPU_FMADD/FMSUB/FNMSUB/FNMADD`); `DIV` class = `FPU_FDIV (5'b00011)` or `FPU_FSQRT (5'b01011)`; `ACU` class = all other valid `FPU_*` encodings (`FADD=00000`, `FSUB=00001`, `FSGNJ=00100`, `FMINMAX=00101`, `FCVT_SD=01000`, `FCMP=10100`, `FCVT_F2I=11000`, `FCVT_I2F=11010`, `FMV_CLASS=11100`, `FMV_I2F=11110`). Port 0 allocates the lowest-indexed free subcore matching its class (`DIV[0..1]`, `FMA[0..1]`, or `ACU[0..2]`). Port 1 only launches `DIV` or `ACU` ops (ignoring `FMA` class), allocating the lowest-indexed free subcore NOT already claimed by Port 0 so two ACUs or two DIV_SQRTs can launch concurrently on the same cycle. Operands unpack via `fp_pkg::unpack_fp` (checking RISC-V single-precision NaN-boxing `raw[63:32] == 32'hFFFF_FFFF`, using `rs2_subop` as `opA` source format on `FPU_FCVT_SD`, and latching raw `opA[31:0]` for `FMV.X.W`); dynamic rounding mode `funct3 == 3'b111` resolves per-hart to `frm_in_h[2:0]` (hart 0) or `frm_in_h[5:3]` (hart 1)."
     },
     {
       "section": "Resource Availability Export & 7->2 Fixed-Priority FP CDB Arbiter",
       "description": "Exports `subcore_free = {div_free[1:0], fma_free[1:0], acu_free[2:0]}` (where `div_free` = slots `0..1`, `fma_free` = slots `2..3`, `acu_free` = slots `4..6`) along with 3-bit counts `acu_free_cnt [0..3]`, `fma_free_cnt [0..2]`, and `div_free_cnt [0..2]`. Up to 2 valid, unsquashed `FP_SKID` slots retire per cycle onto `wb_fp_*[0]` and `wb_fp_*[1]` in strict priority order `Slot 0 (DIV0) > Slot 1 (DIV1) > Slot 2 (FMA0) > Slot 3 (FMA1) > Slot 4 (ACU0) > Slot 5 (ACU1) > Slot 6 (ACU2)`. Port 0 accepts any destination domain, whereas Port 1 only grants FP-destination slots (`sub_rd_is_int_q[s] == 0`), guaranteeing at most one FP->INT writeback per cycle (always on Port 0) while still allowing a lower-priority FP-dest slot to retire on Port 1 alongside an INT-dest slot on Port 0. Each CDB port carries `data[63:0]`, `fflags[4:0]`, `prd[6:0]`, `rd_we`, `rd_is_int` (1 when targeting `PRF_INT` for `FCMP`/`FCVT_F2I`/`FMV_X_W`/`FCLASS`), and `rob_idx[5:0]`."
     }
   ],
-  "documented_sha256": "38847fefa12e4dbe1d7d26db5120dbc831dc9d75f889d3c6b327aa5197f145a9",
-  "detailed_operation": "FP_ExecCluster replaces the serial `FPU.sv` wrapper with 7 concurrently operating IEEE-754 RV32F/D subcores (`2x DIV_SQRT_Core` in slots 0..1, `2x FMA_Core` in slots 2..3, `3x ACU_Core` in slots 4..6) behind an asymmetric 2-wide issue interface. Port 0 accepts any FP op (including 3-operand FMA/FMUL), while Port 1 accepts 2-operand ACU or DIV_SQRT ops and allocates disjoint free subcores when both ports target the same class simultaneously. Each launch unpacks IEEE-754 operands with RISC-V single-precision NaN-boxing via `fp_pkg::unpack_fp`, resolves dynamic rounding mode (`funct3 == 3'b111 -> frm_in`), and latches operands and OoO sideband metadata (`prd`, `rd_we`, `rd_is_int`, `rob_idx`, `bmask`) into the assigned subcore shim (`FP_IDLE -> FP_LAUNCH -> FP_BUSY -> FP_SKID`). Flushes (`flush_all`) and matching branch mispredicts (`br_resolve_mispred` matching `bmask`) immediately reclaim idle/launch/skid slots and set `killed_q` on busy slots so leaf subcores finish cleanly and drop their results. Up to 2 completed `FP_SKID` slots arbitrate per cycle onto the 2-wide `wb_fp_*` CDB in strict priority order `DIV[0..1] > FMA[0..1] > ACU[0..2]`, with Port 1 gated on `!sub_rd_is_int_q[s]` so at most one FP->INT writeback retires per cycle (via Port 0), saving one `PRF_INT` write port."
+  "documented_sha256": "f74de37296d9d0d78be93c10b3b8d75903b39cd138bdc21f475e0dd8eee430ef",
+  "detailed_operation": "FP_ExecCluster replaces the serial `FPU.sv` wrapper with 7 concurrently operating IEEE-754 RV32F/D subcores (`2x DIV_SQRT_Core` in slots 0..1, `2x FMA_Core` in slots 2..3, `3x ACU_Core` in slots 4..6) behind an asymmetric 2-wide issue interface with full 2-way SMT hart isolation (owning hart encoded in `rob_idx[5]`). Port 0 accepts any FP op (including 3-operand FMA/FMUL), while Port 1 accepts 2-operand ACU or DIV_SQRT ops and allocates disjoint free subcores when both ports target the same class simultaneously. Each launch unpacks IEEE-754 operands with RISC-V single-precision NaN-boxing via `fp_pkg::unpack_fp`, resolves dynamic rounding mode per hart (`funct3 == 3'b111 -> frm_in_h[hart*3 +: 3]`), and latches operands and OoO sideband metadata (`prd`, `rd_we`, `rd_is_int`, `rob_idx`, `bmask`) into the assigned subcore shim (`FP_IDLE -> FP_LAUNCH -> FP_BUSY -> FP_SKID`). Per-hart flushes (`flush_hart[hart]`) and matching-hart branch mispredicts (`br_resolve_mispred && br_resolve_hart == hart` matching `bmask`) immediately reclaim idle/launch/skid slots and set `killed_q` on busy slots of that hart so leaf subcores finish cleanly without disturbing the sibling hart. Up to 2 completed `FP_SKID` slots arbitrate per cycle onto the 2-wide `wb_fp_*` CDB in strict priority order `DIV[0..1] > FMA[0..1] > ACU[0..2]`, with Port 1 gated on `!sub_rd_is_int_q[s]` so at most one FP->INT writeback retires per cycle (via Port 0), saving one `PRF_INT` write port."
 }

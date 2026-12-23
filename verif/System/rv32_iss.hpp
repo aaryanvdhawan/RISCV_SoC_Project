@@ -20,6 +20,7 @@
 #include <cstring>
 #include <sstream>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "axi4_dv.hpp"
@@ -109,8 +110,10 @@ struct HartState {
     uint32_t stval      = 0;
     uint32_t satp       = 0;
 
-    // Counters
-    uint64_t minstret   = 0;
+    // Counters & Co-Sim Tracking
+    uint64_t minstret         = 0;
+    uint64_t next_order       = 0;
+    uint64_t last_fence_cycle = 0;
 
     // Reserved for Phase 6 RV32A / HTM
     bool     lr_valid   = false;
@@ -164,12 +167,21 @@ struct HartState {
     }
 };
 
+struct XhartPrevWrite {
+    uint32_t writer_hart = 0;
+    uint64_t write_cycle = 0;
+    uint32_t prev_word   = 0;
+};
+
 class Rv32Iss {
 public:
-    std::vector<HartState>     harts;
-    dv::axi4::Axi4SparseMemory mem;
+    std::vector<HartState>                              harts;
+    dv::axi4::Axi4SparseMemory                          mem;
+    std::unordered_map<uint32_t, XhartPrevWrite>        xhart_prev;
+    std::vector<std::unordered_map<uint32_t, uint64_t>> hart_obs_cycle;
+    uint64_t                                            rvwmo_precommit_loads = 0;
 
-    explicit Rv32Iss(uint32_t num_harts = 1) : harts(num_harts) {
+    explicit Rv32Iss(uint32_t num_harts = 2) : harts(num_harts), hart_obs_cycle(num_harts) {
         for (uint32_t i = 0; i < num_harts; ++i) {
             harts[i].hart_id = i;
         }
@@ -177,11 +189,60 @@ public:
     }
 
     void install_boot_to_ram_rom() {
-        // Matches rtl/Top_Level/BootROM.sv under -DBOOT_TO_RAM
-        mem.write_u32(0x00000000U, 0xFU, 0x800000B7U);  // lui  x1, 0x80000
-        mem.write_u32(0x00000004U, 0xFU, 0x00008067U);  // jalr x0, 0(x1)
-        for (uint32_t a = 0x00000008U; a < 0x00000200U; a += 4U) {
+        // Matches rtl/Top_Level/BootROM.sv under -DBOOT_TO_RAM (Multi-Hart Trampoline)
+        static const uint32_t kBootRomWords[20] = {
+            0xF14022F3U,  // 0x00: csrr t0, mhartid
+            0x00029663U,  // 0x04: bnez t0, h1_park (0x10)
+            0x800000B7U,  // 0x08: lui  x1, 0x80000
+            0x00008067U,  // 0x0C: jalr x0, 0(x1)
+            0x00800293U,  // 0x10: addi t0, x0, 8      (MSIE bit 3)
+            0x3042A073U,  // 0x14: csrs mie, t0
+            0x10500073U,  // 0x18: wfi
+            0x34402373U,  // 0x1C: csrr t1, mip
+            0x00837313U,  // 0x20: andi t1, t1, 8
+            0xFE030AE3U,  // 0x24: beqz t1, h1_wfi (0x18)
+            0xF14022F3U,  // 0x28: csrr t0, mhartid
+            0x00229293U,  // 0x2C: slli t0, t0, 2
+            0x02000337U,  // 0x30: lui  t1, 0x02000
+            0x006282B3U,  // 0x34: add  t0, t0, t1
+            0x0002A023U,  // 0x38: sw   x0, 0(t0)
+            0x30401073U,  // 0x3C: csrw mie, x0
+            0x00000293U,  // 0x40: addi t0, x0, 0
+            0x00000313U,  // 0x44: addi t1, x0, 0
+            0x800000B7U,  // 0x48: lui  x1, 0x80000
+            0x00008067U,  // 0x4C: jalr x0, 0(x1)
+        };
+        for (uint32_t i = 0; i < 20U; ++i) {
+            mem.write_u32(i * 4U, 0xFU, kBootRomWords[i]);
+        }
+        for (uint32_t a = 20U * 4U; a < 0x00000200U; a += 4U) {
             mem.write_u32(a, 0xFU, 0x00000013U);  // nop
+        }
+    }
+
+    static uint32_t extract_int_load(uint32_t w, uint32_t pa, uint8_t f3) {
+        uint32_t sh = (pa & 3U) * 8U;
+        switch (f3) {
+            case 0: return static_cast<uint32_t>(static_cast<int32_t>(static_cast<int8_t>((w >> sh) & 0xFFU)));
+            case 1: return static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>((w >> sh) & 0xFFFFU)));
+            case 2: return w;
+            case 4: return (w >> sh) & 0xFFU;
+            case 5: return (w >> sh) & 0xFFFFU;
+            default: return 0U;
+        }
+    }
+
+    void record_ram_write(uint32_t hart_id, uint64_t cycle, uint32_t word_pa, uint8_t strb, uint32_t data) {
+        if (harts.size() > 1) {
+            uint32_t old_w = mem.read_u32(word_pa);
+            mem.write_u32(word_pa, strb, data);
+            uint32_t new_w = mem.read_u32(word_pa);
+            if (new_w != old_w) {
+                xhart_prev[word_pa] = XhartPrevWrite{hart_id, cycle, old_w};
+            }
+            hart_obs_cycle[hart_id][word_pa] = cycle;
+        } else {
+            mem.write_u32(word_pa, strb, data);
         }
     }
 
@@ -473,11 +534,11 @@ public:
     // ------------------------------------------------------------------------
     // Execute 1 Instruction in Lockstep with an RVFI Commit Packet
     // ------------------------------------------------------------------------
-    RvfiCommit step(uint32_t hart_id, const RvfiCommit& dut) {
+    RvfiCommit step(uint32_t hart_id, const RvfiCommit& dut, uint64_t cycle = 0) {
         HartState& h = harts.at(hart_id);
         RvfiCommit exp{};
         exp.hart_id  = static_cast<uint8_t>(hart_id);
-        exp.order    = dut.order;
+        exp.order    = h.next_order++;
         exp.mode     = h.priv;
         exp.pc_rdata = h.pc;
 
@@ -621,15 +682,31 @@ public:
                 if (is_mmio_phys(pa)) {
                     val = static_cast<uint32_t>(dut.mem_rdata & 0xFFFFFFFFULL);
                 } else {
-                    uint32_t w = mem.read_u32(pa & ~3U);
-                    uint32_t sh = (pa & 3U) * 8U;
-                    switch (f3) {
-                        case 0: val = static_cast<uint32_t>(static_cast<int32_t>(static_cast<int8_t>((w >> sh) & 0xFFU))); break;
-                        case 1: val = static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>((w >> sh) & 0xFFFFU))); break;
-                        case 2: val = w; break;
-                        case 4: val = (w >> sh) & 0xFFU; break;
-                        case 5: val = (w >> sh) & 0xFFFFU; break;
-                        default: break;
+                    uint32_t word_pa = pa & ~3U;
+                    uint32_t w       = mem.read_u32(word_pa);
+                    val              = extract_int_load(w, pa, f3);
+                    if (harts.size() > 1 && rd != 0 &&
+                        static_cast<uint64_t>(val) != dut.rd_wdata) {
+                        auto it = xhart_prev.find(word_pa);
+                        if (it != xhart_prev.end()) {
+                            const XhartPrevWrite& pw = it->second;
+                            uint64_t obs_c = 0;
+                            auto oit = hart_obs_cycle[hart_id].find(word_pa);
+                            if (oit != hart_obs_cycle[hart_id].end()) obs_c = oit->second;
+                            if (pw.writer_hart != hart_id &&
+                                h.last_fence_cycle < pw.write_cycle &&
+                                obs_c < pw.write_cycle &&
+                                (cycle >= pw.write_cycle) &&
+                                ((cycle - pw.write_cycle) <= 512ULL)) {
+                                uint32_t prev_val = extract_int_load(pw.prev_word, pa, f3);
+                                if (static_cast<uint64_t>(prev_val) == dut.rd_wdata) {
+                                    val = prev_val;
+                                    rvwmo_precommit_loads++;
+                                }
+                            }
+                        }
+                    } else if (harts.size() > 1) {
+                        hart_obs_cycle[hart_id][word_pa] = cycle;
                     }
                 }
                 write_int     = true;
@@ -696,7 +773,7 @@ public:
                 if (is_ram_phys(pa)) {
                     uint32_t sh = (pa & 3U) * 8U;
                     uint8_t  st = static_cast<uint8_t>(wmask << (pa & 3U));
-                    mem.write_u32(pa & ~3U, st, sdata << sh);
+                    record_ram_write(hart_id, cycle, pa & ~3U, st, sdata << sh);
                 }
                 exp.mem_addr  = va;
                 exp.mem_wmask = wmask;
@@ -720,8 +797,8 @@ public:
                 }
                 uint64_t fdata = h.f[rs2];
                 if (is_ram_phys(pa)) {
-                    mem.write_u32(pa, 0xFU, static_cast<uint32_t>(fdata & 0xFFFFFFFFULL));
-                    if (f3 == 3) mem.write_u32(pa + 4U, 0xFU, static_cast<uint32_t>(fdata >> 32));
+                    record_ram_write(hart_id, cycle, pa, 0xFU, static_cast<uint32_t>(fdata & 0xFFFFFFFFULL));
+                    if (f3 == 3) record_ram_write(hart_id, cycle, pa + 4U, 0xFU, static_cast<uint32_t>(fdata >> 32));
                 }
                 exp.mem_addr  = va;
                 exp.mem_wmask = (f3 == 3) ? 0xFF : 0x0F;
@@ -805,6 +882,7 @@ public:
             }
             case 0x0F: {  // FENCE / FENCE.I
                 if (f3 != 0 && f3 != 1) return illegal_insn();
+                h.last_fence_cycle = cycle;
                 break;
             }
             case 0x73: {  // SYSTEM (ECALL / EBREAK / MRET / SRET / WFI / SFENCE.VMA / CSR)
@@ -938,6 +1016,8 @@ public:
                 static_cast<unsigned long long>(a), static_cast<unsigned long long>(e));
             return std::string(buf);
         };
+        if (dut.hart_id != exp.hart_id) return mismatch("hart_id", dut.hart_id, exp.hart_id);
+        if (dut.order != exp.order) return mismatch("order", dut.order, exp.order);
         if (dut.pc_rdata != exp.pc_rdata) return mismatch("pc_rdata", dut.pc_rdata, exp.pc_rdata);
         if (dut.insn != exp.insn) return mismatch("insn", dut.insn, exp.insn);
         if (dut.mode != exp.mode) return mismatch("mode", dut.mode, exp.mode);

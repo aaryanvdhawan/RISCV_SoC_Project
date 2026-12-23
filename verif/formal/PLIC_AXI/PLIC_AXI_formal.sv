@@ -1,13 +1,13 @@
 `timescale 1ns/1ps
 
 // ============================================================================
-// PLIC_AXI_formal - SymbiYosys Formal Harness for PLIC_AXI_core
+// PLIC_AXI_formal - SymbiYosys Formal Harness for 2-Hart (4-Context) PLIC_AXI_core
 // Proves (together with `ifdef FORMAL invariants in PLIC_AXI_core):
 //   1. Gateway mutual exclusion: !(pending_q[i] && in_flight_q[i])
-//   2. Claim ID bounds (0..NUM_SOURCES)
+//   2. Claim ID bounds (0..NUM_SOURCES) across all 4 contexts (H0 M/S, H1 M/S)
 //   3. Enable & threshold masking (priority == 7 cannot exceed threshold == 7)
 //   4. AXI4 R/B channel payload stability under backpressure
-//   5. Reachability covers for M/S IRQ, claim, complete, and tie-break
+//   5. Reachability covers for Hart 0 & Hart 1 M/S IRQs, claim, complete, tie-break
 // ============================================================================
 module PLIC_AXI_formal (
     input logic        clk,
@@ -27,17 +27,21 @@ module PLIC_AXI_formal (
     input logic        s_bready,
 
     input logic [4:1]  irq_src,
-    output logic       meip_irq,
-    output logic       seip_irq
+    output logic [1:0] meip_irq,
+    output logic [1:0] seip_irq
 );
 
     localparam int NUM_SOURCES = 4;
+    localparam int NUM_HARTS   = 2;
 
     logic        s_arready, s_rlast, s_rvalid, s_awready, s_wready, s_bvalid;
     logic [31:0] s_rdata;
     logic [1:0]  s_rresp, s_bresp;
 
-    PLIC_AXI_core #(.NUM_SOURCES(NUM_SOURCES)) dut (
+    PLIC_AXI_core #(
+        .NUM_SOURCES (NUM_SOURCES),
+        .NUM_HARTS   (NUM_HARTS)
+    ) dut (
         .clk           (clk),
         .reset         (reset),
         .s_axi_araddr  (s_araddr),
@@ -95,6 +99,12 @@ module PLIC_AXI_formal (
                 assume(s_wlast == $past(s_wlast));
             end
 
+            // Post-reset IRQ outputs clear on both harts
+            if ($past(reset)) begin
+                assert(meip_irq == 2'b00);
+                assert(seip_irq == 2'b00);
+            end
+
             // Port-level AXI4 R/B Payload Stability Under Backpressure
             if ($past(!reset && s_rvalid && !s_rready)) begin
                 assert(s_rvalid);
@@ -107,9 +117,12 @@ module PLIC_AXI_formal (
                 assert(s_bresp == $past(s_bresp));
             end
 
-            // Port-level Reachability Covers
-            cover(meip_irq);
-            cover(seip_irq);
+            // Port-level Reachability Covers (Both Harts M-mode & S-mode)
+            cover(meip_irq[0]);
+            cover(seip_irq[0]);
+            cover(meip_irq[1]);
+            cover(seip_irq[1]);
+            cover(meip_irq[1] && !meip_irq[0]);
         end
     end
 

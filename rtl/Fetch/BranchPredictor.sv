@@ -542,26 +542,30 @@ module BranchPredictor #(
     initial f_past_valid = 1'b0;
     logic f_prev_reset;
     logic f_prev_trap;
+    logic f_prev_trap_hart;
 
     always @(posedge clk) begin
-        f_past_valid <= 1'b1;
-        f_prev_reset <= reset;
-        f_prev_trap  <= trap_flush_valid;
+        f_past_valid     <= 1'b1;
+        f_prev_reset     <= reset;
+        f_prev_trap      <= trap_flush_valid;
+        f_prev_trap_hart <= (NUM_HARTS > 1) ? trap_flush_hart : 1'b0;
 
         if (!f_past_valid) begin
             assume(reset == 1'b1);
         end
         if (!reset) begin
-            assert(spec_ras_cnt[0] <= RAS_CNT_MAX);
-            assert(comm_ras_cnt[0] <= RAS_CNT_MAX);
-            for (int c = 0; c < NUM_CKPTS; c++) begin
-                assert(ckpt_ras_cnt[0][c] <= RAS_CNT_MAX);
+            for (int h = 0; h < H_MAX; h++) begin
+                assert(spec_ras_cnt[h] <= RAS_CNT_MAX);
+                assert(comm_ras_cnt[h] <= RAS_CNT_MAX);
+                for (int c = 0; c < NUM_CKPTS; c++) begin
+                    assert(ckpt_ras_cnt[h][c] <= RAS_CNT_MAX);
+                end
             end
-            // Trap flush exact restoration from committed history
+            // Trap flush exact restoration from committed history for flushed hart
             if (f_past_valid && f_prev_trap && !f_prev_reset) begin
-                assert(spec_ghr[0]     == comm_ghr[0]);
-                assert(spec_ras_tos[0] == comm_ras_tos[0]);
-                assert(spec_ras_cnt[0] == comm_ras_cnt[0]);
+                assert(spec_ghr[f_prev_trap_hart]     == comm_ghr[f_prev_trap_hart]);
+                assert(spec_ras_tos[f_prev_trap_hart] == comm_ras_tos[f_prev_trap_hart]);
+                assert(spec_ras_cnt[f_prev_trap_hart] == comm_ras_cnt[f_prev_trap_hart]);
             end
             // Earliest-slot BTB priority cover when both ways match in same 16B fetch block
             cover(w0_elig && w1_elig && (f_w0_off != f_w1_off));

@@ -1,13 +1,13 @@
 `timescale 1ns/1ps
 
 // ============================================================================
-// CLINT_AXI_formal - SymbiYosys Formal Harness for CLINT_AXI_core
+// CLINT_AXI_formal - SymbiYosys Formal Harness for 2-Hart CLINT_AXI_core
 // Proves (combined with internal inductive invariants in CLINT_AXI_core):
-//   1. Synchronous reset state (msip=0, mtime=0, mtimecmp=all-1s, mtip=0)
+//   1. Synchronous reset state (msip[1:0]=0, mtime=0, mtimecmp[0..1]=all-1s, mtip[1:0]=0)
 //   2. AXI4 channel mutual exclusion, OKAY responses, and R/B payload stability
-//   3. msip bit masking, mtime monotonic increment & write override, wstrb rules
-//   4. 64-bit unsigned mtip_irq == (mtime >= mtimecmp)
-//   5. Reachability covers for msip_irq, mtip_irq, and AXI read/write bursts
+//   3. Per-hart msip[h] / mtimecmp[h] bit/wstrb masking & cross-hart isolation
+//   4. 64-bit unsigned mtip_irq[h] == (mtime >= mtimecmp[h]) for both harts
+//   5. Reachability covers for Hart 0 & Hart 1 msip_irq, mtip_irq, and AXI bursts
 // ============================================================================
 module CLINT_AXI_formal (
     input logic        clk,
@@ -29,16 +29,18 @@ module CLINT_AXI_formal (
     input logic        s_axi_bready
 );
 
-    // DUT Outputs
-    logic        s_axi_arready, s_axi_rlast, s_axi_rvalid;
-    logic [31:0] s_axi_rdata;
-    logic [1:0]  s_axi_rresp;
-    logic        s_axi_awready, s_axi_wready, s_axi_bvalid;
-    logic [1:0]  s_axi_bresp;
-    logic        msip_irq, mtip_irq;
-    logic [63:0] mtime_out;
+    localparam int NUM_HARTS = 2;
 
-    CLINT_AXI_core dut (
+    // DUT Outputs
+    logic                 s_axi_arready, s_axi_rlast, s_axi_rvalid;
+    logic [31:0]          s_axi_rdata;
+    logic [1:0]           s_axi_rresp;
+    logic                 s_axi_awready, s_axi_wready, s_axi_bvalid;
+    logic [1:0]           s_axi_bresp;
+    logic [NUM_HARTS-1:0] msip_irq, mtip_irq;
+    logic [63:0]          mtime_out;
+
+    CLINT_AXI_core #(.NUM_HARTS(NUM_HARTS)) dut (
         .clk           (clk),
         .reset         (reset),
         .s_axi_araddr  (s_axi_araddr),
@@ -96,10 +98,10 @@ module CLINT_AXI_formal (
                 assume(s_axi_wlast == $past(s_axi_wlast));
             end
 
-            // 1. Post-reset state
+            // 1. Post-reset state (both harts)
             if ($past(reset)) begin
-                assert(msip_irq  == 1'b0);
-                assert(mtip_irq  == 1'b0);
+                assert(msip_irq  == 2'b00);
+                assert(mtip_irq  == 2'b00);
                 assert(mtime_out == 64'h0);
                 assert(s_axi_arready == 1'b1);
                 assert(s_axi_rvalid  == 1'b0);
@@ -125,18 +127,21 @@ module CLINT_AXI_formal (
                 assert(s_axi_bresp == $past(s_axi_bresp));
             end
 
-            // 4. Zero-strobe write filtering
+            // 4. Zero-strobe write filtering across both harts
             if (!$past(reset) && $past(s_axi_wvalid && s_axi_wready && (s_axi_wstrb == 4'h0))) begin
                 assert(msip_irq  == $past(msip_irq));
                 assert(mtime_out == ($past(mtime_out) + 64'd1));
             end
 
-            // 5. Reachability Covers
-            cover(msip_irq == 1'b1);
-            cover(mtip_irq == 1'b1);
-            cover(msip_irq == 1'b0 && $past(msip_irq == 1'b1));
-            cover(s_axi_rvalid && s_axi_rready && !s_axi_rlast); // Multi-beat read burst
-            cover(s_axi_bvalid && s_axi_bready && mtip_irq);
+            // 5. Reachability Covers (Per-Hart MSIP/MTIP & Independent Hart 1 Firing)
+            cover(msip_irq == 2'b01);
+            cover(msip_irq == 2'b10);
+            cover(msip_irq == 2'b11);
+            cover(mtip_irq == 2'b01);
+            cover(mtip_irq == 2'b10);
+            cover((msip_irq[1] == 1'b0) && $past(msip_irq[1] == 1'b1));
+            cover(s_axi_rvalid && s_axi_rready && !s_axi_rlast);
+            cover(s_axi_bvalid && s_axi_bready && (|mtip_irq));
         end
     end
 

@@ -607,9 +607,10 @@ module IssueQueue #(
             // Per-hart occupancy sum equals total occupancy
             assert((iq_count_h0 + iq_count_h1) == iq_count);
 
-            // Strict total order on age_q across all valid entries
+            // Strict total order on age_q & hart_q == rob_idx_q[5] inductive invariant across valid entries
             for (int i = 0; i < DEPTH; i++) begin
                 if (valid_q[i]) begin
+                    assert(hart_q[i] == rob_idx_q[i][5]);
                     assert(!age_q[i][i]);
                     for (int j = 0; j < DEPTH; j++) begin
                         if (valid_q[j] && (i != j)) begin

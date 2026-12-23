@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <string>
+#include <vector>
 
 #include "VRISCV_SoC_Top.h"
 #include "axi4_dv.hpp"
@@ -35,7 +36,8 @@ void print_usage(const char* prog) {
               << "  --seed <val>         PRNG seed for AXI backpressure (default: 0x20261203)\n"
               << "  --vcd | --trace      Enable VCD waveform dump\n"
               << "  --vcd-file <path>    VCD output path (default: verif/System/RISCV_SoC_sim.vcd)\n"
-              << "  --cosim              Enable lockstep RV32IMFD+Sv32 ISS differential co-simulation\n"
+              << "  --cosim              Enable lockstep 2-hart RV32IMFD+Sv32 ISS differential co-simulation\n"
+              << "  --num-harts <N>      Number of hardware threads in ISS (default: 2)\n"
               << "  --dump-mem <A:N>     On PASS, dump N 32-bit RAM words starting at address A\n"
               << "  --no-axi-check       Disable Axi4StabilityMonitor\n";
 }
@@ -59,6 +61,7 @@ int main(int argc, char** argv) {
     uint32_t    tohost_addr = 0x8FFFFFF0U;
     uint64_t    max_cycles  = 100000ULL;
     uint32_t    seed        = 0x20261203U;
+    uint32_t    num_harts   = 2U;
     int         dram_lat    = 0;
     bool        enable_vcd  = false;
     bool        enable_cosim = false;
@@ -95,6 +98,8 @@ int main(int argc, char** argv) {
             vcd_path = argv[++i];
         } else if (arg == "--cosim") {
             enable_cosim = true;
+        } else if (arg == "--num-harts" && i + 1 < argc) {
+            num_harts = static_cast<uint32_t>(std::stoul(argv[++i], nullptr, 0));
         } else if (arg == "--dump-mem" && i + 1 < argc) {
             std::string spec = argv[++i];
             auto colon = spec.find(':');
@@ -124,7 +129,7 @@ int main(int argc, char** argv) {
 
     dv::axi4::Axi4Slave32 ram(seed);
     ram.read_latency_cycles = dram_lat;
-    dv::iss::Rv32Iss iss(1);
+    dv::iss::Rv32Iss iss(num_harts);
     if (!hex_path.empty()) {
         if (!ram.mem.load_hex_words32(hex_path, base_addr)) {
             std::cerr << "ERROR: Failed to load hex file: " << hex_path << "\n";
@@ -175,11 +180,12 @@ int main(int argc, char** argv) {
     sim.tick();
     dut->start = 1;
 
-    std::string axi_err;
-    std::string cosim_err;
-    uint64_t    axi_reads     = 0;
-    uint64_t    axi_writes    = 0;
-    uint64_t    retired_insns = 0;
+    std::string           axi_err;
+    std::string           cosim_err;
+    uint64_t              axi_reads     = 0;
+    uint64_t              axi_writes    = 0;
+    uint64_t              retired_insns = 0;
+    std::vector<uint64_t> retired_hart(num_harts, 0ULL);
 
     while (sim.cycle < max_cycles) {
         dut->clk = 0;
@@ -242,10 +248,17 @@ int main(int argc, char** argv) {
                 dut_c.csr_fflags  = static_cast<uint8_t>((dut->rvfi_csr_fflags >> (k * 5)) & 0x1FU);
                 dut_c.csr_satp    = static_cast<uint32_t>(dut->rvfi_csr_satp[k]);
 
-                dv::iss::RvfiCommit exp_c = iss.step(dut_c.hart_id, dut_c);
+                if (dut_c.hart_id >= num_harts) {
+                    cosim_err = "COSIM INVALID HART_ID cycle=" + std::to_string(sim.cycle) +
+                                " hart=" + std::to_string(dut_c.hart_id) +
+                                " (num_harts=" + std::to_string(num_harts) + ")";
+                    break;
+                }
+                dv::iss::RvfiCommit exp_c = iss.step(dut_c.hart_id, dut_c, sim.cycle);
                 cosim_err = dv::iss::Rv32Iss::compare(sim.cycle, dut_c, exp_c);
                 if (!cosim_err.empty()) break;
                 retired_insns++;
+                retired_hart[dut_c.hart_id]++;
             }
             if (!cosim_err.empty()) break;
         }
@@ -266,7 +279,15 @@ int main(int argc, char** argv) {
     if (!tohost_hit) {
         std::cerr << "FAIL [TIMEOUT] No non-zero write to tohost (" << dv::fmt_hex32(tohost_word_addr)
                   << ") within " << max_cycles << " cycles (axi_rd=" << axi_reads
-                  << ", axi_wr=" << axi_writes << ")\n";
+                  << ", axi_wr=" << axi_writes;
+        if (enable_cosim) {
+            std::cerr << ", retired=" << retired_insns;
+            for (uint32_t h = 0; h < num_harts; ++h) {
+                std::cerr << ", h" << h << "_pc=" << dv::fmt_hex32(iss.harts[h].pc)
+                          << "(n=" << retired_hart[h] << ")";
+            }
+        }
+        std::cerr << ")\n";
         return 1;
     }
 
@@ -275,7 +296,17 @@ int main(int argc, char** argv) {
                   << " cycles=" << sim.cycle
                   << " axi_rd=" << axi_reads
                   << " axi_wr=" << axi_writes;
-        if (enable_cosim) std::cout << " retired=" << retired_insns;
+        if (enable_cosim) {
+            std::cout << " retired=" << retired_insns << " (";
+            for (uint32_t h = 0; h < num_harts; ++h) {
+                if (h > 0) std::cout << ",";
+                std::cout << "h" << h << "=" << retired_hart[h];
+            }
+            std::cout << ")";
+            if (iss.rvwmo_precommit_loads > 0) {
+                std::cout << " rvwmo_pre=" << iss.rvwmo_precommit_loads;
+            }
+        }
         std::cout << "\n";
         if (dump_mem_words > 0U) {
             std::cout << "MEM_DUMP " << dv::fmt_hex32(dump_mem_addr) << ":";

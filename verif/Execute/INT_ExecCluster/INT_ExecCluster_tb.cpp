@@ -14,7 +14,8 @@
 //   4. INT_ExecCluster_Checker    : Spec-derived Golden Reference Model for all
 //                                   4 ALU lanes (Port 2 shared with RV32M),
 //                                   Port 3 branch/jump resolver, 2x RV32M OoO
-//                                   shims, and 2->1 fixed-priority CDB arbiter.
+//                                   shims, 2->1 fixed-priority CDB arbiter, and
+//                                   2-way SMT per-hart flush/squash isolation.
 // ============================================================================
 
 #include "VINT_ExecCluster_dv.h"
@@ -122,6 +123,10 @@ inline void set_lane_bmask(uint16_t& packed, int p, uint8_t v) {
 
 inline uint8_t popcount2(uint8_t v) {
     return static_cast<uint8_t>((v & 1u) + ((v >> 1) & 1u));
+}
+
+inline uint8_t rob_hart(uint8_t rob_idx) {
+    return static_cast<uint8_t>((rob_idx >> 5) & 1u);
 }
 
 inline std::string fmt_bin(uint32_t val, int bits) {
@@ -253,8 +258,9 @@ struct INT_ExecCluster_InTx {
     std::string   desc;
 
     uint8_t  reset              = 0;
-    uint8_t  flush_all          = 0;
+    uint8_t  flush_hart         = 0;
     uint8_t  br_resolve_valid   = 0;
+    uint8_t  br_resolve_hart    = 0;
     uint8_t  br_resolve_mispred = 0;
     uint8_t  br_resolve_ckpt_id = 0;
 
@@ -318,7 +324,7 @@ struct INT_ExecCluster_InTx {
     }
 
     bool has_activity() const {
-        return (alu_valid != 0) || (flush_all != 0) || (br_resolve_valid != 0) || (muldiv_launch != 0);
+        return (alu_valid != 0) || (flush_hart != 0) || (br_resolve_valid != 0) || (muldiv_launch != 0);
     }
 };
 
@@ -378,6 +384,7 @@ public:
         dv::DvRng rng(seed);
         uint8_t prd_ctr = 1;
         uint8_t rob_ctr = 0;
+        std::array<uint8_t, 2> hart_rob_ctr = {0, 0};
         auto next_prd = [&]() -> uint8_t {
             uint8_t p = prd_ctr;
             prd_ctr = static_cast<uint8_t>((prd_ctr % 127u) + 1u);
@@ -386,6 +393,12 @@ public:
         auto next_rob = [&]() -> uint8_t {
             uint8_t r = rob_ctr;
             rob_ctr = static_cast<uint8_t>((rob_ctr + 1u) & 0x3Fu);
+            return r;
+        };
+        auto next_rob_h = [&](uint8_t hart) -> uint8_t {
+            uint8_t h = hart & 1u;
+            uint8_t r = static_cast<uint8_t>((h << 5) | (hart_rob_ctr[h] & 0x1Fu));
+            hart_rob_ctr[h] = static_cast<uint8_t>((hart_rob_ctr[h] + 1u) & 0x1Fu);
             return r;
         };
 
@@ -534,62 +547,99 @@ public:
         }
 
         // --------------------------------------------------------------------
-        // Phase 4: Speculative Squash, Clear-Bit, & flush_all on ALU/Branch
+        // Phase 4: Per-Hart Speculative Squash, Clear-Bit, & flush_hart on ALU/Branch
         // --------------------------------------------------------------------
-        // 4a. flush_all suppresses all 4 lanes + Port 3 branch
+        // 4a. flush_hart=2'b11 suppresses all 4 lanes + Port 3 branch across both harts
         {
             INT_ExecCluster_InTx tx;
-            tx.desc      = "FLUSH_ALL_4ALU_BR";
-            tx.flush_all = 1;
+            tx.desc       = "FLUSH_BOTH_4ALU_BR";
+            tx.flush_hart = 0b11;
             for (int p = 0; p < NUM_ALU_LANES; ++p) {
-                tx.set_lane(p, ALU_ADD, 100u + static_cast<uint32_t>(p), 50u, next_prd(), 1, next_rob(), 0xF);
+                tx.set_lane(p, ALU_ADD, 100u + static_cast<uint32_t>(p), 50u,
+                            next_prd(), 1, next_rob_h(static_cast<uint8_t>(p & 1)), 0xF);
             }
-            tx.set_branch(true, false, 0, 0, 0, 0x1000, 0x40, false, 0x1004, 2, next_prd(), 1, next_rob(), 0xF);
+            tx.set_branch(true, false, 0, 0, 0, 0x1000, 0x40, false, 0x1004, 2,
+                          next_prd(), 1, next_rob_h(1), 0xF);
             tx_queue.push(tx);
         }
 
-        // 4b. Selective per-lane br_resolve_mispred across all 4 ckpt IDs (all 4 lanes exercised)
-        for (uint8_t ckpt = 0; ckpt < 4; ++ckpt) {
-            INT_ExecCluster_InTx tx;
-            tx.desc               = "BR_SQUASH_SELECTIVE";
-            tx.br_resolve_valid   = 1;
-            tx.br_resolve_mispred = 1;
-            tx.br_resolve_ckpt_id = ckpt;
-            uint8_t bit  = static_cast<uint8_t>(1u << ckpt);
-            uint8_t nbit = static_cast<uint8_t>(~bit & 0xFu);
-            // Alternate which lanes carry `bit` so every lane (0..3) is both squashed and survives
-            bool alt = (ckpt & 1u) != 0;
-            tx.set_lane(0, ALU_ADD, 1, 2, next_prd(), 1, next_rob(), alt ? nbit : bit);
-            tx.set_lane(1, ALU_ADD, 3, 4, next_prd(), 1, next_rob(), alt ? bit  : nbit);
-            tx.set_lane(2, ALU_SUB, 9, 5, next_prd(), 1, next_rob(), 0xFu);
-            tx.set_branch(false, false, BR_BEQ, 5, 5, 0x2000, 0x10, false, 0x2004, ckpt,
-                          next_prd(), 0, next_rob(), alt ? nbit : bit);
-            tx_queue.push(tx);
+        // 4b. Per-hart flush_hart isolation (2'b01 flushes H0 only; 2'b10 flushes H1 only)
+        for (uint8_t fh = 1; fh <= 2; ++fh) {
+            uint8_t victim_h   = (fh == 1) ? 0 : 1;
+            uint8_t survivor_h = 1u - victim_h;
+
+            // Case 1: Port 3 branch belongs to survivor hart -> MUST fire while victim lanes squash
+            INT_ExecCluster_InTx tx1;
+            tx1.desc       = (fh == 1) ? "FLUSH_H0_ONLY_BR_H1" : "FLUSH_H1_ONLY_BR_H0";
+            tx1.flush_hart = fh;
+            tx1.set_lane(0, ALU_ADD, 10u, 20u, next_prd(), 1, next_rob_h(victim_h),   0xF);
+            tx1.set_lane(1, ALU_SUB, 50u, 12u, next_prd(), 1, next_rob_h(survivor_h), 0xF);
+            tx1.set_lane(2, ALU_XOR, 0xAAu, 0x55u, next_prd(), 1, next_rob_h(victim_h), 0xF);
+            tx1.set_branch(false, false, BR_BEQ, 99u, 99u, 0x2200, 0x10, true, 0x2210, 1,
+                           next_prd(), 0, next_rob_h(survivor_h), 0xF);
+            tx_queue.push(tx1);
+
+            // Case 2: Port 3 branch belongs to victim hart -> MUST squash while survivor lanes fire
+            INT_ExecCluster_InTx tx2;
+            tx2.desc       = (fh == 1) ? "FLUSH_H0_ONLY_BR_H0" : "FLUSH_H1_ONLY_BR_H1";
+            tx2.flush_hart = fh;
+            tx2.set_lane(0, ALU_OR,  0xF0u, 0x0Fu, next_prd(), 1, next_rob_h(survivor_h), 0xF);
+            tx2.set_lane(1, ALU_AND, 0xFFu, 0x3Cu, next_prd(), 1, next_rob_h(victim_h),   0xF);
+            tx2.set_lane(2, ALU_ADD, 0x10u, 0x20u, next_prd(), 1, next_rob_h(survivor_h), 0xF);
+            tx2.set_branch(true, false, 0, 0, 0, 0x2400, 0x40, false, 0x2404, 2,
+                           next_prd(), 1, next_rob_h(victim_h), 0xF);
+            tx_queue.push(tx2);
         }
 
-        // 4c. br_resolve_valid=1, mispred=0 (clear bit) must NOT squash ALU/BR lanes
+        // 4c. Selective per-lane & per-hart br_resolve_mispred across all 4 ckpt IDs and both harts
+        for (uint8_t h = 0; h < 2; ++h) {
+            for (uint8_t ckpt = 0; ckpt < 4; ++ckpt) {
+                INT_ExecCluster_InTx tx;
+                tx.desc               = "BR_SQUASH_SELECTIVE_SMT";
+                tx.br_resolve_valid   = 1;
+                tx.br_resolve_hart    = h;
+                tx.br_resolve_mispred = 1;
+                tx.br_resolve_ckpt_id = ckpt;
+                uint8_t bit  = static_cast<uint8_t>(1u << ckpt);
+                uint8_t nbit = static_cast<uint8_t>(~bit & 0xFu);
+                uint8_t oth  = 1u - h;
+                bool alt = (ckpt & 1u) != 0;
+                // Mix matching-hart (squashed when bit set, survives when nbit) and sibling-hart (ALWAYS survives even with bit set!)
+                tx.set_lane(0, ALU_ADD, 1, 2, next_prd(), 1, next_rob_h(h),   alt ? nbit : bit);
+                tx.set_lane(1, ALU_ADD, 3, 4, next_prd(), 1, next_rob_h(alt ? h : oth), bit);
+                tx.set_lane(2, ALU_SUB, 9, 5, next_prd(), 1, next_rob_h(alt ? oth : h), bit);
+                tx.set_branch(false, false, BR_BEQ, 5, 5, 0x2000, 0x10, false, 0x2004, ckpt,
+                              next_prd(), 0, next_rob_h(alt ? oth : h), bit);
+                tx_queue.push(tx);
+            }
+        }
+
+        // 4d. br_resolve_valid=1, mispred=0 (clear bit) must NOT squash ALU/BR lanes on either hart
         {
             INT_ExecCluster_InTx tx;
             tx.desc               = "BR_CLEAR_NO_SQUASH";
             tx.br_resolve_valid   = 1;
+            tx.br_resolve_hart    = 0;
             tx.br_resolve_mispred = 0;
             tx.br_resolve_ckpt_id = 2;
             for (int p = 0; p < NUM_ALU_LANES; ++p) {
-                tx.set_lane(p, ALU_ADD, 10u, static_cast<uint32_t>(p), next_prd(), 1, next_rob(), 0xFu);
+                tx.set_lane(p, ALU_ADD, 10u, static_cast<uint32_t>(p), next_prd(), 1,
+                            next_rob_h(static_cast<uint8_t>(p & 1)), 0xFu);
             }
             tx.set_branch(false, false, BR_BNE, 1, 2, 0x3000, 0x20, true, 0x3020, 1,
-                          next_prd(), 0, next_rob(), 0xFu);
+                          next_prd(), 0, next_rob_h(0), 0xFu);
             tx_queue.push(tx);
         }
 
-        // 4d. br_resolve_valid=0, mispred=1 must NOT squash
+        // 4e. br_resolve_valid=0, mispred=1 must NOT squash
         {
             INT_ExecCluster_InTx tx;
             tx.desc               = "BR_INVALID_MISPRED_NO_SQUASH";
             tx.br_resolve_valid   = 0;
+            tx.br_resolve_hart    = 0;
             tx.br_resolve_mispred = 1;
             tx.br_resolve_ckpt_id = 1;
-            tx.set_lane(0, ALU_ADD, 7, 8, next_prd(), 1, next_rob(), 0xFu);
+            tx.set_lane(0, ALU_ADD, 7, 8, next_prd(), 1, next_rob_h(0), 0xFu);
             tx_queue.push(tx);
         }
 
@@ -713,43 +763,46 @@ public:
         }
 
         // --------------------------------------------------------------------
-        // Phase 6: RV32M Shim FSM Kill, Squash, Clear-Bit & Flush Corners
+        // Phase 6: RV32M Shim FSM Kill, Squash, Clear-Bit, Flush & SMT Isolation
         // --------------------------------------------------------------------
-        // 6a. Launch-cycle squash (stays MD_IDLE, muldiv_free remains 11)
+        // 6a. Launch-cycle squash (matching hart -> stays MD_IDLE, muldiv_free remains 11)
         {
             INT_ExecCluster_InTx tx;
             tx.desc               = "MD_LAUNCH_CYCLE_SQUASH";
             tx.br_resolve_valid   = 1;
+            tx.br_resolve_hart    = 0;
             tx.br_resolve_mispred = 1;
             tx.br_resolve_ckpt_id = 1;
-            tx.set_muldiv(MD_DIV, 500u, 7u, next_prd(), 1, next_rob(), 0b0010);
+            tx.set_muldiv(MD_DIV, 500u, 7u, next_prd(), 1, next_rob_h(0), 0b0010);
             tx_queue.push(tx);
             push_idle(2, "MD_CHECK_IDLE");
         }
 
-        // 6b. Launch-cycle flush_all (stays MD_IDLE)
+        // 6b. Launch-cycle matching-hart flush (stays MD_IDLE)
         {
             INT_ExecCluster_InTx tx;
-            tx.desc      = "MD_LAUNCH_CYCLE_FLUSH";
-            tx.flush_all = 1;
-            tx.set_muldiv(MD_DIV, 600u, 7u, next_prd(), 1, next_rob(), 0);
+            tx.desc       = "MD_LAUNCH_CYCLE_FLUSH_H1";
+            tx.flush_hart = 0b10;
+            tx.set_muldiv(MD_DIV, 600u, 7u, next_prd(), 1, next_rob_h(1), 0);
             tx_queue.push(tx);
             push_idle(2, "MD_CHECK_IDLE");
         }
 
-        // 6c. Launch-cycle br_clear_fire clears bit 0 on launch -> later mispred on bit 0 MUST NOT kill!
+        // 6c. Launch-cycle matching-hart br_clear_fire clears bit 0 on launch -> later mispred on bit 0 MUST NOT kill!
         {
             INT_ExecCluster_InTx t0;
-            t0.desc               = "MD_LAUNCH_CLEAR_BIT0";
+            t0.desc               = "MD_LAUNCH_CLEAR_BIT0_H0";
             t0.br_resolve_valid   = 1;
+            t0.br_resolve_hart    = 0;
             t0.br_resolve_mispred = 0;
             t0.br_resolve_ckpt_id = 0;
-            t0.set_muldiv(MD_MUL, 111u, 222u, next_prd(), 1, next_rob(), 0b0001);
+            t0.set_muldiv(MD_MUL, 111u, 222u, next_prd(), 1, next_rob_h(0), 0b0001);
             tx_queue.push(t0);
 
             INT_ExecCluster_InTx t1;
-            t1.desc               = "MD_MISPRED_CLEARED_BIT0";
+            t1.desc               = "MD_MISPRED_CLEARED_BIT0_H0";
             t1.br_resolve_valid   = 1;
+            t1.br_resolve_hart    = 0;
             t1.br_resolve_mispred = 1;
             t1.br_resolve_ckpt_id = 0;
             tx_queue.push(t1);
@@ -757,16 +810,17 @@ public:
             push_idle(5, "MD_CLEAR_DRAIN");
         }
 
-        // 6d. Kill while in MD_LAUNCH (suppresses start -> immediate return to MD_IDLE next cycle!)
+        // 6d. Kill while in MD_LAUNCH (matching hart suppresses start -> immediate return to MD_IDLE next cycle!)
         {
             INT_ExecCluster_InTx t0;
-            t0.desc = "MD_LAUNCH_KILL_PREP";
-            t0.set_muldiv(MD_DIV, 999u, 11u, next_prd(), 1, next_rob(), 0b0100);
+            t0.desc = "MD_LAUNCH_KILL_PREP_H1";
+            t0.set_muldiv(MD_DIV, 999u, 11u, next_prd(), 1, next_rob_h(1), 0b0100);
             tx_queue.push(t0);
 
             INT_ExecCluster_InTx t1;
-            t1.desc               = "MD_KILL_IN_MD_LAUNCH";
+            t1.desc               = "MD_KILL_IN_MD_LAUNCH_H1";
             t1.br_resolve_valid   = 1;
+            t1.br_resolve_hart    = 1;
             t1.br_resolve_mispred = 1;
             t1.br_resolve_ckpt_id = 2;
             tx_queue.push(t1);
@@ -774,22 +828,23 @@ public:
             // On the very next cycle, u0 MUST already be free (MD_IDLE) and accept a fresh MUL!
             INT_ExecCluster_InTx t2;
             t2.desc = "MD_REUSE_AFTER_LAUNCH_KILL";
-            t2.set_muldiv(MD_MUL, 9u, 8u, next_prd(), 1, next_rob(), 0);
+            t2.set_muldiv(MD_MUL, 9u, 8u, next_prd(), 1, next_rob_h(0), 0);
             tx_queue.push(t2);
 
             push_idle(5, "MD_LAUNCH_KILL_DRAIN");
         }
 
-        // 6e. br_clear_fire while in MD_LAUNCH -> later mispred on cleared bit survives!
+        // 6e. Matching-hart br_clear_fire while in MD_LAUNCH -> later mispred on cleared bit survives!
         {
             INT_ExecCluster_InTx t0;
-            t0.desc = "MD_CLEAR_IN_LAUNCH_PREP";
-            t0.set_muldiv(MD_DIV, 777u, 13u, next_prd(), 1, next_rob(), 0b1000);
+            t0.desc = "MD_CLEAR_IN_LAUNCH_PREP_H0";
+            t0.set_muldiv(MD_DIV, 777u, 13u, next_prd(), 1, next_rob_h(0), 0b1000);
             tx_queue.push(t0);
 
             INT_ExecCluster_InTx t1;
-            t1.desc               = "MD_CLEAR_BIT3_IN_LAUNCH";
+            t1.desc               = "MD_CLEAR_BIT3_IN_LAUNCH_H0";
             t1.br_resolve_valid   = 1;
+            t1.br_resolve_hart    = 0;
             t1.br_resolve_mispred = 0;
             t1.br_resolve_ckpt_id = 3;
             tx_queue.push(t1);
@@ -797,8 +852,9 @@ public:
             push_idle(2, "MD_WAIT");
 
             INT_ExecCluster_InTx t4;
-            t4.desc               = "MD_MISPRED_BIT3_AFTER_CLEAR";
+            t4.desc               = "MD_MISPRED_BIT3_AFTER_CLEAR_H0";
             t4.br_resolve_valid   = 1;
+            t4.br_resolve_hart    = 0;
             t4.br_resolve_mispred = 1;
             t4.br_resolve_ckpt_id = 3;
             tx_queue.push(t4);
@@ -809,15 +865,16 @@ public:
         // 6f. Kill while in MD_BUSY (mid-DIV squash -> drains safely, drops result, frees unit at T+20)
         {
             INT_ExecCluster_InTx t0;
-            t0.desc = "MD_BUSY_KILL_DIV";
-            t0.set_muldiv(MD_DIV, 123456u, 7u, next_prd(), 1, next_rob(), 0b0010);
+            t0.desc = "MD_BUSY_KILL_DIV_H0";
+            t0.set_muldiv(MD_DIV, 123456u, 7u, next_prd(), 1, next_rob_h(0), 0b0010);
             tx_queue.push(t0);
 
             push_idle(5, "MD_BUSY_WAIT");
 
             INT_ExecCluster_InTx t6;
-            t6.desc               = "MD_KILL_IN_MD_BUSY";
+            t6.desc               = "MD_KILL_IN_MD_BUSY_H0";
             t6.br_resolve_valid   = 1;
+            t6.br_resolve_hart    = 0;
             t6.br_resolve_mispred = 1;
             t6.br_resolve_ckpt_id = 1;
             tx_queue.push(t6);
@@ -827,24 +884,25 @@ public:
             // Reuse unit immediately after drained kill
             INT_ExecCluster_InTx t23;
             t23.desc = "MD_REUSE_AFTER_BUSY_KILL";
-            t23.set_muldiv(MD_REM, 4321u, 10u, next_prd(), 1, next_rob(), 0);
+            t23.set_muldiv(MD_REM, 4321u, 10u, next_prd(), 1, next_rob_h(1), 0);
             tx_queue.push(t23);
 
             push_idle(24, "MD_REUSE_DRAIN");
         }
 
-        // 6g. br_clear_fire while in MD_BUSY -> later mispred on cleared bit survives!
+        // 6g. Matching-hart br_clear_fire while in MD_BUSY -> later mispred on cleared bit survives!
         {
             INT_ExecCluster_InTx t0;
-            t0.desc = "MD_BUSY_CLEAR_DIV";
-            t0.set_muldiv(MD_DIV, 54321u, 11u, next_prd(), 1, next_rob(), 0b0100);
+            t0.desc = "MD_BUSY_CLEAR_DIV_H1";
+            t0.set_muldiv(MD_DIV, 54321u, 11u, next_prd(), 1, next_rob_h(1), 0b0100);
             tx_queue.push(t0);
 
             push_idle(4, "MD_BUSY_WAIT");
 
             INT_ExecCluster_InTx t5;
-            t5.desc               = "MD_CLEAR_BIT2_IN_BUSY";
+            t5.desc               = "MD_CLEAR_BIT2_IN_BUSY_H1";
             t5.br_resolve_valid   = 1;
+            t5.br_resolve_hart    = 1;
             t5.br_resolve_mispred = 0;
             t5.br_resolve_ckpt_id = 2;
             tx_queue.push(t5);
@@ -852,8 +910,9 @@ public:
             push_idle(3, "MD_BUSY_WAIT2");
 
             INT_ExecCluster_InTx t9;
-            t9.desc               = "MD_MISPRED_BIT2_IN_BUSY";
+            t9.desc               = "MD_MISPRED_BIT2_IN_BUSY_H1";
             t9.br_resolve_valid   = 1;
+            t9.br_resolve_hart    = 1;
             t9.br_resolve_mispred = 1;
             t9.br_resolve_ckpt_id = 2;
             tx_queue.push(t9);
@@ -864,43 +923,44 @@ public:
         // 6h. Kill on EXACT rv32m_valid cycle (cycle T+2 for MUL)
         {
             INT_ExecCluster_InTx t0;
-            t0.desc = "MD_MUL_EXACT_VALID_KILL";
-            t0.set_muldiv(MD_MUL, 55u, 66u, next_prd(), 1, next_rob(), 0b0001);
+            t0.desc = "MD_MUL_EXACT_VALID_KILL_H0";
+            t0.set_muldiv(MD_MUL, 55u, 66u, next_prd(), 1, next_rob_h(0), 0b0001);
             tx_queue.push(t0);
 
             push_idle(1, "MD_LAUNCH_WAIT");
 
-            // Cycle T+2: MUL's rv32m_valid[0] == 1! Assert flush_all on this exact cycle!
+            // Cycle T+2: MUL's rv32m_valid[0] == 1! Assert flush_hart[0] on this exact cycle!
             INT_ExecCluster_InTx t2;
-            t2.desc      = "FLUSH_ON_EXACT_MUL_VALID";
-            t2.flush_all = 1;
+            t2.desc       = "FLUSH_H0_ON_EXACT_MUL_VALID";
+            t2.flush_hart = 0b01;
             tx_queue.push(t2);
 
             push_idle(4, "MD_EXACT_KILL_DRAIN");
         }
 
         // 6i. MD_SKID selective squash bypass:
-        //   u0 (DIV, bmask=0001) launched at T+0 (SKID at T+20).
-        //   u1 (MUL, bmask=0010) launched at T+17 (SKID at T+20).
-        //   At T+20: assert br_squash_fire on ckpt_id=0 (squashes u0 ONLY!).
+        //   u0 (H0 DIV, bmask=0001) launched at T+0 (SKID at T+20).
+        //   u1 (H0 MUL, bmask=0010) launched at T+17 (SKID at T+20).
+        //   At T+20: assert br_squash_fire on H0 ckpt_id=0 (squashes u0 ONLY!).
         //   u1 MUST win CDB immediately on T+20, and BOTH u0 and u1 return to MD_IDLE at T+21!
         {
             INT_ExecCluster_InTx t0; t0.desc = "SKID_BYPASS_U0_DIV";
-            t0.set_muldiv(MD_DIV, 7777u, 13u, next_prd(), 1, next_rob(), 0b0001);
+            t0.set_muldiv(MD_DIV, 7777u, 13u, next_prd(), 1, next_rob_h(0), 0b0001);
             tx_queue.push(t0);
 
             push_idle(16, "SKID_BYPASS_WAIT");
 
             INT_ExecCluster_InTx t17; t17.desc = "SKID_BYPASS_U1_MUL";
-            t17.set_muldiv(MD_MUL, 33u, 44u, next_prd(), 1, next_rob(), 0b0010);
+            t17.set_muldiv(MD_MUL, 33u, 44u, next_prd(), 1, next_rob_h(0), 0b0010);
             tx_queue.push(t17);
 
             push_idle(2, "SKID_BYPASS_WAIT2");
 
-            // T+20: both u0 and u1 in MD_SKID; squash u0 (ckpt 0) -> u1 retires immediately!
+            // T+20: both u0 and u1 in MD_SKID; squash u0 (H0 ckpt 0) -> u1 retires immediately!
             INT_ExecCluster_InTx t20;
             t20.desc               = "SKID_SQUASH_U0_GRANT_U1";
             t20.br_resolve_valid   = 1;
+            t20.br_resolve_hart    = 0;
             t20.br_resolve_mispred = 1;
             t20.br_resolve_ckpt_id = 0;
             tx_queue.push(t20);
@@ -908,32 +968,34 @@ public:
             push_idle(4, "SKID_BYPASS_DRAIN");
         }
 
-        // 6j. MD_SKID br_clear_fire while stalled behind u0 -> later mispred on cleared bit survives!
+        // 6j. MD_SKID matching-hart br_clear_fire while stalled behind u0 -> later mispred on cleared bit survives!
         {
             INT_ExecCluster_InTx t0; t0.desc = "SKID_CLEAR_U0_DIV";
-            t0.set_muldiv(MD_DIV, 9000u, 3u, next_prd(), 1, next_rob(), 0);
+            t0.set_muldiv(MD_DIV, 9000u, 3u, next_prd(), 1, next_rob_h(0), 0);
             tx_queue.push(t0);
 
             push_idle(16, "SKID_CLEAR_WAIT");
 
             INT_ExecCluster_InTx t17; t17.desc = "SKID_CLEAR_U1_MUL";
-            t17.set_muldiv(MD_MUL, 25u, 40u, next_prd(), 1, next_rob(), 0b1000);
+            t17.set_muldiv(MD_MUL, 25u, 40u, next_prd(), 1, next_rob_h(1), 0b1000);
             tx_queue.push(t17);
 
             push_idle(2, "SKID_CLEAR_WAIT2");
 
-            // T+20: u0 wins CDB, u1 stalls in MD_SKID while br_clear_fire clears bit 3!
+            // T+20: u0 wins CDB, u1 (H1) stalls in MD_SKID while H1 br_clear_fire clears bit 3!
             INT_ExecCluster_InTx t20;
-            t20.desc               = "SKID_CLEAR_BIT3_WHILE_STALLED";
+            t20.desc               = "SKID_CLEAR_BIT3_H1_STALLED";
             t20.br_resolve_valid   = 1;
+            t20.br_resolve_hart    = 1;
             t20.br_resolve_mispred = 0;
             t20.br_resolve_ckpt_id = 3;
             tx_queue.push(t20);
 
-            // T+21: u1 now at head of CDB, mispred on bit 3 MUST NOT squash u1!
+            // T+21: u1 now at head of CDB, H1 mispred on bit 3 MUST NOT squash u1!
             INT_ExecCluster_InTx t21;
-            t21.desc               = "SKID_MISPRED_CLEARED_BIT3";
+            t21.desc               = "SKID_MISPRED_CLEARED_BIT3_H1";
             t21.br_resolve_valid   = 1;
+            t21.br_resolve_hart    = 1;
             t21.br_resolve_mispred = 1;
             t21.br_resolve_ckpt_id = 3;
             tx_queue.push(t21);
@@ -941,20 +1003,249 @@ public:
             push_idle(4, "SKID_CLEAR_DRAIN");
         }
 
-        // 6k. MD_SKID flush_all suppresses combinational wb_muldiv_valid
+        // 6k. MD_SKID flush_hart suppresses combinational wb_muldiv_valid
         {
-            INT_ExecCluster_InTx t0; t0.desc = "SKID_FLUSH_MUL";
-            t0.set_muldiv(MD_MUL, 19u, 23u, next_prd(), 1, next_rob(), 0);
+            INT_ExecCluster_InTx t0; t0.desc = "SKID_FLUSH_MUL_H1";
+            t0.set_muldiv(MD_MUL, 19u, 23u, next_prd(), 1, next_rob_h(1), 0);
             tx_queue.push(t0);
 
             push_idle(2, "SKID_FLUSH_WAIT");
 
             INT_ExecCluster_InTx t3;
-            t3.desc      = "FLUSH_ON_MD_SKID";
-            t3.flush_all = 1;
+            t3.desc       = "FLUSH_H1_ON_MD_SKID";
+            t3.flush_hart = 0b10;
             tx_queue.push(t3);
 
             push_idle(3, "SKID_FLUSH_DRAIN");
+        }
+
+        // 6l. SMT RV32M Launch-cycle cross-hart flush & mispred non-interference
+        {
+            // H0 launches while H1 is flushed AND H1 mispredicts matching bmask bit -> H0 MUST succeed!
+            INT_ExecCluster_InTx t0;
+            t0.desc               = "SMT_MD_LAUNCH_H0_SURVIVE_H1_FL_MISP";
+            t0.flush_hart         = 0b10;
+            t0.br_resolve_valid   = 1;
+            t0.br_resolve_hart    = 1;
+            t0.br_resolve_mispred = 1;
+            t0.br_resolve_ckpt_id = 2;
+            t0.set_muldiv(MD_MUL, 13u, 17u, next_prd(), 1, next_rob_h(0), 0b0100);
+            tx_queue.push(t0);
+
+            // H1 launches while H0 is flushed AND H0 mispredicts matching bmask bit -> H1 MUST succeed!
+            INT_ExecCluster_InTx t1;
+            t1.desc               = "SMT_MD_LAUNCH_H1_SURVIVE_H0_FL_MISP";
+            t1.flush_hart         = 0b01; // Also flushes u0 (H0) which is now in MD_LAUNCH!
+            t1.br_resolve_valid   = 1;
+            t1.br_resolve_hart    = 0;
+            t1.br_resolve_mispred = 1;
+            t1.br_resolve_ckpt_id = 1;
+            t1.set_muldiv(MD_MUL, 19u, 29u, next_prd(), 1, next_rob_h(1), 0b0010);
+            tx_queue.push(t1);
+
+            push_idle(6, "SMT_MD_LAUNCH_DRAIN");
+        }
+
+        // 6m. SMT RV32M MD_BUSY cross-hart kill isolation (u0=H0 DIV, u1=H1 DIV, identical bmask)
+        {
+            INT_ExecCluster_InTx t0; t0.desc = "SMT_BUSY_U0_H0_DIV";
+            t0.set_muldiv(MD_DIV, 50000u, 17u, next_prd(), 1, next_rob_h(0), 0b0100);
+            tx_queue.push(t0);
+
+            INT_ExecCluster_InTx t1; t1.desc = "SMT_BUSY_U1_H1_DIV";
+            t1.set_muldiv(MD_DIV, 60000u, 19u, next_prd(), 1, next_rob_h(1), 0b0100);
+            tx_queue.push(t1);
+
+            push_idle(4, "SMT_BUSY_WAIT");
+
+            // H0 mispredicts ckpt 2 -> kills u0 (H0) ONLY; u1 (H1) with identical bmask=0100 MUST complete!
+            INT_ExecCluster_InTx t6;
+            t6.desc               = "SMT_BUSY_MISP_H0_ONLY";
+            t6.br_resolve_valid   = 1;
+            t6.br_resolve_hart    = 0;
+            t6.br_resolve_mispred = 1;
+            t6.br_resolve_ckpt_id = 2;
+            tx_queue.push(t6);
+
+            push_idle(20, "SMT_BUSY_DRAIN1");
+
+            // Symmetric test: u0=H0 DIV, u1=H1 DIV; flush_hart=2'b10 kills u1 ONLY, u0 completes!
+            INT_ExecCluster_InTx s0; s0.desc = "SMT_BUSY_U0_H0_DIV2";
+            s0.set_muldiv(MD_REM, 88888u, 23u, next_prd(), 1, next_rob_h(0), 0);
+            tx_queue.push(s0);
+
+            INT_ExecCluster_InTx s1; s1.desc = "SMT_BUSY_U1_H1_DIV2";
+            s1.set_muldiv(MD_REM, 77777u, 29u, next_prd(), 1, next_rob_h(1), 0);
+            tx_queue.push(s1);
+
+            push_idle(5, "SMT_BUSY_WAIT2");
+
+            INT_ExecCluster_InTx s7;
+            s7.desc       = "SMT_BUSY_FLUSH_H1_ONLY";
+            s7.flush_hart = 0b10;
+            tx_queue.push(s7);
+
+            push_idle(20, "SMT_BUSY_DRAIN2");
+        }
+
+        // 6n. SMT RV32M MD_SKID cross-hart flush & mispred CDB bypass (u0=H0, u1=H1, same bmask)
+        {
+            // Case A: flush_hart=2'b01 drops u0 (H0) in MD_SKID -> u1 (H1) wins CDB immediately!
+            INT_ExecCluster_InTx t0; t0.desc = "SMT_SKID_FL_U0_H0";
+            t0.set_muldiv(MD_DIV, 4000u, 9u, next_prd(), 1, next_rob_h(0), 0b0001);
+            tx_queue.push(t0);
+
+            push_idle(16, "SMT_SKID_WAIT");
+
+            INT_ExecCluster_InTx t17; t17.desc = "SMT_SKID_FL_U1_H1";
+            t17.set_muldiv(MD_MUL, 41u, 43u, next_prd(), 1, next_rob_h(1), 0b0001);
+            tx_queue.push(t17);
+
+            push_idle(2, "SMT_SKID_WAIT2");
+
+            INT_ExecCluster_InTx t20;
+            t20.desc       = "SMT_SKID_FLUSH_H0_BYPASS_H1";
+            t20.flush_hart = 0b01;
+            tx_queue.push(t20);
+
+            push_idle(4, "SMT_SKID_DRAIN1");
+
+            // Case B: br_resolve_mispred on H0 ckpt 0 drops u0 (H0) ONLY -> u1 (H1, same bmask!) wins CDB!
+            INT_ExecCluster_InTx m0; m0.desc = "SMT_SKID_MISP_U0_H0";
+            m0.set_muldiv(MD_DIV, 5000u, 11u, next_prd(), 1, next_rob_h(0), 0b0001);
+            tx_queue.push(m0);
+
+            push_idle(16, "SMT_SKID_MWAIT");
+
+            INT_ExecCluster_InTx m17; m17.desc = "SMT_SKID_MISP_U1_H1";
+            m17.set_muldiv(MD_MUL, 53u, 59u, next_prd(), 1, next_rob_h(1), 0b0001);
+            tx_queue.push(m17);
+
+            push_idle(2, "SMT_SKID_MWAIT2");
+
+            INT_ExecCluster_InTx m20;
+            m20.desc               = "SMT_SKID_MISP_H0_BYPASS_H1";
+            m20.br_resolve_valid   = 1;
+            m20.br_resolve_hart    = 0;
+            m20.br_resolve_mispred = 1;
+            m20.br_resolve_ckpt_id = 0;
+            tx_queue.push(m20);
+
+            push_idle(4, "SMT_SKID_DRAIN2");
+
+            // Case C: flush_hart=2'b10 while u0 (H0) wins CDB and u1 (H1) is in MD_SKID -> u0 retires, u1 dropped!
+            INT_ExecCluster_InTx c0; c0.desc = "SMT_SKID_C_U0_H0";
+            c0.set_muldiv(MD_DIV, 6000u, 13u, next_prd(), 1, next_rob_h(0), 0);
+            tx_queue.push(c0);
+
+            push_idle(16, "SMT_SKID_CWAIT");
+
+            INT_ExecCluster_InTx c17; c17.desc = "SMT_SKID_C_U1_H1";
+            c17.set_muldiv(MD_MUL, 61u, 67u, next_prd(), 1, next_rob_h(1), 0);
+            tx_queue.push(c17);
+
+            push_idle(2, "SMT_SKID_CWAIT2");
+
+            INT_ExecCluster_InTx c20;
+            c20.desc       = "SMT_SKID_FLUSH_H1_GRANT_H0";
+            c20.flush_hart = 0b10;
+            tx_queue.push(c20);
+
+            push_idle(4, "SMT_SKID_DRAIN3");
+        }
+
+        // 6o. SMT Cross-Hart br_clear_fire Isolation across MD_IDLE(launch), MD_LAUNCH, MD_BUSY, MD_SKID:
+        //   Clearing ckpt bit on H0 MUST NOT clear the same ckpt bit on H1!
+        {
+            // Sub-case 1: Launch-cycle cross-hart clear (H1 launches with bmask=0001 while H0 clears ckpt 0)
+            //             Then H1 mispredicts ckpt 0 in MD_LAUNCH -> H1 MUST be killed!
+            INT_ExecCluster_InTx a0;
+            a0.desc               = "SMT_CLEAR_ISO_LAUNCH_H1";
+            a0.br_resolve_valid   = 1;
+            a0.br_resolve_hart    = 0;
+            a0.br_resolve_mispred = 0;
+            a0.br_resolve_ckpt_id = 0;
+            a0.set_muldiv(MD_DIV, 1234u, 5u, next_prd(), 1, next_rob_h(1), 0b0001);
+            tx_queue.push(a0);
+
+            INT_ExecCluster_InTx a1;
+            a1.desc               = "SMT_CLEAR_ISO_MISP_H1_IN_LAUNCH";
+            a1.br_resolve_valid   = 1;
+            a1.br_resolve_hart    = 1;
+            a1.br_resolve_mispred = 1;
+            a1.br_resolve_ckpt_id = 0;
+            tx_queue.push(a1);
+
+            push_idle(4, "SMT_CLEAR_ISO_DRAIN1");
+
+            // Sub-case 2: MD_LAUNCH + MD_BUSY cross-hart clear (H0 launches with bmask=0010, H1 clears ckpt 1
+            //             in MD_LAUNCH and again in MD_BUSY, then H0 mispredicts ckpt 1 -> H0 MUST be killed!)
+            INT_ExecCluster_InTx b0;
+            b0.desc = "SMT_CLEAR_ISO_BUSY_H0";
+            b0.set_muldiv(MD_DIV, 9876u, 7u, next_prd(), 1, next_rob_h(0), 0b0010);
+            tx_queue.push(b0);
+
+            INT_ExecCluster_InTx b1;
+            b1.desc               = "SMT_CLEAR_ISO_H1_CLR_IN_LAUNCH";
+            b1.br_resolve_valid   = 1;
+            b1.br_resolve_hart    = 1;
+            b1.br_resolve_mispred = 0;
+            b1.br_resolve_ckpt_id = 1;
+            tx_queue.push(b1);
+
+            push_idle(2, "SMT_CLEAR_ISO_WAIT");
+
+            INT_ExecCluster_InTx b4;
+            b4.desc               = "SMT_CLEAR_ISO_H1_CLR_IN_BUSY";
+            b4.br_resolve_valid   = 1;
+            b4.br_resolve_hart    = 1;
+            b4.br_resolve_mispred = 0;
+            b4.br_resolve_ckpt_id = 1;
+            tx_queue.push(b4);
+
+            push_idle(2, "SMT_CLEAR_ISO_WAIT2");
+
+            INT_ExecCluster_InTx b7;
+            b7.desc               = "SMT_CLEAR_ISO_H0_MISP_KILLS_H0";
+            b7.br_resolve_valid   = 1;
+            b7.br_resolve_hart    = 0;
+            b7.br_resolve_mispred = 1;
+            b7.br_resolve_ckpt_id = 1;
+            tx_queue.push(b7);
+
+            push_idle(18, "SMT_CLEAR_ISO_DRAIN2");
+
+            // Sub-case 3: MD_SKID cross-hart clear (u0=H0 wins CDB at T+20 while u1=H1 bmask=1000 stalls
+            //             in MD_SKID and H0 clears ckpt 3; at T+21 H1 mispredicts ckpt 3 -> u1 MUST be squashed!)
+            INT_ExecCluster_InTx c0; c0.desc = "SMT_SKID_CLR_ISO_U0_H0";
+            c0.set_muldiv(MD_DIV, 3333u, 11u, next_prd(), 1, next_rob_h(0), 0);
+            tx_queue.push(c0);
+
+            push_idle(16, "SMT_SKID_CLR_ISO_W1");
+
+            INT_ExecCluster_InTx c17; c17.desc = "SMT_SKID_CLR_ISO_U1_H1";
+            c17.set_muldiv(MD_MUL, 71u, 73u, next_prd(), 1, next_rob_h(1), 0b1000);
+            tx_queue.push(c17);
+
+            push_idle(2, "SMT_SKID_CLR_ISO_W2");
+
+            INT_ExecCluster_InTx c20;
+            c20.desc               = "SMT_SKID_CLR_H0_NOT_H1";
+            c20.br_resolve_valid   = 1;
+            c20.br_resolve_hart    = 0;
+            c20.br_resolve_mispred = 0;
+            c20.br_resolve_ckpt_id = 3;
+            tx_queue.push(c20);
+
+            INT_ExecCluster_InTx c21;
+            c21.desc               = "SMT_SKID_MISP_H1_KILLS_U1";
+            c21.br_resolve_valid   = 1;
+            c21.br_resolve_hart    = 1;
+            c21.br_resolve_mispred = 1;
+            c21.br_resolve_ckpt_id = 3;
+            tx_queue.push(c21);
+
+            push_idle(4, "SMT_SKID_CLR_ISO_DRAIN3");
         }
 
         // --------------------------------------------------------------------
@@ -979,20 +1270,22 @@ public:
                 continue;
             }
 
-            // Occasional flush_all (~3% chance)
-            if (rng.chance(3)) {
-                tx.flush_all = 1;
-                tx.desc      = "RAND_FLUSH";
+            // Occasional per-hart flush (~6% chance: H0 only, H1 only, or both)
+            if (rng.chance(6)) {
+                tx.flush_hart = static_cast<uint8_t>(rng.range_u32(1, 3));
+                tx.desc       = "RAND_FLUSH_HART";
             }
 
-            // Occasional br_resolve (~20% chance: ~half mispred squash, ~half clear bit)
-            if (rng.chance(20)) {
+            // Occasional br_resolve (~22% chance: random hart, ~half mispred squash, ~half clear bit)
+            if (rng.chance(22)) {
                 tx.br_resolve_valid   = 1;
+                tx.br_resolve_hart    = static_cast<uint8_t>(rng.range_u32(0, 1));
                 tx.br_resolve_mispred = rng.chance(45) ? 1 : 0;
                 tx.br_resolve_ckpt_id = static_cast<uint8_t>(rng.range_u32(0, 3));
             } else if (rng.chance(5)) {
                 // GIGO: mispred=1 with br_resolve_valid=0
                 tx.br_resolve_valid   = 0;
+                tx.br_resolve_hart    = static_cast<uint8_t>(rng.range_u32(0, 1));
                 tx.br_resolve_mispred = 1;
                 tx.br_resolve_ckpt_id = static_cast<uint8_t>(rng.range_u32(0, 3));
             }
@@ -1071,8 +1364,9 @@ public:
         tx.seq_id = (!tx.reset && tx.has_activity()) ? next_seq_id++ : 0;
 
         dut->reset              = tx.reset & 1u;
-        dut->flush_all          = tx.flush_all & 1u;
+        dut->flush_hart         = tx.flush_hart & 0x3u;
         dut->br_resolve_valid   = tx.br_resolve_valid & 1u;
+        dut->br_resolve_hart    = tx.br_resolve_hart & 1u;
         dut->br_resolve_mispred = tx.br_resolve_mispred & 1u;
         dut->br_resolve_ckpt_id = tx.br_resolve_ckpt_id & 0x3u;
 
@@ -1117,8 +1411,9 @@ public:
         INT_ExecCluster_InTx tx;
         tx.cycle              = cycle;
         tx.reset              = dut->reset & 1u;
-        tx.flush_all          = dut->flush_all & 1u;
+        tx.flush_hart         = dut->flush_hart & 0x3u;
         tx.br_resolve_valid   = dut->br_resolve_valid & 1u;
+        tx.br_resolve_hart    = dut->br_resolve_hart & 1u;
         tx.br_resolve_mispred = dut->br_resolve_mispred & 1u;
         tx.br_resolve_ckpt_id = dut->br_resolve_ckpt_id & 0x3u;
 
@@ -1210,6 +1505,7 @@ public:
         uint8_t  rd_we        = 0;
         uint8_t  rob_idx      = 0;
         uint8_t  bmask        = 0;
+        uint8_t  xhart_clr_m  = 0;  // Tracks bmask bits that saw a sibling-hart br_clear_fire
         bool     killed       = false;
         int      busy_rem     = 0;  // Remaining cycles in MD_BUSY until rv32m_valid==1
         uint32_t result       = 0;
@@ -1280,8 +1576,20 @@ public:
         cov.define("rv32m_fsm/md_skid_killed", 1);
         cov.define("rv32m_fsm/md_skid_bypass_grant", 1);
         cov.define("rv32m_fsm/bmask_clear_survived", 1);
-        cov.define("ctrl/flush_all_active", 1);
+        cov.define("ctrl/flush_hart0_only", 1);
+        cov.define("ctrl/flush_hart1_only", 1);
+        cov.define("ctrl/flush_both_harts", 1);
         cov.define("ctrl/mid_flight_reset", 1);
+        cov.define("smt/br_resolve_hart0", 1);
+        cov.define("smt/br_resolve_hart1", 1);
+        cov.define("smt/alu_h0_flush_h1_survives", 1);
+        cov.define("smt/alu_h1_flush_h0_survives", 1);
+        cov.define("smt/alu_br_misp_cross_hart_survives", 1);
+        cov.define("smt/md_launch_cross_hart_flush_survives", 1);
+        cov.define("smt/md_launch_cross_hart_misp_survives", 1);
+        cov.define("smt/md_busy_cross_hart_kill_isolation", 1);
+        cov.define("smt/md_skid_cross_hart_flush_bypass", 1);
+        cov.define("smt/md_bmask_cross_hart_clear_isolated", 1);
     }
 
     void reset_model() {
@@ -1423,17 +1731,22 @@ public:
             // 4. Check combinational 2->1 RV32M CDB Arbiter outputs (MD_SKID)
             //    Note: during synchronous reset=1 cycle, combinational CDB may still reflect pre-reset state
             //    if not gated by reset; skip combinational CDB check only when in.reset==1.
-            int skid_requesters = 0;
-            int skid_squashed   = 0;
-            int grant_u         = -1;
+            int skid_requesters   = 0;
+            int skid_squashed     = 0;
+            int skid_dropped_hart = -1;
+            int grant_u           = -1;
             if (!in.reset) {
                 for (int u = 0; u < NUM_MULDIV_UNITS; ++u) {
                     const auto& mu = md[static_cast<size_t>(u)];
                     if (mu.state == MdState::MD_SKID) {
-                        bool u_squashed = br_squash_fire && ((mu.bmask & ckpt_bit) != 0);
-                        bool u_drop     = (in.flush_all != 0) || u_squashed || mu.killed;
+                        uint8_t u_hart     = rob_hart(mu.rob_idx);
+                        bool u_flushed     = ((in.flush_hart >> u_hart) & 1u) != 0;
+                        bool u_br_squashed = br_squash_fire && (u_hart == in.br_resolve_hart) &&
+                                             ((mu.bmask & ckpt_bit) != 0);
+                        bool u_drop        = u_flushed || u_br_squashed || mu.killed;
                         if (u_drop) {
                             skid_squashed++;
+                            if (u_flushed || u_br_squashed) skid_dropped_hart = static_cast<int>(u_hart);
                             cov.hit("rv32m_fsm/md_skid_killed");
                         } else {
                             skid_requesters++;
@@ -1442,7 +1755,13 @@ public:
                     }
                 }
                 if (skid_requesters >= 2) cov.hit("rv32m_corner/cdb_contention_arb");
-                if (skid_squashed >= 1 && grant_u >= 0) cov.hit("rv32m_fsm/md_skid_bypass_grant");
+                if (skid_squashed >= 1 && grant_u >= 0) {
+                    cov.hit("rv32m_fsm/md_skid_bypass_grant");
+                    if (skid_dropped_hart >= 0 &&
+                        static_cast<int>(rob_hart(md[static_cast<size_t>(grant_u)].rob_idx)) != skid_dropped_hart) {
+                        cov.hit("smt/md_skid_cross_hart_flush_bypass");
+                    }
+                }
 
                 uint8_t exp_md_v = (grant_u >= 0) ? 1u : 0u;
                 if (out.wb_muldiv_valid != exp_md_v) {
@@ -1531,10 +1850,15 @@ public:
             return res;
         }
 
-        if (in.flush_all) {
-            cov.hit("ctrl/flush_all_active");
-            notes.push_back("FLUSH");
+        if (in.flush_hart != 0) {
+            if (in.flush_hart == 0b01)      cov.hit("ctrl/flush_hart0_only");
+            else if (in.flush_hart == 0b10) cov.hit("ctrl/flush_hart1_only");
+            else if (in.flush_hart == 0b11) cov.hit("ctrl/flush_both_harts");
+            notes.push_back("FLUSH_H(" + fmt_bin(in.flush_hart, 2) + ")");
             res.had_event = true;
+        }
+        if (in.br_resolve_valid) {
+            cov.hit(in.br_resolve_hart ? "smt/br_resolve_hart1" : "smt/br_resolve_hart0");
         }
 
         // B1. Next-cycle EX->WB ALU & Branch Pipeline Registers
@@ -1546,100 +1870,131 @@ public:
         exp_wb_br_mispred   = 0;
         exp_wb_br_exc_valid = 0;
 
-        std::array<bool, NUM_ALU_LANES> lane_squashed{};
+        std::array<bool, NUM_ALU_LANES>    lane_squashed{};
+        std::array<bool, NUM_ALU_LANES>    lane_flushed{};
+        std::array<uint8_t, NUM_ALU_LANES> lane_hart{};
         for (int p = 0; p < NUM_ALU_LANES; ++p) {
-            uint8_t bm = get_lane_bmask(in.alu_bmask, p);
-            lane_squashed[static_cast<size_t>(p)] = br_squash_fire && ((bm & ckpt_bit) != 0);
+            uint8_t h   = rob_hart(get_lane_rob(in.alu_rob_idx, p));
+            uint8_t bm  = get_lane_bmask(in.alu_bmask, p);
+            bool fl     = ((in.flush_hart >> h) & 1u) != 0;
+            bool br_sq  = br_squash_fire && (h == in.br_resolve_hart) && ((bm & ckpt_bit) != 0);
+            lane_hart[static_cast<size_t>(p)]     = h;
+            lane_flushed[static_cast<size_t>(p)]  = fl;
+            lane_squashed[static_cast<size_t>(p)] = fl || br_sq;
         }
 
-        if (!in.flush_all) {
-            for (int p = 0; p < NUM_ALU_LANES; ++p) {
-                bool valid_in = ((in.alu_valid >> p) & 1u) != 0;
-                bool is_md_p2 = (p == MULDIV_LANE) && (in.muldiv_launch != 0);
-                if (valid_in && !is_md_p2 && lane_squashed[static_cast<size_t>(p)]) {
+        bool h0_flushed_alu = false, h1_flushed_alu = false;
+        bool h0_fired_alu   = false, h1_fired_alu   = false;
+        for (int p = 0; p < NUM_ALU_LANES; ++p) {
+            bool valid_in = ((in.alu_valid >> p) & 1u) != 0;
+            bool is_md_p2 = (p == MULDIV_LANE) && (in.muldiv_launch != 0);
+            uint8_t h     = lane_hart[static_cast<size_t>(p)];
+            uint8_t bm    = get_lane_bmask(in.alu_bmask, p);
+            if (valid_in && !is_md_p2) {
+                if (lane_squashed[static_cast<size_t>(p)]) {
                     cov.hit("alu_lane/squashed_lane" + std::to_string(p));
-                }
-                bool fire = valid_in && !lane_squashed[static_cast<size_t>(p)] && !is_md_p2;
-                if (fire) {
-                    exp_wb_alu_valid |= static_cast<uint8_t>(1u << p);
-                    uint8_t op = get_lane_op(in.alu_op, p);
-                    uint32_t a = in.alu_a[static_cast<size_t>(p)];
-                    uint32_t b = in.alu_b[static_cast<size_t>(p)];
-                    uint32_t alu_res = golden_alu(op, a, b);
-
-                    cov.hit(std::string("alu_op/") + alu_op_name(op));
-                    cov.hit("alu_lane/fire_lane" + std::to_string(p));
-
-                    exp_wb_alu_data[static_cast<size_t>(p)]  = alu_res;
-                    exp_wb_alu_prd[static_cast<size_t>(p)]   = get_lane_prd(in.alu_prd, p);
-                    exp_wb_alu_rd_we[static_cast<size_t>(p)] = (in.alu_rd_we >> p) & 1u;
-                    exp_wb_alu_rob[static_cast<size_t>(p)]   = get_lane_rob(in.alu_rob_idx, p);
-
-                    // Port 3 Branch & Jump Resolution
-                    if (p == BRANCH_LANE && in.br_en) {
-                        bool zero        = (a == b);
-                        bool lt_signed   = (static_cast<int32_t>(a) < static_cast<int32_t>(b));
-                        bool lt_unsigned = (a < b);
-
-                        bool cond_taken = false;
-                        switch (in.br_funct3 & 0x7u) {
-                            case BR_BEQ:  cond_taken = zero;         break;
-                            case BR_BNE:  cond_taken = !zero;        break;
-                            case BR_BLT:  cond_taken = lt_signed;    break;
-                            case BR_BGE:  cond_taken = !lt_signed;   break;
-                            case BR_BLTU: cond_taken = lt_unsigned;  break;
-                            case BR_BGEU: cond_taken = !lt_unsigned; break;
-                            default:      cond_taken = false;        break;
-                        }
-
-                        bool is_jump      = (in.br_is_jal != 0) || (in.br_is_jalr != 0);
-                        bool actual_taken = is_jump || cond_taken;
-                        uint32_t raw_tgt  = (in.br_is_jalr != 0) ? ((a + in.br_imm) & ~1u)
-                                                                 : (in.br_pc + in.br_imm);
-                        uint32_t act_tgt  = actual_taken ? raw_tgt : (in.br_pc + 4u);
-                        bool misaligned   = actual_taken && ((raw_tgt & 0x3u) != 0u);
-                        bool mispred      = misaligned ? false
-                                                       : ((actual_taken != (in.br_pred_taken != 0)) ||
-                                                          (actual_taken && (act_tgt != in.br_pred_target)));
-
-                        exp_wb_br_valid     = 1;
-                        exp_wb_br_taken     = actual_taken ? 1 : 0;
-                        exp_wb_br_mispred   = mispred ? 1 : 0;
-                        exp_wb_br_target    = act_tgt;
-                        exp_wb_br_pc        = in.br_pc;
-                        exp_wb_br_ckpt_id   = in.br_ckpt_id & 0x3u;
-                        exp_wb_br_exc_valid = misaligned ? 1 : 0;
-                        exp_wb_br_exc_tval  = raw_tgt;
-
-                        if (is_jump) {
-                            exp_wb_alu_data[BRANCH_LANE] = in.br_pc + 4u;
-                            if (in.br_is_jal)  cov.hit("br/JAL");
-                            if (in.br_is_jalr) cov.hit("br/JALR");
-                        } else {
-                            const char* bn = br_f3_name(in.br_funct3);
-                            if (std::string(bn) == "INV_BR") {
-                                cov.hit("br/INV_BR");
-                            } else {
-                                cov.hit(std::string("br/") + bn + (actual_taken ? "_taken" : "_not_taken"));
-                            }
-                        }
-                        if (misaligned) cov.hit("br/exc_misaligned_taken");
-                        else if (!actual_taken && ((raw_tgt & 0x3u) != 0u)) cov.hit("br/misaligned_not_taken_no_exc");
-                        cov.hit(mispred ? "br/mispred_miss" : "br/mispred_hit");
+                    if (lane_flushed[static_cast<size_t>(p)]) {
+                        if (h == 0) h0_flushed_alu = true;
+                        else        h1_flushed_alu = true;
+                    }
+                } else {
+                    if (h == 0) h0_fired_alu = true;
+                    else        h1_fired_alu = true;
+                    if (br_squash_fire && (h != in.br_resolve_hart) && ((bm & ckpt_bit) != 0)) {
+                        cov.hit("smt/alu_br_misp_cross_hart_survives");
                     }
                 }
             }
+            bool fire = valid_in && !lane_squashed[static_cast<size_t>(p)] && !is_md_p2;
+            if (fire) {
+                exp_wb_alu_valid |= static_cast<uint8_t>(1u << p);
+                uint8_t op = get_lane_op(in.alu_op, p);
+                uint32_t a = in.alu_a[static_cast<size_t>(p)];
+                uint32_t b = in.alu_b[static_cast<size_t>(p)];
+                uint32_t alu_res = golden_alu(op, a, b);
+
+                cov.hit(std::string("alu_op/") + alu_op_name(op));
+                cov.hit("alu_lane/fire_lane" + std::to_string(p));
+
+                exp_wb_alu_data[static_cast<size_t>(p)]  = alu_res;
+                exp_wb_alu_prd[static_cast<size_t>(p)]   = get_lane_prd(in.alu_prd, p);
+                exp_wb_alu_rd_we[static_cast<size_t>(p)] = (in.alu_rd_we >> p) & 1u;
+                exp_wb_alu_rob[static_cast<size_t>(p)]   = get_lane_rob(in.alu_rob_idx, p);
+
+                // Port 3 Branch & Jump Resolution
+                if (p == BRANCH_LANE && in.br_en) {
+                    bool zero        = (a == b);
+                    bool lt_signed   = (static_cast<int32_t>(a) < static_cast<int32_t>(b));
+                    bool lt_unsigned = (a < b);
+
+                    bool cond_taken = false;
+                    switch (in.br_funct3 & 0x7u) {
+                        case BR_BEQ:  cond_taken = zero;         break;
+                        case BR_BNE:  cond_taken = !zero;        break;
+                        case BR_BLT:  cond_taken = lt_signed;    break;
+                        case BR_BGE:  cond_taken = !lt_signed;   break;
+                        case BR_BLTU: cond_taken = lt_unsigned;  break;
+                        case BR_BGEU: cond_taken = !lt_unsigned; break;
+                        default:      cond_taken = false;        break;
+                    }
+
+                    bool is_jump      = (in.br_is_jal != 0) || (in.br_is_jalr != 0);
+                    bool actual_taken = is_jump || cond_taken;
+                    uint32_t raw_tgt  = (in.br_is_jalr != 0) ? ((a + in.br_imm) & ~1u)
+                                                             : (in.br_pc + in.br_imm);
+                    uint32_t act_tgt  = actual_taken ? raw_tgt : (in.br_pc + 4u);
+                    bool misaligned   = actual_taken && ((raw_tgt & 0x3u) != 0u);
+                    bool mispred      = misaligned ? false
+                                                   : ((actual_taken != (in.br_pred_taken != 0)) ||
+                                                      (actual_taken && (act_tgt != in.br_pred_target)));
+
+                    exp_wb_br_valid     = 1;
+                    exp_wb_br_taken     = actual_taken ? 1 : 0;
+                    exp_wb_br_mispred   = mispred ? 1 : 0;
+                    exp_wb_br_target    = act_tgt;
+                    exp_wb_br_pc        = in.br_pc;
+                    exp_wb_br_ckpt_id   = in.br_ckpt_id & 0x3u;
+                    exp_wb_br_exc_valid = misaligned ? 1 : 0;
+                    exp_wb_br_exc_tval  = raw_tgt;
+
+                    if (is_jump) {
+                        exp_wb_alu_data[BRANCH_LANE] = in.br_pc + 4u;
+                        if (in.br_is_jal)  cov.hit("br/JAL");
+                        if (in.br_is_jalr) cov.hit("br/JALR");
+                    } else {
+                        const char* bn = br_f3_name(in.br_funct3);
+                        if (std::string(bn) == "INV_BR") {
+                            cov.hit("br/INV_BR");
+                        } else {
+                            cov.hit(std::string("br/") + bn + (actual_taken ? "_taken" : "_not_taken"));
+                        }
+                    }
+                    if (misaligned) cov.hit("br/exc_misaligned_taken");
+                    else if (!actual_taken && ((raw_tgt & 0x3u) != 0u)) cov.hit("br/misaligned_not_taken_no_exc");
+                    cov.hit(mispred ? "br/mispred_miss" : "br/mispred_hit");
+                }
+            }
         }
+        if (in.flush_hart == 0b01 && h0_flushed_alu && h1_fired_alu) cov.hit("smt/alu_h0_flush_h1_survives");
+        if (in.flush_hart == 0b10 && h1_flushed_alu && h0_fired_alu) cov.hit("smt/alu_h1_flush_h0_survives");
 
         // B2. Next-cycle 2x RV32M OoO Shim FSM Transitions
         // Determine Port 2 launch allocation (lowest-indexed MD_IDLE unit wins)
         bool md_launch_req = (((in.alu_valid >> MULDIV_LANE) & 1u) != 0) && (in.muldiv_launch != 0);
-        bool md_launch_ok  = md_launch_req && !lane_squashed[MULDIV_LANE] && !in.flush_all;
-        if (md_launch_req && (lane_squashed[MULDIV_LANE] || in.flush_all)) {
+        bool md_launch_ok  = md_launch_req && !lane_squashed[MULDIV_LANE];
+        if (md_launch_req && lane_squashed[MULDIV_LANE]) {
             cov.hit("rv32m_fsm/launch_squashed");
         }
         int launch_u = -1;
         if (md_launch_ok) {
+            uint8_t lh  = lane_hart[MULDIV_LANE];
+            uint8_t lbm = get_lane_bmask(in.alu_bmask, MULDIV_LANE);
+            if (((in.flush_hart >> (1u - lh)) & 1u) != 0) {
+                cov.hit("smt/md_launch_cross_hart_flush_survives");
+            }
+            if (br_squash_fire && (lh != in.br_resolve_hart) && ((lbm & ckpt_bit) != 0)) {
+                cov.hit("smt/md_launch_cross_hart_misp_survives");
+            }
             for (int u = 0; u < NUM_MULDIV_UNITS; ++u) {
                 if (md[static_cast<size_t>(u)].state == MdState::MD_IDLE) {
                     launch_u = u;
@@ -1658,26 +2013,54 @@ public:
         for (int u = 0; u < NUM_MULDIV_UNITS; ++u) {
             const auto& mu = md[static_cast<size_t>(u)];
             if (mu.state == MdState::MD_SKID) {
-                bool u_squashed = br_squash_fire && ((mu.bmask & ckpt_bit) != 0);
-                if (!in.flush_all && !u_squashed && !mu.killed) {
+                uint8_t u_hart     = rob_hart(mu.rob_idx);
+                bool u_flushed     = ((in.flush_hart >> u_hart) & 1u) != 0;
+                bool u_br_squashed = br_squash_fire && (u_hart == in.br_resolve_hart) &&
+                                     ((mu.bmask & ckpt_bit) != 0);
+                if (!u_flushed && !u_br_squashed && !mu.killed) {
                     skid_grant_u = u;
                     break;
                 }
             }
         }
 
+        // Snapshot pre-step unit states for cross-hart MD_BUSY kill-isolation coverage
+        std::array<MdState, NUM_MULDIV_UNITS> pre_state{};
+        std::array<uint8_t, NUM_MULDIV_UNITS> pre_hart{};
+        std::array<bool, NUM_MULDIV_UNITS>    pre_kill{};
         for (int u = 0; u < NUM_MULDIV_UNITS; ++u) {
-            auto& mu = md[static_cast<size_t>(u)];
-            bool u_squashed = br_squash_fire && ((mu.bmask & ckpt_bit) != 0);
-            bool u_kill_now = (in.flush_all != 0) || u_squashed;
+            const auto& mu = md[static_cast<size_t>(u)];
+            pre_state[static_cast<size_t>(u)] = mu.state;
+            uint8_t h = rob_hart(mu.rob_idx);
+            pre_hart[static_cast<size_t>(u)]  = h;
+            bool fl   = ((in.flush_hart >> h) & 1u) != 0;
+            bool bsq  = br_squash_fire && (h == in.br_resolve_hart) && ((mu.bmask & ckpt_bit) != 0);
+            pre_kill[static_cast<size_t>(u)]  = fl || bsq || mu.killed;
+        }
+
+        for (int u = 0; u < NUM_MULDIV_UNITS; ++u) {
+            auto& mu           = md[static_cast<size_t>(u)];
+            uint8_t u_hart     = rob_hart(mu.rob_idx);
+            bool u_flushed     = ((in.flush_hart >> u_hart) & 1u) != 0;
+            bool u_br_squashed = br_squash_fire && (u_hart == in.br_resolve_hart) &&
+                                 ((mu.bmask & ckpt_bit) != 0);
+            bool u_kill_now    = u_flushed || u_br_squashed;
+            bool u_clear_now   = br_clear_fire && (u_hart == in.br_resolve_hart);
 
             switch (mu.state) {
                 case MdState::MD_IDLE: {
                     if (u == launch_u) {
-                        uint8_t bm = get_lane_bmask(in.alu_bmask, MULDIV_LANE);
+                        uint8_t l_rob  = get_lane_rob(in.alu_rob_idx, MULDIV_LANE);
+                        uint8_t l_hart = rob_hart(l_rob);
+                        uint8_t bm     = get_lane_bmask(in.alu_bmask, MULDIV_LANE);
+                        uint8_t xcm    = 0;
                         if (br_clear_fire && ((bm & ckpt_bit) != 0)) {
-                            bm &= static_cast<uint8_t>(~ckpt_bit);
-                            cov.hit("rv32m_fsm/bmask_clear_survived");
+                            if (l_hart == in.br_resolve_hart) {
+                                bm &= static_cast<uint8_t>(~ckpt_bit);
+                                cov.hit("rv32m_fsm/bmask_clear_survived");
+                            } else {
+                                xcm |= ckpt_bit;
+                            }
                         }
                         mu.state        = MdState::MD_LAUNCH;
                         mu.seq_id       = in.seq_id;
@@ -1687,8 +2070,9 @@ public:
                         mu.rs2          = in.alu_b[MULDIV_LANE];
                         mu.prd          = get_lane_prd(in.alu_prd, MULDIV_LANE);
                         mu.rd_we        = (in.alu_rd_we >> MULDIV_LANE) & 1u;
-                        mu.rob_idx      = get_lane_rob(in.alu_rob_idx, MULDIV_LANE);
+                        mu.rob_idx      = l_rob;
                         mu.bmask        = bm;
+                        mu.xhart_clr_m  = xcm;
                         mu.killed       = false;
                         mu.result       = golden_rv32m(mu.funct3, mu.rs1, mu.rs2);
                         // Latency in MD_BUSY cycles until rv32m_valid==1:
@@ -1703,22 +2087,31 @@ public:
                         if (is_div && mu.rs1 == 0x80000000u && mu.rs2 == 0xFFFFFFFFu) {
                             cov.hit("rv32m_corner/int_min_div_neg1");
                         }
-                        notes.push_back("MD_LAUNCH u" + std::to_string(u) + "=" + md_f3_name(mu.funct3));
+                        notes.push_back("MD_LAUNCH u" + std::to_string(u) + "(H" + std::to_string(l_hart) +
+                                        ")=" + md_f3_name(mu.funct3));
                         res.had_event = true;
                     }
                     break;
                 }
                 case MdState::MD_LAUNCH: {
                     if (u_kill_now || mu.killed) {
-                        mu.state  = MdState::MD_IDLE;
-                        mu.killed = false;
+                        if (u_br_squashed && ((mu.xhart_clr_m & ckpt_bit) != 0)) {
+                            cov.hit("smt/md_bmask_cross_hart_clear_isolated");
+                        }
+                        mu.state       = MdState::MD_IDLE;
+                        mu.killed      = false;
+                        mu.xhart_clr_m = 0;
                         cov.hit("rv32m_fsm/md_launch_killed");
                         notes.push_back("MD_KILL_L u" + std::to_string(u));
                         res.had_event = true;
                     } else {
                         if (br_clear_fire && ((mu.bmask & ckpt_bit) != 0)) {
-                            mu.bmask &= static_cast<uint8_t>(~ckpt_bit);
-                            cov.hit("rv32m_fsm/bmask_clear_survived");
+                            if (u_clear_now) {
+                                mu.bmask &= static_cast<uint8_t>(~ckpt_bit);
+                                cov.hit("rv32m_fsm/bmask_clear_survived");
+                            } else {
+                                mu.xhart_clr_m |= ckpt_bit;
+                            }
                         }
                         mu.state = MdState::MD_BUSY;
                     }
@@ -1728,18 +2121,32 @@ public:
                     bool will_kill = mu.killed || u_kill_now;
                     if (u_kill_now && !mu.killed) {
                         cov.hit("rv32m_fsm/md_busy_killed");
+                        if (u_br_squashed && ((mu.xhart_clr_m & ckpt_bit) != 0)) {
+                            cov.hit("smt/md_bmask_cross_hart_clear_isolated");
+                        }
+                        int sib = 1 - u;
+                        if (pre_state[static_cast<size_t>(sib)] != MdState::MD_IDLE &&
+                            pre_hart[static_cast<size_t>(sib)] != u_hart &&
+                            !pre_kill[static_cast<size_t>(sib)]) {
+                            cov.hit("smt/md_busy_cross_hart_kill_isolation");
+                        }
                         notes.push_back("MD_KILL_B u" + std::to_string(u));
                         res.had_event = true;
                     }
                     if (br_clear_fire && ((mu.bmask & ckpt_bit) != 0)) {
-                        mu.bmask &= static_cast<uint8_t>(~ckpt_bit);
-                        cov.hit("rv32m_fsm/bmask_clear_survived");
+                        if (u_clear_now) {
+                            mu.bmask &= static_cast<uint8_t>(~ckpt_bit);
+                            cov.hit("rv32m_fsm/bmask_clear_survived");
+                        } else {
+                            mu.xhart_clr_m |= ckpt_bit;
+                        }
                     }
                     if (mu.busy_rem <= 1) {
                         // rv32m_valid[u] == 1 on this cycle!
                         if (will_kill) {
-                            mu.state  = MdState::MD_IDLE;
-                            mu.killed = false;
+                            mu.state       = MdState::MD_IDLE;
+                            mu.killed      = false;
+                            mu.xhart_clr_m = 0;
                             notes.push_back("MD_DROP u" + std::to_string(u));
                             res.had_event = true;
                         } else {
@@ -1753,11 +2160,19 @@ public:
                 }
                 case MdState::MD_SKID: {
                     if (u == skid_grant_u || u_kill_now || mu.killed) {
-                        mu.state  = MdState::MD_IDLE;
-                        mu.killed = false;
+                        if (u_br_squashed && ((mu.xhart_clr_m & ckpt_bit) != 0)) {
+                            cov.hit("smt/md_bmask_cross_hart_clear_isolated");
+                        }
+                        mu.state       = MdState::MD_IDLE;
+                        mu.killed      = false;
+                        mu.xhart_clr_m = 0;
                     } else if (br_clear_fire && ((mu.bmask & ckpt_bit) != 0)) {
-                        mu.bmask &= static_cast<uint8_t>(~ckpt_bit);
-                        cov.hit("rv32m_fsm/bmask_clear_survived");
+                        if (u_clear_now) {
+                            mu.bmask &= static_cast<uint8_t>(~ckpt_bit);
+                            cov.hit("rv32m_fsm/bmask_clear_survived");
+                        } else {
+                            mu.xhart_clr_m |= ckpt_bit;
+                        }
                     }
                     break;
                 }
@@ -1799,6 +2214,8 @@ std::string format_trace_cols(const INT_ExecCluster_InTx& in,
     std::ostringstream oss;
     // SeqID: 10 chars
     oss << dv::fmt_seq_id(in.seq_id, in.reset != 0) << "|";
+    // FH: " 00 " (4 chars)
+    oss << " " << fmt_bin(in.flush_hart, 2) << " |";
     // ALUV: " 1111 " (6 chars)
     oss << " " << fmt_bin(in.alu_valid, NUM_ALU_LANES) << " |";
     // BR: " JALR " (6 chars)
@@ -1858,10 +2275,10 @@ int main(int argc, char** argv) {
     dv::CycleTraceLogger       log;
 
     const std::string hdr =
-        "   Cycle    |  SeqID   | ALUV |  BR  | MDFree |  MD_In |WB_ALU|WB_BR|   WB_MD    | Event & Verdict";
+        "   Cycle    |  SeqID   | FH | ALUV |  BR  | MDFree |  MD_In |WB_ALU|WB_BR|   WB_MD    | Event & Verdict";
     const std::string sep =
-        "------------+----------+------+------+--------+--------+------+-----+------------+-----------------------------------------";
-    if (!log.open(opt.trace_file_path, "INT_ExecCluster", opt.seed, hdr, sep, 123, 10)) {
+        "------------+----------+----+------+------+--------+--------+------+-----+------------+-----------------------------------------";
+    if (!log.open(opt.trace_file_path, "INT_ExecCluster", opt.seed, hdr, sep, 128, 10)) {
         std::cerr << "[ERROR] Unable to open trace file: " << opt.trace_file_path << "\n";
         return 1;
     }

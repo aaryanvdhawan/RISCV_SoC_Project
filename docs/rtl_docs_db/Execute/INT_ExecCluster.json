@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Execute",
   "source_file": "rtl/Execute/INT_ExecCluster.sv",
-  "file_sha256": "14882742653fe12d0f710cfc36b9ee8abca2cbf3883327e52509eccab8070d79",
-  "module_sha256": "86450c7d5a8cfe8432b845cc19edffee072c4e6db4bcf999c4f3f90a7177e8bf",
-  "last_updated": "2026-12-21 19:03 UTC",
+  "file_sha256": "089b38dadf51a4cc9317b02d482b7285b3a49fddd5a8c961b5db26ff3450c997",
+  "module_sha256": "62f2174bfe7530aa566bc59f9fc31dffe545034f812159edff0386a0ea79460d",
+  "last_updated": "2026-12-23 03:09 UTC",
   "overview": "Integer Execution Cluster (Stage 8 EX -> Stage 9 WB) combining 4x general single-cycle `ALU` lanes (`ALU0..ALU3`, with Lane 2 sharing issue bandwidth with RV32M launches and Lane 3 resolving branches/jumps) and 2x concurrent multi-cycle `RV32M` multiply/divide leaf macros behind independent OoO shims (`MD_IDLE -> MD_LAUNCH -> MD_BUSY -> MD_SKID`) and a 2->1 fixed-priority RV32M CDB arbiter.",
   "hierarchy": {
     "instantiated_by": [
@@ -52,11 +52,11 @@
       "description": "Synchronous active-high reset"
     },
     {
-      "name": "flush_all",
+      "name": "flush_hart",
       "direction": "input",
       "type": "logic",
-      "width": "1",
-      "description": "Full pipeline flush (trap / replay / serial)"
+      "width": "[1:0]",
+      "description": "Per-hart full pipeline flush (trap / replay / serial)"
     },
     {
       "name": "br_resolve_valid",
@@ -64,6 +64,13 @@
       "type": "logic",
       "width": "1",
       "description": "High when a checkpointed branch resolves"
+    },
+    {
+      "name": "br_resolve_hart",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Hart ID of resolving branch [0..1]"
     },
     {
       "name": "br_resolve_mispred",
@@ -362,26 +369,26 @@
         {
           "name": "MD_IDLE",
           "encoding": "2'b00",
-          "behavior": "Asserts `muldiv_free[u] = 1`. Awaits Port 2 RV32M launch selection (`alu_valid[2] && muldiv_launch && !alu_in_squashed[2] && !flush_all`, lowest-indexed free unit wins).",
+          "behavior": "Asserts `muldiv_free[u] = 1`. Awaits Port 2 RV32M launch selection (`alu_valid[2] && muldiv_launch && !alu_in_squashed[2]`, where `alu_in_squashed[p]` checks `flush_hart[alu_rob_idx[p][5]]` or matching-hart `br_mispred_fire`, lowest-indexed free unit wins).",
           "transitions": "When selected (`md_launch_sel[u] == 1`), latches `funct3`, `rs1`, `rs2`, `prd`, `rd_we`, `rob_idx`, and `bmask` (cleared of `br_resolve_ckpt_id` if `br_clear_fire`), clears `md_killed_q[u] <= 0`, and transitions to `MD_LAUNCH`."
         },
         {
           "name": "MD_LAUNCH",
           "encoding": "2'b01",
-          "behavior": "Asserts `muldiv_free[u] = 0`. Drives `rv32m_start[u] = 1` for 1 cycle on registered operands unless `flush_all || md_squashed[u] || md_killed_q[u]`.",
+          "behavior": "Asserts `muldiv_free[u] = 0`. Drives `rv32m_start[u] = 1` for 1 cycle on registered operands unless `md_squashed[u] || md_killed_q[u]` (where `md_squashed[u]` checks per-hart `flush_hart[md_rob_idx_q[u][5]]` or matching-hart `br_mispred_fire`).",
           "transitions": "If flushed/squashed/killed, suppresses `start` and returns immediately to `MD_IDLE`; else if `rv32m_valid[u] == 1`, latches `md_res_q[u]` and transitions to `MD_SKID`; else transitions to `MD_BUSY` (clearing `br_bit` in `md_bmask_q` on `br_clear_fire`)."
         },
         {
           "name": "MD_BUSY",
           "encoding": "2'b10",
           "behavior": "Asserts `muldiv_free[u] = 0` while holding `md_funct3_q[u]` constant for `RV32M`'s output mux. If flushed or branch-squashed while still busy, sets `md_killed_q[u] <= 1` so the underlying macro drains safely without writing back.",
-          "transitions": "When `rv32m_valid[u] == 1`: if `md_killed_q[u] || flush_all || md_squashed[u]`, drops result and returns to `MD_IDLE`; otherwise latches `md_res_q[u] <= rv32m_res[u]` and transitions to `MD_SKID`."
+          "transitions": "When `rv32m_valid[u] == 1`: if `md_killed_q[u] || md_squashed[u]`, drops result and returns to `MD_IDLE`; otherwise latches `md_res_q[u] <= rv32m_res[u]` and transitions to `MD_SKID`."
         },
         {
           "name": "MD_SKID",
           "encoding": "2'b11",
           "behavior": "Asserts `muldiv_free[u] = 0` and requests the 2->1 fixed-priority RV32M CDB arbiter (lowest unit index `0..1` wins) unless flushed/squashed/killed. When granted, combinational `wb_muldiv_*` outputs drive `md_res_q[u]` and sideband metadata.",
-          "transitions": "Returns to `MD_IDLE` on the next clock edge when `md_skid_grant[u] == 1` or on `flush_all || md_squashed[u] || md_killed_q[u]`; otherwise holds result in `MD_SKID` (clearing `br_bit` in `md_bmask_q` on `br_clear_fire`)."
+          "transitions": "Returns to `MD_IDLE` on the next clock edge when `md_skid_grant[u] == 1` or on `md_squashed[u] || md_killed_q[u]`; otherwise holds result in `MD_SKID` (clearing `br_bit` in `md_bmask_q` on matching-hart `br_clear_fire`)."
         }
       ]
     }
@@ -389,17 +396,17 @@
   "datapath_and_logic": [
     {
       "section": "4x General ALU Lanes & Registered EX->WB Pipeline",
-      "description": "Instantiates 4 `ALU` units (`alu_op` encodings: `00000=AND`, `00001=OR`, `00010=ADD`, `00011=SLT`, `00100=SLTU`, `00101=SLL`, `00110=XOR`, `00111=SRA`, `01000=SRL`, `01100=SUB`, others=0). Each lane `p in 0..3` fires into the registered `wb_alu_*` outputs on the next rising clock edge iff `!reset && !flush_all && alu_valid[p] && !alu_in_squashed[p] && !((p == 2) && muldiv_launch)` where `alu_in_squashed[p] = br_resolve_valid && br_resolve_mispred && alu_bmask[p][br_resolve_ckpt_id]`. On `reset || flush_all`, `wb_alu_valid`, `wb_alu_rd_we`, and `wb_br_*` valid/flags clear to 0."
+      "description": "Instantiates 4 `ALU` units (`alu_op` encodings: `00000=AND`, `00001=OR`, `00010=ADD`, `00011=SLT`, `00100=SLTU`, `00101=SLL`, `00110=XOR`, `00111=SRA`, `01000=SRL`, `01100=SUB`, others=0). Each lane `p in 0..3` tags its owning hart via `alu_rob_idx[p*6 + 5]` and fires into the registered `wb_alu_*` outputs on the next rising clock edge iff `!reset && alu_valid[p] && !alu_in_squashed[p] && !((p == 2) && muldiv_launch)` where `alu_in_squashed[p] = flush_hart[alu_hart[p]] || (br_resolve_valid && br_resolve_mispred && (alu_hart[p] == br_resolve_hart) && alu_bmask[p][br_resolve_ckpt_id])`. A flush or mispredict on hart `h` squashes only ops belonging to hart `h`, leaving sibling hart `1-h` undisturbed. On `reset`, `wb_alu_valid`, `wb_alu_rd_we`, and `wb_br_*` valid/flags clear to 0."
     },
     {
       "section": "Port 3 Branch & Jump Resolution Unit",
-      "description": "When `alu_valid[3] && br_en && !alu_in_squashed[3] && !flush_all`, evaluates conditional branches using `ALU3`'s `zero`, `lt_signed`, and `lt_unsigned` (`000=BEQ`, `001=BNE`, `100=BLT`, `101=BGE`, `110=BLTU`, `111=BGEU`, others=0) or unconditional jumps (`br_is_jal || br_is_jalr`). Raw target is `(alu_a[3] + br_imm) & ~32'h1` for `JALR` and `br_pc + br_imm` for `JAL`/branches; `actual_target = actual_taken ? raw_target : (br_pc + 4)`. If `actual_taken && raw_target[1:0] != 0`, asserts `wb_br_exc_valid = 1`, `wb_br_exc_tval = raw_target`, and suppresses `wb_br_mispred = 0`; otherwise `wb_br_mispred = (actual_taken != br_pred_taken) || (actual_taken && (actual_target != br_pred_target))`. For `JAL`/`JALR`, `wb_alu_data[3]` latches `br_pc + 4` instead of `ALU3.result`."
+      "description": "When `alu_valid[3] && br_en && !alu_in_squashed[3]`, evaluates conditional branches using `ALU3`'s `zero`, `lt_signed`, and `lt_unsigned` (`000=BEQ`, `001=BNE`, `100=BLT`, `101=BGE`, `110=BLTU`, `111=BGEU`, others=0) or unconditional jumps (`br_is_jal || br_is_jalr`). Raw target is `(alu_a[3] + br_imm) & ~32'h1` for `JALR` and `br_pc + br_imm` for `JAL`/branches; `actual_target = actual_taken ? raw_target : (br_pc + 4)`. If `actual_taken && raw_target[1:0] != 0`, asserts `wb_br_exc_valid = 1`, `wb_br_exc_tval = raw_target`, and suppresses `wb_br_mispred = 0`; otherwise `wb_br_mispred = (actual_taken != br_pred_taken) || (actual_taken && (actual_target != br_pred_target))`. For `JAL`/`JALR`, `wb_alu_data[3]` latches `br_pc + 4` instead of `ALU3.result`."
     },
     {
       "section": "2x RV32M Launch, Latency & 2->1 CDB Arbitration",
-      "description": "When `alu_valid[2] && muldiv_launch && !alu_in_squashed[2] && !flush_all`, dispatches to the lowest-indexed free `RV32M` unit (`muldiv_free[u] == 1`, `muldiv_free_cnt = popcount(muldiv_free)` in `0..2`). RV32M `funct3` encodings: `000=MUL`, `001=MULH`, `010=MULHSU`, `011=MULHU` (2-cycle multiply -> `wb_muldiv_valid` 3 cycles after launch cycle including `MD_LAUNCH` + `MD_BUSY` + `MD_SKID`), `100=DIV`, `101=DIVU`, `110=REM`, `111=REMU` (2-cycle div-by-0 bypass or 19-cycle SRT-4 divide, RISC-V div-by-0 and INT_MIN/-1 overflow semantics). Multiple `MD_SKID` completions arbitrate strictly in ascending unit order `0 > 1` onto the 1-wide `wb_muldiv_*` port."
+      "description": "When `alu_valid[2] && muldiv_launch && !alu_in_squashed[2]`, dispatches to the lowest-indexed free `RV32M` unit (`muldiv_free[u] == 1`, `muldiv_free_cnt = popcount(muldiv_free)` in `0..2`). RV32M `funct3` encodings: `000=MUL`, `001=MULH`, `010=MULHSU`, `011=MULHU` (2-cycle multiply -> `wb_muldiv_valid` 3 cycles after launch cycle including `MD_LAUNCH` + `MD_BUSY` + `MD_SKID`), `100=DIV`, `101=DIVU`, `110=REM`, `111=REMU` (2-cycle div-by-0 bypass or 19-cycle SRT-4 divide, RISC-V div-by-0 and INT_MIN/-1 overflow semantics). Multiple `MD_SKID` completions arbitrate strictly in ascending unit order `0 > 1` onto the 1-wide `wb_muldiv_*` port."
     }
   ],
-  "documented_sha256": "86450c7d5a8cfe8432b845cc19edffee072c4e6db4bcf999c4f3f90a7177e8bf",
-  "detailed_operation": "INT_ExecCluster executes up to 4 single-cycle integer ALU/branch ops and dispatches 1 multi-cycle RV32M op per cycle across 4 unmodified `ALU` instances and 2 unmodified `RV32M` instances. Ports 0..3 compute general RV32I ALU operations in EX and latch results/tags into registered WB outputs (`wb_alu_*`), squashing any lane matching `flush_all` or `br_resolve_mispred` on its 4-bit `alu_bmask`. Port 2 suppresses `wb_alu_valid[2]` when `muldiv_launch == 1` and allocates the lowest-indexed free `RV32M` unit (`muldiv_free[1:0]`). Port 3 additionally resolves conditional branches (`BEQ`..`BGEU`) and jumps (`JAL`/`JALR`), producing link address `br_pc + 4` on `wb_alu_data[3]` for jumps, detecting misaligned taken targets (`wb_br_exc_valid`), and flagging direction or target mispredictions (`wb_br_mispred`). Each `RV32M` unit runs an independent 4-state shim (`MD_IDLE -> MD_LAUNCH -> MD_BUSY -> MD_SKID`) that registers operands/control (`funct3`), gates off `start` or marks `killed_q` on flush/mispredict so in-flight dividers drain safely without corrupting architectural state, and feeds a fixed-priority `0 > 1` CDB arbiter driving `wb_muldiv_*`."
+  "documented_sha256": "62f2174bfe7530aa566bc59f9fc31dffe545034f812159edff0386a0ea79460d",
+  "detailed_operation": "INT_ExecCluster executes up to 4 single-cycle integer ALU/branch ops and dispatches 1 multi-cycle RV32M op per cycle across 4 unmodified `ALU` instances and 2 unmodified `RV32M` instances, with full 2-way SMT hart-isolated flush/squash (owning hart encoded in `rob_idx[5]`). Ports 0..3 compute general RV32I ALU operations in EX and latch results/tags into registered WB outputs (`wb_alu_*`), squashing any lane matching per-hart `flush_hart[hart]` or matching-hart `br_resolve_mispred` (`br_resolve_hart == hart`) on its 4-bit `alu_bmask`. Port 2 suppresses `wb_alu_valid[2]` when `muldiv_launch == 1` and allocates the lowest-indexed free `RV32M` unit (`muldiv_free[1:0]`). Port 3 additionally resolves conditional branches (`BEQ`..`BGEU`) and jumps (`JAL`/`JALR`), producing link address `br_pc + 4` on `wb_alu_data[3]` for jumps, detecting misaligned taken targets (`wb_br_exc_valid`), and flagging direction or target mispredictions (`wb_br_mispred`). Each `RV32M` unit runs an independent 4-state shim (`MD_IDLE -> MD_LAUNCH -> MD_BUSY -> MD_SKID`) that registers operands/control (`funct3`), gates off `start` or marks `killed_q` on matching-hart flush/mispredict so in-flight dividers drain safely without disturbing the sibling hart or corrupting architectural state, and feeds a fixed-priority `0 > 1` CDB arbiter driving `wb_muldiv_*`."
 }

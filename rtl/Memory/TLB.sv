@@ -337,27 +337,30 @@ module TLB #(
                 e_vpn[i]  <= 20'h0;
                 e_ppn[i]  <= 20'h0;
             end
-        end else if (sfence_valid) begin
-            // SFENCE.VMA takes priority over any same-cycle refill (per-hart isolated)
-            for (int i = 0; i < ENTRIES; i++) begin
-                if (e_hart[i] == sfence_hart) begin
-                    if (sfence_rs1_zero && sfence_rs2_zero) begin
-                        // Mode 0: flush all entries for this hart (including global)
-                        e_valid[i] <= 1'b0;
-                    end else if (sfence_rs1_zero && !sfence_rs2_zero) begin
-                        // Mode 1: flush non-global entries matching ASID for this hart
-                        if (sfence_asid_match[i]) e_valid[i] <= 1'b0;
-                    end else if (!sfence_rs1_zero && sfence_rs2_zero) begin
-                        // Mode 2: flush all entries matching VA for this hart (including global)
-                        if (sfence_va_match[i]) e_valid[i] <= 1'b0;
-                    end else begin
-                        // Mode 3: flush non-global entries matching both VA and ASID for this hart
-                        if (sfence_va_match[i] && sfence_asid_match[i]) e_valid[i] <= 1'b0;
+        end else begin
+            if (sfence_valid) begin
+                // Per-hart isolated SFENCE.VMA (takes priority over same-hart refill only)
+                for (int i = 0; i < ENTRIES; i++) begin
+                    if (e_hart[i] == sfence_hart) begin
+                        if (sfence_rs1_zero && sfence_rs2_zero) begin
+                            // Mode 0: flush all entries for this hart (including global)
+                            e_valid[i] <= 1'b0;
+                        end else if (sfence_rs1_zero && !sfence_rs2_zero) begin
+                            // Mode 1: flush non-global entries matching ASID for this hart
+                            if (sfence_asid_match[i]) e_valid[i] <= 1'b0;
+                        end else if (!sfence_rs1_zero && sfence_rs2_zero) begin
+                            // Mode 2: flush all entries matching VA for this hart (including global)
+                            if (sfence_va_match[i]) e_valid[i] <= 1'b0;
+                        end else begin
+                            // Mode 3: flush non-global entries matching both VA and ASID for this hart
+                            if (sfence_va_match[i] && sfence_asid_match[i]) e_valid[i] <= 1'b0;
+                        end
                     end
                 end
             end
-        end else begin
-            if (refill_valid) begin
+
+            // Sibling-hart PTW refill proceeds in parallel with SFENCE.VMA on the other hart
+            if (refill_valid && (!sfence_valid || (refill_hart != sfence_hart))) begin
                 e_valid[alloc_idx]     <= 1'b1;
                 e_hart[alloc_idx]      <= refill_hart;
                 e_global[alloc_idx]    <= refill_global;
@@ -372,7 +375,7 @@ module TLB #(
                 e_a[alloc_idx]         <= refill_a;
                 e_d[alloc_idx]         <= refill_d;
                 plru_bits              <= plru_next_refill;
-            end else if (req_valid && !bare_mode && cam_hit) begin
+            end else if (!sfence_valid && req_valid && !bare_mode && cam_hit) begin
                 plru_bits <= plru_next_hit;
             end
         end
