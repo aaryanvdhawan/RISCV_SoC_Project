@@ -36,7 +36,7 @@ This project is/was being developed using Google Gemini IE Generative AI. I am u
 | [`Testbenches/`](Testbenches) | Legacy standalone SystemVerilog testbenches | [Testbenches/README.md](Testbenches/README.md) |
 | [`LibreLane/`](LibreLane) | Sky130 RTL-to-GDSII runs, parallel batch PPA, and silicon baseline | [LibreLane/README.md](LibreLane/README.md) |
 | [`OpenRAM/`](OpenRAM) | Sky130 SRAM macro configs, wrappers, generated macros (L1I, L1D, L2, BTB) | [OpenRAM/README.md](OpenRAM/README.md) |
-| [`scripts/`](scripts) | `flow.py` backends, parallel LibreLane dispatcher, toolchain setup, VS Code tooling | [scripts/README.md](scripts/README.md) |
+| [`scripts/`](scripts) | Unified parallel batch dashboard (`batch_ui.py`), `flow.py` backends, toolchain setup, VS Code tooling | [scripts/README.md](scripts/README.md) |
 | [`.agents/`](.agents) | Agent skills (`sv-doc-gen`, `verilator-dv`), phase plans, and live engineering context | [.agents/README.md](.agents/README.md) |
 | [`flow.py`](flow.py), [`setup.sh`](setup.sh), [`env.sh`](env.sh), [`sram_config.py`](sram_config.py) | Unified CLI, toolchain installer, environment, example SRAM config | [scripts/README.md](scripts/README.md) |
 
@@ -67,12 +67,14 @@ source ./env.sh                                        # load environment in a n
 ./flow.py verilator lint                               # lint the RTL (0 errors)
 ./flow.py sys-sim --cosim --all-modes                  # 42/42 lockstep 2-hart RVFI <-> ISS co-sim runs
 ./flow.py sys-sim --cosim --random 10                  # 10 seeded random RV32IMFD co-sim programs
-./flow.py sby                                          # 14 SymbiYosys formal suites (local)
-./flow.py cocotb                                       # Python cocotb peripheral suites (UART/SPI)
-./flow.py batch --preset phase4 --tier1 -j 4           # parallel Sky130 LibreLane PPA batch
+./flow.py sby                                          # 13 SymbiYosys formal suites in parallel (-j 2, local)
+./flow.py cocotb                                       # Python cocotb peripheral suites in parallel (-j 2)
+./flow.py verilator regress --all --num-seeds 10       # parallel black-box C++ unit DV regression (-j 2)
+./flow.py openram --all --test                         # parallel OpenRAM Sky130 SRAM macro builds (-j 2, local)
+./flow.py batch --preset phase4 --tier1 -j 2           # parallel Sky130 LibreLane PPA batch (local)
 ```
 
-Toolchain details and every `flow.py` subcommand: [scripts/README.md](scripts/README.md).
+All `flow.py` runners share [`scripts/batch_ui.py`](scripts/batch_ui.py) (`-j 2` default, fail-fast on by default with `--no-fail-fast`/`--keep-going`, `-v`/`--verbose` for raw output). Toolchain details and every `flow.py` subcommand: [scripts/README.md](scripts/README.md).
 
 ## Tools
 

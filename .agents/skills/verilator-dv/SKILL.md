@@ -57,6 +57,7 @@ verif/
             ├── V<ModuleName>_dv.h              # Generated Verilator top-level C++ header
             ├── <ModuleName>_dv_top.sv          # Auto-generated wrapper (only for modules with axi4_if ports)
             ├── sim.log                         # Captured stdout/stderr (or multi-seed regression summary)
+            ├── dv_worker.log                   # Per-module batch_ui worker log
             ├── <ModuleName>_waveform.vcd       # VCD waveform dump (generated when run with --trace)
             └── regress/                        # Multi-seed regression logs, failing traces/VCDs, and summary.json
 ```
@@ -111,19 +112,21 @@ python3 .agents/skills/verilator-dv/scripts/dv_manager.py run <ModuleName> --see
 # Multi-seed parallel run on a single module (compile once, run 20 random seeds in parallel):
 python3 .agents/skills/verilator-dv/scripts/dv_manager.py run <ModuleName> --num-seeds 20 --vcd-on-fail
 
-# Multi-seed regression across all verified modules (or filtered by --stage):
-python3 .agents/skills/verilator-dv/scripts/dv_manager.py regress --all --num-seeds 20 --jobs 8 --vcd-on-fail
-python3 .agents/skills/verilator-dv/scripts/dv_manager.py regress --stage Execute --num-seeds 25 --seed 0x20260001
+# Multi-seed regression across all verified modules (or filtered by --stage; -j 2 and fail-fast default):
+python3 .agents/skills/verilator-dv/scripts/dv_manager.py regress --all --num-seeds 20 --vcd-on-fail
+python3 .agents/skills/verilator-dv/scripts/dv_manager.py regress --stage Execute --num-seeds 25 --seed 0x20260001 --no-fail-fast
 ```
 
-Key regression flags:
+Key regression flags (shared with `scripts/batch_ui.py` live dashboard):
 - `-n, --num-seeds N`: Number of distinct 32-bit seeds to run per module (`run` defaults to `1`; `regress` defaults to `10`).
 - `--seed <val>`: Reproduces a single seed when `N=1`, or acts as a deterministic master seed to reproduce the exact same `N`-seed sweep when `N>1`.
-- `-j, --jobs J`: Max parallel simulation workers (defaults to host CPU count).
+- `-j, --jobs J`: Max concurrent workers (defaults to `2` for WSL RAM safety; overrides both multi-module concurrency in `regress` and multi-seed concurrency in single-module `run`).
+- `--fail-fast` / `--no-fail-fast` (`--keep-going`): Fail-fast is **enabled by default** (stops queued modules/seeds and cleanly terminates active worker process groups on first failure); pass `--no-fail-fast` to complete the full sweep.
+- `-v, --verbose`: Stream raw compile/simulation output directly instead of the compact live ANSI dashboard.
 - `--vcd-on-fail`: Runs seeds at full speed without VCDs, and automatically re-runs any failing seed with `--trace` to capture its `.vcd` waveform.
 - `--io-trace`: Enables cycle-by-cycle I/O `.trace` file generation (off by default; `.trace` files are gitignored).
 - `--keep-all-traces`: Retains every passing seed's scratch `.trace` under `build/regress/seed_<hex>/` when `--io-trace` is enabled (failing seeds' traces are always preserved).
-- `--fail-fast` / `--no-build`: Stop launching pending seeds on first failure / reuse existing compiled binary.
+- `--no-build`: Reuse existing compiled binary.
 
 ### Step 5: Write `<ModuleName>_dv_report.md` & Report Results
 

@@ -9,19 +9,20 @@ SUBCOMMANDS & ARGUMENTS
 Subcommands:
   librelane <files...> [opts]  Invoke the LibreLane ASIC implementation flow
                                (forwards all arguments to scripts/run_librelane.py).
-  batch [mods...] [opts]       Run multiple LibreLane module flows in parallel with a
-                               live progress tracker & PPA table (scripts/run_librelane_batch.py).
+  batch [mods...] [opts]       Run multiple LibreLane module flows in parallel with the
+                               unified live dashboard & PPA table (scripts/run_librelane_batch.py).
   <verilog_file> [opts]        Shorthand: passing a .sv/.v file directly routes
                                to the 'librelane' subcommand automatically.
   verilator [opts]             Run Verilator simulation (VCD enabled by default),
-                               black-box DV flows, or RTL lint (scripts/run_verilator.py).
-  sys-sim [opts]               Run scalable C++ system simulation suite on RISCV_SoC_Top
+                               parallel DV regressions (`regress`), or RTL lint (scripts/run_verilator.py).
+  sys-sim [opts]               Run parallel C++ system simulation suite on RISCV_SoC_Top
                                (scripts/run_sys_sim.py).
-  sby | formal [suites...]     Run SymbiYosys (sby) formal verification suites with
-                               compact live progress & mid-run failure alerts (scripts/run_sby.py).
+  sby | formal [suites...]     Run SymbiYosys (sby) formal verification suites in parallel with
+                               live per-task progress & mid-run failure alerts (scripts/run_sby.py).
   cocotb [modules...] [opts]   Run Python cocotb + Verilator peripheral verification suites
-                               (scripts/run_cocotb.py).
-  openram [opts]               Compile Sky130 SRAM macros via OpenRAM (scripts/run_openram.py).
+                               in parallel (scripts/run_cocotb.py).
+  openram [configs...|--all]   Compile one or more Sky130 SRAM macros via OpenRAM
+                               in parallel (scripts/run_openram.py).
   pathfinder [opts]            Generate .vscode/rtl.f, .slang/server.json, and
                                sv-pathfinder VS Code settings (alias: ide).
   -h, --help                   Display help message and usage examples.
@@ -86,20 +87,26 @@ RISC-V SoC ASIC Flow Manager
 ============================
 Usage:
   ./flow.py librelane <verilog_file(s)> [options]
-  ./flow.py batch [modules...] [--preset phase4] [-j 4] [options]  (parallel LibreLane dispatcher)
-  ./flow.py <verilog_file> [options]                (shorthand for librelane)
-  ./flow.py verilator <module|tb.sv> [options]      (simulate with VCD waveform dump, DV, or lint)
-  ./flow.py sys-sim [tests...] [options]            (run .S/.hex system simulation via tohost)
-  ./flow.py sby [suites...] [options]               (run SymbiYosys formal verification; alias: formal)
-  ./flow.py cocotb [modules...] [options]           (run Python cocotb + Verilator peripheral suites)
-  ./flow.py openram <config.py> [options]           (compile Sky130 OpenRAM SRAM macro)
-  ./flow.py pathfinder [options]                    (generate .vscode/rtl.f & sv-pathfinder config)
+  ./flow.py batch [modules...] [--preset phase4] [-j 2] [options]  (parallel LibreLane dispatcher)
+  ./flow.py <verilog_file> [options]                               (shorthand for librelane)
+  ./flow.py verilator <module|regress|lint|tb.sv> [options]        (DV run/regress, SV tb, or lint)
+  ./flow.py sys-sim [tests...] [--cosim] [-j 2] [options]          (parallel .S/.hex system simulation)
+  ./flow.py sby [suites...] [-t task] [-j 2] [options]             (parallel SymbiYosys formal; alias: formal)
+  ./flow.py cocotb [modules...] [-j 2] [options]                   (parallel cocotb + Verilator suites)
+  ./flow.py openram [configs...|--all] [-j 2] [options]            (parallel OpenRAM Sky130 SRAM builds)
+  ./flow.py pathfinder [options]                                   (generate .vscode/rtl.f & sv-pathfinder)
 
-Run Types:
-  --test, --test-run   Mark as test run -> outputs to LibreLane/<module>/test_run/ (ignored by git)
-  --no-test, --prod    Mark as production run -> outputs to LibreLane/<module>/run/ (tracked by git)
+Unified Batch & Dashboard Options (shared across all runners via scripts/batch_ui.py):
+  -j, --jobs <N>       Max concurrent worker process groups (default: 2; safe against WSL OOMs)
+  --fail-fast          Stop queued jobs & cleanly terminate active workers on first failure (default)
+  --no-fail-fast       Continue running remaining jobs after a failure (alias: --keep-going)
+  -v, --verbose        Stream raw tool output directly instead of the live ANSI dashboard
 
-Flow Modes & Clock Options:
+Run Types (LibreLane & OpenRAM):
+  --test, --test-run   Mark as test run -> outputs to {LibreLane,OpenRAM}/<name>/test_run/ (git-ignored)
+  --no-test, --prod    Mark as production run -> outputs to {LibreLane,OpenRAM}/<name>/run/ (tracked)
+
+Flow Modes & Clock Options (LibreLane):
   --synth, --synthesis Run synthesis only (stops at Yosys.Synthesis)
   --full, --entire     Run complete RTL-to-GDSII flow
   --clock <PORT>       Clock port name for sequential designs (e.g., --clock clk)
@@ -108,18 +115,16 @@ Flow Modes & Clock Options:
   -m, --module <NAME>  Explicit top-level module name
   --dry-run            Create directory and config.yaml without running LibreLane
 
-LibreLane Examples:
-  # Interactively choose test run vs production, clock, and synthesis vs full flow:
-  ./flow.py rtl/Execute/ALU.sv
+Examples:
+  # Parallel LibreLane batch (default -j 2, fail-fast on crashes):
+  ./flow.py batch --preset phase4-leaf --test --tier1 --clock clk --tag leaf_t1
 
-  # Explicit test run (git-ignored), synthesis only:
-  ./flow.py rtl/Execute/ALU.sv --test --synth --no-clock
-
-  # Explicit production run (tracked by git), full flow:
-  ./flow.py rtl/Decode/RegFile.sv --prod --clock clk --full
-
-  # Multiple modules with explicit top:
-  ./flow.py rtl/Execute/RV32M.sv rtl/Execute/SRT_Radix4_Divider.sv -m RV32M --test --clock clk
+  # Parallel SymbiYosys formal, System Sim, cocotb, OpenRAM, and C++ DV:
+  ./flow.py sby ROB LSQ AXI_Interconnect -j 2
+  ./flow.py sys-sim tests/isa/01_alu_forwarding.S tests/isa/03_rv32m.S --cosim -j 2
+  ./flow.py cocotb -j 2 --no-fail-fast
+  ./flow.py openram --all --test -j 2
+  ./flow.py verilator regress RV32M PRF_INT --num-seeds 5 -j 2
 """
     )
 

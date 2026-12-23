@@ -30,10 +30,15 @@ We choose formal verification whenever it delivers the highest coverage and effi
 
 ## Running Locally (Outside Sandbox with Nix `sby` + `z3`/`bitwuzla`)
 
+`./flow.py sby` runs suite-level parallel workers on [`scripts/batch_ui.py`](../../scripts/batch_ui.py) (`-j 2` default, fail-fast enabled by default) with live per-task progress (`bmc:✓ prove:step 12 cover:…`), live/peak solver RAM, and immediate mid-run failure surfacing + counterexample trace reporting:
+
 ```bash
-./flow.py sby                                  # Run all 14 formal suites
-./flow.py sby SMT_FetchArbiter IssueQueue ROB  # Run specific suite(s)
-./flow.py sby ROB BranchPredictor -t prove     # Run specific task(s)
+./flow.py sby                                         # Run all 13 formal suites (-j 2, fail-fast)
+./flow.py sby --no-fail-fast -j 2                     # Run all suites even if one fails
+./flow.py sby FetchBuffer IssueQueue ROB -j 2         # Run specific suite(s)
+./flow.py sby ROB BranchPredictor -t prove            # Run specific task(s)
+./flow.py sby ROB -t bmc -v                           # Stream raw sby output directly
+./flow.py sby --list                                  # List suites and defined [tasks]
 
 # Or invoke SymbiYosys directly:
 source env.sh

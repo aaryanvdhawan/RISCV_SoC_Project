@@ -20,6 +20,7 @@
   - `verif/System/` — **Tier 2:** System simulation & custom in-repo `RV32IMFD`/`Sv32` ISS differential co-simulation (`rv32_iss.hpp`, `RISCV_SoC_sim.cpp`, `./flow.py sys-sim --cosim`)
   - `verif/common/` & `verif/<Stage>/<ModuleName>/` — **Tier 3:** Lean C++ Verilator Black-Box DV testbenches for numeric datapaths & caches/PTW
   - `verif/cocotb/` — **Tier 4:** Python `cocotb` + Verilator peripheral & I/O suites (`./flow.py cocotb`)
+- `scripts/` — Unified `flow.py` automation backends built on `scripts/batch_ui.py` (shared live ANSI dashboard, `/proc` PGID RAM sampling, `-j 2` default concurrency, fail-fast default with `--no-fail-fast`/`--keep-going`, and `-v`/`--verbose` raw streaming)
 - `.agents/skills/` — Specialized agent skills and Python CLI automation scripts
 - `.agents/CONTEXT.md` — **Live Engineering Context & Routing Table** (active phase, verified Sky130 PPA baseline, memory/macro invariants, and EDA gotchas; designer sessions should read this first on workspace entry; Clean-Room DV sessions must ignore it)
 
@@ -60,3 +61,5 @@ Whenever a task matches one of the workflows below, **you MUST read the correspo
    - In all generated documentation, `.trace` headers, and `*_dv_report.md` files, use only paths relative to the git repository root (e.g., `verif/<Stage>/<ModuleName>/<ModuleName>_tb.cpp`, `docs/rtl_docs_db/<Stage>/<ModuleName>.json`). Never write machine-specific absolute paths (`/home/...`).
 4. **Synchronous Resets Across Entire SoC (Mandatory RTL Rule)**:
    - Every sequential `always_ff` block in `rtl/` MUST use a **synchronous active-high reset** (`always_ff @(posedge clk)` with `if (reset) ...`). Never introduce asynchronous reset edges (`or posedge reset` / `or negedge rst_n`).
+5. **90% Context Window Save & Handoff Guard (`.agents/hooks/context_save_guard.py`)**:
+   - Triggered automatically via `PreInvocation` + `Stop` when live context reaches 90% of the active model's window (configurable in `.agents/hooks/context_save_config.json`). When triggered, finish only the current atomic step, update required docs (`.agents/CONTEXT.md`, active `.agents/plans/` file, and `sv-doc-gen` if `rtl/` changed), and end with `## Next-Session Handoff Prompt` containing a compact inline fenced prompt for a fresh session.

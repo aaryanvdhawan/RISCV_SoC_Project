@@ -2,7 +2,9 @@
 
 - [`CONTEXT.md`](CONTEXT.md): live engineering context (active phase, Sky130 PPA baseline, memory/macro invariants, EDA gotchas). Designer sessions read it first; clean-room DV sessions must ignore it.
 - `plans/`: tracked architectural implementation workplans for Phases 0–9 (ignored by clean-room DV sessions).
-- `hooks.json` / `hooks/`: hard isolation hook enforcing black-box DV rules.
+- `hooks.json` / `hooks/`:
+  - `dv-blackbox-guard` (`hooks/dv_blackbox_guard.py`): hard `PreToolUse` isolation hook enforcing black-box DV rules for `[CLEAN-ROOM-DV-SESSION]` runs.
+  - `context-save-guard` (`hooks/context_save_guard.py` + `hooks/context_save_config.json`): soft-enforced `PreInvocation` + `Stop` hook that monitors live token usage against model-aware context limits (default 90% trigger, 95% critical re-trigger, auto-reset below 85% after `/compact`), directs the agent to update required project docs, and enforces an inline `## Next-Session Handoff Prompt` fenced block before turn completion.
 - `skills/`: workspace skills described below.
 
 Return to the [main README](../readme.md).
@@ -44,9 +46,12 @@ This repository defines two specialized Antigravity skills that separate **RTL D
   # Scaffold a new layered C++ testbench in verif/<Stage>/<ModuleName>/:
   python3 .agents/skills/verilator-dv/scripts/dv_manager.py scaffold <ModuleName>
 
-  # Compile & run with an auto-generated or explicit reproducible seed:
+  # Compile & run with an auto-generated or explicit reproducible seed (1-row live dashboard via scripts/batch_ui.py):
   python3 .agents/skills/verilator-dv/scripts/dv_manager.py run <ModuleName> --trace
   python3 .agents/skills/verilator-dv/scripts/dv_manager.py run <ModuleName> --seed 0xCAFE1234 --trace
+
+  # Parallel multi-module regression (-j 2 default, fail-fast default; --no-fail-fast to keep going):
+  python3 .agents/skills/verilator-dv/scripts/dv_manager.py regress --all --num-seeds 10 --vcd-on-fail -j 2
   ```
 
 ---

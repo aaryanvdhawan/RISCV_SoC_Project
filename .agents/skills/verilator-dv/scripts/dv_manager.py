@@ -52,6 +52,23 @@ def find_project_root() -> Path:
 
 
 PROJECT_ROOT = find_project_root()
+SCRIPTS_DIR = PROJECT_ROOT / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+from batch_ui import (  # noqa: E402
+    BatchConfig,
+    BatchJob,
+    BatchRunner,
+    DEFAULT_JOBS,
+    add_batch_args,
+    fmt_duration,
+    fmt_mem,
+    print_failure_report,
+    rel_path_str,
+    tail_log_lines,
+)
+
 DOCS_DB_DIR = PROJECT_ROOT / "docs" / "rtl_docs_db"
 PDF_DOC_PATH = PROJECT_ROOT / "docs" / "RTL_Documentation.pdf"
 VERIF_ROOT = PROJECT_ROOT / "verif"
@@ -1134,6 +1151,7 @@ def run_module_regression(
     fail_fast: bool = False,
     no_build: bool = False,
     verbose_single: bool = True,
+    record_coverage: bool = True,
 ) -> dict:
     """
     Compile `mod_name` once and run 1 or N randomized seeds (in parallel when N > 1).
@@ -1142,11 +1160,12 @@ def run_module_regression(
     stage = doc.get("category", "Other")
     t_start = time.monotonic()
 
+    print(f"[DV-PHASE] building", flush=True)
     ok, exe_path, build_dir, mod_dir, err_msg = compile_module(
         mod_name, doc, all_docs, tb_override=tb_override, no_build=no_build
     )
     if not ok or exe_path is None:
-        print(err_msg, file=sys.stderr)
+        print(err_msg, file=sys.stderr, flush=True)
         return {
             "module": mod_name,
             "stage": stage,
@@ -1171,11 +1190,12 @@ def run_module_regression(
         seed_val = seeds[0]
         seed_hex = f"0x{seed_val:08X}"
         if user_seed is not None:
-            print(f"[DV-SEED] Using user-specified seed: {seed_hex} ({seed_val})")
+            print(f"[DV-SEED] Using user-specified seed: {seed_hex} ({seed_val})", flush=True)
         else:
-            print(f"[DV-SEED] Generated random seed: {seed_hex} ({seed_val}) -> Re-run with `--seed {seed_hex}` to reproduce")
+            print(f"[DV-SEED] Generated random seed: {seed_hex} ({seed_val}) -> Re-run with `--seed {seed_hex}` to reproduce", flush=True)
 
-        print(f"[DV-SIM] Running simulation for '{mod_name}' (timeout={timeout}s)...")
+        print(f"[DV-PHASE] seeds 0/1", flush=True)
+        print(f"[DV-SIM] Running simulation for '{mod_name}' (timeout={timeout}s)...", flush=True)
         res = run_single_seed(
             exe_path=exe_path,
             run_dir=build_dir,
@@ -1186,33 +1206,35 @@ def run_module_regression(
             timeout=timeout,
             cov_out_path=build_dir / "cov.json",
         )
-        cov_latest = merge_and_record_coverage(mod_name, stage, [res])
-        if cov_latest:
-            print(f"[DV-COV] Recorded coverage for '{mod_name}': {cov_latest['bins_goal_met']}/{cov_latest['bins_total']} bins goal-met -> verif/coverage_db.json")
+        print(f"[DV-PHASE] seeds 1/1", flush=True)
+        if record_coverage:
+            cov_latest = merge_and_record_coverage(mod_name, stage, [res])
+            if cov_latest:
+                print(f"[DV-COV] Recorded coverage for '{mod_name}': {cov_latest['bins_goal_met']}/{cov_latest['bins_total']} bins goal-met -> verif/coverage_db.json", flush=True)
 
         if verbose_single:
             if res["stdout"]:
-                print(res["stdout"], end="" if res["stdout"].endswith("\n") else "\n")
+                print(res["stdout"], end="" if res["stdout"].endswith("\n") else "\n", flush=True)
             if res["stderr"]:
-                print(res["stderr"], file=sys.stderr, end="" if res["stderr"].endswith("\n") else "\n")
+                print(res["stderr"], file=sys.stderr, end="" if res["stderr"].endswith("\n") else "\n", flush=True)
 
         if io_trace and canonical_trace_path.exists():
-            print(f"[DV-TRACE-LOG] Cycle-by-cycle I/O trace saved to: {canonical_trace_path.relative_to(PROJECT_ROOT)}")
-        print(f"[DV-LOG] Simulation log saved to: {canonical_log_path.relative_to(PROJECT_ROOT)}")
+            print(f"[DV-TRACE-LOG] Cycle-by-cycle I/O trace saved to: {canonical_trace_path.relative_to(PROJECT_ROOT)}", flush=True)
+        print(f"[DV-LOG] Simulation log saved to: {canonical_log_path.relative_to(PROJECT_ROOT)}", flush=True)
 
         if enable_vcd:
             if res["vcd_path"] and res["vcd_path"].exists():
                 vcd_src = res["vcd_path"]
                 rel_vcd = vcd_src.relative_to(PROJECT_ROOT) if vcd_src.is_relative_to(PROJECT_ROOT) else vcd_src
-                print(f"[DV-VCD] Waveform saved to: {rel_vcd}")
+                print(f"[DV-VCD] Waveform saved to: {rel_vcd}", flush=True)
                 if vcd_out:
                     dest = Path(vcd_out).expanduser().resolve()
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(vcd_src, dest)
                     rel_dest = dest.relative_to(PROJECT_ROOT) if dest.is_relative_to(PROJECT_ROOT) else dest
-                    print(f"[DV-VCD] Waveform copied to: {rel_dest}")
+                    print(f"[DV-VCD] Waveform copied to: {rel_dest}", flush=True)
             else:
-                print(f"[DV-VCD] Warning: --trace was enabled, but no .vcd file was generated in {build_dir.relative_to(PROJECT_ROOT)}.", file=sys.stderr)
+                print(f"[DV-VCD] Warning: --trace was enabled, but no .vcd file was generated in {build_dir.relative_to(PROJECT_ROOT)}.", file=sys.stderr, flush=True)
 
         seqs = res["metrics"].get("sequences") or 0
         fails = res["metrics"].get("failed") or (0 if res["passed"] else 1)
@@ -1232,14 +1254,15 @@ def run_module_regression(
         }
 
     # Multi-seed parallel regression path
-    effective_jobs = max(1, min(jobs if jobs is not None else (os.cpu_count() or 4), num_seeds))
+    effective_jobs = max(1, min(jobs if jobs is not None else DEFAULT_JOBS, num_seeds))
     regress_dir = build_dir / "regress"
     if regress_dir.exists():
         shutil.rmtree(regress_dir, ignore_errors=True)
     regress_dir.mkdir(parents=True, exist_ok=True)
 
     master_note = f" | Master Seed: 0x{master_seed:08X}" if master_seed is not None else ""
-    print(f"[DV-REGRESS] Launching {num_seeds} randomized seeds for '{mod_name}' across {effective_jobs} parallel worker(s) (timeout={timeout}s/seed{master_note})...")
+    print(f"[DV-PHASE] seeds 0/{num_seeds}", flush=True)
+    print(f"[DV-REGRESS] Launching {num_seeds} randomized seeds for '{mod_name}' across {effective_jobs} parallel worker(s) (timeout={timeout}s/seed{master_note})...", flush=True)
 
     results_by_idx: dict[int, dict] = {}
     stop_launching = False
@@ -1272,10 +1295,12 @@ def run_module_regression(
                 continue
             idx, res = fut.result()
             results_by_idx[idx] = res
+            done_n = len(results_by_idx)
             status = "PASS" if res["passed"] else ("TIMEOUT" if res["timed_out"] else f"FAIL(rc={res['returncode']})")
             seq_val = res["metrics"].get("sequences")
             seq_str = f" | seqs={seq_val}" if seq_val is not None else ""
-            print(f"  [{len(results_by_idx):>{len(str(num_seeds))}}/{num_seeds}] {mod_name} seed={res['seed_hex']} -> {status:<10}{seq_str} ({res['elapsed_s']:.2f}s)")
+            print(f"[DV-PHASE] seeds {done_n}/{num_seeds}", flush=True)
+            print(f"  [{done_n:>{len(str(num_seeds))}}/{num_seeds}] {mod_name} seed={res['seed_hex']} -> {status:<10}{seq_str} ({res['elapsed_s']:.2f}s)", flush=True)
             if fail_fast and not res["passed"] and not stop_launching:
                 stop_launching = True
                 for pending_fut in future_map:
@@ -1288,7 +1313,8 @@ def run_module_regression(
         failed_list = [r for r in ordered_results if not r["passed"]]
         for r in failed_list:
             seed_dir = regress_dir / f"seed_{r['seed_hex']}"
-            print(f"[DV-VCD-ON-FAIL] Re-running failed seed {r['seed_hex']} with --trace to capture waveform...")
+            print(f"[DV-PHASE] vcd-on-fail {r['seed_hex']}", flush=True)
+            print(f"[DV-VCD-ON-FAIL] Re-running failed seed {r['seed_hex']} with --trace to capture waveform...", flush=True)
             vcd_res = run_single_seed(
                 exe_path=exe_path,
                 run_dir=seed_dir,
@@ -1390,10 +1416,11 @@ def run_module_regression(
     if io_trace and canonical_trace_path.exists() and rep_res:
         tag = "first failing seed" if failing_results else "representative seed"
         print(f"[DV-TRACE-LOG] Saved {tag} ({rep_res['seed_hex']}) trace to: {canonical_trace_path.relative_to(PROJECT_ROOT)}")
-    print(f"[DV-REGRESS] Regression JSON saved to: {json_path.relative_to(PROJECT_ROOT)}")
-    cov_latest = merge_and_record_coverage(mod_name, stage, ordered_results)
-    if cov_latest:
-        print(f"[DV-COV] Recorded coverage for '{mod_name}': {cov_latest['bins_goal_met']}/{cov_latest['bins_total']} bins goal-met -> verif/coverage_db.json")
+    print(f"[DV-REGRESS] Regression JSON saved to: {json_path.relative_to(PROJECT_ROOT)}", flush=True)
+    if record_coverage:
+        cov_latest = merge_and_record_coverage(mod_name, stage, ordered_results)
+        if cov_latest:
+            print(f"[DV-COV] Recorded coverage for '{mod_name}': {cov_latest['bins_goal_met']}/{cov_latest['bins_total']} bins goal-met -> verif/coverage_db.json", flush=True)
 
     return {
         "module": mod_name,
@@ -1411,6 +1438,333 @@ def run_module_regression(
     }
 
 
+RE_DV_PHASE = re.compile(r"\[DV-PHASE\]\s+(.*)")
+
+
+def _serialize_worker_summary(summary: dict) -> dict:
+    """Convert Path objects inside a module summary into JSON-safe repo-relative strings."""
+    out = {k: v for k, v in summary.items() if k != "results"}
+    ser_results = []
+    for r in summary.get("results", []):
+        ser_results.append({
+            "seed": r["seed"],
+            "seed_hex": r["seed_hex"],
+            "returncode": r["returncode"],
+            "passed": r["passed"],
+            "timed_out": r["timed_out"],
+            "elapsed_s": r["elapsed_s"],
+            "log_path": rel_path_str(r["log_path"], PROJECT_ROOT) if r.get("log_path") else None,
+            "trace_path": rel_path_str(r["trace_path"], PROJECT_ROOT) if r.get("trace_path") else None,
+            "vcd_path": rel_path_str(r["vcd_path"], PROJECT_ROOT) if r.get("vcd_path") else None,
+            "metrics": r.get("metrics", {}),
+            "cov_data": r.get("cov_data"),
+        })
+    out["results"] = ser_results
+    return out
+
+
+def cmd_worker(args):
+    """Internal isolated per-module worker invoked by `BatchRunner`."""
+    all_docs = load_all_docs()
+    mod_name = args.module
+    if mod_name not in all_docs:
+        print(f"[ERROR] Module '{mod_name}' not found in documentation database.", file=sys.stderr, flush=True)
+        sys.exit(1)
+
+    summary = run_module_regression(
+        mod_name=mod_name,
+        doc=all_docs[mod_name],
+        all_docs=all_docs,
+        num_seeds=args.num_seeds,
+        user_seed=args.seed,
+        jobs=args.seed_jobs,
+        enable_vcd=args.trace,
+        vcd_on_fail=args.vcd_on_fail,
+        vcd_out=args.vcd_out,
+        timeout=args.timeout,
+        tb_override=args.tb,
+        keep_all_traces=args.keep_all_traces,
+        io_trace=args.io_trace,
+        fail_fast=args.fail_fast,
+        no_build=args.no_build,
+        verbose_single=args.verbose_single,
+        record_coverage=False,
+    )
+
+    if args.result_json:
+        res_path = Path(args.result_json)
+        res_path.parent.mkdir(parents=True, exist_ok=True)
+        res_path.write_text(json.dumps(_serialize_worker_summary(summary), indent=2) + "\n", encoding="utf-8")
+
+    if not summary["build_ok"]:
+        sys.exit(2)
+    if summary["seeds_failed"] > 0:
+        if summary["num_seeds"] == 1 and summary["results"]:
+            sys.exit(summary["results"][0]["returncode"] or 1)
+        sys.exit(1)
+    sys.exit(0)
+
+
+def _poll_dv_step(job: BatchJob) -> str:
+    lines = tail_log_lines(job.log_path, max_lines=25, max_bytes=8192)
+    phase = job.step or "starting"
+    for ln in lines:
+        m = RE_DV_PHASE.search(ln)
+        if m:
+            phase = m.group(1).strip()
+    return phase
+
+
+def _parse_dv_worker_result(job: BatchJob) -> None:
+    res_json: Path = job.meta["result_json"]
+    data: dict | None = None
+    if res_json.is_file():
+        try:
+            data = json.loads(res_json.read_text(encoding="utf-8"))
+        except Exception:
+            data = None
+    job.meta["worker_summary"] = data
+
+    if data is None:
+        job.status = "PASS" if job.rc == 0 else "FAIL"
+        job.result_summary = "PASS" if job.rc == 0 else f"rc={job.rc}"
+        if job.rc != 0:
+            job.error_hint = f"worker exited rc={job.rc}"
+        return
+
+    if not data.get("build_ok", False):
+        job.status = "FAIL"
+        job.error_hint = "build failed"
+        job.result_summary = "BUILD_FAIL"
+        err_txt = str(data.get("error", "")).splitlines()
+        job.error_lines = [ln for ln in err_txt if ln.strip()][-8:]
+        return
+
+    seeds_passed = int(data.get("seeds_passed", 0))
+    seeds_run = int(data.get("seeds_run", 0))
+    seeds_failed = int(data.get("seeds_failed", 0))
+    total_seqs = int(data.get("total_sequences", 0))
+
+    # Capture first failing seed's VCD or trace path for failure report
+    for r in data.get("results", []):
+        if not r.get("passed"):
+            if r.get("vcd_path"):
+                job.trace_path = str(r["vcd_path"])
+                break
+            if r.get("trace_path"):
+                job.trace_path = str(r["trace_path"])
+                break
+
+    if seeds_failed == 0 and job.rc == 0:
+        job.status = "PASS"
+        job.result_summary = f"{seeds_passed}/{seeds_run} PASS | {total_seqs:,} seqs"
+    else:
+        job.status = "FAIL"
+        job.error_hint = f"{seeds_failed}/{seeds_run} seed(s) failed"
+        job.result_summary = f"{seeds_passed}/{seeds_run} PASS | {seeds_failed} FAIL"
+
+
+def _run_modules_batch(
+    target_modules: list[str],
+    all_docs: dict[str, dict],
+    num_seeds: int,
+    user_seed: str | None,
+    max_jobs: int,
+    enable_vcd: bool,
+    vcd_on_fail: bool,
+    vcd_out: str | None,
+    timeout: int,
+    tb_override: str | None,
+    keep_all_traces: bool,
+    io_trace: bool,
+    fail_fast: bool,
+    no_build: bool,
+    verbose: bool,
+    title: str,
+) -> tuple[int, list[BatchJob]]:
+    """Run one or more DV modules under `scripts/batch_ui.py` and aggregate coverage."""
+    script_self = Path(__file__).resolve()
+    single_mod = len(target_modules) == 1
+    # Bound inner seed concurrency so total active processes stay within `-j N`
+    inner_seed_jobs = max(1, min(max_jobs, num_seeds)) if single_mod else 1
+
+    jobs: list[BatchJob] = []
+    for mname in target_modules:
+        doc = all_docs[mname]
+        mod_dir = get_module_verif_dir(doc)
+        build_dir = mod_dir / "build"
+        build_dir.mkdir(parents=True, exist_ok=True)
+        res_json = build_dir / "dv_worker_result.json"
+        if res_json.is_file():
+            try:
+                res_json.unlink()
+            except OSError:
+                pass
+
+        cmd = [
+            sys.executable,
+            str(script_self),
+            "_worker",
+            mname,
+            "--num-seeds",
+            str(num_seeds),
+            "--seed-jobs",
+            str(inner_seed_jobs),
+            "--timeout",
+            str(timeout),
+            "--result-json",
+            str(res_json),
+        ]
+        if tb_override:
+            cmd.extend(["--tb", tb_override])
+        if user_seed is not None:
+            cmd.extend(["--seed", str(user_seed)])
+        if enable_vcd:
+            cmd.append("--trace")
+        if vcd_on_fail:
+            cmd.append("--vcd-on-fail")
+        if vcd_out and single_mod:
+            cmd.extend(["--vcd-out", vcd_out])
+        if io_trace:
+            cmd.append("--io-trace")
+        if keep_all_traces:
+            cmd.append("--keep-all-traces")
+        if fail_fast:
+            cmd.append("--fail-fast")
+        else:
+            cmd.append("--no-fail-fast")
+        if no_build:
+            cmd.append("--no-build")
+        if single_mod:
+            cmd.append("--verbose-single")
+
+        jobs.append(
+            BatchJob(
+                name=mname,
+                cwd=PROJECT_ROOT,
+                env=os.environ.copy(),
+                cmd=cmd,
+                log_path=build_dir / "dv_worker.log",
+                meta={
+                    "stage": doc.get("category", "Other"),
+                    "result_json": res_json,
+                },
+            )
+        )
+
+    result = BatchRunner(
+        jobs,
+        BatchConfig(
+            title=title,
+            item_header="Module",
+            max_jobs=max_jobs,
+            fail_fast=fail_fast,
+            poll_interval=0.25,
+            show_single_detail=True,
+            single_detail_lines=2,
+            verbose=verbose,
+            verbose_passthrough=True,
+            project_root=PROJECT_ROOT,
+            step_poller=_poll_dv_step,
+            result_parser=_parse_dv_worker_result,
+        ),
+    ).run()
+
+    if result.interrupted:
+        return 130, result.jobs
+
+    # Sequentially merge coverage into verif/coverage_db.json and refresh verif/README.md
+    cov_recorded: list[tuple[str, int, int]] = []
+    for j in result.jobs:
+        ws = j.meta.get("worker_summary")
+        if ws and ws.get("build_ok") and ws.get("results"):
+            cov_latest = merge_and_record_coverage(j.name, ws.get("stage", j.meta["stage"]), ws["results"])
+            if cov_latest:
+                cov_recorded.append((j.name, cov_latest["bins_goal_met"], cov_latest["bins_total"]))
+
+    # Print consolidated summary table
+    any_fail = False
+    print("\n" + "=" * 106)
+    print(f" OVERALL DV REGRESSION SUMMARY (Walltime: {fmt_duration(result.wall_sec)})")
+    print("=" * 106)
+    print(f" {'Stage':<12} | {'Module':<20} | {'Seeds (Pass/Run)':<16} | {'Total Seqs':>10} | {'PeakRAM':>8} | {'Time':>7} | {'Status'}")
+    print("-" * 106)
+    total_seeds_pass = 0
+    total_seeds_run = 0
+    total_seqs_all = 0
+    repro_cmds: list[str] = []
+
+    for j in result.jobs:
+        stage = str(j.meta.get("stage", "Other"))
+        ws = j.meta.get("worker_summary")
+        ram_s = fmt_mem(j.peak_rss_mb) if j.peak_rss_mb > 0.0 else "-"
+        if j.status in ("ABORTED", "SKIPPED"):
+            any_fail = True
+            seed_ratio = "—"
+            seqs = 0
+            status = j.status
+        elif not ws:
+            any_fail = True
+            seed_ratio = "0/0"
+            seqs = 0
+            status = f"FAIL(rc={j.rc})"
+        elif not ws.get("build_ok", False):
+            any_fail = True
+            seed_ratio = "0/0"
+            seqs = 0
+            status = "BUILD_FAIL"
+        else:
+            sp = int(ws.get("seeds_passed", 0))
+            sr = int(ws.get("seeds_run", 0))
+            sf = int(ws.get("seeds_failed", 0))
+            seqs = int(ws.get("total_sequences", 0))
+            total_seeds_pass += sp
+            total_seeds_run += sr
+            total_seqs_all += seqs
+            seed_ratio = f"{sp}/{sr}"
+            if sf > 0:
+                status = f"FAIL ({sf} seed(s))"
+                any_fail = True
+                for r in ws.get("results", []):
+                    if not r.get("passed"):
+                        repro_cmds.append(
+                            f"  python3 .agents/skills/verilator-dv/scripts/dv_manager.py run {j.name} --seed {r['seed_hex']} --trace"
+                        )
+            else:
+                status = "PASS"
+        print(
+            f" {stage:<12} | {j.name:<20} | {seed_ratio:<16} | "
+            f"{seqs:>10} | {ram_s:>8} | {j.elapsed():>6.2f}s | {status}"
+        )
+
+    print("-" * 106)
+    overall_status = "FAIL" if any_fail else "PASS"
+    print(
+        f" {'TOTAL':<12} | {f'{len(result.jobs)} module(s)':<20} | "
+        f"{f'{total_seeds_pass}/{total_seeds_run}':<16} | {total_seqs_all:>10} | {'—':>8} | {result.wall_sec:>6.2f}s | {overall_status}"
+    )
+    print("=" * 106)
+
+    if cov_recorded:
+        cov_summary = ", ".join(f"{m}:{met}/{tot}" for m, met, tot in cov_recorded)
+        print(f"[DV-COV] Updated verif/coverage_db.json & verif/README.md ({cov_summary})")
+
+    if any_fail:
+        print_failure_report(result, project_root=PROJECT_ROOT)
+        if repro_cmds:
+            print("\nReproduce failing seed(s) with:")
+            for line in repro_cmds:
+                print(line)
+        if single_mod:
+            ws0 = result.jobs[0].meta.get("worker_summary")
+            if ws0 and not ws0.get("build_ok", True):
+                return 2, result.jobs
+            if ws0 and ws0.get("num_seeds") == 1 and ws0.get("results"):
+                return (ws0["results"][0].get("returncode") or 1), result.jobs
+        return 1, result.jobs
+    return 0, result.jobs
+
+
 def cmd_run(args):
     all_docs = load_all_docs()
     mod_name = args.module
@@ -1423,13 +1777,12 @@ def cmd_run(args):
         print(f"[ERROR] '{mod_name}' is a SystemVerilog interface, not a standalone module.", file=sys.stderr)
         sys.exit(1)
 
-    summary = run_module_regression(
-        mod_name=mod_name,
-        doc=doc,
+    rc, _ = _run_modules_batch(
+        target_modules=[mod_name],
         all_docs=all_docs,
         num_seeds=args.num_seeds,
         user_seed=args.seed,
-        jobs=args.jobs,
+        max_jobs=args.jobs,
         enable_vcd=args.trace,
         vcd_on_fail=args.vcd_on_fail,
         vcd_out=args.vcd_out,
@@ -1439,16 +1792,10 @@ def cmd_run(args):
         io_trace=args.io_trace,
         fail_fast=args.fail_fast,
         no_build=args.no_build,
-        verbose_single=True,
+        verbose=args.verbose,
+        title=f"Black-Box DV Run ({mod_name})",
     )
-
-    if not summary["build_ok"]:
-        sys.exit(2)
-    if summary["seeds_failed"] > 0:
-        if summary["num_seeds"] == 1 and summary["results"]:
-            sys.exit(summary["results"][0]["returncode"] or 1)
-        sys.exit(1)
-    sys.exit(0)
+    sys.exit(rc)
 
 
 def cmd_regress(args):
@@ -1469,7 +1816,6 @@ def cmd_regress(args):
             if m not in target_modules:
                 target_modules.append(m)
     else:
-        # Auto-discover all verified modules (optionally filtered by --stage)
         stage_filter = args.stage.lower() if args.stage else None
         for d in sorted(all_docs.values(), key=lambda x: (x.get("category", ""), x.get("module_name", ""))):
             if d.get("unit_kind") == "interface":
@@ -1488,81 +1834,25 @@ def cmd_regress(args):
             print("[ERROR] No modules specified and no existing testbenches found under verif/. Pass module names or --all.", file=sys.stderr)
         sys.exit(1)
 
-    t_overall = time.monotonic()
-    summaries: list[dict] = []
-    print("=" * 96)
-    print(f" BLACK-BOX DV REGRESSION SUITE | Modules: {', '.join(target_modules)} | Seeds/Module: {args.num_seeds}")
-    print("=" * 96)
-
-    for mname in target_modules:
-        s = run_module_regression(
-            mod_name=mname,
-            doc=all_docs[mname],
-            all_docs=all_docs,
-            num_seeds=args.num_seeds,
-            user_seed=args.seed,
-            jobs=args.jobs,
-            enable_vcd=args.trace,
-            vcd_on_fail=args.vcd_on_fail,
-            vcd_out=None,
-            timeout=args.timeout,
-            tb_override=None,
-            keep_all_traces=args.keep_all_traces,
-            io_trace=args.io_trace,
-            fail_fast=args.fail_fast,
-            no_build=args.no_build,
-            verbose_single=False,
-        )
-        summaries.append(s)
-        if args.fail_fast and (not s["build_ok"] or s["seeds_failed"] > 0):
-            print("[DV-REGRESS] --fail-fast triggered: stopping regression suite.")
-            break
-
-    total_wall = time.monotonic() - t_overall
-    any_fail = False
-    print("\n" + "=" * 96)
-    print(" OVERALL REGRESSION SUMMARY")
-    print("=" * 96)
-    print(f" {'Stage':<12} | {'Module':<20} | {'Seeds (Pass/Run)':<16} | {'Total Seqs':>10} | {'Time':>7} | {'Status'}")
-    print("-" * 96)
-    for s in summaries:
-        if not s["build_ok"]:
-            status = "BUILD_FAIL"
-            any_fail = True
-        elif s["seeds_failed"] > 0:
-            status = f"FAIL ({s['seeds_failed']} seed(s))"
-            any_fail = True
-        else:
-            status = "PASS"
-        seed_ratio = f"{s['seeds_passed']}/{s['seeds_run']}"
-        print(
-            f" {s['stage']:<12} | {s['module']:<20} | {seed_ratio:<16} | "
-            f"{s['total_sequences']:>10} | {s['elapsed_s']:>6.2f}s | {status}"
-        )
-    print("-" * 96)
-    total_seeds_pass = sum(s["seeds_passed"] for s in summaries)
-    total_seeds_run = sum(s["seeds_run"] for s in summaries)
-    total_seqs_all = sum(s["total_sequences"] for s in summaries)
-    overall_status = "FAIL" if any_fail else "PASS"
-    print(
-        f" {'TOTAL':<12} | {f'{len(summaries)} module(s)':<20} | "
-        f"{f'{total_seeds_pass}/{total_seeds_run}':<16} | {total_seqs_all:>10} | {total_wall:>6.2f}s | {overall_status}"
+    rc, _ = _run_modules_batch(
+        target_modules=target_modules,
+        all_docs=all_docs,
+        num_seeds=args.num_seeds,
+        user_seed=args.seed,
+        max_jobs=args.jobs,
+        enable_vcd=args.trace,
+        vcd_on_fail=args.vcd_on_fail,
+        vcd_out=None,
+        timeout=args.timeout,
+        tb_override=None,
+        keep_all_traces=args.keep_all_traces,
+        io_trace=args.io_trace,
+        fail_fast=args.fail_fast,
+        no_build=args.no_build,
+        verbose=args.verbose,
+        title=f"Black-Box DV Regression ({args.num_seeds} seed(s)/mod)",
     )
-    print("=" * 96)
-
-    if any_fail:
-        repro_cmds = [
-            f"  python3 .agents/skills/verilator-dv/scripts/dv_manager.py run {s['module']} --seed {r['seed_hex']} --trace"
-            for s in summaries
-            for r in s["results"]
-            if not r["passed"]
-        ]
-        if repro_cmds:
-            print("\nReproduce failing seed(s) with:")
-            for line in repro_cmds:
-                print(line)
-        sys.exit(1)
-    sys.exit(0)
+    sys.exit(rc)
 
 
 def cmd_coverage(args):
@@ -1662,14 +1952,13 @@ def main():
     p_run.add_argument("module", help="Target module name")
     p_run.add_argument("--tb", help="Path to C++ testbench file (default: verif/<Stage>/<Module>/<Module>_tb.cpp)")
     p_run.add_argument("--seed", help="32-bit seed (decimal or 0x hex). With --num-seeds > 1, acts as reproducible master seed")
-    p_run.add_argument("-n", "--num-seeds", type=int, default=1, help="Number of randomized seeds to run in parallel (default: 1)")
-    p_run.add_argument("-j", "--jobs", type=int, default=None, help="Max parallel simulation workers for multi-seed runs (default: CPU count)")
+    p_run.add_argument("-n", "--num-seeds", type=int, default=1, help="Number of randomized seeds to run (default: 1)")
+    add_batch_args(p_run, default_jobs=DEFAULT_JOBS, include_verbose=True, jobs_help=f"Max parallel simulation workers (default: {DEFAULT_JOBS}).")
     p_run.add_argument("--trace", "--vcd", dest="trace", action="store_true", help="Enable VCD waveform generation (--trace / --vcd)")
     p_run.add_argument("--vcd-on-fail", action="store_true", help="In multi-seed runs, automatically re-run any failing seed with --trace to dump a .vcd")
     p_run.add_argument("--vcd-out", default=None, help="Optional destination path to copy the generated .vcd waveform (single-seed mode)")
     p_run.add_argument("--io-trace", action="store_true", help="Enable cycle-by-cycle I/O .trace file generation")
     p_run.add_argument("--keep-all-traces", action="store_true", help="Keep per-seed .trace files for passing seeds under build/regress/ (failing seeds are always kept)")
-    p_run.add_argument("--fail-fast", action="store_true", help="Cancel pending seeds on first failure")
     p_run.add_argument("--no-build", action="store_true", help="Skip Verilator build if binary already exists")
     p_run.add_argument("--timeout", type=int, default=30, help="Per-seed simulation runtime timeout in seconds (default: 30)")
 
@@ -1679,14 +1968,31 @@ def main():
     p_reg.add_argument("--stage", default=None, help="Filter auto-discovered modules by pipeline stage (e.g., Execute, Memory, Fetch)")
     p_reg.add_argument("-n", "--num-seeds", type=int, default=10, help="Number of randomized seeds per module (default: 10)")
     p_reg.add_argument("--seed", default=None, help="Optional 32-bit master seed for reproducible multi-seed sweeps")
-    p_reg.add_argument("-j", "--jobs", type=int, default=None, help="Max parallel simulation workers per module (default: CPU count)")
+    add_batch_args(p_reg, default_jobs=DEFAULT_JOBS, include_verbose=True, jobs_help=f"Max concurrent module workers (default: {DEFAULT_JOBS}).")
     p_reg.add_argument("--trace", "--vcd", dest="trace", action="store_true", help="Enable VCD waveform generation for every seed")
     p_reg.add_argument("--vcd-on-fail", action="store_true", help="Automatically re-run any failing seed with --trace to capture a .vcd waveform")
     p_reg.add_argument("--io-trace", action="store_true", help="Enable cycle-by-cycle I/O .trace file generation")
     p_reg.add_argument("--keep-all-traces", action="store_true", help="Keep per-seed .trace files for passing seeds under build/regress/")
-    p_reg.add_argument("--fail-fast", action="store_true", help="Stop launching pending seeds/modules after the first failure")
     p_reg.add_argument("--no-build", action="store_true", help="Skip Verilator build for modules whose binary already exists")
     p_reg.add_argument("--timeout", type=int, default=30, help="Per-seed simulation runtime timeout in seconds (default: 30)")
+
+    p_wk = sub.add_parser("_worker", help=argparse.SUPPRESS)
+    p_wk.add_argument("module")
+    p_wk.add_argument("--tb", default=None)
+    p_wk.add_argument("--seed", default=None)
+    p_wk.add_argument("--num-seeds", type=int, default=1)
+    p_wk.add_argument("--seed-jobs", type=int, default=1)
+    p_wk.add_argument("--trace", action="store_true")
+    p_wk.add_argument("--vcd-on-fail", action="store_true")
+    p_wk.add_argument("--vcd-out", default=None)
+    p_wk.add_argument("--io-trace", action="store_true")
+    p_wk.add_argument("--keep-all-traces", action="store_true")
+    p_wk.add_argument("--fail-fast", dest="fail_fast", action="store_true", default=True)
+    p_wk.add_argument("--no-fail-fast", dest="fail_fast", action="store_false")
+    p_wk.add_argument("--no-build", action="store_true")
+    p_wk.add_argument("--timeout", type=int, default=30)
+    p_wk.add_argument("--result-json", default=None)
+    p_wk.add_argument("--verbose-single", action="store_true")
 
     p_cov = sub.add_parser("coverage", help="Display persistent live functional coverage & event counters")
     p_cov.add_argument("-m", "--module", default=None, help="Show per-bin event counters for a single module")
@@ -1705,6 +2011,8 @@ def main():
         cmd_run(args)
     elif args.subcommand == "regress":
         cmd_regress(args)
+    elif args.subcommand == "_worker":
+        cmd_worker(args)
     elif args.subcommand == "coverage":
         cmd_coverage(args)
 

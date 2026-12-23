@@ -16,7 +16,7 @@
 | `Testbenches/` | Legacy standalone SystemVerilog testbenches | `Testbenches/README.md` |
 | `LibreLane/` | Sky130 RTL-to-GDSII runs, SDC constraints, and PPA baseline | `LibreLane/README.md` |
 | `OpenRAM/` | Sky130 SRAM macro configs, sky130 wrappers, generated macros | `OpenRAM/README.md` |
-| `scripts/` | `flow.py` backends (`run_verilator.py`, `run_sys_sim.py`, `run_sby.py`, `run_cocotb.py`, `run_librelane.py`, `run_openram.py`, `flow_utils.py`) | `scripts/README.md` |
+| `scripts/` | Unified batch engine (`batch_ui.py`) & `flow.py` backends (`run_verilator.py`, `run_sys_sim.py`, `run_sby.py`, `run_cocotb.py`, `run_librelane.py`, `run_librelane_batch.py`, `run_openram.py`, `flow_utils.py`) | `scripts/README.md` |
 | `.agents/` | Agent skills (`sv-doc-gen`, `verilator-dv`), phase plans (`.agents/plans/`), hooks (`.agents/hooks/`), and this live context | `.agents/README.md` |
 | `flow.py`, `setup.sh`, `env.sh`, `sram_config.py` | Unified CLI (auto-sources `env.sh`), WSL/Linux toolchain installer (Verilator, LibreLane, OpenRAM, `.venv-cocotb`), environment script, example SRAM config | `scripts/README.md` |
 
@@ -145,7 +145,11 @@ We are executing a staged single-core progression before scaling to 4-Wide Out-o
   3. **Sandbox Verilator Builds:** `ccache` fails on read-only `~/.cache` inside the sandbox; prefix standalone SV testbenches with `CCACHE_DISABLE=1` (`dv_manager.py` auto-handles this).
   4. **LibreLane Execution:** `librelane` and `PDK_ROOT` live in Nix/`~/pdk` outside the sandbox; generate/verify configs with `--dry-run` and hand exact commands to the user to run locally.
   5. **SymbiYosys Multi-Port Arrays & k-Induction:** For queues, CAMs, RATs, and multi-port tables, add `memory_map` + `opt -fast` after `prep -top <Top>` and use `smtbmc bitwuzla` (eliminates SMT `Array` `store`/`select` blowup and false `$mem_v2` cell-level logic loops). Inside DUT `` `ifdef FORMAL `` blocks using `f_past_valid`, always add `if (!f_past_valid) assume(reset == 1'b1);` and gate pure state invariants on `if (!reset)` so k-induction (`prove`) cannot seed garbage step-0 state.
-  6. **Phase 4D `RISCV_Core` / `RISCV_SoC_Top` Floorplan Update Pending:** Standalone `L1I_Cache` in `scripts/run_librelane.py` is updated to `4× sky130_sram_1kbyte_1rw_64x128` (`[0, 0, 1260, 1020]`); `RISCV_SoC_Top`'s default floorplan still reflects Phase 3's 16-macro layout and will be replaced once the Phase 4D core/SoC floorplan is finalized.
+  6. **Unified Parallel Batch Engine & Live Terminal UI (`scripts/batch_ui.py`):** All `flow.py` runners (`librelane`, `batch`, `openram`, `sby`, `sys-sim`, `cocotb`, `verilator`) and `dv_manager.py` (`run`/`regress`) share `scripts/batch_ui.py`:
+     - **Defaults:** `-j 2` max concurrent worker process groups (WSL OOM-safe; override via `-j N`/`--jobs N`) and **fail-fast enabled by default** (stops queued jobs as `SKIPPED`, terminates active worker PGIDs via `os.killpg(..., SIGTERM)` → `SIGKILL` as `ABORTED`, and prints error excerpt + log/trace path). Pass `--no-fail-fast` / `--keep-going` to run the full batch regardless of failures. *(LibreLane `TIMING` violations with `rc == 0` remain warnings unless `--fail-on-timing` is passed.)*
+     - **Live Dashboard & Single-Job UI:** Multi-row in-place ANSI table showing status badge, elapsed time, live/peak `/proc` PGID RAM, and per-tool step/result; single-job runs use the same 1-row table plus a compact 1–2 line live log tail strip. Pass `-v`/`--verbose` on any runner to stream raw tool output directly; non-TTY stdout automatically falls back to plain `[START]`/`[PASS]`/`[FAIL]` lines.
+     - **Per-Tool Notes:** `sby` runs suite-level 1-line jobs with live per-task progress (`bmc:✓ prove:step N`) and early fail-fast on `DONE (FAIL/ERROR)`; `sys-sim` compiles `VRISCV_SoC_Top` once then fans out `(test, axi_mode)` / `--random` runs; `openram` accepts multiple configs or `--all` and outputs a consolidated view + LEF area table; `cocotb` and `dv_manager.py` dispatch isolated worker subprocesses (`dv_manager.py` merges `coverage_db.json` and `verif/README.md` sequentially in the coordinator to avoid write races).
+  7. **Phase 4D `RISCV_Core` / `RISCV_SoC_Top` Floorplan Update Pending:** Standalone `L1I_Cache` in `scripts/run_librelane.py` is updated to `4× sky130_sram_1kbyte_1rw_64x128` (`[0, 0, 1260, 1020]`); `RISCV_SoC_Top`'s default floorplan still reflects Phase 3's 16-macro layout and will be replaced once the Phase 4D core/SoC floorplan is finalized.
 
 ---
 
@@ -163,31 +167,35 @@ We are executing a staged single-core progression before scaling to 4-Wide Out-o
   2. **Differential Co-Simulation (`verif/System/rv32_iss.hpp` + `RISCV_SoC_sim.cpp`, `./flow.py sys-sim --cosim`):** Self-contained in-repo 2-hart `RV32IMFD`+`Sv32` ISS checking `RISCV_Core`'s 4-wide hart-tagged `` `ifdef SIMULATION `` RVFI commit port in lockstep (`RVFI_NRET = 4`). **42/42 PASS** on `tests/isa/01`–`14_smt_dual_hart.S` (`fast`/`slow_wr`/`rand_bp`; `14_smt_dual_hart.S` = `1.44×` 2-hart SMT throughput speedup) + **10/10 PASS** (`51,515` retired insns, `0` divergences) on seeded random `RV32IMFD` programs (`tests/gen_random_rv32.py`).
   3. **Black-Box C++ Unit DV (`verif/`, 10-seed PASS via `dv_manager.py`):** **13** datapath, PRF, and cache/PTW units (`ACU_Core`, `DIV_SQRT_Core`, `FMA_Core`, `FPU`, `RV32M`, `INT_ExecCluster`, `FP_ExecCluster`, `PRF_INT`, `PRF_FP`, `L1I_Cache`, `L1D_Cache_64`, `L2_Cache`, `Sv32_PTW`) built on `verif/common/` v3 (`Axi4OooSlave64`, multi-ID pipelined `Axi4Master32/64`, extended `Axi4StabilityMonitor`, `dv::TagPool<N>`). Always invoke via `clean_dv_workflow.py` from designer sessions.
   4. **Python `cocotb` + Verilator (`verif/cocotb/`, `./flow.py cocotb`):** `UART_AXI` (6/6) and `SPI_AXI` (5/5) using `cocotbext-axi` + continuous per-cycle AMBA AXI4 Section A3.2.1 stability monitor (`verif/cocotb/common/axi4_helpers.py`), installed in git-ignored `.venv-cocotb/`.
-* **DV Suite Capabilities & Simulation Commands:**
+* **DV Suite Capabilities & Simulation Commands** *(all runners default to `-j 2` and fail-fast via `scripts/batch_ui.py`; add `--no-fail-fast` to keep going or `-v` for raw stream)*:
   ```bash
   # 0. RTL Lint (zero errors; verifies synthesis port list without -DSIMULATION)
   ./flow.py verilator lint
 
-  # 1. SymbiYosys Formal Verification (14 suites, run locally outside sandbox)
-  ./flow.py sby                              # all 14 suites (bmc + prove + cover)
-  ./flow.py sby SMT_FetchArbiter ROB LSQ     # specific suite(s)
+  # 1. SymbiYosys Formal Verification (13 suites, parallel -j 2, run locally outside sandbox)
+  ./flow.py sby                              # all 13 suites (bmc + prove + cover)
+  ./flow.py sby FetchBuffer ROB LSQ -j 2     # specific suite(s) with live per-task progress & solver RAM
 
-  # 2. System Simulation & In-Repo RV32IMFD+Sv32 ISS Differential Co-Sim (sandbox-safe)
-  ./flow.py sys-sim --all-modes              # 42/42 tohost runs (fast, slow_wr, rand_bp)
-  ./flow.py sys-sim --cosim --all-modes      # 42/42 lockstep 2-hart RVFI <-> ISS co-sim runs
+  # 2. System Simulation & In-Repo RV32IMFD+Sv32 ISS Differential Co-Sim (sandbox-safe, parallel -j 2)
+  ./flow.py sys-sim --all-modes              # 39/39 tohost runs (fast, slow_wr, rand_bp)
+  ./flow.py sys-sim --cosim --all-modes      # 39/39 lockstep RVFI <-> ISS co-sim runs
   ./flow.py sys-sim --cosim --random 10 --max-cycles 200000   # 10 seeded random RV32IMFD programs (>=50k retired insns)
   ./flow.py sys-sim tests/isa/11_sv32_vm.S --cosim --axi-mode rand_bp --vcd
 
-  # 3. Black-Box Unit C++ DV (13 datapath/PRF/cache/PTW units, sandbox-safe)
-  python3 .agents/skills/verilator-dv/scripts/dv_manager.py list
-  python3 .agents/skills/verilator-dv/scripts/dv_manager.py run L2_Cache --seed 0x20261114 --trace --io-trace
-  python3 .agents/skills/verilator-dv/scripts/dv_manager.py regress --all --num-seeds 10 --vcd-on-fail
+  # 3. Black-Box Unit C++ DV (13 datapath/PRF/cache/PTW units, sandbox-safe, parallel -j 2)
+  ./flow.py verilator list
+  ./flow.py verilator L2_Cache --seed 0x20261114 --trace --io-trace
+  ./flow.py verilator regress --all --num-seeds 10 --vcd-on-fail -j 2
   python3 .agents/skills/verilator-dv/scripts/dv_manager.py coverage --holes
 
-  # 4. Python cocotb + Verilator Peripheral Suites (auto-uses .venv-cocotb, sandbox-safe)
+  # 4. Python cocotb + Verilator Peripheral Suites (auto-uses .venv-cocotb, sandbox-safe, parallel -j 2)
   ./flow.py cocotb --list
-  ./flow.py cocotb                           # run UART_AXI + SPI_AXI with continuous AXI4 A3.2.1 monitor
+  ./flow.py cocotb                           # run UART_AXI + SPI_AXI in parallel with continuous AXI4 A3.2.1 monitor
   ./flow.py cocotb UART_AXI --seed 0x12345678 --waves -k loopback
+
+  # 5. LibreLane & OpenRAM (run locally outside sandbox, parallel -j 2)
+  ./flow.py batch --preset phase4-leaf --tier1 --test --clock clk --tag leaf_t1 -j 2
+  ./flow.py openram --all --test -j 2
   ```
 
 > **Maintenance & Workflow Rules:**

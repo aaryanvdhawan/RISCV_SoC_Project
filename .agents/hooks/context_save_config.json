@@ -1,0 +1,47 @@
+{
+  "warn_threshold": 0.90,
+  "critical_threshold": 0.95,
+  "reset_threshold": 0.85,
+  "enforce_on_stop": true,
+  "max_stop_continuations": 2,
+  "default_context_window": 200000,
+  "override_context_window": null,
+  "handoff_header_marker": "## Next-Session Handoff Prompt",
+  "model_context_windows": {
+    "gemini-4-neon": 500000,
+    "gemini-4-carbon": 500000,
+    "gemini-4-hydrogen": 500000,
+    "gemini-4-helium": 500000,
+    "gemini-3": 500000,
+    "gemini-2.5": 500000,
+    "gemini-2.0": 500000,
+    "gemini-": 500000,
+    "gemini neon": 500000,
+    "gemini carbon": 500000,
+    "gemini hydrogen": 500000,
+    "gemini helium": 500000,
+    "orchestrator (neon)": 500000,
+    "orchestrator (carbon)": 500000,
+    "claude-opus-4-6-1m": 500000,
+    "claude-sonnet-4-1m": 500000,
+    "claude-opus-4": 200000,
+    "claude-sonnet-4": 200000,
+    "claude-3": 200000,
+    "claude-": 200000,
+    "gpt-5": 400000,
+    "gpt-4.1": 500000,
+    "gpt-4o": 128000,
+    "o3": 200000,
+    "o4": 200000
+  },
+  "required_doc_paths": [
+    ".agents/CONTEXT.md",
+    ".agents/plans/",
+    "docs/",
+    "AGENTS.md",
+    "README.md"
+  ],
+  "rtl_source_paths": [
+    "rtl/"
+  ]
+}

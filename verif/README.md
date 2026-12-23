@@ -53,16 +53,16 @@ Every unit testbench (`verif/<Stage>/<Module>/<Module>_tb.cpp`) follows a decoup
 
 ## 3. Running Simulations & Inspecting Coverage
 
-All commands are run from the repository root (`./flow.py` automatically sources `env.sh` at startup).
+All commands are run from the repository root (`./flow.py` automatically sources `env.sh` at startup). All four verification runners (`sby`, `sys-sim`, `verilator`/`dv_manager.py`, and `cocotb`) share [`scripts/batch_ui.py`](../scripts/batch_ui.py): `-j 2` default concurrency, fail-fast enabled by default (`--no-fail-fast` / `--keep-going` to run the full batch), live elapsed time + `/proc` PGID RAM dashboard (with a 1–2 line detail tail strip on single-job runs), and `-v`/`--verbose` to stream raw tool output.
 
 ### Tier 1 — Formal Verification (`./flow.py sby`, run locally outside sandbox)
 
 ```bash
-# Run all 14 SymbiYosys formal suites (bmc + prove + cover)
+# Run all 13 SymbiYosys formal suites in parallel (-j 2, fail-fast on mid-run failure)
 ./flow.py sby
 
-# Run specific formal suite(s)
-./flow.py sby SMT_FetchArbiter TLB IssueQueue LSQ
+# Run specific formal suite(s) or continue past failures
+./flow.py sby CSR_File TLB IssueQueue LSQ -j 2 --no-fail-fast
 ```
 
 ### Tier 2 — System Simulation & Differential ISS Co-Simulation (`./flow.py sys-sim`)
@@ -87,23 +87,24 @@ All commands are run from the repository root (`./flow.py` automatically sources
 CCACHE_DISABLE=1 ./flow.py verilator Testbenches/RISCV_Core_InOrder_tb.sv --no-vcd
 ```
 
-### Tier 3 — Lean Unit C++ DV & Coverage (`dv_manager.py`)
+### Tier 3 — Lean Unit C++ DV & Coverage (`./flow.py verilator` / `dv_manager.py`)
 
 ```bash
 # List all documented modules and their C++ DV status
-python3 .agents/skills/verilator-dv/scripts/dv_manager.py list
+./flow.py verilator list
 
-# Run a single module (single seed with VCD + cycle trace)
-python3 .agents/skills/verilator-dv/scripts/dv_manager.py run L2_Cache --seed 0x20261114 --trace --io-trace
+# Run a single module (1-row live dashboard + tail strip; VCD enabled by default)
+./flow.py verilator L2_Cache --seed 0x20261114 --io-trace
 
-# Run 10-seed parallel regression across all 13 active units (auto-updates coverage_db.json & this README)
-python3 .agents/skills/verilator-dv/scripts/dv_manager.py regress --all --num-seeds 10 --vcd-on-fail
+# Run 10-seed parallel regression across all 13 active units (-j 2 default, auto-updates coverage_db.json & this README)
+./flow.py verilator regress --all --num-seeds 10 --vcd-on-fail -j 2
+# (Equivalent direct invocation: python3 .agents/skills/verilator-dv/scripts/dv_manager.py regress --all --num-seeds 10 --vcd-on-fail)
 
 # Inspect live project-wide coverage summary, per-module counters, or coverage holes
-python3 .agents/skills/verilator-dv/scripts/dv_manager.py coverage
-python3 .agents/skills/verilator-dv/scripts/dv_manager.py coverage --module L1D_Cache_64
-python3 .agents/skills/verilator-dv/scripts/dv_manager.py coverage --holes
-python3 .agents/skills/verilator-dv/scripts/dv_manager.py coverage --include-retired
+./flow.py verilator coverage
+./flow.py verilator coverage --module L1D_Cache_64
+./flow.py verilator coverage --holes
+./flow.py verilator coverage --include-retired
 ```
 
 ### Tier 4 — Python `cocotb` Peripheral Suites (`./flow.py cocotb`)

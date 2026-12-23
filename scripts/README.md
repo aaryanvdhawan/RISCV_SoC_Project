@@ -6,14 +6,15 @@ Python backends behind the top-level [`flow.py`](../flow.py) dispatcher, plus to
 
 | File | Purpose |
 | --- | --- |
+| [`batch_ui.py`](batch_ui.py) | Shared parallel batch execution engine, `/proc` PGID RAM sampler, fail-fast lifecycle manager, and live ANSI terminal dashboard (`-j 2` default) |
 | [`flow_utils.py`](flow_utils.py) | Shared helpers; `setup_environment()` sources `env.sh` |
-| [`run_librelane.py`](run_librelane.py) | LibreLane Tier 1 / Tier 2 RTL-to-GDSII / synthesis runs |
-| [`run_librelane_batch.py`](run_librelane_batch.py) | Parallel LibreLane batch dispatcher with live RAM/step dashboard & Markdown PPA summary (`./flow.py batch`) |
-| [`run_openram.py`](run_openram.py) | OpenRAM SRAM macro compilation |
-| [`run_verilator.py`](run_verilator.py) | Verilator DV, standalone testbenches, lint |
-| [`run_sys_sim.py`](run_sys_sim.py) | C++ system simulation & lockstep RVFI ↔ ISS co-simulation on `tests/isa` + random programs |
-| [`run_sby.py`](run_sby.py) | SymbiYosys formal runs (`z3` / `bitwuzla`) |
-| [`run_cocotb.py`](run_cocotb.py) | Python `cocotb` + Verilator peripheral suites (`UART_AXI`, `SPI_AXI`) |
+| [`run_librelane.py`](run_librelane.py) | LibreLane Tier 1 / Tier 2 RTL-to-GDSII / synthesis runs (1-row live dashboard with detail strip, or `-v` raw stream) |
+| [`run_librelane_batch.py`](run_librelane_batch.py) | Parallel LibreLane batch dispatcher on `batch_ui.py` with live RAM/step dashboard & Markdown PPA summary (`./flow.py batch`) |
+| [`run_openram.py`](run_openram.py) | Single or parallel multi-config (`--all`) OpenRAM Sky130 SRAM macro compilation with view & LEF area table |
+| [`run_verilator.py`](run_verilator.py) | Verilator C++ DV (`run`, `regress`, multi-target, `coverage`), standalone SV testbenches, and RTL lint |
+| [`run_sys_sim.py`](run_sys_sim.py) | Parallel C++ system simulation & lockstep RVFI ↔ ISS co-simulation on `tests/isa` + random programs |
+| [`run_sby.py`](run_sby.py) | Parallel SymbiYosys formal verification (`z3` / `bitwuzla`) with live per-task progress, solver RAM, and mid-run failure alerts |
+| [`run_cocotb.py`](run_cocotb.py) | Parallel Python `cocotb` + Verilator peripheral suites (`UART_AXI`, `SPI_AXI`) with isolated workers & `results.xml` summary |
 | [`setup_sv_pathfinder.py`](setup_sv_pathfinder.py) | VS Code / slang / sv-pathfinder configuration |
 
 ## Toolchain Setup (Linux / WSL2)
@@ -47,25 +48,43 @@ source ./env.sh             # Load PATH, PDK_ROOT, OPENRAM_HOME, and PYTHONPATH 
 
 | Subcommand | Backend Script | What It Automates |
 | --- | --- | --- |
-| `librelane <files...>` *(or `./flow.py <file.sv>` shorthand)* | `scripts/run_librelane.py` | Generates `config.yaml` and run directories (`LibreLane/<module>/test_run/` for `--test` or `LibreLane/<module>/run/` for `--prod`), supports `--tier1` (fast Mid-PnR + CTS) and `--tier2` (9-corner full RTL-to-GDSII), `--sky130-sram`, `--dry-run`, and custom SDC/pin-order files. |
-| `batch [modules...]` | `scripts/run_librelane_batch.py` | Runs parallel LibreLane jobs (`-j N`, `--preset phase4|phase4-stdcell|phase4-leaf`) with live per-job step/RAM monitoring and writes a Markdown PPA summary table. |
+| `librelane <files...>` *(or `./flow.py <file.sv>` shorthand)* | `scripts/run_librelane.py` | Generates `config.yaml` and run directories (`LibreLane/<module>/test_run/` for `--test` or `LibreLane/<module>/run/` for `--prod`), supports `--tier1` (fast Mid-PnR + CTS) and `--tier2` (9-corner full RTL-to-GDSII), `--sky130-sram`, `--dry-run`, custom SDC/pin-order files, and the 1-row live dashboard with detail strip (`-v` for raw stream). |
+| `batch [modules...]` | `scripts/run_librelane_batch.py` | Runs parallel LibreLane jobs (`-j 2` default, `--preset phase4|phase4-stdcell|phase4-leaf`, `--fail-on-timing`) with live per-job step/RAM monitoring and writes a Markdown PPA summary table. |
 | `pathfinder` *(alias: `ide`)* | `scripts/setup_sv_pathfinder.py` | Scans `rtl/**/*.sv`, topologically sorts dependencies, writes `.vscode/rtl.f` (leaving `--top` unset so every independent RTL root elaborates together), configures `.slang/server.json`, `.vscode/extensions.json`, and `.vscode/settings.json`, and auto-detects `Yosys` (`read_slang`) for `sv-pathfinder.schematicRuntimePath` (with optional `--install-oss-cad`, `--include-tb`, `--top`, and `--compiler`). |
-| `verilator` | `scripts/run_verilator.py` | Runs documented C++ DV testbenches (via `dv_manager.py`), standalone `.sv` testbenches (`verilator --binary --trace`), or RTL lint (`lint`) with **VCD waveform generation enabled by default** (`verif/<Stage>/<Module>/build/<Module>_waveform.vcd` or `obj_dir/<tb>/<name>.vcd`; disable with `--no-vcd` or copy via `--vcd-out`). |
-| `sys-sim` | `scripts/run_sys_sim.py` | Runs scalable C++ system simulation & lockstep RVFI ↔ `RV32IMFD`+`Sv32` ISS co-simulation (`--cosim`) on `tests/isa/*.S` (`--all-modes`) and seeded random programs (`--random N`). |
-| `sby` *(alias: `formal`)* | `scripts/run_sby.py` | Runs all 13 SymbiYosys (`sby` + `z3`/`bitwuzla`) formal verification suites (`verif/formal/<Module>/`) with compact live progress & mid-run failure alerts. |
-| `cocotb` | `scripts/run_cocotb.py` | Runs Python `cocotb` + Verilator peripheral suites (`verif/cocotb/`) with continuous AXI4 protocol monitoring using `.venv-cocotb/`. |
-| `openram` | `scripts/run_openram.py` | Compiles Sky130 SRAM macros via OpenRAM. |
+| `verilator` | `scripts/run_verilator.py` | Runs documented C++ DV testbenches (`dv_manager.py run` / `regress` / multi-target), standalone `.sv` testbenches (`verilator --binary --trace`), or RTL lint (`lint`) via the unified `batch_ui.py` dashboard (`-j 2`, fail-fast default) with **VCD waveform generation enabled by default** for single runs (disable with `--no-vcd` or copy via `--vcd-out`). |
+| `sys-sim` | `scripts/run_sys_sim.py` | Compiles `VRISCV_SoC_Top` once, assembles `.S` tests, and runs scalable parallel C++ system simulation & lockstep RVFI ↔ `RV32IMFD`+`Sv32` ISS co-simulation (`--cosim`) across `tests/isa/*.S` (`--all-modes`) and seeded random programs (`--random N`) via `batch_ui.py`. |
+| `sby` *(alias: `formal`)* | `scripts/run_sby.py` | Runs SymbiYosys (`sby` + `z3`/`bitwuzla`) formal verification suites (`verif/formal/<Module>/`) in parallel (`-j 2` default) with suite-level live per-task progress (`bmc:✓ prove:step 12`), live/peak solver RAM, and immediate mid-run failure alerts + fail-fast teardown. |
+| `cocotb` | `scripts/run_cocotb.py` | Runs Python `cocotb` + Verilator peripheral suites (`verif/cocotb/`) as isolated parallel workers under `batch_ui.py` (`-j 2` default) with live build/test polling and `results.xml` aggregation using `.venv-cocotb/`. |
+| `openram` | `scripts/run_openram.py` | Compiles single or multiple (`--all`) Sky130 SRAM macros in parallel via OpenRAM (`-j 2` default) with live phase/RAM polling and a consolidated table of generated views (`.v`/`.lef`/`.gds`/`.lib`) and LEF area (`µm²`/`mm²`). |
+
+### Unified Live Dashboard & Concurrency Defaults (`scripts/batch_ui.py`)
+
+All EDA and verification runners (`batch`, `librelane`, `openram`, `sby`, `sys-sim`, `cocotb`, `verilator`, and `dv_manager.py`) share [`scripts/batch_ui.py`](batch_ui.py):
+
+- **Safe Concurrency Default (`-j 2`)**: Every parallel runner defaults to `-j 2` to stay safe against WSL OOMs; override with `-j N` / `--jobs N`.
+- **Fail-Fast Default**: On the first `FAIL` (non-zero exit / assertion failure / test failure), queued jobs are marked `SKIPPED`, active worker process groups are cleanly terminated (`os.killpg(..., SIGTERM)` → `SIGKILL`), and the failing job's error excerpt, log path, and trace/waveform path are printed. Pass `--no-fail-fast` / `--keep-going` to run the full batch regardless of failures. *(LibreLane `TIMING` warnings with `rc == 0` do not abort the batch unless `--fail-on-timing` is passed.)*
+- **Single-Job 1-Row UI + Detail Strip**: Single-target runs use the exact same live 1-row table (elapsed time, live/peak PGID RAM, current step) with a compact 1–2 line live log tail strip underneath. Pass `-v` / `--verbose` on any runner to stream raw tool output directly.
+- **Non-TTY Fallback**: When stdout is redirected or run in CI, ANSI cursor rewrites are automatically disabled in favor of clean `[START]` / `[PASS]` / `[FAIL]` status lines.
 
 ```bash
-# LibreLane: interactive prompt, synthesis-only test run, or full production RTL-to-GDSII
-./flow.py rtl/Execute/ALU.sv
+# LibreLane: single module (1-row live dashboard), batch preset, or raw verbose stream
 ./flow.py rtl/Execute/ALU.sv --test --synth --no-clock
-./flow.py rtl/Execute/RV32M.sv rtl/Execute/SRT_Radix4_Divider.sv -m RV32M --prod --full --clock clk
+./flow.py batch --preset phase4-leaf --test --tier1 --clock clk --tag leaf_t1 -j 2
+./flow.py rtl/Execute/RV32M.sv --test --synth --clock clk -v
 
-# Verilator: run simulation with VCD waveform generation (for VaporView) or lint
+# Parallel Verification (default -j 2, fail-fast on; pass --no-fail-fast to keep going)
+./flow.py sby ROB LSQ AXI_Interconnect -j 2
+./flow.py sys-sim tests/isa/01_alu_forwarding.S tests/isa/03_rv32m.S --cosim -j 2
+./flow.py cocotb -j 2
+./flow.py verilator regress RV32M PRF_INT --num-seeds 5 -j 2
 ./flow.py verilator RV32M --seed 0xCAFE1234
 ./flow.py verilator Testbenches/RISCV_Core_InOrder_tb.sv
 ./flow.py verilator lint
+
+# OpenRAM: list, dry-run all, or compile multiple macros in parallel
+./flow.py openram --list
+./flow.py openram --all --test --dry-run
+./flow.py openram l1i l1d --test -j 2
 
 # VS Code / sv-pathfinder: regenerate .vscode/rtl.f, .slang/server.json, and settings after RTL changes
 ./flow.py pathfinder

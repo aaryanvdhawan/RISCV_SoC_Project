@@ -23,9 +23,15 @@ Sky130 SRAM macro configurations and generated outputs for the caches. Return to
 
 ## Usage
 
+`./flow.py openram` runs on [`scripts/batch_ui.py`](../scripts/batch_ui.py) with live phase/RAM polling (`-j 2` default, fail-fast default, `-v`/`--verbose` for raw stream) and prints a consolidated post-run table of generated views (`.v`, `.lef`, `.gds`, `.lib`) and LEF area (`µm²` / `mm²`):
+
 ```bash
 source ./env.sh
-./flow.py openram ...        # compile a macro (see scripts/run_openram.py)
+./flow.py openram --list                     # list all configs in OpenRAM/configs/
+./flow.py openram --all --test --dry-run     # inspect resolved output dirs & commands
+./flow.py openram l1i --test                 # compile single macro (1-row live dashboard + tail strip)
+./flow.py openram l1i l1d --test -j 2        # compile multiple macros in parallel
+./flow.py openram --all --test -j 2 --no-fail-fast
 ```
 
 The root [`sram_config.py`](../sram_config.py) is a documented 1 KB example config used by the setup smoke test. See [`scripts/README.md`](../scripts/README.md).

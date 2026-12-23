@@ -8,13 +8,15 @@ Per-module RTL-to-GDSII runs (Yosys / OpenROAD via LibreLane) targeting the **Sk
 
 ## Running
 
+Both single-module `./flow.py librelane` (1-row dashboard + live log tail strip) and `./flow.py batch` run on top of [`scripts/batch_ui.py`](../scripts/batch_ui.py) (`-j 2` default, fail-fast on hard crashes, `-v`/`--verbose` for raw output):
+
 ```bash
 # Single module: Tier 1 (fast Mid-PnR + CTS estimate) or Tier 2 (full 9-corner RTL-to-GDSII)
 ./flow.py librelane L1D_Cache_64 --tier1 --sky130-sram --tag p4d_l1d
-./flow.py librelane RV32M --tier2 --prod --tag p4d_rv32m
+./flow.py librelane RV32M --tier2 --prod --tag p4d_rv32m -v
 
-# Parallel batch PPA across Phase 4 modules or leaf macros
-./flow.py batch --preset phase4 --tier1 -j 4 --tag p4d_tier1
+# Parallel batch PPA across Phase 4 modules or leaf macros (-j 2 default; TIMING is a warning unless --fail-on-timing)
+./flow.py batch --preset phase4 --tier1 -j 2 --tag p4d_tier1 --no-fail-fast
 ./flow.py batch ACU_Core FMA_Core DIV_SQRT_Core RV32M --tier2 --test -j 2 --tag p4d_leaf_t2
 ```
 

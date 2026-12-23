@@ -13,5 +13,22 @@
         ]
       }
     ]
+  },
+  "context-save-guard": {
+    "enabled": true,
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python3 ./hooks/context_save_guard.py --event PreInvocation",
+        "timeout": 10
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 ./hooks/context_save_guard.py --event Stop",
+        "timeout": 10
+      }
+    ]
   }
 }
