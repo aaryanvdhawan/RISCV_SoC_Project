@@ -2,7 +2,9 @@
 
 - [`CONTEXT.md`](CONTEXT.md): live engineering context (active phase, Sky130 PPA baseline, memory/macro invariants, EDA gotchas). Designer sessions read it first; clean-room DV sessions must ignore it.
 - `plans/`: tracked architectural implementation workplans for Phases 0–9 (ignored by clean-room DV sessions).
-- `hooks.json` / `hooks/`: hard isolation hook enforcing black-box DV rules.
+- `hooks.json` / `hooks/`:
+  - `dv-blackbox-guard` (`hooks/dv_blackbox_guard.py`): hard `PreToolUse` isolation hook enforcing black-box DV rules for `[CLEAN-ROOM-DV-SESSION]` runs.
+  - `context-save-guard` (`hooks/context_save_guard.py` + `hooks/context_save_config.json`): soft-enforced `PreInvocation` + `Stop` hook that monitors live token usage against model-aware context limits (default 90% trigger, 95% critical re-trigger, auto-reset below 85% after `/compact`), directs the agent to update required project docs, and enforces an inline `## Next-Session Handoff Prompt` fenced block before turn completion.
 - `skills/`: workspace skills described below.
 
 Return to the [main README](../readme.md).
