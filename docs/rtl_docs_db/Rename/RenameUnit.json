@@ -3,10 +3,10 @@
   "unit_kind": "module",
   "category": "Rename",
   "source_file": "rtl/Rename/RenameUnit.sv",
-  "file_sha256": "f2212d7133a4c8dca1fb4165ad4c5382827ed3848bf16c0196d8b3b6c1727602",
-  "module_sha256": "b2f89aab64006a93b6df2129cef766c8d9c3abe03f8edd1c8025f9f108ba25d2",
-  "last_updated": "2026-12-12 23:31 UTC",
-  "overview": "4-wide Out-of-Order register renaming unit (Stage 4: RN) implementing 32-entry INT (7-bit p0..p79) and FP (6-bit p0..p63) Speculative and Architected RATs, 6-pair intra-bundle RAW and WAW dependency bypass, 4-slot speculative branch checkpointing with older-checkpoint mask reclamation (stalling Rename when all 4 checkpoints are busy), and 64-slot circular-FIFO Free Lists (`48` initially free INT regs `p32..p79`, `32` initially free FP regs `p32..p63`) with `arch_fl_head` pointers for leak-proof 1-cycle branch mispredict and trap recovery.",
+  "file_sha256": "1340a4517c3545119498f8ff8869c067c87363322644df6a775b7704eb832765",
+  "module_sha256": "064cf2225f10aceac42050874033cb589870a324122ef3d1a91ed2c4a7cd6923",
+  "last_updated": "2026-12-23 17:43 UTC",
+  "overview": "4-wide, 2-way SMT Out-of-Order register renaming unit (Stage 4: RN) implementing per-hart Speculative & Architected RAT banks (`NUM_HARTS=2`, 32 INT + 32 FP arch registers mapped to 7-bit physical tags `p0..p95`), 6-pair intra-bundle RAW/WAW dependency bypass, per-hart 4-slot branch checkpoints (`2 x 4` slots) with per-checkpoint allocation ownership bitmaps (`int_ckpt_own_q`, `fp_ckpt_own_q`), and unified 96-bit INT/FP Free-List Bitmaps (`33` initially free INT regs `p63..p95`, `32` initially free FP regs `p64..p95`) with 12x8-bit chunk find-first-4 allocators supporting simultaneous cross-hart rename, commit, branch rollback, and trap recovery with zero register leaks.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -21,64 +21,57 @@
       "name": "INT_PRF_ENTRIES",
       "kind": "parameter",
       "type": "int",
-      "default": "80",
-      "description": "Number of INT physical registers (p0..p79; 48 free)"
+      "default": "96",
+      "description": "Number of INT physical registers (`p0..p95`; shared `p0` for x0, H0 `p1..p31`, H1 `p32..p62`, 33 initially free `p63..p95`)."
     },
     {
       "name": "FP_PRF_ENTRIES",
       "kind": "parameter",
       "type": "int",
-      "default": "64",
-      "description": "Number of FP physical registers (p0..p63; 32 free)"
-    },
-    {
-      "name": "FL_DEPTH",
-      "kind": "parameter",
-      "type": "int",
-      "default": "64",
-      "description": "Power-of-2 circular Free List FIFO depth (> max free)"
+      "default": "96",
+      "description": "Number of FP physical registers (`p0..p95`; H0 `p0..p31`, H1 `p32..p63`, 32 initially free `p64..p95`)."
     },
     {
       "name": "NUM_CKPTS",
       "kind": "parameter",
       "type": "int",
       "default": "4",
-      "description": "Number of speculative branch checkpoints"
+      "description": "Number of speculative branch checkpoints per hart"
     },
     {
-      "name": "INT_TAG_W",
+      "name": "NUM_HARTS",
+      "kind": "parameter",
+      "type": "int",
+      "default": "2",
+      "description": "Number of hardware threads (1 or 2)"
+    },
+    {
+      "name": "TAG_W",
       "kind": "localparam",
       "type": "int",
       "default": "7",
-      "description": "7-bit physical tag for up to 128 INT regs (0..79)"
+      "description": "7-bit physical tag (0..95)"
     },
     {
-      "name": "FP_TAG_W",
+      "name": "INT_CHUNKS",
       "kind": "localparam",
       "type": "int",
-      "default": "6",
-      "description": "6-bit physical tag for up to 64 FP regs (0..63)"
+      "default": "INT_PRF_ENTRIES / 8",
+      "description": "12 chunks of 8 bits for 96 entries"
     },
     {
-      "name": "FL_PTR_W",
+      "name": "FP_CHUNKS",
       "kind": "localparam",
       "type": "int",
-      "default": "$clog2(FL_DEPTH)",
-      "description": "6 bits for FL_DEPTH=64"
+      "default": "FP_PRF_ENTRIES / 8",
+      "description": "12 chunks of 8 bits for 96 entries"
     },
     {
-      "name": "INT_INIT_FREE",
+      "name": "H_MAX",
       "kind": "localparam",
       "type": "int",
-      "default": "INT_PRF_ENTRIES - 32",
-      "description": "48 initially free INT regs (p32..p79)"
-    },
-    {
-      "name": "FP_INIT_FREE",
-      "kind": "localparam",
-      "type": "int",
-      "default": "FP_PRF_ENTRIES - 32",
-      "description": "32 initially free FP regs (p32..p63)"
+      "default": "(NUM_HARTS > 1) ? 2 : 1",
+      "description": "Effective per-hart bank count (`2` when `NUM_HARTS > 1`, else `1`)."
     }
   ],
   "custom_types": [],
@@ -96,6 +89,13 @@
       "type": "logic",
       "width": "1",
       "description": "Synchronous active-high reset"
+    },
+    {
+      "name": "rn_hart",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Hart ID of current 4-wide rename bundle [0..1]"
     },
     {
       "name": "rn_valid",
@@ -200,21 +200,21 @@
       "direction": "output",
       "type": "logic",
       "width": "[27:0]",
-      "description": "4 x 7-bit physical rs1 tags (FP zero-extended in bit 6)"
+      "description": "4 x 7-bit physical rs1 tags (`0..95` for both INT and FP)"
     },
     {
       "name": "rn_prs2",
       "direction": "output",
       "type": "logic",
       "width": "[27:0]",
-      "description": "4 x 7-bit physical rs2 tags (FP zero-extended in bit 6)"
+      "description": "4 x 7-bit physical rs2 tags (`0..95` for both INT and FP)"
     },
     {
       "name": "rn_prs3",
       "direction": "output",
       "type": "logic",
-      "width": "[23:0]",
-      "description": "4 x 6-bit physical FP rs3 tags (0 when !rn_rs3_valid)"
+      "width": "[27:0]",
+      "description": "4 x 7-bit physical FP rs3 tags (`0..95`; 0 when !rn_rs3_valid)"
     },
     {
       "name": "rn_prd_new",
@@ -259,6 +259,13 @@
       "description": "High when a checkpointed branch resolves in EX"
     },
     {
+      "name": "br_resolve_hart",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Hart ID of the resolving branch"
+    },
+    {
       "name": "br_resolve_mispred",
       "direction": "input",
       "type": "logic",
@@ -271,6 +278,13 @@
       "type": "logic",
       "width": "[1:0]",
       "description": "Checkpoint slot ID of the resolving branch"
+    },
+    {
+      "name": "comm_hart",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Hart ID owning this cycle's commit & optional trap flush"
     },
     {
       "name": "comm_valid",
@@ -322,6 +336,13 @@
       "description": "High on precise trap/pipeline flush (restores Arch RAT & FL)"
     },
     {
+      "name": "trap_flush_hart",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Hart ID being flushed (restores its Arch RAT & reclaims its spec regs)"
+    },
+    {
       "name": "stall_fl_empty",
       "direction": "output",
       "type": "logic",
@@ -339,39 +360,39 @@
       "name": "int_fl_free_cnt",
       "direction": "output",
       "type": "logic",
-      "width": "[5:0]",
-      "description": "Current number of free INT physical registers [0..48]"
+      "width": "[6:0]",
+      "description": "Current number of free INT physical registers in unified 96-bit bitmap [0..96]"
     },
     {
       "name": "fp_fl_free_cnt",
       "direction": "output",
       "type": "logic",
-      "width": "[5:0]",
-      "description": "Current number of free FP physical registers [0..32]"
+      "width": "[6:0]",
+      "description": "Current number of free FP physical registers in unified 96-bit bitmap [0..96]"
     },
     {
       "name": "ckpt_busy_out",
       "direction": "output",
       "type": "logic",
-      "width": "[3:0]",
-      "description": "Current 4-bit bitmap of occupied branch checkpoint slots"
+      "width": "[7:0]",
+      "description": "Per-hart busy checkpoint bitmaps `{ckpt_busy_h1[3:0], ckpt_busy_h0[3:0]}`"
     }
   ],
   "state_machines": [],
   "datapath_and_logic": [
     {
-      "section": "4-Wide Intra-Bundle RAW/WAW Renaming & x0 Hardwiring",
-      "description": "Unpacks 4 lanes (lane 0 oldest to lane 3 youngest). Effective INT write enable is `eff_int_we[k] = rn_valid[k] && rn_rd_we[k] && !rn_rd_is_fp[k] && (rd_arch[k] != 5'd0)` (x0 is hardwired to p0 and never allocates); effective FP write enable is `eff_fp_we[k] = rn_valid[k] && rn_rd_we[k] && rn_rd_is_fp[k]` (f0 is writable). Prefix popcounts index the 64-slot circular Free Lists from `spec_int_fl_head_q` and `spec_fp_fl_head_q`. Lanes cascade sequentially from 0 to 3: each lane reads `rs1`, `rs2`, `rs3` (FP only; forced 0 when `!rn_rs3_valid[k]`), and `prd_old` from the RAT state produced by lanes `0..k-1` (capturing all 6 intra-bundle RAW and WAW pairs), then writes its newly popped `prd_new` into the running RAT and increments the running Free List head. Non-allocating lanes output `rn_alloc_rd[k] = 0`, `rn_prd_new[k] = 0`, `rn_prd_old[k] = 0`. FP physical tags are zero-extended in bit 6 on 7-bit ports (`rn_prs1`, `rn_prs2`, `rn_prd_new`, `rn_prd_old`)."
+      "section": "4-Wide Single-Hart Intra-Bundle RAW/WAW Renaming & Shared x0",
+      "description": "Unpacks 4 lanes (lane 0 oldest to lane 3 youngest) for `h_rn = (NUM_HARTS > 1) ? rn_hart : 0`. Effective INT write enable is `eff_int_we[k] = rn_valid[k] && rn_rd_we[k] && !rn_rd_is_fp[k] && (rd_arch[k] != 5'd0)` (architectural `x0` on both harts is hardwired to shared `p0` and never allocates); effective FP write enable is `eff_fp_we[k] = rn_valid[k] && rn_rd_we[k] && rn_rd_is_fp[k]` (`f0` is writable on both harts). Up to 4 newly allocated INT and 4 FP physical tags (`0..95`) are supplied by the 12x8-bit chunk find-first-4 bitmap allocators. Lanes cascade sequentially from 0 to 3 against `spec_*_rat[h_rn]`: each lane reads `rs1`, `rs2`, `rs3` (FP only; forced 0 when `!rn_rs3_valid[k]`), and `prd_old` from the RAT state produced by lanes `0..k-1` (capturing all 6 intra-bundle RAW and WAW pairs), then writes its newly allocated `prd_new` into the running RAT. Non-allocating lanes output `rn_alloc_rd[k] = 0`, `rn_prd_new[k] = 0`, `rn_prd_old[k] = 0`."
     },
     {
-      "section": "Free List & 4-Slot Branch Checkpoint Availability / Stalls",
-      "description": "Because `FL_DEPTH = 64` strictly exceeds maximum free register counts (`48` INT, `32` FP), `int_fl_free_cnt = (int_fl_tail_q - spec_int_fl_head_q) mod 64` and `fp_fl_free_cnt = (fp_fl_tail_q - spec_fp_fl_head_q) mod 64` are exact without wrap ambiguity. `stall_fl_empty = (rn_valid != 0) && (int_fl_free_cnt < req_int_cnt || fp_fl_free_cnt < req_fp_cnt)`. `stall_ckpt_full = (rn_valid != 0) && (free_ckpt_cnt < req_ckpt_cnt)` where `free_ckpt_cnt` counts zeros in `ckpt_busy_q[3:0]` and `req_ckpt_cnt` counts `rn_valid[k] && rn_is_branch[k]`. `rn_ready = rn_disp_ready && int_fl_avail && fp_fl_avail && ckpt_avail && !trap_flush_valid && !(br_resolve_valid && br_resolve_mispred)`. `rn_out_valid = rn_ready ? rn_valid : 4'b0000`. Branch lanes in the same bundle receive ascending lowest-index free checkpoint slots from `ckpt_busy_q`; each slot saves the post-lane Speculative RAT (`int_rat_after[k]`, `fp_rat_after[k]`, including `JAL`/`JALR`'s own `rd` write), post-lane Free List heads, and `ckpt_older_mask[c]` (all busy slots strictly older than that branch, with any same-cycle non-mispredict `br_resolve_ckpt_id` bit cleared). `rn_ckpt_mask[k]` reports the 4-bit running busy mask immediately after lane `k`."
+      "section": "Unified 96-Bit Free-List Bitmaps & 12x8-Bit Find-First-4 Allocators",
+      "description": "Replaces circular FIFOs with unified 96-bit free bitmaps (`int_free_q`, `fp_free_q`) so independent harts can allocate, commit, branch-rollback, and trap-flush out-of-order without pointer entanglement. Each 96-bit bitmap is partitioned into `12` 8-bit chunks; per-chunk 4-bit find-first scans and a saturating prefix sum (`int_pfx[0..12]`, `fp_pfx[0..12]`) pick up to 4 disjoint lowest-index free tags in `< 2 ns` with zero false stalls. `stall_fl_empty = (rn_valid != 0) && (!int_fl_avail || !fp_fl_avail)`, `stall_ckpt_full = (rn_valid != 0) && (free_ckpt_cnt[h_rn] < req_ckpt_cnt)`. `rn_ready` blocks only on downstream backpressure, resource exhaustion, or a trap/branch mispredict targeting the SAME hart (`h_rn`), allowing Hart `1-h` to keep renaming while Hart `h` recovers."
     },
     {
-      "section": "Commit Reclaim & Recovery Priority (Trap > Mispredict > Rename)",
-      "description": "On `reset`, both Speculative and Architected RATs map `r -> r` (`0..31`), INT Free List loads `p32..p79` at indices `0..47` (`spec/arch_head = 0`, `tail = 48`), FP Free List loads `p32..p63` at indices `0..31` (`spec/arch_head = 0`, `tail = 32`), and `ckpt_busy_q = 0`. Every cycle (`!reset`), `comm_valid[3:0]` updates `arch_int_rat`/`arch_fp_rat` in ascending lane order `0..3`, writes reclaimed `comm_prd_old` entries into `int_fl_mem`/`fp_fl_mem` starting at `fl_tail_q`, and advances both `fl_tail_q` and `arch_fl_head_q` by the committed write count. Speculative state updates with strict priority: (1) `trap_flush_valid`: copies `arch_*_rat_next` and `arch_*_fl_head_next` (including same-cycle commits) into speculative RAT/heads and clears `ckpt_busy_q <= 0`; (2) `br_resolve_valid && br_resolve_mispred`: restores speculative RAT and FL heads from `ckpt_*[br_resolve_ckpt_id]`, sets `ckpt_busy_q <= ckpt_older_mask[br_resolve_ckpt_id]` (preserving strictly older checkpoints while freeing the mispredicted branch and all younger checkpoints); (3) normal cycle: if `br_resolve_valid` (correct prediction), clears `br_resolve_ckpt_id` from `ckpt_busy_q` and all `ckpt_older_mask[*]`; if `rn_fire`, commits `int_rat_after[3]`/`fp_rat_after[3]`, `int_fl_head_after[3]`/`fp_fl_head_after[3]`, and newly allocated checkpoints."
+      "section": "Per-Hart Isolated Ownership Bitmaps, Commit Reclaim & Recovery",
+      "description": "On `reset`, Hart 0 maps INT `x1..x31 -> p1..p31` and FP `f0..f31 -> p0..p31`, Hart 1 maps INT `x1..x31 -> p32..p62` and FP `f0..f31 -> p32..p63` (`x0 -> p0` shared), leaving 33 INT (`p63..p95`) and 32 FP (`p64..p95`) registers free. Each hart tracks its speculative in-flight allocation bitmaps (`int_hart_spec_q[h]`, `fp_hart_spec_q[h]`) and per-checkpoint younger-allocation ownership bitmaps (`int_ckpt_own_q[h][c]`, `fp_ckpt_own_q[h][c]`). On commit (`comm_hart`), `arch_*_rat[h_cm]` updates in lane order `0..3`, `comm_prd_old` sets bits in `*_free_q`, and `comm_prd_new` clears bits from `*_hart_spec_q[h_cm]` and `*_ckpt_own_q[h_cm][*]`. On `trap_flush_valid` for `h_trap`, `spec_*_rat[h_trap]` restores from post-commit `arch_*_rat[h_trap]`, all remaining bits in `*_hart_spec_q[h_trap]` return to `*_free_q` in 1 cycle, and `ckpt_busy_q[h_trap]` clears to 0 without affecting the sibling hart. On `br_resolve_valid && br_resolve_mispred` for `h_br`, `spec_*_rat[h_br]` restores from `ckpt_*[h_br][ckpt_id]`, `*_ckpt_own_q[h_br][ckpt_id]` returns to `*_free_q` and clears from `*_hart_spec_q[h_br]` and older checkpoints, and `ckpt_busy_q[h_br]` resets to `ckpt_older_mask[h_br][ckpt_id]`."
     }
   ],
-  "documented_sha256": "b2f89aab64006a93b6df2129cef766c8d9c3abe03f8edd1c8025f9f108ba25d2",
-  "detailed_operation": "RenameUnit maps up to 4 decoded RV32IMFD instructions per cycle from architectural registers (`x0..x31`, `f0..f31`) to physical registers (`p0..p79` INT, `p0..p63` FP). On reset, architectural registers map 1:1 to `p0..p31`, while `p32..p79` (48 INT) and `p32..p63` (32 FP) populate 64-entry power-of-2 circular-FIFO Free Lists. During renaming, lanes 0..3 cascade combinationally so younger lanes observe older lanes' newly allocated `prd_new` for both source RAW reads and destination WAW `prd_old` chaining; INT writes to `x0` are suppressed (`p0` hardwired zero), whereas FP writes to `f0` allocate normally. Up to 4 branches in a single bundle allocate lowest-indexed free checkpoint slots from `ckpt_busy_q`, saving post-lane RAT and Free List heads (so `JAL`/`JALR` destination updates survive rollback) plus an `older_mask` tracking strictly older checkpoints; if insufficient Free List entries or checkpoints exist, `rn_ready` deasserts (`rn_out_valid = 4'b0`). At commit (`comm_valid[3:0]`), the Architected RAT updates in order, `comm_prd_old` returns to the Free List tail, and `arch_fl_head` advances in lockstep. On `trap_flush_valid`, speculative RAT and Free List heads restore from post-commit architectural state in 1 cycle; on `br_resolve_valid && br_resolve_mispred`, speculative state restores from `ckpt[br_resolve_ckpt_id]` and `ckpt_busy_q` resets to `ckpt_older_mask[br_resolve_ckpt_id]`."
+  "documented_sha256": "064cf2225f10aceac42050874033cb589870a324122ef3d1a91ed2c4a7cd6923",
+  "detailed_operation": "RenameUnit maps up to 4 decoded RV32IMFD instructions per cycle for `rn_hart` (`NUM_HARTS=2`) from per-hart architectural registers (`x0..x31`, `f0..f31`) to shared 7-bit physical registers (`p0..p95` INT and `p0..p95` FP). On reset, `x0` maps to shared `p0` on both harts, Hart 0 holds INT `p1..p31` / FP `p0..p31`, and Hart 1 holds INT `p32..p62` / FP `p32..p63`, leaving 33 INT and 32 FP registers free in unified 96-bit free bitmaps (`int_free_q`, `fp_free_q`). Fast 12x8-bit chunk find-first-4 allocators supply up to 4 INT and 4 FP free tags per cycle while lanes 0..3 cascade combinationally across `spec_*_rat[h_rn]` for 6-pair intra-bundle RAW and WAW bypass.\n\nEach hart owns an independent 4-slot branch checkpoint array (`ckpt_busy_q[h][3:0]`) saving post-branch RATs, older-checkpoint masks, and per-checkpoint speculative allocation ownership bitmaps (`*_ckpt_own_q[h][c]`), alongside per-hart total speculative bitmaps (`*_hart_spec_q[h]`). This bitmap architecture enables simultaneous cross-hart rename, 4-wide commit reclaim (`comm_hart`), 1-cycle single-hart branch mispredict rollback (`br_resolve_hart`), and 1-cycle single-hart trap flush recovery (`trap_flush_hart`) with zero physical-register leaks and full cross-hart isolation."
 }

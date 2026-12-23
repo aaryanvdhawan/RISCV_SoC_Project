@@ -3,10 +3,10 @@
   "unit_kind": "module",
   "category": "Memory",
   "source_file": "rtl/Memory/TLB.sv",
-  "file_sha256": "f70639c51c274010beac994aea2bbb79f8b8550d3f059fb3e32b841b09220211",
-  "module_sha256": "3ac401c153d4b2f8a609836f3ac1d80a232325d2295e3a74ae86a3c49ed09086",
-  "last_updated": "2026-12-22 00:10 UTC",
-  "overview": "Parameterized fully-associative Sv32 Translation Lookaside Buffer (default 16 entries, instantiated as split u_itlb with IS_ITLB=1 and u_dtlb with IS_ITLB=0). Provides 0-cycle Bare-mode bypass, single-cycle parallel CAM lookup for 4 KB pages and 4 MB superpages with 9-bit ASID + Global (G) matching, full RISC-V Sv32 + Svade permission and A/D checking (R/W/X/U/A/D, SUM, MXR, MPRV/MPP on D-TLB), binary Tree-PLRU replacement with duplicate overwrite and invalid-first priority, and all 4 RISC-V SFENCE.VMA invalidation modes.",
+  "file_sha256": "6d3ab7985b1b2a27e65acd323d0edbf27802b79340dbc5e87c5f9062c4bfc67c",
+  "module_sha256": "86beb1d27359382a356faf00f27c8c4893a72afdad28506380dc3632995fa922",
+  "last_updated": "2026-12-23 17:43 UTC",
+  "overview": "Parameterized fully-associative 2-way SMT Sv32 Translation Lookaside Buffer (default 16 entries, instantiated as split u_itlb with IS_ITLB=1 and u_dtlb with IS_ITLB=0). Provides 0-cycle Bare-mode bypass, single-cycle parallel CAM lookup for 4 KB pages and 4 MB superpages with 1-bit `hart_id` + 9-bit ASID + Global (G) isolation, full RISC-V Sv32 + Svade permission and A/D checking (R/W/X/U/A/D, SUM, MXR, MPRV/MPP on D-TLB), binary Tree-PLRU replacement with same-hart duplicate overwrite and invalid-first priority, and per-hart isolated 4-mode RISC-V SFENCE.VMA invalidation.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -65,6 +65,13 @@
       "type": "logic",
       "width": "1",
       "description": "Translation lookup request valid."
+    },
+    {
+      "name": "req_hart",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Requesting hardware thread ID (0 or 1 in Phase 5 SMT)"
     },
     {
       "name": "req_is_store",
@@ -155,7 +162,14 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "1-cycle PTW refill write strobe (suppressed if sfence_valid is high on the same cycle)."
+      "description": "1-cycle PTW refill write strobe (suppressed only if sfence_valid is high on the same cycle for the same hart; sibling-hart refills proceed in parallel)."
+    },
+    {
+      "name": "refill_hart",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Owning hardware thread ID for refilled entry"
     },
     {
       "name": "refill_vpn",
@@ -239,7 +253,14 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "1-cycle SFENCE.VMA invalidation strobe (takes priority over refill_valid)."
+      "description": "1-cycle SFENCE.VMA invalidation strobe for `sfence_hart` (takes priority over same-hart refill_valid; sibling-hart refills still commit)."
+    },
+    {
+      "name": "sfence_hart",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Hart ID executing SFENCE.VMA (invalidates only matching hart)"
     },
     {
       "name": "sfence_rs1_zero",
@@ -277,13 +298,14 @@
       "description": "eff_priv = (!IS_ITLB && priv_mode==2'b11 && mstatus_mprv) ? mstatus_mpp : priv_mode. bare_mode = (!satp[31]) || (eff_priv == 2'b11). When bare_mode is 1, tlb_hit=req_valid, tlb_miss=0, pa_ppn=req_va[31:12], page_fault=0 in 0 cycles."
     },
     {
-      "section": "Parallel CAM Match, Superpage PPN & Svade Permissions",
-      "description": "Entry i matches when valid && (global_pg || asid==satp[30:22]) && (vpn[19:10]==req_va[31:22]) && (superpage || vpn[9:0]==req_va[21:12]). On superpage hit, pa_ppn={entry.ppn[19:10], req_va[21:12]}. I-TLB requires X && A && (eff_priv==U ? U : !U). D-TLB Load requires (R || (MXR && X)) && A && (eff_priv==U ? U : (!U || SUM)). D-TLB Store requires W && A && D && (eff_priv==U ? U : (!U || SUM))."
+      "section": "Parallel CAM Match, Hart Isolation, Superpage PPN & Svade Permissions",
+      "description": "Entry i matches when `e_valid[i] && (e_hart[i] == req_hart) && (e_global[i] || e_asid[i]==satp[30:22]) && (e_vpn[i][19:10]==req_va[31:22]) && (e_superpage[i] || e_vpn[i][9:0]==req_va[21:12])`. On superpage hit, pa_ppn={entry.ppn[19:10], req_va[21:12]}. I-TLB requires X && A && (eff_priv==U ? U : !U). D-TLB Load requires (R || (MXR && X)) && A && (eff_priv==U ? U : (!U || SUM)). D-TLB Store requires W && A && D && (eff_priv==U ? U : (!U || SUM))."
     },
     {
-      "section": "Tree-PLRU Replacement & 4-Mode SFENCE.VMA",
-      "description": "On refill_valid (when !sfence_valid), allocation prioritizes overwriting an existing matching entry, then lowest invalid index, then binary Tree-PLRU victim; PLRU updates on every refill and every translated CAM hit. SFENCE.VMA supports all 4 RISC-V modes: (rs1=0,rs2=0) flush all; (rs1=0,rs2!=0) flush non-global matching ASID; (rs1!=0,rs2=0) flush all matching VA (respecting superpage); (rs1!=0,rs2!=0) flush non-global matching both VA and ASID."
+      "section": "Tree-PLRU Replacement & Per-Hart Isolated 4-Mode SFENCE.VMA",
+      "description": "On `refill_valid && (!sfence_valid || refill_hart != sfence_hart)`, allocation prioritizes overwriting an existing same-hart matching entry (`e_hart[i] == refill_hart`), then lowest invalid index, then binary Tree-PLRU victim, writing `e_hart[alloc_idx] <= refill_hart`; PLRU updates on every accepted refill and every translated CAM hit when `!sfence_valid`. SFENCE.VMA affects only entries with `e_hart[i] == sfence_hart` across all 4 RISC-V modes: (rs1=0,rs2=0) flush all hart entries; (rs1=0,rs2!=0) flush non-global matching ASID; (rs1!=0,rs2=0) flush all matching VA (respecting superpage); (rs1!=0,rs2!=0) flush non-global matching both VA and ASID. Sibling-hart PTW refills complete unimpeded during a concurrent SFENCE.VMA."
     }
   ],
-  "documented_sha256": "3ac401c153d4b2f8a609836f3ac1d80a232325d2295e3a74ae86a3c49ed09086"
+  "detailed_operation": "TLB is a shared 16-entry fully-associative Sv32 CAM with 1-bit per-entry hardware-thread tagging (`e_hart`) supporting 2-way SMT. In Bare mode (`!satp[31]` or effective privilege == M-mode), lookups bypass the CAM in 0 cycles (`tlb_hit = req_valid`, `pa_ppn = req_va[31:12]`). In Sv32 mode, all 16 entries compare `e_hart == req_hart`, ASID/Global, and 4 KB or 4 MB superpage VPNs in parallel and check Svade permissions and A/D flags.\n\nOn `sfence_valid`, only entries owned by `sfence_hart` are invalidated per the 4 RISC-V SFENCE.VMA modes, leaving the sibling hart's translations intact; a same-cycle PTW refill from the sibling hart (`refill_hart != sfence_hart`) still installs normally, whereas a same-hart refill is suppressed.",
+  "documented_sha256": "86beb1d27359382a356faf00f27c8c4893a72afdad28506380dc3632995fa922"
 }

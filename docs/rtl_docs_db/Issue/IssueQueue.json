@@ -3,10 +3,10 @@
   "unit_kind": "module",
   "category": "Issue",
   "source_file": "rtl/Issue/IssueQueue.sv",
-  "file_sha256": "80e012bfb90be885bdcfe29295e6932134ca5396943100f6e57de3cacbf4e976",
-  "module_sha256": "d674bbcf3fff2bd3a462f4c9c6505aebd7cb5fb59790e8041e31a3cfcda33082",
-  "last_updated": "2026-12-21 22:30 UTC",
-  "overview": "Parameterized Out-of-Order Merged-PRF Issue Queue (Stage 6: ISS) instantiated across the integer (`20e / 4D / 4I`), floating-point (`16e / 2D / 2I`), and memory (`12e / 2D / 1I`) clusters. Uses non-compacting storage with dual-ended free-slot allocation, a `DEPTH x DEPTH` strict age matrix for oldest-first multi-port selection (exact global oldest-first for `ISSUE_W <= 2`; parallel disjoint home-port age-matrix selection from strictly registered state with post-selection per-class resource-count and branch-squash gating for `ISSUE_W > 2`), domain-qualified (INT vs FP) 3-source registered wakeup across `NUM_WAKEUP` CDB ports, 3-bit per-class resource availability gating (`fu_avail_cnt`), registered-only dispatch backpressure (`disp_ready`), and 4-bit branch checkpoint mask (`bmask`) partial squash.",
+  "file_sha256": "c08d9036d2ee302ad499c9c1e5251c37d4ef56913348ade9d95c1fa3623947e5",
+  "module_sha256": "473c7a5be619908d644cdbff9073f3d4e4294c8be7992a2ad7c3cdd091a0ccf0",
+  "last_updated": "2026-12-23 17:43 UTC",
+  "overview": "Parameterized 2-way SMT Out-of-Order Merged-PRF Issue Queue (Stage 6: ISS) instantiated across the integer (`20e / 4D / 4I`), floating-point (`16e / 2D / 2I`), and memory (`12e / 2D / 1I`) clusters. Tags every resident entry with `hart_q[i]` (matching `rob_idx_q[i][5]`) for isolated 1-cycle per-hart full flushes (`flush_hart[1:0]`) and hart-qualified branch-checkpoint squashes (`br_resolve_hart`), exposes per-hart occupancies (`iq_count_h0`, `iq_count_h1`) for ICOUNT fetch arbitration, and preserves Phase 4.5 timing closure via non-compacting dual-ended allocation, a `DEPTH x DEPTH` strict age matrix with parallel disjoint home-port selection (`ISSUE_W > 2`), registered-only `base_rdy` & `disp_ready`, and post-selection per-class resource-count (`fu_avail_cnt`) and squash gating.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -58,7 +58,7 @@
       "kind": "parameter",
       "type": "int",
       "default": "7",
-      "description": "Physical register tag width (7b INT / zero-ext FP)"
+      "description": "Physical register tag width (7b INT / 7b FP for 96-entry PRFs)"
     },
     {
       "name": "PAYLOAD_W",
@@ -106,11 +106,11 @@
       "description": "Synchronous active-high reset"
     },
     {
-      "name": "flush_all",
+      "name": "flush_hart",
       "direction": "input",
       "type": "logic",
-      "width": "1",
-      "description": "Full pipeline flush (trap / replay / serial)"
+      "width": "[1:0]",
+      "description": "Per-hart full pipeline flush (trap/replay/serial)"
     },
     {
       "name": "br_resolve_valid",
@@ -120,11 +120,18 @@
       "description": "High when a checkpointed branch resolves"
     },
     {
+      "name": "br_resolve_hart",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Hart ID of resolving branch [0..1]"
+    },
+    {
       "name": "br_resolve_mispred",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "1=squash entries with bmask[ckpt_id], 0=clear bit"
+      "description": "1=squash matching-hart entries with bmask[ckpt_id], 0=clear bit on matching hart"
     },
     {
       "name": "br_resolve_ckpt_id",
@@ -160,6 +167,13 @@
       "type": "logic",
       "width": "[NUM_WAKEUP*TAG_W-1:0]",
       "description": "Physical register tag broadcast on port w"
+    },
+    {
+      "name": "disp_hart",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Hart ID of current dispatch bundle [0..1]"
     },
     {
       "name": "disp_valid",
@@ -386,6 +400,20 @@
       "description": "Current number of valid IQ entries [0..DEPTH]"
     },
     {
+      "name": "iq_count_h0",
+      "direction": "output",
+      "type": "logic",
+      "width": "[5:0]",
+      "description": "Valid IQ entries belonging to Hart 0"
+    },
+    {
+      "name": "iq_count_h1",
+      "direction": "output",
+      "type": "logic",
+      "width": "[5:0]",
+      "description": "Valid IQ entries belonging to Hart 1"
+    },
+    {
       "name": "iq_empty",
       "direction": "output",
       "type": "logic",
@@ -408,17 +436,17 @@
     },
     {
       "section": "Parallel Age-Matrix Multi-Port Issue Selection & Resource Tracking",
-      "description": "Maintains a `DEPTH x DEPTH` strict age matrix `age_q` where `age_q[i][j] == 1` iff valid entry `i` is strictly older than valid entry `j`. Base readiness is purely registered: `base_rdy[i] = valid_q[i] && src1_rdy_q[i] && src2_rdy_q[i] && src3_rdy_q[i]`, decoupling both `br_resolve_ckpt_id` and `fu_avail_cnt` from the `DEPTH x DEPTH` age matrix. For `ISSUE_W <= 2` (`u_iq_fp`, `u_iq_mem`), ports `0..ISSUE_W-1` select sequentially with exact global oldest-first priority using 1-hot `oldest_oh[i] = elig[i] && ((elig & older_than[i]) == 0)` gated by `rem_avail[fu_class_q[i]] != 0` and decrementing `rem_avail[sel_cls]`. For `ISSUE_W > 2` (`u_iq_int`, `ISSUE_W=4`), each entry receives a disjoint 1-hot home port (`i % ISSUE_W` if allowed by `port_mask_q[i]`, else the lowest set bit of `port_mask_q[i]` for dedicated Branch/RV32M lanes); all `ISSUE_W` ports run oldest-first age-matrix selection 100% in parallel from registered state only (`raw_oh[p]`), wide output muxes use `port_data_oh[p] = raw_oh[p]` directly, and `port_sel_valid[p]`/`iss_picked_mask` enforce per-class `fu_avail_cnt` via `prior_same < avail_c` post-selection. Packed `iss_*` outputs are formed via balanced one-hot OR-reduction with `iss_valid[p]` gated post-selection on `!flush_all && port_sel_valid[p] && !o_squashed` (`o_squashed = br_mispred_fire && ((o_bmask & br_bit) != 0)`) and `iss_bmask` cleared of `br_resolve_ckpt_id` on `br_clear_fire`."
+      "description": "Maintains a `DEPTH x DEPTH` strict age matrix `age_q` where `age_q[i][j] == 1` iff valid entry `i` is strictly older than valid entry `j`. Base readiness is purely registered: `base_rdy[i] = valid_q[i] && src1_rdy_q[i] && src2_rdy_q[i] && src3_rdy_q[i]`, decoupling both `br_resolve_ckpt_id` and `fu_avail_cnt` from the `DEPTH x DEPTH` age matrix. For `ISSUE_W <= 2` (`u_iq_fp`, `u_iq_mem`), ports `0..ISSUE_W-1` select sequentially with exact global oldest-first priority using 1-hot `oldest_oh[i] = elig[i] && ((elig & older_than[i]) == 0)` gated by `rem_avail[fu_class_q[i]] != 0` and decrementing `rem_avail[sel_cls]`. For `ISSUE_W > 2` (`u_iq_int`, `ISSUE_W=4`), each entry receives a disjoint 1-hot home port (`i % ISSUE_W` if allowed by `port_mask_q[i]`, else the lowest set bit of `port_mask_q[i]` for dedicated Branch/RV32M lanes); all `ISSUE_W` ports run oldest-first age-matrix selection 100% in parallel from registered state only (`raw_oh[p]`), wide output muxes use `port_data_oh[p] = raw_oh[p]` directly, and `port_sel_valid[p]`/`iss_picked_mask` enforce per-class `fu_avail_cnt` via `prior_same < avail_c` post-selection. Packed `iss_*` outputs are formed via balanced one-hot OR-reduction with `iss_valid[p]` gated post-selection on `port_sel_valid[p] && !flush_hart[o_hart] && !o_squashed` (`o_squashed = br_mispred_fire && (o_hart == br_resolve_hart) && ((o_bmask & br_bit) != 0)`) and `iss_bmask` cleared of `br_resolve_ckpt_id` on `br_clear_fire && (o_hart == br_resolve_hart)`."
     },
     {
-      "section": "Registered-Only Dual-Ended Dispatch Allocation & Relative Age Ordering",
-      "description": "Computes `iq_count = popcount(valid_q)` and asserts `disp_ready = ((DEPTH - iq_count) >= DISPATCH_W)` strictly from registered `valid_q` (zero combinational loop with issue/wakeup). Allocation fires (`do_disp`) when `disp_valid != 0 && disp_ready && !flush_all && !(br_resolve_valid && br_resolve_mispred)`. To halve priority-encoder depth, even incoming lanes (`k=0,2,...`) scan free slots in `valid_q` bottom-up (`0 .. DEPTH-1`) while odd lanes (`k=1,3,...`) scan top-down (`DEPTH-1 .. 0`), guaranteed disjoint whenever `disp_ready == 1` (and never reusing slots being freed on the same cycle). Every resident valid entry `j` (`valid_q[j]`, decoupled from `entry_squashed` and `iss_picked_mask`) sets `age_q[j][new_slot] <= 1`, new slots clear their own row `age_q[new_slot] <= 0`, and among same-cycle dispatched lanes `a < b`, `age_q[slot_a][slot_b] <= 1` and `age_q[slot_b][slot_a] <= 0`."
+      "section": "Registered-Only Dual-Ended Dispatch Allocation, Per-Hart ICOUNT & Relative Age Ordering",
+      "description": "Computes total `iq_count = popcount(valid_q)` plus per-hart `iq_count_h0`/`iq_count_h1` (exported to `SMT_FetchArbiter` for ICOUNT; `iq_count_h0 + iq_count_h1 == iq_count`) and asserts `disp_ready = ((DEPTH - iq_count) >= DISPATCH_W)` strictly from registered `valid_q` (zero combinational loop with issue/wakeup). Allocation fires (`do_disp`) for `disp_hart` when `disp_valid != 0 && disp_ready && !flush_hart[disp_hart] && !(br_resolve_valid && br_resolve_mispred && (br_resolve_hart == disp_hart))`, latching `hart_q[slot] <= disp_hart` (matching `disp_rob_idx[5]`). To halve priority-encoder depth, even incoming lanes (`k=0,2,...`) scan free slots in `valid_q` bottom-up (`0 .. DEPTH-1`) while odd lanes (`k=1,3,...`) scan top-down (`DEPTH-1 .. 0`), guaranteed disjoint whenever `disp_ready == 1` (and never reusing slots being freed on the same cycle). Every resident valid entry `j` sets `age_q[j][new_slot] <= 1`, new slots clear their own row `age_q[new_slot] <= 0`, and among same-cycle dispatched lanes `a < b`, `age_q[slot_a][slot_b] <= 1` and `age_q[slot_b][slot_a] <= 0`."
     },
     {
-      "section": "Full Flush & 4-Bit Branch Checkpoint Mask Squash/Clear",
-      "description": "On `reset || flush_all`, clears `valid_q`, ready bits, `bmask_q`, and `age_q` to 0 and forces `iss_valid = 0`. On `br_resolve_valid && br_resolve_mispred`, any resident entry `i` with `bmask_q[i][br_resolve_ckpt_id] == 1` clears `valid_q[i] <= 0` on the rising clock edge, incoming dispatch is suppressed, and `iss_valid[p]` is gated post-selection (`!o_squashed`) so no squashed op ever issues while keeping `br_resolve_ckpt_id` off the age-matrix and `iss_payload` paths. Resident `src*_rdy_q`, `bmask_q`, and `age_q` updates are decoupled from `entry_squashed` and `iss_picked_mask` because `valid_q` invalidates squashed/issued slots and dispatch overwrites them upon slot reuse. On `br_resolve_valid && !br_resolve_mispred`, bit `br_resolve_ckpt_id` is cleared from `bmask_q` of resident entries, newly dispatched entries, and same-cycle issued `iss_bmask` outputs."
+      "section": "Per-Hart Isolated Full Flush & 4-Bit Branch Checkpoint Mask Squash/Clear",
+      "description": "On `reset`, clears all entries and `age_q` to 0. On `flush_hart[h] == 1`, clears `valid_q[i] <= 0` only for entries with `hart_q[i] == h` and gates off `iss_valid[p]` when `o_hart == h` (and incoming `do_disp` when `disp_hart == h`), leaving the sibling hart's resident entries, issue, and dispatch completely undisturbed. Similarly, on `br_resolve_valid && br_resolve_mispred`, only resident entries with `(hart_q[i] == br_resolve_hart) && bmask_q[i][br_resolve_ckpt_id]` clear `valid_q[i] <= 0`, incoming dispatch is suppressed only if `disp_hart == br_resolve_hart`, and `iss_valid[p]` is gated post-selection on `!o_squashed` while keeping `br_resolve_ckpt_id` off the age-matrix and `iss_payload` paths. On `br_resolve_valid && !br_resolve_mispred`, bit `br_resolve_ckpt_id` is cleared from `bmask_q` of matching-hart resident entries, newly dispatched entries, and same-cycle issued `iss_bmask` outputs."
     }
   ],
-  "documented_sha256": "d674bbcf3fff2bd3a462f4c9c6505aebd7cb5fb59790e8041e31a3cfcda33082",
-  "detailed_operation": "IssueQueue holds up to `DEPTH` (default 20) renamed micro-ops in non-compacting slots with an exact `DEPTH x DEPTH` age matrix (`age_q[i][j] = 1` when entry `i` is strictly older than `j`). Up to `DISPATCH_W` (default 4) incoming ops allocate disjoint free slots via dual-ended bottom-up (even lanes) and top-down (odd lanes) scanning when `disp_ready` (`DEPTH - iq_count >= DISPATCH_W`), `!flush_all`, and no branch mispredict is active, snooping the `NUM_WAKEUP` (default 9) domain-qualified CDB wakeup ports on dispatch so no wakeups are missed. Every cycle, resident entries snoop the same wakeup bus and latch updated ready bits `src*_rdy_q` on the rising clock edge; `base_rdy` evaluates strictly on registered `valid_q && src1_rdy_q && src2_rdy_q && src3_rdy_q` (keeping `wakeup_tag`, `br_resolve_ckpt_id`, and `fu_avail_cnt` off the age-matrix critical path for 100+ MHz timing). For `ISSUE_W <= 2`, ports select sequentially in exact global oldest-first order via `(elig & older_than[i]) == 0` while decrementing `rem_avail[fu_class]`; for `ISSUE_W > 2` (default `4` for INT), entries map to disjoint 1-hot home ports (`i % ISSUE_W` when allowed, else lowest allowed port bit) so all ports perform oldest-first age-matrix selection in parallel from registered state (`raw_oh[p]`), driving wide output muxes directly while `port_sel_valid` applies the per-class `fu_avail_cnt` prefix-count gate and `iss_valid` gates post-selection on `!flush_all` and branch-mispredict squash (`!o_squashed`). Issued and squashed slots clear `valid_q` on the next rising clock edge while `src*_rdy_q`, `bmask_q`, and `age_q` remain decoupled from `entry_squashed`/`iss_picked_mask`; correct branch resolutions clear bit `br_resolve_ckpt_id` from all resident, dispatched, and issued `bmask` fields."
+  "documented_sha256": "473c7a5be619908d644cdbff9073f3d4e4294c8be7992a2ad7c3cdd091a0ccf0",
+  "detailed_operation": "IssueQueue holds up to `DEPTH` (default 20) hart-tagged renamed micro-ops in non-compacting slots with an exact `DEPTH x DEPTH` age matrix (`age_q[i][j] = 1` when entry `i` is strictly older than `j`). Every entry stores `hart_q[i]` (invariant `hart_q[i] == rob_idx_q[i][5]`) and exports per-hart occupancy counts (`iq_count_h0`, `iq_count_h1`) for ICOUNT thread arbitration. Up to `DISPATCH_W` (default 4) incoming ops for `disp_hart` allocate disjoint free slots via dual-ended bottom-up/top-down scanning when `disp_ready` (`DEPTH - iq_count >= DISPATCH_W`), `!flush_hart[disp_hart]`, and no branch mispredict is active for `disp_hart`, snooping the `NUM_WAKEUP` (default 9) domain-qualified CDB wakeup ports on dispatch. Resident entries snoop the same wakeup bus and latch `src*_rdy_q` on the rising clock edge; `base_rdy` evaluates strictly on registered `valid_q && src1_rdy_q && src2_rdy_q && src3_rdy_q`. For `ISSUE_W <= 2`, ports select sequentially in exact global oldest-first order while decrementing `rem_avail[fu_class]`; for `ISSUE_W > 2` (default `4` for INT), entries map to disjoint 1-hot home ports so all ports perform oldest-first selection in parallel from registered state (`raw_oh[p]`), driving wide output muxes directly while `port_sel_valid` applies the per-class `fu_avail_cnt` prefix-count gate and `iss_valid` gates post-selection on `!flush_hart[o_hart]` and same-hart branch-mispredict squash (`!o_squashed`). Full flushes (`flush_hart[h]`) and branch resolutions (`br_resolve_hart`) affect only the matching hart's entries, leaving the sibling hart's in-flight entries completely untouched."
 }

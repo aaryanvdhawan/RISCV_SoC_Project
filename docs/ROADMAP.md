@@ -47,11 +47,11 @@ Post-Phase-2.5 Tier 1 characterization (`p2_5_tier1_100mhz_v3`, Sky130 `nom_tt_0
 - [x] **Step 4A–4C — 4-Wide, 10-Stage OoO Core & Non-Blocking L1D**: 128e 2-way BTB + 1024e Gshare + 8e RAS, 4-wide 128b `L1I_Cache`, 16e `FetchBuffer`, 4-wide `RenameUnit` (80 INT / 64 FP PRFs), 64e `ROB`, 3× `IssueQueue` (`4× ALU` + `2× RV32M` + `3× ACU` + `2× FMA` + `2× DIV_SQRT`), split `LSQ` (8 LQ / 8 SQ), and 4-MSHR `L1D_Cache_64`
 - [x] **Step 4D + 4.5 + 4.5.5 — Timing Closure, Compute Macro GDSII Signoff & AMAT Opt**: 4/4 Compute Leaf Macros Tier 2 9-corner GDSII PASS (`RV32M` `130.5 MHz`, `ACU_Core` `169.2 MHz`, `DIV_SQRT_Core` `143.6 MHz`, `FMA_Core` `111.0 MHz`), `L1D_Cache_64` `100.4 MHz` (compressed MSHR install + stride-gated `+2` PF), `L2_Cache` `138.3 MHz` r2r (fair `AR↔AW` + dual-line 32 B burst + Stream Buffer), 13/13 SBY formal PASS, 39/39 ISA + 10/10 random co-sim PASS, 13/13 C++ DV PASS
 
-### Phase 5 (Step 5): 2-Way Simultaneous Multithreading (SMT) *(Planned — `.agents/plans/step5_phase5_smt_multithreading_plan.md`)*
+### Phase 5 (Step 5): 2-Way Simultaneous Multithreading (SMT) *(Complete — `.agents/plans/step5_phase5_smt_multithreading_plan.md`)*
 
-- [ ] **`ICOUNT` 2-Hart Fetch Engine**: per-hart PC/GHR/RAS and split 2× 4-entry FetchBuffers dynamically steering fetch bandwidth away from stalled harts
-- [ ] **Per-Hart Architectural State**: duplicated Speculative/Architected RATs, partitioned **2× 32-entry ROBs** (64e total), dual `CSR_File` instances (`mhartid = {core_id, hart_id}`, independent `satp`/priv/traps), and 2-hart `CLINT_AXI` + 4-context `PLIC_AXI`
-- [ ] **Hart-Tagged Shared OoO & Memory Resources**: expanded shared **96-entry INT / 96-entry FP PRF**, hart-tagged Issue Queues (1-cycle single-hart squash), watermarked shared LSQ, and hart-tagged `TLB`/`Sv32_PTW`
+- [x] **`ICOUNT` 2-Hart Fetch Engine**: `SMT_FetchArbiter` + per-hart PC/GHR/RAS/checkpoints in `BranchPredictor` (with hart-XORed Gshare PHT) and split `2× 8`-entry per-hart `FetchBuffer`s dynamically steering fetch/decode bandwidth away from stalled or `WFI`-parked harts
+- [x] **Per-Hart Architectural State**: duplicated Speculative/Architected RATs + 2×4 checkpoints sharing unified 96-bit INT/FP free bitmaps (`RenameUnit`), partitioned **2× 32-entry ROBs** (64e total, round-robin 4-wide commit), dual `CSR_File` instances (`HART_ID=0/1`, independent `satp`/priv/traps/`wfi_wake`), multi-hart `BootROM_AXI` trampoline, and 2-hart `CLINT_AXI` + 4-context `PLIC_AXI`
+- [x] **Hart-Tagged Shared OoO, Memory & Verification**: expanded shared **96-entry INT / 96-entry FP PRF**, hart-tagged `IssueQueue`s (1-cycle single-hart squash + per-hart ICOUNT), partitioned `2× 6e` `LSQ` with cross-hart RVWMO committed-store coherence, hart-tagged `TLB`/`Sv32_PTW`, **14/14** SBY formal PASS, **13/13** C++ DV PASS, **42/42** 2-hart RVFI co-sim PASS (`14_smt_dual_hart.S` `1.44×` SMT speedup: `1,961c → 1,361c`), and **56/56** `sv-doc-gen` docs + PDF rebuilt
 
 ### Phase 5.5 (Step 5.5): Hierarchical Full-Core GDSII Physical Layout — Release 2 *(Planned — `.agents/plans/step5_5_phase5_5_core_tile_gds_layout_plan.md`)*
 

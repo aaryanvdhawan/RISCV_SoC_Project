@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/BootROM.sv",
-  "file_sha256": "565e2a2bb903210d442e4c1a2801d0b6ae05f7a9cf4d9a70fdb502d0d840bb31",
-  "module_sha256": "24f657fdcc66036daa9dbde673ff811170e1a6bb23188e8c019adf9da912f7dd",
-  "last_updated": "2026-12-06 04:16 UTC",
+  "file_sha256": "1985303ff6912d53d392157f8b67b38849096278947a9c2e9778fe0ffcd810cb",
+  "module_sha256": "f941d5535638eea2d9c59b84843f0a533abb70f904426a388f6c0e8e28bed066",
+  "last_updated": "2026-12-23 17:43 UTC",
   "overview": "Read-only on-chip memory storing the processor's initial startup and self-test instructions at address 0x0000_0000. Connected to the system bus as a 32-bit AXI4 slave, it delivers 128 words (512 bytes) of pre-loaded RV32IMFD machine code with a deterministic 1-cycle memory read latency per beat.",
   "hierarchy": {
     "instantiated_by": [
@@ -70,7 +70,6 @@
       "description": "32-bit AXI4 slave interface (read-only; write channels tied off)."
     }
   ],
-  "detailed_operation": "BootROM_AXI implements a 3-state AXI4 read controller (IDLE, READ_SRAM, SEND_DATA) over a 128 x 32-bit synchronous ROM array indexed by word address bits [$clog2(DEPTH)+1:2]. In IDLE, bus.arready is asserted; upon an AR handshake, the controller latches the start address and burst length (arlen), resets beat_cnt, pre-fetches the first word, and advances to READ_SRAM. READ_SRAM models a 1-cycle synchronous SRAM access latency before entering SEND_DATA.\n\nIn SEND_DATA, bus.rvalid is asserted with rresp = 2'b00 (OKAY) and rlast = (beat_cnt == len_reg). On each accepted beat (rvalid && rready), if more beats remain, the controller pre-fetches the next sequential word (addr_reg + 4), increments beat_cnt, and returns to READ_SRAM; on the final beat, it returns to IDLE. The ROM is pre-initialized with an RV32IMFD self-test program exercising integer forwarding, RV32M division, branches, L1D cache evictions, and IEEE-754 single/double-precision FPU operations.",
   "state_machines": [
     {
       "name": "state_t",
@@ -104,6 +103,10 @@
       "description": "Indexes the `rom[0:DEPTH-1]` array using word-aligned address bits `[$clog2(DEPTH)+1:2]` on initial `AR` handshake and `(addr_reg + 4) >> 2` on subsequent burst beats."
     },
     {
+      "section": "Multi-Hart Boot-to-RAM Trampoline (`BOOT_TO_RAM`)",
+      "description": "When compiled with `` `define BOOT_TO_RAM `` (`rom[0..19]`), reads `mhartid`: Hart 0 (`mhartid == 0`) jumps directly to `0x8000_0000` in external RAM, while secondary harts (`mhartid != 0`) enable `mie.MSIE` (bit 3) and sleep in a `WFI` loop checking `mip.MSIP` until woken by Hart 0 via `CLINT.msip[mhartid]` (`0x0200_0000 + 4*mhartid`). Upon wakeup, the secondary hart clears its `msip` word and `mie`, zeroes scratch registers, and jumps to `0x8000_0000`."
+    },
+    {
       "section": "Built-In Self-Test Boot Image (RV32I / RV32M / Cache)",
       "description": "Initializes `rom[0..19]` with machine code exercising `LUI`/`ADDI`/`SUB` EX-to-EX forwarding, `DIV`/`REM` 16-cycle SRT division stalls, `BEQ`/`BLT` branch flushing, and five conflicting `SW` stores (`0x8000_0000` through `0x8000_4000`, Set 0) to force a 4-way L1D cache dirty line eviction over AXI4."
     },
@@ -116,5 +119,6 @@
       "description": "Initializes `rom[74..110]` (Set 5: `0x8000_0050..0x8000_005F`) to stress simultaneous 3-operand MEM-to-EX and WB-to-EX FP forwarding on `f0`, FPU-to-`FSW` store-data forwarding (MEM-to-EX and WB-to-EX), exact-zero cancellation, FP load-use hazards on `rs2`, `rs3`, and `FSW` `rs2`, FP-to-Int MEM-to-EX forwarding (`rs1` and `rs2`) with `BGE` flushing an in-flight `FDIV.S`, Int `LW`-to-FP load-use, and IEEE-754 special values/exception flags (`DZ`, `NV`, `+Inf`, `qNaN`, and FMA/DIV/SQRT zero/NaN fast-paths). Terminates with `JAL x0, hang` at `rom[111]` (`PC = 0x0000_01BC`), with `rom[112..127]` NOP-padded."
     }
   ],
-  "documented_sha256": "24f657fdcc66036daa9dbde673ff811170e1a6bb23188e8c019adf9da912f7dd"
+  "documented_sha256": "f941d5535638eea2d9c59b84843f0a533abb70f904426a388f6c0e8e28bed066",
+  "detailed_operation": "BootROM_AXI implements a 3-state AXI4 read controller (IDLE, READ_SRAM, SEND_DATA) over a 128 x 32-bit synchronous ROM array indexed by word address bits [$clog2(DEPTH)+1:2]. In IDLE, bus.arready is asserted; upon an AR handshake, the controller latches the start address and burst length (arlen), resets beat_cnt, pre-fetches the first word, and advances to READ_SRAM. READ_SRAM models a 1-cycle synchronous SRAM access latency before entering SEND_DATA.\n\nIn SEND_DATA, bus.rvalid is asserted with rresp = 2'b00 (OKAY) and rlast = (beat_cnt == len_reg). On each accepted beat (rvalid && rready), if more beats remain, the controller pre-fetches the next sequential word (addr_reg + 4), increments beat_cnt, and returns to READ_SRAM; on the final beat, it returns to IDLE. The ROM is pre-initialized either with a multi-hart Boot-to-RAM trampoline (when `BOOT_TO_RAM` is defined \u2014 jumping Hart 0 directly to `0x8000_0000` while parking secondary harts in `WFI` until woken via `CLINT.msip[mhartid]`) or with an RV32IMFD self-test program exercising integer forwarding, RV32M division, branches, L1D cache evictions, and IEEE-754 single/double-precision FPU operations."
 }

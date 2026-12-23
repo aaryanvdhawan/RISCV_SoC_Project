@@ -3,10 +3,10 @@
   "unit_kind": "module",
   "category": "Memory",
   "source_file": "rtl/Memory/LSQ.sv",
-  "file_sha256": "ef0f5089a7e947087cbbcec8ae5d45d361f4328d2454f8080c9c684c1e6c2051",
-  "module_sha256": "f70b1221a6b04688175a3c18dabbd059f7ab36ca8d69307e29a7a900148b55b9",
-  "last_updated": "2026-12-21 22:30 UTC",
-  "overview": "16-entry Split Load-Store Queue (`8 LQ + 8 SQ`) for the 4-wide, 10-stage Out-of-Order RV32IMFD core. Allocates up to 2 memory ops/cycle in program order, executes out-of-order AGU + alignment checks + external `u_dtlb` Sv32 translation, maintains an AGU-updated registered 8x8 physical-address overlap CAM and per-load older-SQ bitmap (`lq_older_sq_q`), provides pipelined physical-address store-to-load forwarding (1-entry `fwd_pipe_*_q` stage ahead of `extract_load_data` with 0-extra-cycle L1D load returns and partial-overlap stall), detects speculative load-store memory-order violations for ROB-head replay while holding load ROB completion until older stores resolve, drains committed stores strictly in order via a 3-pointer SQ (`sq_head_q`, `sq_comm_q`, `sq_tail_q`), and serializes uncacheable MMIO at ROB head.",
+  "file_sha256": "0f6212e3f24a879deebc7edb651c3a8debc2d74f6172afef71098afc15eaf9f5",
+  "module_sha256": "2c4822f84132743fecb721a6a07328cc80868bfb2098020429e113b70c3add9a",
+  "last_updated": "2026-12-23 17:43 UTC",
+  "overview": "2-way SMT statically partitioned Split Load-Store Queue (`2 x 6e LQ + 2 x 6e SQ` = 12 LQ + 12 SQ total) eliminating cross-hart head-of-line starvation while sharing a 1-wide OoO AGU, alignment checker, hart-tagged `u_dtlb` interface, and `L1D_Cache_64` port (`REQ_TAG_W=4`, global slot index `{hart_id, slot[2:0]}`). Maintains per-hart registered 6x6 PA/byte-mask overlap CAMs (`cam_ov_q`, `cam_full_q`) and `lq_older_sq_q` bitmaps, provides 1-entry pipelined same-hart store-to-load forwarding (`fwd_pipe_*_q`), enforces cross-hart RVWMO coherence (never forwarding uncommitted stores across harts and stalling loads on overlapping committed undrained sibling stores), drains committed stores in order, and serializes per-hart uncacheable MMIO strictly at ROB head.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -21,57 +21,57 @@
       "name": "LQ_DEPTH",
       "kind": "parameter",
       "type": "int",
-      "default": "8",
-      "description": "Power-of-2 Load Queue capacity (8 entries)"
+      "default": "6",
+      "description": "Per-hart Load Queue capacity (`6` entries per hart -> `12` total across 2 harts)."
     },
     {
       "name": "SQ_DEPTH",
       "kind": "parameter",
       "type": "int",
-      "default": "8",
-      "description": "Power-of-2 Store Queue capacity (8 entries)"
+      "default": "6",
+      "description": "Per-hart Store Queue capacity (`6` entries per hart -> `12` total across 2 harts)."
     },
     {
-      "name": "LQ_IDX_W",
+      "name": "LQ_DEPTH_U3",
       "kind": "localparam",
-      "type": "int",
-      "default": "$clog2(LQ_DEPTH)",
-      "description": "3 bits"
+      "type": "logic [2:0]",
+      "default": "LQ_DEPTH[2:0]",
+      "description": "3-bit unsigned per-hart Load Queue wrap modulus (`6`)."
     },
     {
-      "name": "SQ_IDX_W",
+      "name": "SQ_DEPTH_U3",
       "kind": "localparam",
-      "type": "int",
-      "default": "$clog2(SQ_DEPTH)",
-      "description": "3 bits"
+      "type": "logic [2:0]",
+      "default": "SQ_DEPTH[2:0]",
+      "description": "3-bit unsigned per-hart Store Queue wrap modulus (`6`)."
     },
     {
       "name": "LQ_DEPTH_U4",
       "kind": "localparam",
       "type": "logic [3:0]",
       "default": "LQ_DEPTH[3:0]",
-      "description": "4-bit unsigned Load Queue capacity (`8`)."
+      "description": "4-bit unsigned per-hart Load Queue capacity (`6`)."
     },
     {
       "name": "SQ_DEPTH_U4",
       "kind": "localparam",
       "type": "logic [3:0]",
       "default": "SQ_DEPTH[3:0]",
-      "description": "4-bit unsigned Store Queue capacity (`8`)."
+      "description": "4-bit unsigned per-hart Store Queue capacity (`6`)."
     },
     {
       "name": "LQ_ALLOC_TH",
       "kind": "localparam",
       "type": "logic [3:0]",
       "default": "LQ_DEPTH_U4 - 4'd2",
-      "description": "Maximum LQ occupancy (`6`) at which `disp_ready` remains asserted."
+      "description": "Maximum per-hart LQ occupancy (`4`) at which `disp_ready[h]` remains asserted."
     },
     {
       "name": "SQ_ALLOC_TH",
       "kind": "localparam",
       "type": "logic [3:0]",
       "default": "SQ_DEPTH_U4 - 4'd2",
-      "description": "Maximum SQ occupancy (`6`) at which `disp_ready` remains asserted."
+      "description": "Maximum per-hart SQ occupancy (`4`) at which `disp_ready[h]` remains asserted."
     },
     {
       "name": "EXC_LOAD_MISALIGN",
@@ -133,11 +133,11 @@
       "description": "Synchronous active-high reset"
     },
     {
-      "name": "flush_all",
+      "name": "flush_hart",
       "direction": "input",
       "type": "logic",
-      "width": "1",
-      "description": "Full pipeline flush (squashes LQ + uncommitted SQ only)"
+      "width": "[1:0]",
+      "description": "Per-hart full flush (squashes LQ[h] + uncommitted SQ[h] only)"
     },
     {
       "name": "br_resolve_valid",
@@ -145,6 +145,13 @@
       "type": "logic",
       "width": "1",
       "description": "High when a checkpointed branch resolves"
+    },
+    {
+      "name": "br_resolve_hart",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Hart ID of resolving branch [0..1]"
     },
     {
       "name": "br_resolve_mispred",
@@ -159,6 +166,13 @@
       "type": "logic",
       "width": "[1:0]",
       "description": "Resolving branch checkpoint ID [0..3]"
+    },
+    {
+      "name": "disp_hart",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Target hart ID for this cycle's dispatch [0..1]"
     },
     {
       "name": "disp_valid",
@@ -220,15 +234,15 @@
       "name": "disp_ready",
       "direction": "output",
       "type": "logic",
-      "width": "1",
-      "description": "Registered-only ready (LQ free >= 2 && SQ free >= 2)"
+      "width": "[1:0]",
+      "description": "Per-hart registered ready (LQ[h] free >= 2 && SQ[h] free >= 2)"
     },
     {
       "name": "disp_lsq_idx",
       "direction": "output",
       "type": "logic",
-      "width": "[5:0]",
-      "description": "2 x 3-bit assigned LQ or SQ slot index per lane"
+      "width": "[7:0]",
+      "description": "2 x 4-bit assigned global LQ/SQ slot indices `{disp_hart, slot[2:0]}`"
     },
     {
       "name": "agu_valid",
@@ -248,8 +262,8 @@
       "name": "agu_lsq_idx",
       "direction": "input",
       "type": "logic",
-      "width": "[2:0]",
-      "description": "Target LQ or SQ slot index [0..7]"
+      "width": "[3:0]",
+      "description": "Target 4-bit global LQ or SQ slot index `{hart, slot[2:0]}`"
     },
     {
       "name": "agu_base",
@@ -285,6 +299,13 @@
       "type": "logic",
       "width": "1",
       "description": "High when querying u_dtlb for aligned AGU op"
+    },
+    {
+      "name": "dtlb_req_hart",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Requesting hart ID [0..1] for u_dtlb / Sv32_PTW"
     },
     {
       "name": "dtlb_req_is_store",
@@ -381,7 +402,7 @@
       "name": "dcache_req_lq_idx",
       "direction": "output",
       "type": "logic",
-      "width": "[2:0]",
+      "width": "[3:0]",
       "description": "LQ index tag for out-of-order load return"
     },
     {
@@ -409,7 +430,7 @@
       "name": "dcache_resp_lq_idx",
       "direction": "input",
       "type": "logic",
-      "width": "[2:0]",
+      "width": "[3:0]",
       "description": "Returning LQ index (when !dcache_resp_is_store)"
     },
     {
@@ -511,46 +532,53 @@
       "description": "High when speculative load aliased an older store"
     },
     {
-      "name": "rob_head_valid",
+      "name": "rob_head_valid_h",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Per-hart ROB head valid"
+    },
+    {
+      "name": "rob_head_idx_h",
+      "direction": "input",
+      "type": "logic",
+      "width": "[11:0]",
+      "description": "2 x 6-bit current ROB head global indices"
+    },
+    {
+      "name": "head_mmio_done_h",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Per-hart ROB-head uncacheable MMIO completion strobe"
+    },
+    {
+      "name": "head_mmio_exc_valid_h",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Per-hart ROB-head MMIO AXI bus fault flag"
+    },
+    {
+      "name": "head_mmio_exc_cause_h",
+      "direction": "output",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": "2 x 4-bit MMIO bus fault cause (5 or 7)"
+    },
+    {
+      "name": "head_mmio_exc_tval_h",
+      "direction": "output",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": "2 x 32-bit faulting MMIO PA per hart"
+    },
+    {
+      "name": "comm_hart",
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "High when ROB head is valid"
-    },
-    {
-      "name": "rob_head_idx",
-      "direction": "input",
-      "type": "logic",
-      "width": "[5:0]",
-      "description": "Current ROB head pointer (gates uncacheable MMIO)"
-    },
-    {
-      "name": "head_mmio_done",
-      "direction": "output",
-      "type": "logic",
-      "width": "1",
-      "description": "High when ROB-head serialized uncacheable MMIO completes"
-    },
-    {
-      "name": "head_mmio_exc_valid",
-      "direction": "output",
-      "type": "logic",
-      "width": "1",
-      "description": "High if ROB-head MMIO encountered an AXI bus fault"
-    },
-    {
-      "name": "head_mmio_exc_cause",
-      "direction": "output",
-      "type": "logic",
-      "width": "[3:0]",
-      "description": "Cause 5 (load) or 7 (store) on MMIO bus fault"
-    },
-    {
-      "name": "head_mmio_exc_tval",
-      "direction": "output",
-      "type": "logic",
-      "width": "[31:0]",
-      "description": "Faulting MMIO PA on bus fault"
+      "description": "Hart ID owning this cycle's ROB commit retirement"
     },
     {
       "name": "comm_ld_cnt",
@@ -567,53 +595,53 @@
       "description": "Number of retiring stores [0..4] advancing sq_comm_q"
     },
     {
-      "name": "lq_count",
+      "name": "lq_count_h",
       "direction": "output",
       "type": "logic",
-      "width": "[3:0]",
-      "description": "Current valid LQ occupancy [0..8]"
+      "width": "[7:0]",
+      "description": "2 x 4-bit valid LQ occupancy [0..LQ_DEPTH]"
     },
     {
-      "name": "sq_count",
+      "name": "sq_count_h",
       "direction": "output",
       "type": "logic",
-      "width": "[3:0]",
-      "description": "Current valid SQ occupancy (committed + spec) [0..8]"
+      "width": "[7:0]",
+      "description": "2 x 4-bit valid SQ occupancy [0..SQ_DEPTH]"
     },
     {
-      "name": "sq_comm_pending",
+      "name": "sq_comm_pending_h",
       "direction": "output",
       "type": "logic",
-      "width": "[3:0]",
-      "description": "Committed stores awaiting L1D drain [0..8]"
+      "width": "[7:0]",
+      "description": "2 x 4-bit committed stores awaiting L1D drain"
     },
     {
-      "name": "lsq_empty",
+      "name": "lsq_empty_h",
       "direction": "output",
       "type": "logic",
-      "width": "1",
-      "description": "High when both LQ and SQ are completely empty"
+      "width": "[1:0]",
+      "description": "Per-hart empty flags"
     }
   ],
   "state_machines": [],
   "datapath_and_logic": [
     {
-      "section": "2-Wide In-Order Dispatch & 3-Pointer Circular Queue Management",
-      "description": "Maintains 4-bit wrap-bit circular pointers for LQ (`lq_head_q`, `lq_tail_q`) and SQ (`sq_head_q`, `sq_comm_q`, `sq_tail_q`). `disp_ready = (lq_count <= 6) && (sq_count <= 6)` is purely registered. Up to 2 ops/cycle allocate into LQ or SQ in ascending lane order; each allocated load captures an exact 8-bit registered older-store bitmap `lq_older_sq_q[l]` initialized to all surviving valid SQ slots (`sq_valid_q & ~sq_clr_mask`, plus lane-0's SQ slot when lane 0 is a store and lane 1 is a load). Bits in `lq_older_sq_q[l]` clear whenever SQ entries drain (`sq_retire_h`) or branch-squash (`sq_br_squash_mask`), preserving `(lq_older_sq_q[l] & ~sq_valid_q) == 0` without dynamic pointer subtractions. On `flush_all`, all LQ entries, `fwd_pipe_valid_q`, registered CAM state, and uncommitted SQ entries (`>= sq_comm_q`) are squashed while committed stores (`sq_head_q .. sq_comm_q - 1`) survive and finish draining. On `br_resolve_valid && br_resolve_mispred`, contiguous squashed suffixes are cleared from LQ and uncommitted SQ while committed stores remain untouched."
+      "section": "2-Hart Partitioned Circular Queues (2 x 6e LQ + 2 x 6e SQ)",
+      "description": "Statically partitions LQ and SQ into two independent per-hart 6-entry modulo-6 circular banks (`lq_head_q[h]`, `lq_tail_q[h]`, `sq_head_q[h]`, `sq_comm_q[h]`, `sq_tail_q[h]`), exporting 4-bit global tags `{hart_id, slot[2:0]}` end-to-end across `u_iq_mem`, AGU, and `L1D_Cache_64` (`REQ_TAG_W=4`). `disp_ready[h] = (lq_count[h] <= 4) && (sq_count[h] <= 4)` is purely registered, guaranteeing neither hart can starve the other. Each allocated load captures a 6-bit registered same-hart older-store bitmap `lq_older_sq_q[h][l]`. On `flush_hart[h]` or a same-hart `br_resolve_mispred`, only bank `h`'s LQ entries, uncommitted SQ entries, and matching `fwd_pipe_valid_q` are squashed while committed stores (`sq_head_q[h] .. sq_comm_q[h]`) and the entire sibling bank `1-h` remain untouched."
     },
     {
-      "section": "Out-of-Order AGU, Alignment, D-TLB Translation, Registered 8x8 CAM & Disambiguation",
-      "description": "Computes `agu_va = agu_base + agu_imm`, checks natural alignment (`funct3[1:0]`: byte/half/word/doubleword -> causes 4/6), queries external `u_dtlb` (`agu_ready = 0` on D-TLB miss), and records `dtlb_page_fault` (causes 13/15) or `ptw_access_fault` (causes 5/7). Clean translations store `pa = {dtlb_pa_ppn, agu_va[11:0]}`, `uncacheable = !dtlb_pa_ppn[19]`, 8-bit `byte_mask`, and lane-aligned 64-bit `store_data`. A shared 8-wide AGU PA[31:3] and byte-mask comparator (`agu_cmp_ov`, `agu_cmp_full`) updates the registered 8x8 overlap matrices (`cam_ov_q`, `cam_full_q`) once per clean `agu_fire` (row `agu_lsq_idx` on loads, column `agu_lsq_idx` on stores) while invalidating cleared/dispatched rows and columns via `lq_clr_mask` and `sq_cam_clr_mask`. On clean store resolution, `agu_st_alias_older[l]` checks younger loads via `lq_older_sq_q[l][agu_lsq_idx] && agu_cmp_ov[l]`: it cancels any same-cycle SQ-forward launch for `l` and latches `lq_replay_q[l] <= 1` (`ld_replay_trigger[l]`) for any already-executed or `fwd_pipe_valid_q` load `l`."
+      "section": "Shared 1-Wide AGU, Hart-Tagged D-TLB, Per-Hart 6x6 CAM & Disambiguation",
+      "description": "Decodes `{agu_hart = agu_lsq_idx[3], agu_slot = agu_lsq_idx[2:0]}`, computes `agu_va = agu_base + agu_imm`, checks natural alignment (causes 4/6), queries `u_dtlb` with `dtlb_req_hart = agu_hart` (`agu_ready = 0` on D-TLB miss), and records page/access faults. On clean translation, a 6-wide PA[31:3] and byte-mask comparator updates only bank `agu_hart`'s registered 6x6 overlap matrices (`cam_ov_q[agu_hart]`, `cam_full_q[agu_hart]`), and on store resolution triggers `lq_replay_q[agu_hart][l] <= 1` for any younger already-executed or `fwd_pipe_valid_q` load in the same hart that aliases the store."
     },
     {
-      "section": "Pipelined Store-to-Load Forwarding, Partial-Overlap Stall & ROB-Safe Completion",
-      "description": "For each LQ entry, `lq_older_st_unresolved[l] = |(lq_older_sq_q[l] & sq_unres_vec)` and `lq_no_sq_ov[l] = ((lq_older_sq_q[l] & cam_ov_q[l]) == '0)` evaluate in 2 gate levels from registered state. To locate the youngest older overlapping store for SQ forwarding, each LQ entry scans registered 1-bit `cam_ov_q`/`cam_full_q` entries in circular `sq_head_q` age order. If the youngest overlapping older store covers all load bytes (`lq_sq_fwd_full`), Stage 1 selects the oldest eligible load (`fwd_sel_idx`) and latches its 64-bit raw store data (`sq_data_q[fwd_sq_slot]`) and metadata into a 1-entry pipeline stage (`fwd_pipe_*_q`, suppressed on `flush_all`, `lq_clr_mask`, or same-cycle `agu_st_alias_older`); partial overlap (`lq_sq_fwd_partial`) stalls the load until the older store drains. On the next cycle, `ld_wb_*` gives strict 0-extra-cycle priority to L1D load returns (`dcache_ld_wb_go`) and otherwise fires `fwd_pipe_fire` through `extract_load_data` (sign/zero-extending or NaN-boxing `FLW`). A same-cycle `flush_all` or matching `br_mispred_fire` squashes `fwd_pipe_live`; a concurrent `dcache_ld_wb_go` cancels `fwd_pipe_fire` without setting `lq_executed_q` so neither the L1D load nor the forwarded load is ever dropped. `lq_executed_q` asserts only when `ld_wb_valid` fires, guaranteeing `rob_wb_valid` (arbitrated via parallel oldest-first LQ and fixed-index SQ 1-hot muxes with post-selection flush/branch-squash gating) never allows ROB commit before PRF and RVFI capture `ld_wb_data`."
+      "section": "Pipelined Same-Hart Store Forwarding & Cross-Hart RVWMO Coherence",
+      "description": "Uncommitted stores NEVER forward across harts. Within each hart, oldest-ready load selection scans registered 6x6 `cam_ov_q[h]`/`cam_full_q[h]` in `sq_head_q[h]` age order: full-cover hits stage raw 64-bit store data into the 1-entry `fwd_pipe_*_q` pipeline ahead of `extract_load_data` (preserving 0-extra-cycle L1D load priority on `ld_wb_*`), while partial overlaps stall until the older store drains. Across harts, a cacheable load on Hart `h` checks `PA[31:3]` against committed undrained stores in sibling bank `SQ[1-h]`: if any overlaps, L1D issue for that load stalls until the sibling's committed store drains (Priority 1 on `dcache_req_*`), guaranteeing RVWMO coherent visibility."
     },
     {
-      "section": "L1D Cache Arbitration, Committed Store Drain & Head-Serialized Uncacheable MMIO",
-      "description": "Arbitrates `dcache_req_*` with strict priority: (1) committed cacheable store draining at `sq_head_q` (`sq_head_q != sq_comm_q`); (2) ROB-head uncacheable MMIO store (`sq_head_q == sq_comm_q && rob_head_valid && sq_rob_idx == rob_head_idx`); (3) ROB-head uncacheable MMIO load (`sq_head_q == sq_comm_q && rob_head_valid && lq_rob_idx == rob_head_idx`); (4) oldest ready cacheable load with `lq_no_sq_ov[l] == 1` and not currently in `fwd_pipe_valid_q`, gated post-selection on `!flush_all` and branch-mispredict squash (`ld_dcache_live`). Uncacheable MMIO completion asserts `head_mmio_done` (with `head_mmio_exc_valid` and cause 5/7 on `dcache_resp_bus_fault`) for strictly-once ROB-head retirement."
+      "section": "L1D Cache Arbitration, Committed Store Drain & Per-Hart MMIO Serialization",
+      "description": "Arbitrates shared `dcache_req_*` across both harts with fair tie-breaking and strict class priority: (1) committed cacheable store draining at `sq_head_q[h]`; (2) ROB-head uncacheable MMIO store (`!PA[31]`, `sq_rob_idx == rob_head_idx_h[h]` with empty committed SQ[h]); (3) ROB-head uncacheable MMIO load; (4) oldest ready cacheable load with no same-hart SQ overlap and no sibling-hart committed-SQ coherence conflict. Uncacheable MMIO completions drive per-hart `head_mmio_done_h[h]` (and bus-fault cause 5/7) for strictly-once ROB-head retirement."
     }
   ],
-  "documented_sha256": "f70b1221a6b04688175a3c18dabbd059f7ab36ca8d69307e29a7a900148b55b9",
-  "detailed_operation": "LSQ implements an 8-entry Load Queue and 8-entry Store Queue with 4-bit wrap-bit circular pointers (`lq_head_q`, `lq_tail_q`, `sq_head_q`, `sq_comm_q`, `sq_tail_q`). Up to 2 memory instructions allocate per cycle in program order when `disp_ready` (`lq_count <= 6 && sq_count <= 6`), with each load capturing an 8-bit registered older-store bitmap `lq_older_sq_q` that clears bits as stores drain or branch-squash. Out-of-order AGU requests check natural RISC-V alignment and query `u_dtlb` (stalling `agu_ready` during PTW walks); a shared 8-wide PA[31:3] and byte-mask comparator populates registered 8x8 overlap matrices (`cam_ov_q`, `cam_full_q`) on each clean `agu_fire` and triggers `lq_replay_q` when a store aliases a younger already-executed or `fwd_pipe_valid_q` load. Registered `lq_older_sq_q` and `cam_ov_q`/`cam_full_q` allow 2-level `lq_older_st_unresolved` (for parallel LQ/SQ `rob_wb_*` arbitration) and `lq_no_sq_ov` (for `dcache_req_*` load issue) while isolating circular age scanning to SQ-forward selection, which stages raw store data and metadata through a 1-entry pipeline register (`fwd_pipe_*_q`) ahead of `extract_load_data` so L1D load returns retain 0-extra-cycle priority on `ld_wb_*` and all `reg-out` paths close at 100+ MHz. `lq_executed_q` updates only when `ld_wb_valid` fires (`dcache_ld_wb_go` or `fwd_pipe_fire`), ensuring ROB completion waits until PRF/RVFI writeback and older-store resolution. Committed stores drain in order from `sq_head_q` and survive `flush_all` and branch mispredicts; uncacheable MMIO loads and stores wait for `rob_head_idx` and empty committed SQ before executing strictly once."
+  "documented_sha256": "2c4822f84132743fecb721a6a07328cc80868bfb2098020429e113b70c3add9a",
+  "detailed_operation": "LSQ implements statically partitioned 2-way SMT memory queues (`2 x 6e LQ` and `2 x 6e SQ`, addressed via 4-bit global indices `{hart_id, slot[2:0]}`) behind a shared 1-wide AGU, hart-tagged `u_dtlb` port, and `L1D_Cache_64` interface (`REQ_TAG_W=4`). Static partitioning eliminates cross-hart starvation (`disp_ready[h]` checks only bank `h` free space >= 2) and enables 1-cycle per-hart flushes (`flush_hart[h]`) and branch-mispredict tail rollbacks (`br_resolve_hart`) that leave both committed stores and the sibling hart completely undisturbed.\n\nEach hart maintains an AGU-updated registered 6x6 overlap CAM (`cam_ov_q[h]`, `cam_full_q[h]`) and `lq_older_sq_q[h]` bitmaps supporting 1-entry pipelined same-hart store-to-load forwarding (`fwd_pipe_*_q`) with 0-extra-cycle L1D load return priority on `ld_wb_*` and same-hart disambiguation replay. Cross-hart memory ordering obeys RVWMO: speculative stores never forward across harts, and cacheable loads on Hart `h` stall L1D issue whenever sibling Hart `1-h` holds an overlapping committed undrained store (which drains with Priority 1). Uncacheable MMIO (`!PA[31]`) loads and stores serialize strictly at each hart's `rob_head_idx_h[h]` once that hart's committed SQ is empty."
 }

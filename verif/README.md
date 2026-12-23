@@ -44,8 +44,8 @@ Every unit testbench (`verif/<Stage>/<Module>/<Module>_tb.cpp`) follows a decoup
 
 | Tier | Runner / Location | Verified Modules & Capabilities |
 | :--- | :--- | :--- |
-| **Tier 1: Formal (`sby` + `z3`/`bitwuzla`)** | `./flow.py sby` (`verif/formal/<Module>/`) | **13 suites:** `AXI_Interconnect`, `PLIC_AXI`, `GPIO_AXI`, `CLINT_AXI`, `Timer_AXI`, `CSR_File`, `TLB`, `FetchBuffer`, `BranchPredictor`, `RenameUnit`, `ROB`, `IssueQueue`, `LSQ` (exhaustive `bmc` + `prove` + `cover`; runs locally outside sandbox) |
-| **Tier 2: System Sim + ISS Co-Sim** | `./flow.py sys-sim --cosim` (`verif/System/`) | Full `RISCV_SoC_Top` 4-wide RVFI (`RVFI_NRET = 4`) lockstep verification against `rv32_iss.hpp` (`RV32IMFD` + `Sv32` PTW + volatile MMIO/CSR & async IRQ sync): **39/39 PASS** on `tests/isa/01`–`13_perf_kernels.S` (`fast`/`slow_wr`/`rand_bp`) + **10/10 PASS** (`>= 51,000` retired insns) via `tests/gen_random_rv32.py` |
+| **Tier 1: Formal (`sby` + `z3`/`bitwuzla`)** | `./flow.py sby` (`verif/formal/<Module>/`) | **14 suites:** `AXI_Interconnect`, `PLIC_AXI`, `GPIO_AXI`, `CLINT_AXI`, `Timer_AXI`, `CSR_File`, `TLB`, `SMT_FetchArbiter`, `FetchBuffer`, `BranchPredictor`, `RenameUnit`, `ROB`, `IssueQueue`, `LSQ` (exhaustive `bmc` + `prove` + `cover`; runs locally outside sandbox) |
+| **Tier 2: System Sim + ISS Co-Sim** | `./flow.py sys-sim --cosim` (`verif/System/`) | Full `RISCV_SoC_Top` 2-hart 4-wide RVFI (`RVFI_NRET = 4`) lockstep verification against `rv32_iss.hpp` (`RV32IMFD` + `Sv32` PTW + volatile MMIO/CSR & async IRQ sync): **42/42 PASS** on `tests/isa/01`–`14_smt_dual_hart.S` (`fast`/`slow_wr`/`rand_bp`) + **10/10 PASS** (`>= 51,000` retired insns) via `tests/gen_random_rv32.py` |
 | **Tier 3: Lean Unit C++ DV** | `dv_manager.py` (`verif/<Stage>/<Module>/`) | **13 active units** (10-seed PASS, built on `verif/common/` v3): `ACU_Core`, `DIV_SQRT_Core`, `FMA_Core`, `FPU`, `RV32M`, `INT_ExecCluster`, `FP_ExecCluster`, `PRF_INT`, `PRF_FP`, `L1I_Cache`, `L1D_Cache_64`, `L2_Cache`, `Sv32_PTW` |
 | **Tier 4: Python `cocotb`** | `./flow.py cocotb` (`verif/cocotb/`) | **2 suites:** `UART_AXI` (6/6) and `SPI_AXI` (5/5) via Verilator + `cocotbext-axi` + per-cycle `Axi4ProtocolMonitor` (auto-uses git-ignored `.venv-cocotb/`) |
 
@@ -58,23 +58,23 @@ All commands are run from the repository root (`./flow.py` automatically sources
 ### Tier 1 — Formal Verification (`./flow.py sby`, run locally outside sandbox)
 
 ```bash
-# Run all 13 SymbiYosys formal suites (bmc + prove + cover)
+# Run all 14 SymbiYosys formal suites (bmc + prove + cover)
 ./flow.py sby
 
 # Run specific formal suite(s)
-./flow.py sby CSR_File TLB IssueQueue LSQ
+./flow.py sby SMT_FetchArbiter TLB IssueQueue LSQ
 ```
 
 ### Tier 2 — System Simulation & Differential ISS Co-Simulation (`./flow.py sys-sim`)
 
 ```bash
-# Run all 13 modular RV32IMFD+Sv32 assembly tests (tests/isa/*.S) in fast AXI4 mode
+# Run all 14 modular RV32IMFD+Sv32+SMT assembly tests (tests/isa/*.S) in fast AXI4 mode
 ./flow.py sys-sim
 
-# Run all 13 tests across all 3 AXI4 wait-state profiles (39 runs: fast, slow_wr, rand_bp)
+# Run all 14 tests across all 3 AXI4 wait-state profiles (42 runs: fast, slow_wr, rand_bp)
 ./flow.py sys-sim --all-modes
 
-# Run all 39 runs with lockstep RVFI <-> RV32IMFD+Sv32 ISS differential co-simulation
+# Run all 42 runs with lockstep 2-hart RVFI <-> RV32IMFD+Sv32 ISS differential co-simulation
 ./flow.py sys-sim --cosim --all-modes
 
 # Generate and run 10 seeded random RV32IMFD programs (>= 50,000 retired instructions) under ISS co-sim
