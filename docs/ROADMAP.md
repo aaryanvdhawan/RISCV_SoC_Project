@@ -50,9 +50,14 @@ Post-Phase-2.5 Tier 1 characterization (`p2_5_tier1_100mhz_v3`, Sky130 `nom_tt_0
 ### Phase 5 (Step 5): 2-Way Simultaneous Multithreading (SMT) *(Planned — `.agents/plans/step5_phase5_smt_multithreading_plan.md`)*
 
 - [ ] **`ICOUNT` 2-Hart Fetch Engine**: per-hart PC/GHR/RAS and split 2× 4-entry FetchBuffers dynamically steering fetch bandwidth away from stalled harts
-- [ ] **Per-Hart Architectural State**: duplicated Speculative/Architected RATs, partitioned **2× 16-entry ROBs**, dual `CSR_File` instances (`mhartid = {core_id, hart_id}`, independent `satp`/priv/traps), and 2-hart `CLINT_AXI` + 4-context `PLIC_AXI`
+- [ ] **Per-Hart Architectural State**: duplicated Speculative/Architected RATs, partitioned **2× 32-entry ROBs** (64e total), dual `CSR_File` instances (`mhartid = {core_id, hart_id}`, independent `satp`/priv/traps), and 2-hart `CLINT_AXI` + 4-context `PLIC_AXI`
 - [ ] **Hart-Tagged Shared OoO & Memory Resources**: expanded shared **96-entry INT / 96-entry FP PRF**, hart-tagged Issue Queues (1-cycle single-hart squash), watermarked shared LSQ, and hart-tagged `TLB`/`Sv32_PTW`
-- [ ] **Hardened Core-Tile Checkpoint**: close Sky130 `100 MHz` PnR on a reusable 2-hart **`RISCV_Core_Tile`** macro (`~3000 × 2800 µm`) ready to plug into Phase 6 `SoC_Uncore` and stamp in Phase 7
+
+### Phase 5.5 (Step 5.5): Hierarchical Full-Core GDSII Physical Layout — Release 2 *(Planned — `.agents/plans/step5_5_phase5_5_core_tile_gds_layout_plan.md`)*
+
+- [ ] **Reusable Core-Tile Boundary (`RISCV_Core_Tile` / `RISCV_Core[X]`)**: split local `Core_AXI_Arbiter` inside `RISCV_Core` and group shared chip-wide peripherals (`CLINT`, `PLIC`, `UART`, `GPIO`, `Timer`, `SPI`, `BootROM`) into North `SoC_Peripherals` so `RISCV_Core_Tile` (`RISCV_Core` + private `L2_Cache`, East-facing `AXI` bus, mirrorable `N`/`MY`) has zero redundant peripherals and drops directly into Phase 6–7 multi-core
+- [ ] **3-Tier Sky130 PDN & Hierarchical LibreLane Flow**: extend `scripts/run_librelane.py` with generic user-macro hardening (`--macro`, `--pdn-mode {met4_only|ring_met5|top_ring}`, `--pass1` fast 2-corner full GDSII) — `met4`-only full rails on Tier 0/1A macros, `met4`/`met5` + perimeter power ring on Tier-1B nested subsystems (`L2`, `L1D`, `L1I`, `BP`, `FP_ExecCluster`), and outer core ring + macro-ring tap mesh at top level
+- [ ] **Two-Pass Full-Core GDSII Signoff (`5600 × 5650 µm` Tile)**: harden all post-SMT scaled macros (`ROB` `2×32e`, `PRF_INT` `96×32`, `PRF_FP` `96×64`, `INT/FP Exec`, `BP`, `L1I`, `L1D`, `L2`, `Core_Ctrl_MMU`), validate Pass 1 (2-corner full GDSII + KLayout visual match + `PSM-0040` + DRC/LVS), then promote to Pass 2 (`--tier2 --prod` 9-corner signoff) for GitHub Release 2
 
 ### Phase 6 (Step 6): `SoC_Uncore`, Scalable Shared L3 Directory (`MSI` → `MESI`), & Hybrid Multi-Core Verification *(Planned — `.agents/plans/step6_phase6_uncore_and_l3_cache_plan.md`)*
 
@@ -87,8 +92,8 @@ Because the microarchitecture scales from a single in-order core to a coherent m
   - Grouped inward-facing OpenRAM bays (`FS` south / `N` north) + `RISCV_SoC_Top.sdc` + `RISCV_SoC_Top_pins.cfg` (`6.00 mm²` 7-macro Phase 2.5; `11.20 mm²` 16-macro Phase 3). Proved registered `S_TAG_CHECK -> S_TAG_RESP` SRAM capture (`+3.16 ns` r2r on `L2_Cache`) and identified flat-stdcell wirelength as the trigger for hierarchical hardening.
 - **Stage 2 (Phase 4D — Leaf Signoff Complete): Harden Independent Compute & Cache Leaf Macros (`ACU_Core`, `FMA_Core`, `DIV_SQRT_Core`, `RV32M`, `L2_Cache`)**
   - All 4 compute leaf macros passed Tier 2 9-corner GDSII (`111–169 MHz`), keeping `4× ALU` and volatile OoO control/ROB/IQ/PRF/LSQ logic as flat stdcells inside the Phase 4 floorplan.
-- **Stage 3 (Phase 5): Hardened 2-Hart `RISCV_Core_Tile` Checkpoint**
-  - Close `100 MHz` timing on the finalized 4-wide OoO + 2-way SMT `RISCV_Core_Tile` (`~3000 × 2800 µm` = `8.40 mm²`) as a reusable hierarchical macro with `route_supplies = True` OpenRAM macros.
+- **Stage 3 (Phase 5.5): Hardened 2-Hart `RISCV_Core_Tile` (`RISCV_Core[X]`) Full GDSII — Release 2**
+  - Assemble the finalized 4-wide OoO + 2-way SMT core + private `L2_Cache` into the mirror-tileable **`RISCV_Core_Tile`** macro (`5600 × 5650 µm` = `31.64 mm²`, 10 hardened sub-macros + 19 `route_supplies = True` OpenRAMs, 3-tier `met4`/`ring_met5`/top-ring PDN) matching the target quad-core floorplan, wrapped with North `SoC_Peripherals` in `RISCV_SoC_Top` (`5800 × 6500 µm`) for Release 2.
 - **Stage 4 (Phase 6): Hardened `L3_Bank` Macro & `SoC_Uncore` Spine**
   - Close `>= 100 MHz` on standalone `L3_Bank` (`16 KB` baseline, `~2600 × 2200 µm` = `5.72 mm²`, `8× 64x256` + `1× 96x256` directory tag SRAM) ready to stamp 4× inside `SoC_Uncore`.
 - **Stage 5 (Phase 7): Multi-Core `Core_Cluster` + `SoC_Uncore` + Multi-Clock CDC Signoff**
