@@ -16,7 +16,7 @@
 // ============================================================================
 
 module BranchPredictor #(
-    parameter int NUM_HARTS      = 1,    // Number of hardware threads (1=Phase 4, 2=Phase 5 SMT)
+    parameter int NUM_HARTS      = 2,    // Number of hardware threads (1=Phase 4, 2=Phase 5 SMT)
     parameter int BTB_SETS       = 64,   // Number of BTB sets (2 ways -> 128 total entries)
     parameter int GSHARE_ROWS    = 256,  // Number of 4-slot Gshare rows (256 x 4 = 1024 counters)
     parameter int RAS_DEPTH      = 8,    // Depth of per-hart Return Address Stack
@@ -317,8 +317,9 @@ module BranchPredictor #(
     wire [RAS_PTR_W-1:0] f_ras_top_idx = f_ras_tos - RAS_PTR_ONE;
     wire [31:0]          f_ras_top_pc  = ras_stack[f_hart][f_ras_top_idx];
 
-    // Parallel Gshare row lookup (runs concurrently with BTB tag compare)
-    wire [ROW_IDX_W-1:0] f_gshare_row_idx = fetch_pc[11:4] ^ f_ghr[9:2];
+    // Parallel Gshare row lookup (runs concurrently with BTB tag compare;
+    // XORs f_hart into LSB when NUM_HARTS > 1 to reduce cross-thread PHT aliasing)
+    wire [ROW_IDX_W-1:0] f_gshare_row_idx = fetch_pc[11:4] ^ f_ghr[9:2] ^ {{(ROW_IDX_W-1){1'b0}}, f_hart};
     wire [1:0]           f_gshare_row [0:3];
     assign f_gshare_row[0] = gshare_pht[f_gshare_row_idx][0];
     assign f_gshare_row[1] = gshare_pht[f_gshare_row_idx][1];
@@ -371,8 +372,8 @@ module BranchPredictor #(
     // ------------------------------------------------------------------------
     // 5. Update & Recovery Helper Signals (Gshare & Checkpoints)
     // ------------------------------------------------------------------------
-    // Gshare training index matches lookup: {upd_pc[11:4] ^ upd_ghr[9:2], upd_pc[3:2] ^ upd_ghr[1:0]}
-    wire [ROW_IDX_W-1:0] u_gshare_row  = upd_pc[11:4] ^ upd_ghr[9:2];
+    // Gshare training index matches lookup: {upd_pc[11:4] ^ upd_ghr[9:2] ^ u_hart, upd_pc[3:2] ^ upd_ghr[1:0]}
+    wire [ROW_IDX_W-1:0] u_gshare_row  = upd_pc[11:4] ^ upd_ghr[9:2] ^ {{(ROW_IDX_W-1){1'b0}}, u_hart};
     wire [1:0]           u_gshare_slot = upd_pc[3:2]  ^ upd_ghr[1:0];
     wire [1:0]           u_old_cnt     = gshare_pht[u_gshare_row][u_gshare_slot];
     logic [1:0]          u_new_cnt;

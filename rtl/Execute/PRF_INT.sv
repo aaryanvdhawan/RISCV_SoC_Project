@@ -15,7 +15,7 @@
 // ============================================================================
 
 module PRF_INT #(
-    parameter int ENTRIES         = 80, // Physical integer register count (p0..p79)
+    parameter int ENTRIES         = 96, // Physical integer register count (p0..p95 for 2-way SMT)
     parameter int NUM_READ_PORTS  = 12, // 4x ALU/RV32M (8R) + LSU (2R) + FP0_INT/SFENCE (1R) + ROB serial (1R)
     parameter int NUM_WRITE_PORTS = 8   // 4x ALU + 1x RV32M + 1x LSU load + 1x FP->INT + 1x CSR
 ) (

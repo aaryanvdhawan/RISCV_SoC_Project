@@ -22,34 +22,38 @@ module Sv32_PTW (
     input  logic        clk,
     input  logic        reset,
 
-    // I-TLB Miss Request & Fault/Refill Responses
+    // I-TLB Miss Request & Fault/Refill Responses (2-Way SMT Hart-Tagged)
     input  logic        itlb_miss,
+    input  logic        itlb_hart,          // Requesting hart ID for I-TLB miss (0 or 1)
     input  logic [31:0] itlb_va,
-    input  logic        itlb_abort,         // Abort in-flight I-TLB walk (e.g. branch/trap redirect)
+    input  logic [1:0]  itlb_abort,         // Per-hart abort for in-flight I-TLB walk
     output logic        itlb_refill_valid,
     output logic        itlb_page_fault,    // 1-cycle pulse: Instruction Page Fault (Cause 12)
     output logic        itlb_access_fault,  // 1-cycle pulse: Instruction Access Fault (Cause 1)
 
-    // D-TLB Miss Request & Fault/Refill Responses
+    // D-TLB Miss Request & Fault/Refill Responses (2-Way SMT Hart-Tagged)
     input  logic        dtlb_miss,
+    input  logic        dtlb_hart,          // Requesting hart ID for D-TLB miss (0 or 1)
     input  logic [31:0] dtlb_va,
     input  logic        dtlb_is_store,
+    input  logic [1:0]  dtlb_abort,         // Per-hart abort for in-flight D-TLB walk (e.g. squash)
     output logic        dtlb_refill_valid,
     output logic        dtlb_page_fault,    // 1-cycle pulse: Load/Store Page Fault (Cause 13/15)
     output logic        dtlb_access_fault,  // 1-cycle pulse: Load/Store Access Fault (Cause 5/7)
 
-    // Global SFENCE.VMA Abort
-    input  logic        sfence_abort,       // Abort any in-flight walk cleanly after AXI completes
+    // Per-Hart SFENCE.VMA Abort
+    input  logic [1:0]  sfence_abort,       // Abort in-flight walk for matching hart after AXI completes
 
-    // CSR / Privilege Context
-    input  logic [31:0] satp,               // {MODE[31], ASID[30:22], PPN[21:0]}
-    input  logic [1:0]  priv_mode,          // 2'b11=M, 2'b01=S, 2'b00=U
-    input  logic        mstatus_sum,
-    input  logic        mstatus_mxr,
-    input  logic        mstatus_mprv,
-    input  logic [1:0]  mstatus_mpp,
+    // Per-Hart CSR / Privilege Contexts (hart h at [h*W +: W])
+    input  logic [63:0] satp_h,             // 2 x 32-bit {MODE[31], ASID[30:22], PPN[21:0]}
+    input  logic [3:0]  priv_mode_h,        // 2 x 2-bit privilege mode (2'b11=M, 2'b01=S, 2'b00=U)
+    input  logic [1:0]  mstatus_sum_h,      // 2 x 1-bit mstatus.SUM
+    input  logic [1:0]  mstatus_mxr_h,      // 2 x 1-bit mstatus.MXR
+    input  logic [1:0]  mstatus_mprv_h,     // 2 x 1-bit mstatus.MPRV
+    input  logic [3:0]  mstatus_mpp_h,      // 2 x 2-bit mstatus.MPP
 
-    // Shared Refill Payload (valid on itlb_refill_valid or dtlb_refill_valid)
+    // Shared Refill / Fault Payload (valid on itlb/dtlb refill or fault pulse)
+    output logic        resp_hart,          // Owning hart ID for refill / fault response
     output logic [19:0] refill_vpn,
     output logic [8:0]  refill_asid,
     output logic [19:0] refill_ppn,
@@ -63,6 +67,7 @@ module Sv32_PTW (
     output logic        refill_d,
 
     output logic        ptw_busy,
+    output logic        ptw_active_hart,    // Hart ID currently being walked (valid when ptw_busy)
 
     // Read-Only 32-bit AXI4 Master Interface
     output logic [31:0] m_axi_araddr,
@@ -93,6 +98,7 @@ module Sv32_PTW (
     ptw_state_t state;
 
     // Latched Walk Request Context
+    logic        walk_hart;
     logic        walk_is_itlb;
     logic        walk_is_store;
     logic [19:0] walk_vpn;
@@ -119,9 +125,24 @@ module Sv32_PTW (
     resp_kind_t  resp_kind_q;
     logic        resp_superpage_q;
 
+    // Selected incoming hart context (D-TLB > I-TLB priority)
+    wire        req_take_dtlb = dtlb_miss && !dtlb_abort[dtlb_hart] && !sfence_abort[dtlb_hart];
+    wire        req_take_itlb = !req_take_dtlb && itlb_miss && !itlb_abort[itlb_hart] && !sfence_abort[itlb_hart];
+    wire        sel_hart      = req_take_dtlb ? dtlb_hart : itlb_hart;
+    wire [31:0] sel_satp      = sel_hart ? satp_h[63:32]       : satp_h[31:0];
+    wire [1:0]  sel_priv      = sel_hart ? priv_mode_h[3:2]    : priv_mode_h[1:0];
+    wire        sel_sum       = mstatus_sum_h[sel_hart];
+    wire        sel_mxr       = mstatus_mxr_h[sel_hart];
+    wire        sel_mprv      = mstatus_mprv_h[sel_hart];
+    wire [1:0]  sel_mpp       = sel_hart ? mstatus_mpp_h[3:2]  : mstatus_mpp_h[1:0];
+    wire [1:0]  d_eff_priv    = ((sel_priv == 2'b11) && sel_mprv) ? sel_mpp : sel_priv;
+
+    wire walk_abort_now = sfence_abort[walk_hart] ||
+                          (walk_is_itlb ? itlb_abort[walk_hart] : dtlb_abort[walk_hart]);
+
     // Unused tie-offs (sub-page offsets, satp.MODE, RSW bits pte_q[9:8], rlast)
     logic _unused_ptw;
-    assign _unused_ptw = &{1'b0, itlb_va[11:0], dtlb_va[11:0], satp[31], pte_q[9:8], m_axi_rlast};
+    assign _unused_ptw = &{1'b0, itlb_va[11:0], dtlb_va[11:0], satp_h[63], satp_h[31], sel_satp[31], pte_q[9:8], m_axi_rlast};
 
     // PTE Field Decoding (from registered pte_q)
     wire        pte_v      = pte_q[0];
@@ -164,13 +185,15 @@ module Sv32_PTW (
 
     // Status & Refill/Fault Outputs
     assign ptw_busy          = (state != PTW_IDLE);
+    assign ptw_active_hart   = walk_hart;
+    assign resp_hart         = walk_hart;
 
-    assign itlb_refill_valid = (state == PTW_RESP) && !walk_aborted &&  walk_is_itlb && (resp_kind_q == RESP_REFILL);
-    assign dtlb_refill_valid = (state == PTW_RESP) && !walk_aborted && !walk_is_itlb && (resp_kind_q == RESP_REFILL);
-    assign itlb_page_fault   = (state == PTW_RESP) && !walk_aborted &&  walk_is_itlb && (resp_kind_q == RESP_PAGE_FAULT);
-    assign itlb_access_fault = (state == PTW_RESP) && !walk_aborted &&  walk_is_itlb && (resp_kind_q == RESP_ACCESS_FAULT);
-    assign dtlb_page_fault   = (state == PTW_RESP) && !walk_aborted && !walk_is_itlb && (resp_kind_q == RESP_PAGE_FAULT);
-    assign dtlb_access_fault = (state == PTW_RESP) && !walk_aborted && !walk_is_itlb && (resp_kind_q == RESP_ACCESS_FAULT);
+    assign itlb_refill_valid = (state == PTW_RESP) && !walk_aborted && !walk_abort_now &&  walk_is_itlb && (resp_kind_q == RESP_REFILL);
+    assign dtlb_refill_valid = (state == PTW_RESP) && !walk_aborted && !walk_abort_now && !walk_is_itlb && (resp_kind_q == RESP_REFILL);
+    assign itlb_page_fault   = (state == PTW_RESP) && !walk_aborted && !walk_abort_now &&  walk_is_itlb && (resp_kind_q == RESP_PAGE_FAULT);
+    assign itlb_access_fault = (state == PTW_RESP) && !walk_aborted && !walk_abort_now &&  walk_is_itlb && (resp_kind_q == RESP_ACCESS_FAULT);
+    assign dtlb_page_fault   = (state == PTW_RESP) && !walk_aborted && !walk_abort_now && !walk_is_itlb && (resp_kind_q == RESP_PAGE_FAULT);
+    assign dtlb_access_fault = (state == PTW_RESP) && !walk_aborted && !walk_abort_now && !walk_is_itlb && (resp_kind_q == RESP_ACCESS_FAULT);
 
     assign refill_vpn        = walk_vpn;
     assign refill_asid       = walk_asid;
@@ -184,15 +207,13 @@ module Sv32_PTW (
     assign refill_a          = pte_a;
     assign refill_d          = pte_d;
 
-    // Effective privilege for incoming D-TLB vs I-TLB miss
-    wire [1:0] d_eff_priv = ((priv_mode == 2'b11) && mstatus_mprv) ? mstatus_mpp : priv_mode;
-
     // ========================================================================
     // PTW Sequential FSM
     // ========================================================================
     always_ff @(posedge clk) begin
         if (reset) begin
             state            <= PTW_IDLE;
+            walk_hart        <= 1'b0;
             walk_is_itlb     <= 1'b0;
             walk_is_store    <= 1'b0;
             walk_vpn         <= 20'h0;
@@ -208,9 +229,9 @@ module Sv32_PTW (
             resp_kind_q      <= RESP_NONE;
             resp_superpage_q <= 1'b0;
         end else begin
-            // Latch abort if triggered mid-walk (active AXI handshake still completes cleanly)
+            // Latch abort if triggered mid-walk for the active hart (active AXI handshake still completes cleanly)
             if (state != PTW_IDLE && state != PTW_RESP) begin
-                if (sfence_abort || (walk_is_itlb && itlb_abort)) begin
+                if (walk_abort_now) begin
                     walk_aborted <= 1'b1;
                 end
             end
@@ -221,9 +242,10 @@ module Sv32_PTW (
                     resp_kind_q      <= RESP_NONE;
                     resp_superpage_q <= 1'b0;
 
-                    if (!sfence_abort && (dtlb_miss || (itlb_miss && !itlb_abort))) begin
+                    if (req_take_dtlb || req_take_itlb) begin
+                        walk_hart <= sel_hart;
                         // D-TLB has strict priority over I-TLB
-                        if (dtlb_miss) begin
+                        if (req_take_dtlb) begin
                             walk_is_itlb  <= 1'b0;
                             walk_is_store <= dtlb_is_store;
                             walk_vpn      <= dtlb_va[31:12];
@@ -232,16 +254,16 @@ module Sv32_PTW (
                             walk_is_itlb  <= 1'b1;
                             walk_is_store <= 1'b0;
                             walk_vpn      <= itlb_va[31:12];
-                            walk_eff_priv <= priv_mode;
+                            walk_eff_priv <= sel_priv;
                         end
 
-                        walk_asid     <= satp[30:22];
-                        walk_root_ppn <= satp[19:0];
-                        walk_sum      <= mstatus_sum;
-                        walk_mxr      <= mstatus_mxr;
+                        walk_asid     <= sel_satp[30:22];
+                        walk_root_ppn <= sel_satp[19:0];
+                        walk_sum      <= sel_sum;
+                        walk_mxr      <= sel_mxr;
 
                         // 32-bit PA subset check on root page table address
-                        if (satp[21:20] != 2'b00) begin
+                        if (sel_satp[21:20] != 2'b00) begin
                             resp_kind_q <= RESP_ACCESS_FAULT;
                             state       <= PTW_RESP;
                         end else begin
@@ -265,7 +287,7 @@ module Sv32_PTW (
                 end
 
                 PTW_CHECK_L1: begin
-                    if (walk_aborted || sfence_abort || (walk_is_itlb && itlb_abort)) begin
+                    if (walk_aborted || walk_abort_now) begin
                         state <= PTW_IDLE;
                     end else if (rresp_q != 2'b00) begin
                         resp_kind_q <= RESP_ACCESS_FAULT;
@@ -323,7 +345,7 @@ module Sv32_PTW (
 
                 PTW_CHECK_L2: begin
                     resp_superpage_q <= 1'b0;
-                    if (walk_aborted || sfence_abort || (walk_is_itlb && itlb_abort)) begin
+                    if (walk_aborted || walk_abort_now) begin
                         state <= PTW_IDLE;
                     end else if (rresp_q != 2'b00) begin
                         resp_kind_q <= RESP_ACCESS_FAULT;

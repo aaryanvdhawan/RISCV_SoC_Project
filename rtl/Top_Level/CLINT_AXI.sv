@@ -2,14 +2,15 @@
 
 // ============================================================================
 // CLINT_AXI_core - Flat-Port RISC-V Core-Local Interruptor (AXI4 Slave)
-// Address Map (64 KB window @ 0x0200_0000):
-//   +0x0000 : msip          (RW, bit 0 drives msip_irq)
-//   +0x4000 : mtimecmp[31:0]  (RW, reset 0xFFFF_FFFF)
-//   +0x4004 : mtimecmp[63:32] (RW, reset 0xFFFF_FFFF)
-//   +0xBFF8 : mtime[31:0]     (RW, free-running 64-bit counter)
-//   +0xBFFC : mtime[63:32]    (RW, free-running 64-bit counter)
+// Address Map (64 KB window @ 0x0200_0000, parameterized NUM_HARTS):
+//   +0x0000 + 4*h : msip[h]           (RW, bit 0 drives msip_irq[h])
+//   +0x4000 + 8*h : mtimecmp[h][31:0] (RW, reset 0xFFFF_FFFF)
+//   +0x4004 + 8*h : mtimecmp[h][63:32](RW, reset 0xFFFF_FFFF)
+//   +0xBFF8       : mtime[31:0]       (RW, shared free-running 64-bit counter)
+//   +0xBFFC       : mtime[63:32]      (RW, shared free-running 64-bit counter)
 // ============================================================================
 module CLINT_AXI_core #(
+    parameter int NUM_HARTS  = 2,
     parameter int ADDR_WIDTH = 32,
     parameter int DATA_WIDTH = 32
 ) (
@@ -47,24 +48,29 @@ module CLINT_AXI_core #(
     output logic                      s_axi_bvalid,
     input  logic                      s_axi_bready,
 
-    // Interrupt & Time Outputs
-    output logic                      msip_irq,
-    output logic                      mtip_irq,
+    // Per-Hart Interrupt & Shared Time Outputs
+    output logic [NUM_HARTS-1:0]      msip_irq,
+    output logic [NUM_HARTS-1:0]      mtip_irq,
     output logic [63:0]               mtime_out
 );
 
     // ------------------------------------------------------------------------
     // Architectural Registers
     // ------------------------------------------------------------------------
-    logic        msip_q;
-    logic [63:0] mtime_q;
-    logic [63:0] mtimecmp_q;
-    logic [63:0] next_mtime;
+    logic [NUM_HARTS-1:0] msip_q;
+    logic [63:0]          mtime_q;
+    logic [63:0]          mtimecmp_q [0:NUM_HARTS-1];
+    logic [63:0]          next_mtime;
 
     assign msip_irq   = msip_q;
-    assign mtip_irq   = (mtime_q >= mtimecmp_q);
     assign mtime_out  = mtime_q;
     assign next_mtime = mtime_q + 64'd1;
+
+    always_comb begin
+        for (int h = 0; h < NUM_HARTS; h++) begin
+            mtip_irq[h] = (mtime_q >= mtimecmp_q[h]);
+        end
+    end
 
     // ------------------------------------------------------------------------
     // AXI4 Read Channel FSM (supports single-beat & INCR burst)
@@ -84,14 +90,21 @@ module CLINT_AXI_core #(
     always_comb begin
         s_axi_rdata = 32'h0;
         if (r_state == R_DATA) begin
-            unique case (r_addr_q[15:2])
-                14'h0000: s_axi_rdata = {31'h0, msip_q};       // +0x0000
-                14'h1000: s_axi_rdata = mtimecmp_q[31:0];      // +0x4000
-                14'h1001: s_axi_rdata = mtimecmp_q[63:32];     // +0x4004
-                14'h2FFE: s_axi_rdata = mtime_q[31:0];         // +0xBFF8
-                14'h2FFF: s_axi_rdata = mtime_q[63:32];        // +0xBFFC
-                default:  s_axi_rdata = 32'h0;
-            endcase
+            if (r_addr_q[15:2] == 14'h2FFE) begin
+                s_axi_rdata = mtime_q[31:0];         // +0xBFF8
+            end else if (r_addr_q[15:2] == 14'h2FFF) begin
+                s_axi_rdata = mtime_q[63:32];        // +0xBFFC
+            end else begin
+                for (int h = 0; h < NUM_HARTS; h++) begin
+                    if (r_addr_q[15:2] == 14'(h)) begin
+                        s_axi_rdata = {31'h0, msip_q[h]};        // +0x0000 + 4*h
+                    end else if (r_addr_q[15:2] == (14'h1000 + 14'(2 * h))) begin
+                        s_axi_rdata = mtimecmp_q[h][31:0];       // +0x4000 + 8*h
+                    end else if (r_addr_q[15:2] == (14'h1001 + 14'(2 * h))) begin
+                        s_axi_rdata = mtimecmp_q[h][63:32];      // +0x4004 + 8*h
+                    end
+                end
+            end
         end
     end
 
@@ -138,9 +151,11 @@ module CLINT_AXI_core #(
             w_state    <= W_IDLE;
             w_addr_q   <= '0;
 
-            msip_q     <= 1'b0;
+            msip_q     <= '0;
             mtime_q    <= 64'h0;
-            mtimecmp_q <= 64'hFFFF_FFFF_FFFF_FFFF;
+            for (int h = 0; h < NUM_HARTS; h++) begin
+                mtimecmp_q[h] <= 64'hFFFF_FFFF_FFFF_FFFF;
+            end
         end else begin
             // Free-running 64-bit mtime counter (overridden per-byte below if written)
             mtime_q <= next_mtime;
@@ -179,16 +194,21 @@ module CLINT_AXI_core #(
                 W_DATA: begin
                     if (s_axi_wvalid && s_axi_wready) begin
                         if (|s_axi_wstrb) begin
-                            unique case (w_addr_q[15:2])
-                                14'h0000: begin
-                                    if (s_axi_wstrb[0]) msip_q <= s_axi_wdata[0];
+                            if (w_addr_q[15:2] == 14'h2FFE) begin
+                                mtime_q[31:0]  <= apply_wstrb(next_mtime[31:0],  s_axi_wdata, s_axi_wstrb);
+                            end else if (w_addr_q[15:2] == 14'h2FFF) begin
+                                mtime_q[63:32] <= apply_wstrb(next_mtime[63:32], s_axi_wdata, s_axi_wstrb);
+                            end else begin
+                                for (int h = 0; h < NUM_HARTS; h++) begin
+                                    if (w_addr_q[15:2] == 14'(h)) begin
+                                        if (s_axi_wstrb[0]) msip_q[h] <= s_axi_wdata[0];
+                                    end else if (w_addr_q[15:2] == (14'h1000 + 14'(2 * h))) begin
+                                        mtimecmp_q[h][31:0]  <= apply_wstrb(mtimecmp_q[h][31:0],  s_axi_wdata, s_axi_wstrb);
+                                    end else if (w_addr_q[15:2] == (14'h1001 + 14'(2 * h))) begin
+                                        mtimecmp_q[h][63:32] <= apply_wstrb(mtimecmp_q[h][63:32], s_axi_wdata, s_axi_wstrb);
+                                    end
                                 end
-                                14'h1000: mtimecmp_q[31:0]  <= apply_wstrb(mtimecmp_q[31:0],  s_axi_wdata, s_axi_wstrb);
-                                14'h1001: mtimecmp_q[63:32] <= apply_wstrb(mtimecmp_q[63:32], s_axi_wdata, s_axi_wstrb);
-                                14'h2FFE: mtime_q[31:0]     <= apply_wstrb(next_mtime[31:0],  s_axi_wdata, s_axi_wstrb);
-                                14'h2FFF: mtime_q[63:32]    <= apply_wstrb(next_mtime[63:32], s_axi_wdata, s_axi_wstrb);
-                                default: ;
-                            endcase
+                            end
                         end
 
                         if (s_axi_wlast) begin
@@ -214,10 +234,13 @@ module CLINT_AXI_core #(
 
     always @(posedge clk) begin
         f_past_valid_core <= 1'b1;
+        if (!f_past_valid_core) assume(reset == 1'b1);
         if (!reset) begin
             // 1. Combinational architectural invariants
             assert(msip_irq  == msip_q);
-            assert(mtip_irq  == (mtime_q >= mtimecmp_q));
+            for (int h = 0; h < NUM_HARTS; h++) begin
+                assert(mtip_irq[h] == (mtime_q >= mtimecmp_q[h]));
+            end
             assert(mtime_out == mtime_q);
             assert(s_axi_rresp == 2'b00);
             assert(s_axi_bresp == 2'b00);
@@ -233,29 +256,32 @@ module CLINT_AXI_core #(
 
                 // Zero-strobe writes never mutate msip or mtimecmp
                 if ($past((w_state == W_DATA) && s_axi_wvalid && s_axi_wready && (s_axi_wstrb == 4'h0))) begin
-                    assert(msip_q     == $past(msip_q));
-                    assert(mtimecmp_q == $past(mtimecmp_q));
-                    assert(mtime_q    == ($past(mtime_q) + 64'd1));
+                    assert(msip_q == $past(msip_q));
+                    for (int h = 0; h < NUM_HARTS; h++) begin
+                        assert(mtimecmp_q[h] == $past(mtimecmp_q[h]));
+                    end
+                    assert(mtime_q == ($past(mtime_q) + 64'd1));
                 end
 
-                // Byte-enable masking on mtimecmp_lo (+0x4000)
-                if ($past((w_state == W_DATA) && s_axi_wvalid && s_axi_wready && (w_addr_q[15:2] == 14'h1000))) begin
-                    assert(mtimecmp_q[31:0]  == apply_wstrb($past(mtimecmp_q[31:0]), $past(s_axi_wdata), $past(s_axi_wstrb)));
-                    assert(mtimecmp_q[63:32] == $past(mtimecmp_q[63:32]));
-                end
-
-                // Byte-enable masking on mtimecmp_hi (+0x4004)
-                if ($past((w_state == W_DATA) && s_axi_wvalid && s_axi_wready && (w_addr_q[15:2] == 14'h1001))) begin
-                    assert(mtimecmp_q[63:32] == apply_wstrb($past(mtimecmp_q[63:32]), $past(s_axi_wdata), $past(s_axi_wstrb)));
-                    assert(mtimecmp_q[31:0]  == $past(mtimecmp_q[31:0]));
-                end
-
-                // msip (+0x0000) only updates when wstrb[0] is asserted
-                if ($past((w_state == W_DATA) && s_axi_wvalid && s_axi_wready && (w_addr_q[15:2] == 14'h0000))) begin
-                    if ($past(s_axi_wstrb[0]))
-                        assert(msip_q == $past(s_axi_wdata[0]));
-                    else
-                        assert(msip_q == $past(msip_q));
+                // Per-hart msip and mtimecmp byte-enable masking & cross-hart isolation
+                for (int h = 0; h < NUM_HARTS; h++) begin
+                    if ($past((w_state == W_DATA) && s_axi_wvalid && s_axi_wready &&
+                              (w_addr_q[15:2] == (14'h1000 + 14'(2 * h))))) begin
+                        assert(mtimecmp_q[h][31:0]  == apply_wstrb($past(mtimecmp_q[h][31:0]), $past(s_axi_wdata), $past(s_axi_wstrb)));
+                        assert(mtimecmp_q[h][63:32] == $past(mtimecmp_q[h][63:32]));
+                    end
+                    if ($past((w_state == W_DATA) && s_axi_wvalid && s_axi_wready &&
+                              (w_addr_q[15:2] == (14'h1001 + 14'(2 * h))))) begin
+                        assert(mtimecmp_q[h][63:32] == apply_wstrb($past(mtimecmp_q[h][63:32]), $past(s_axi_wdata), $past(s_axi_wstrb)));
+                        assert(mtimecmp_q[h][31:0]  == $past(mtimecmp_q[h][31:0]));
+                    end
+                    if ($past((w_state == W_DATA) && s_axi_wvalid && s_axi_wready &&
+                              (w_addr_q[15:2] == 14'(h)))) begin
+                        if ($past(s_axi_wstrb[0]))
+                            assert(msip_q[h] == $past(s_axi_wdata[0]));
+                        else
+                            assert(msip_q[h] == $past(msip_q[h]));
+                    end
                 end
             end
         end
@@ -269,20 +295,22 @@ endmodule
 // CLINT_AXI - axi4_if.slave Wrapper around CLINT_AXI_core
 // ============================================================================
 module CLINT_AXI #(
+    parameter int NUM_HARTS  = 2,
     parameter int ADDR_WIDTH = 32,
     parameter int DATA_WIDTH = 32
 ) (
-    input  logic        clk,
-    input  logic        reset,
+    input  logic                 clk,
+    input  logic                 reset,
 
-    axi4_if.slave       bus,
+    axi4_if.slave                bus,
 
-    output logic        msip_irq,
-    output logic        mtip_irq,
-    output logic [63:0] mtime_out
+    output logic [NUM_HARTS-1:0] msip_irq,
+    output logic [NUM_HARTS-1:0] mtip_irq,
+    output logic [63:0]          mtime_out
 );
 
     CLINT_AXI_core #(
+        .NUM_HARTS (NUM_HARTS),
         .ADDR_WIDTH(ADDR_WIDTH),
         .DATA_WIDTH(DATA_WIDTH)
     ) u_core (

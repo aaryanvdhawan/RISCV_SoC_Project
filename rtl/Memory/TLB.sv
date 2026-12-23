@@ -22,6 +22,7 @@ module TLB #(
 
     // Translation Lookup Interface
     input  logic        req_valid,
+    input  logic        req_hart,        // Requesting hardware thread ID (0 or 1 in Phase 5 SMT)
     input  logic        req_is_store,    // D-TLB only: 1=store, 0=load
     input  logic [31:0] req_va,
 
@@ -41,6 +42,7 @@ module TLB #(
 
     // PTW Refill Interface
     input  logic        refill_valid,
+    input  logic        refill_hart,     // Owning hardware thread ID for refilled entry
     input  logic [19:0] refill_vpn,
     input  logic [8:0]  refill_asid,
     input  logic [19:0] refill_ppn,
@@ -53,8 +55,9 @@ module TLB #(
     input  logic        refill_a,
     input  logic        refill_d,
 
-    // SFENCE.VMA Invalidation Interface (all 4 RISC-V modes)
+    // SFENCE.VMA Invalidation Interface (all 4 RISC-V modes, per-hart isolated)
     input  logic        sfence_valid,
+    input  logic        sfence_hart,     // Hart ID executing SFENCE.VMA (invalidates only matching hart)
     input  logic        sfence_rs1_zero,
     input  logic        sfence_rs2_zero,
     input  logic [31:0] sfence_vaddr,
@@ -85,6 +88,7 @@ module TLB #(
     //     e_ppn[i]       : 32-bit PA subset {PPN[1][9:0], PPN[0]}
     //     e_r..e_d[i]    : Sv32/Svade permission & Accessed/Dirty PTE flags
     logic [ENTRIES-1:0] e_valid;
+    logic [ENTRIES-1:0] e_hart;
     logic [ENTRIES-1:0] e_global;
     logic [ENTRIES-1:0] e_superpage;
     logic [8:0]         e_asid [0:ENTRIES-1];
@@ -138,6 +142,7 @@ module TLB #(
 
         for (int i = 0; i < ENTRIES; i++) begin
             cam_match[i] = e_valid[i] &&
+                           (e_hart[i] == req_hart) &&
                            (e_global[i] || (e_asid[i] == satp_asid)) &&
                            (e_vpn[i][19:10] == req_va[31:22]) &&
                            (e_superpage[i] || (e_vpn[i][9:0] == req_va[21:12]));
@@ -225,6 +230,7 @@ module TLB #(
                 inv_idx   = i[IDX_W-1:0];
             end
             if (!dup_found && e_valid[i] &&
+                (e_hart[i] == refill_hart) &&
                 (e_global[i] || refill_global || (e_asid[i] == refill_asid)) &&
                 (e_vpn[i][19:10] == refill_vpn[19:10]) &&
                 (e_superpage[i] || refill_superpage || (e_vpn[i][9:0] == refill_vpn[9:0]))) begin
@@ -317,6 +323,7 @@ module TLB #(
         if (reset) begin
             plru_bits   <= '0;
             e_valid     <= '0;
+            e_hart      <= '0;
             e_global    <= '0;
             e_superpage <= '0;
             e_r         <= '0;
@@ -331,25 +338,28 @@ module TLB #(
                 e_ppn[i]  <= 20'h0;
             end
         end else if (sfence_valid) begin
-            // SFENCE.VMA takes priority over any same-cycle refill
+            // SFENCE.VMA takes priority over any same-cycle refill (per-hart isolated)
             for (int i = 0; i < ENTRIES; i++) begin
-                if (sfence_rs1_zero && sfence_rs2_zero) begin
-                    // Mode 0: flush all entries (including global)
-                    e_valid[i] <= 1'b0;
-                end else if (sfence_rs1_zero && !sfence_rs2_zero) begin
-                    // Mode 1: flush non-global entries matching ASID
-                    if (sfence_asid_match[i]) e_valid[i] <= 1'b0;
-                end else if (!sfence_rs1_zero && sfence_rs2_zero) begin
-                    // Mode 2: flush all entries (including global) matching VA
-                    if (sfence_va_match[i]) e_valid[i] <= 1'b0;
-                end else begin
-                    // Mode 3: flush non-global entries matching both VA and ASID
-                    if (sfence_va_match[i] && sfence_asid_match[i]) e_valid[i] <= 1'b0;
+                if (e_hart[i] == sfence_hart) begin
+                    if (sfence_rs1_zero && sfence_rs2_zero) begin
+                        // Mode 0: flush all entries for this hart (including global)
+                        e_valid[i] <= 1'b0;
+                    end else if (sfence_rs1_zero && !sfence_rs2_zero) begin
+                        // Mode 1: flush non-global entries matching ASID for this hart
+                        if (sfence_asid_match[i]) e_valid[i] <= 1'b0;
+                    end else if (!sfence_rs1_zero && sfence_rs2_zero) begin
+                        // Mode 2: flush all entries matching VA for this hart (including global)
+                        if (sfence_va_match[i]) e_valid[i] <= 1'b0;
+                    end else begin
+                        // Mode 3: flush non-global entries matching both VA and ASID for this hart
+                        if (sfence_va_match[i] && sfence_asid_match[i]) e_valid[i] <= 1'b0;
+                    end
                 end
             end
         end else begin
             if (refill_valid) begin
                 e_valid[alloc_idx]     <= 1'b1;
+                e_hart[alloc_idx]      <= refill_hart;
                 e_global[alloc_idx]    <= refill_global;
                 e_superpage[alloc_idx] <= refill_superpage;
                 e_asid[alloc_idx]      <= refill_asid;
@@ -380,9 +390,11 @@ module TLB #(
 
     always @(posedge clk) begin
         f_past_valid_tlb <= 1'b1;
+        if (!f_past_valid_tlb) assume(reset == 1'b1);
         if (!reset) begin
             // 1. Exact 4 KB vs. 4 MB superpage PPN & Svade permission invariants on CAM hit
             if (!bare_mode && req_valid && cam_hit) begin
+                assert(e_hart[hit_idx] == req_hart);
                 if (hit_superpage)
                     assert(pa_ppn == {hit_ppn[19:10], req_va[21:12]});
                 else
@@ -401,10 +413,14 @@ module TLB #(
                 end
             end
 
-            // 2. SFENCE.VMA Global-entry preservation in Modes 1 (by ASID) and 3 (by VA+ASID)
-            if (f_past_valid_tlb && !$past(reset) && $past(sfence_valid) && !$past(sfence_rs2_zero)) begin
+            // 2. SFENCE.VMA Global-entry preservation (Modes 1 & 3) and Cross-Hart Isolation (All Modes)
+            if (f_past_valid_tlb && !$past(reset) && $past(sfence_valid)) begin
                 for (int k = 0; k < ENTRIES; k++) begin
-                    if ($past(e_valid[k] && e_global[k])) begin
+                    // Cross-hart isolation: SFENCE on hart h never invalidates hart (1-h)
+                    if ($past(e_valid[k]) && ($past(e_hart[k]) != $past(sfence_hart))) begin
+                        assert(e_valid[k]);
+                    end
+                    if (!$past(sfence_rs2_zero) && $past(e_valid[k] && e_global[k])) begin
                         assert(e_valid[k]);
                     end
                 end
