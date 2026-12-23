@@ -44,9 +44,12 @@ This repository defines two specialized Antigravity skills that separate **RTL D
   # Scaffold a new layered C++ testbench in verif/<Stage>/<ModuleName>/:
   python3 .agents/skills/verilator-dv/scripts/dv_manager.py scaffold <ModuleName>
 
-  # Compile & run with an auto-generated or explicit reproducible seed:
+  # Compile & run with an auto-generated or explicit reproducible seed (1-row live dashboard via scripts/batch_ui.py):
   python3 .agents/skills/verilator-dv/scripts/dv_manager.py run <ModuleName> --trace
   python3 .agents/skills/verilator-dv/scripts/dv_manager.py run <ModuleName> --seed 0xCAFE1234 --trace
+
+  # Parallel multi-module regression (-j 2 default, fail-fast default; --no-fail-fast to keep going):
+  python3 .agents/skills/verilator-dv/scripts/dv_manager.py regress --all --num-seeds 10 --vcd-on-fail -j 2
   ```
 
 ---

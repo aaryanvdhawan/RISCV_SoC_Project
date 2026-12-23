@@ -105,6 +105,49 @@ from flow_utils import (
     DIM,
     RESET,
 )
+from batch_ui import (
+    BatchConfig,
+    BatchJob,
+    BatchRunner,
+    print_failure_report,
+    rel_path_str,
+    tail_log_lines,
+)
+
+RE_STEP_DIR = re.compile(r"^(\d+)-(.+)$")
+
+
+def detect_librelane_step(work_dir: Optional[Path], run_tag: Optional[str] = None) -> str:
+    """Inspect runs/<tag>/ step folders (fast, non-intrusive) to find current LibreLane stage."""
+    if not work_dir:
+        return "starting"
+    runs_dir = work_dir / "runs"
+    if not runs_dir.is_dir():
+        return "starting"
+
+    run_dir: Optional[Path] = None
+    if run_tag and (runs_dir / run_tag).is_dir():
+        run_dir = runs_dir / run_tag
+    else:
+        cands = [d for d in runs_dir.iterdir() if d.is_dir()]
+        if cands:
+            run_dir = max(cands, key=lambda d: d.stat().st_mtime)
+
+    if not run_dir:
+        return "starting"
+
+    best_num = -1
+    best_name = "init"
+    for child in run_dir.iterdir():
+        if not child.is_dir():
+            continue
+        m = RE_STEP_DIR.match(child.name)
+        if m:
+            num = int(m.group(1))
+            if num > best_num:
+                best_num = num
+                best_name = child.name
+    return best_name
 
 
 def prompt_test_run() -> bool:
@@ -926,6 +969,7 @@ def run_librelane(
     run_dir: Optional[str] = None,
     run_tag: Optional[str] = None,
     dry_run: bool = False,
+    verbose: bool = False,
     extra_args: Optional[List[str]] = None,
 ) -> int:
     """Executes the LibreLane flow for specified Verilog module(s) with optional automatic hierarchy discovery."""
@@ -1206,33 +1250,113 @@ def run_librelane(
 
     print(f"{DIM}Executing: {' '.join(cmd)} (in {module_run_dir}){RESET}\n")
 
-    # 10. Execute LibreLane
-    try:
-        proc = subprocess.run(cmd, cwd=str(module_run_dir), env=env)
-        ret_code = proc.returncode
-    except KeyboardInterrupt:
-        print("\nFlow interrupted by user.")
+    # 10. Execute LibreLane (1-row live dashboard by default, raw stream with -v/--verbose)
+    log_tag = re.sub(r"[^A-Za-z0-9_.-]+", "_", run_tag) if run_tag else "latest"
+    run_log_path = module_run_dir / f"run_{log_tag}.log"
+
+    def _single_step_poller(job: BatchJob) -> str:
+        return detect_librelane_step(module_run_dir, run_tag)
+
+    def _single_result_parser(job: BatchJob) -> None:
+        if job.rc != 0:
+            job.status = "FAIL"
+            job.error_hint = detect_librelane_step(module_run_dir, run_tag)
+            return
+        runs_dir_local = module_run_dir / "runs"
+        latest_local = None
+        if runs_dir_local.is_dir():
+            if run_tag and (runs_dir_local / run_tag).is_dir():
+                latest_local = runs_dir_local / run_tag
+            else:
+                rf = [d for d in runs_dir_local.iterdir() if d.is_dir()]
+                if rf:
+                    latest_local = max(rf, key=lambda p: p.stat().st_mtime)
+        parts: List[str] = []
+        tt_ws = None
+        if latest_local:
+            s_dirs = sorted(latest_local.glob("*-yosys-synthesis"))
+            if s_dirs:
+                st = parse_synthesis_stats(s_dirs[-1] / "reports" / "stat.json")
+                if st:
+                    nc = st.get("num_cells")
+                    ar = st.get("area_um2")
+                    if nc is not None:
+                        parts.append(f"{nc/1e3:.1f}k cells" if nc >= 1000 else f"{nc} cells")
+                    if ar is not None:
+                        parts.append(f"{ar/1e3:.1f}k µm²")
+            for sta_glob in ("*-openroad-stapostpnr", "*-openroad-stamidpnr-1", "*-openroad-staprepnr"):
+                sta_dirs = sorted(latest_local.glob(sta_glob))
+                if sta_dirs:
+                    sta = parse_sta_metrics(sta_dirs[-1] / "state_out.json", clock_period)
+                    if sta and "tt" in sta:
+                        tt_ws = sta["tt"].get("ws")
+                        fmax = sta["tt"].get("fmax_mhz")
+                        if tt_ws is not None:
+                            parts.append(f"WNS {tt_ws:+.2f}ns")
+                        if fmax is not None:
+                            parts.append(f"Fmax {fmax:.1f} MHz")
+                        break
+        job.result_summary = " | ".join(parts) if parts else "completed"
+        job.status = "TIMING" if (tt_ws is not None and tt_ws < 0.0) else "PASS"
+
+    def _single_tailer(job: BatchJob, n: int) -> List[str]:
+        return tail_log_lines(
+            job.log_path,
+            max_lines=n,
+            filter_fn=lambda ln: not ln.startswith(("───", "═══", "---")),
+        )
+
+    single_job = BatchJob(
+        name=design_name,
+        cwd=module_run_dir,
+        env=env,
+        cmd=cmd,
+        log_path=run_log_path,
+    )
+    batch_res = BatchRunner(
+        [single_job],
+        BatchConfig(
+            title=f"LibreLane Flow ({mode})",
+            item_header="Module",
+            max_jobs=1,
+            fail_fast=True,
+            poll_interval=0.5,
+            show_single_detail=True,
+            single_detail_lines=2,
+            verbose=verbose,
+            verbose_passthrough=True,
+            project_root=project_root,
+            step_poller=_single_step_poller,
+            result_parser=_single_result_parser,
+            output_tailer=_single_tailer,
+        ),
+    ).run()
+
+    if batch_res.interrupted:
         return 130
-    except Exception as e:
-        print_error(f"Failed to execute LibreLane: {e}")
-        return 1
+    ret_code = single_job.rc
 
     # 11. Post-Run Summary
     runs_dir = module_run_dir / "runs"
     latest_run = None
     if runs_dir.is_dir():
-        run_folders = [d for d in runs_dir.iterdir() if d.is_dir()]
-        if run_folders:
-            latest_run = max(run_folders, key=lambda p: p.stat().st_mtime)
+        if run_tag and (runs_dir / run_tag).is_dir():
+            latest_run = runs_dir / run_tag
+        else:
+            run_folders = [d for d in runs_dir.iterdir() if d.is_dir()]
+            if run_folders:
+                latest_run = max(run_folders, key=lambda p: p.stat().st_mtime)
 
     if ret_code != 0:
         print_error(f"LibreLane execution failed with return code {ret_code}.")
+        if not verbose:
+            print_failure_report(batch_res, project_root=project_root)
         if latest_run:
             err_log = latest_run / "error.log"
             flow_log = latest_run / "flow.log"
             if err_log.is_file() and err_log.stat().st_size > 0:
                 print(f"Error Log Preview:\n{RED}{err_log.read_text()[:1000]}{RESET}")
-            print(f"Full log available at: {flow_log}")
+            print(f"Full flow log: {rel_path_str(flow_log, project_root)}")
         return ret_code
 
     print_success(f"LibreLane {mode} flow completed successfully!")
@@ -1590,6 +1714,12 @@ Examples:
         action="store_true",
         help="Create run directory and config.yaml without executing LibreLane.",
     )
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="Stream raw LibreLane output directly instead of the 1-line live dashboard.",
+    )
 
     args, unknown = parser.parse_known_args()
 
@@ -1690,6 +1820,7 @@ Examples:
         run_dir=args.run_dir,
         run_tag=args.run_tag,
         dry_run=args.dry_run,
+        verbose=args.verbose,
         extra_args=extra_args,
     )
     sys.exit(ret)

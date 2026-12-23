@@ -20,6 +20,7 @@
   - `verif/System/` — **Tier 2:** System simulation & custom in-repo `RV32IMFD`/`Sv32` ISS differential co-simulation (`rv32_iss.hpp`, `RISCV_SoC_sim.cpp`, `./flow.py sys-sim --cosim`)
   - `verif/common/` & `verif/<Stage>/<ModuleName>/` — **Tier 3:** Lean C++ Verilator Black-Box DV testbenches for numeric datapaths & caches/PTW
   - `verif/cocotb/` — **Tier 4:** Python `cocotb` + Verilator peripheral & I/O suites (`./flow.py cocotb`)
+- `scripts/` — Unified `flow.py` automation backends built on `scripts/batch_ui.py` (shared live ANSI dashboard, `/proc` PGID RAM sampling, `-j 2` default concurrency, fail-fast default with `--no-fail-fast`/`--keep-going`, and `-v`/`--verbose` raw streaming)
 - `.agents/skills/` — Specialized agent skills and Python CLI automation scripts
 - `.agents/CONTEXT.md` — **Live Engineering Context & Routing Table** (active phase, verified Sky130 PPA baseline, memory/macro invariants, and EDA gotchas; designer sessions should read this first on workspace entry; Clean-Room DV sessions must ignore it)
 
