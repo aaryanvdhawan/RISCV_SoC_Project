@@ -24,6 +24,7 @@
 ../rtl/Execute/INT_ExecCluster.sv
 ../rtl/Fetch/BranchPredictor.sv
 ../rtl/Fetch/FetchBuffer.sv
+../rtl/Fetch/SMT_FetchArbiter.sv
 ../rtl/Issue/IssueQueue.sv
 ../rtl/Memory/LSQ.sv
 ../rtl/Memory/Sv32_PTW.sv

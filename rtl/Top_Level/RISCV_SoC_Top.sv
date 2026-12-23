@@ -144,10 +144,10 @@ module RISCV_SoC_Top #(
         .DATA_WIDTH(DATA_WIDTH)
     ) ext_spi_bus();
 
-    logic        msip_irq;
-    logic        mtip_irq;
-    logic        meip_irq;
-    logic        seip_irq;
+    logic [1:0]  msip_irq;
+    logic [1:0]  mtip_irq;
+    logic [1:0]  meip_irq;
+    logic [1:0]  seip_irq;
     logic [63:0] mtime_val;
 
     logic        uart_irq;
@@ -158,7 +158,9 @@ module RISCV_SoC_Top #(
 
     assign plic_irq_src = {4'b0000, spi_irq, timer_irq, gpio_irq, uart_irq};
 
-    CLINT_AXI u_clint (
+    CLINT_AXI #(
+        .NUM_HARTS(2)
+    ) u_clint (
         .clk       (clk),
         .reset     (reset),
         .bus       (ext_clint_bus.slave),
@@ -168,7 +170,8 @@ module RISCV_SoC_Top #(
     );
 
     PLIC_AXI #(
-        .NUM_SOURCES(8)
+        .NUM_SOURCES(8),
+        .NUM_HARTS  (2)
     ) u_plic (
         .clk      (clk),
         .reset    (reset),

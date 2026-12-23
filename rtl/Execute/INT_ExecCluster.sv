@@ -24,11 +24,12 @@
 module INT_ExecCluster (
     input  logic         clk,                 // System clock
     input  logic         reset,               // Synchronous active-high reset
-    input  logic         flush_all,           // Full pipeline flush (trap / replay / serial)
+    input  logic [1:0]   flush_hart,          // Per-hart full pipeline flush (trap / replay / serial)
 
     // --- Branch Resolution & Speculative Squash Input ---
     input  logic         br_resolve_valid,    // High when a checkpointed branch resolves
-    input  logic         br_resolve_mispred,  // 1=squash in-flight ops matching ckpt_id, 0=clear bit
+    input  logic         br_resolve_hart,     // Hart ID of resolving branch [0..1]
+    input  logic         br_resolve_mispred,  // 1=squash matching-hart in-flight ops, 0=clear bit
     input  logic [1:0]   br_resolve_ckpt_id,  // Resolving branch checkpoint ID [0..3]
 
     // --- 4-Wide Integer Issue Inputs (Stage 7 -> 8: RR -> EX; lane p at [p*W +: W]) ---
@@ -147,19 +148,25 @@ module INT_ExecCluster (
                                  ((br_act_taken != br_pred_taken) ||
                                   (br_act_taken && (br_act_target != br_pred_target)));
 
-    // Per-lane EX squash & fire check
+    // Per-lane EX flush, squash & fire check (hart ID encoded in alu_rob_idx[p*6 + 5])
+    logic [3:0] alu_in_hart;
+    logic [3:0] alu_in_flushed;
     logic [3:0] alu_in_squashed;
     logic [3:0] alu_lane_fire;
     always_comb begin
         for (int p = 0; p < 4; p++) begin
-            alu_in_squashed[p] = br_mispred_fire && ((alu_bmask[p*4 +: 4] & br_bit) != 4'b0000);
+            alu_in_hart[p]     = alu_rob_idx[p*6 + 5];
+            alu_in_flushed[p]  = flush_hart[alu_in_hart[p]];
+            alu_in_squashed[p] = alu_in_flushed[p] ||
+                                 (br_mispred_fire && (alu_in_hart[p] == br_resolve_hart) &&
+                                  ((alu_bmask[p*4 +: 4] & br_bit) != 4'b0000));
             alu_lane_fire[p]   = alu_valid[p] && !alu_in_squashed[p] && !((p == 2) && muldiv_launch);
         end
     end
 
     // Registered EX -> WB Stage for 4x ALU & Port 3 Branch Unit
     always_ff @(posedge clk) begin
-        if (reset || flush_all) begin
+        if (reset) begin
             wb_alu_valid    <= 4'b0000;
             wb_alu_rd_we    <= 4'b0000;
             wb_br_valid     <= 1'b0;
@@ -181,7 +188,7 @@ module INT_ExecCluster (
 
     // Unreset EX -> WB Datapath Registers (gated by wb_alu_valid / wb_br_valid)
     always_ff @(posedge clk) begin
-        if (!reset && !flush_all) begin
+        if (!reset) begin
             for (int p = 0; p < 4; p++) begin
                 if (alu_lane_fire[p]) begin
                     wb_alu_data[p*32 +: 32]   <= ((p == 3) && br_en && br_is_jump) ? br_pc_plus4 : alu_res_c[p];
@@ -246,13 +253,15 @@ module INT_ExecCluster (
         end
     endgenerate
 
-    // Free mask, launch unit selection, per-unit squash, and 2->1 CDB skid arbiter
+    // Free mask, launch unit selection, per-unit hart-qualified squash, and 2->1 CDB skid arbiter
+    logic [1:0] md_flushed;
     logic [1:0] md_squashed;
+    logic [1:0] md_br_clr;
     logic [1:0] md_launch_sel;
     logic [1:0] md_skid_req;
     logic [1:0] md_skid_grant;
 
-    wire md_in_fire = alu_valid[2] && muldiv_launch && !alu_in_squashed[2] && !flush_all;
+    wire md_in_fire = alu_valid[2] && muldiv_launch && !alu_in_squashed[2];
 
     always_comb begin
         logic found_free;
@@ -265,7 +274,11 @@ module INT_ExecCluster (
 
         for (int u = 0; u < 2; u++) begin
             muldiv_free[u] = (md_state_q[u] == MD_IDLE);
-            md_squashed[u] = br_mispred_fire && ((md_bmask_q[u] & br_bit) != 4'b0000);
+            md_flushed[u]  = flush_hart[md_rob_idx_q[u][5]];
+            md_squashed[u] = md_flushed[u] ||
+                             (br_mispred_fire && (md_rob_idx_q[u][5] == br_resolve_hart) &&
+                              ((md_bmask_q[u] & br_bit) != 4'b0000));
+            md_br_clr[u]   = br_clear_fire && (md_rob_idx_q[u][5] == br_resolve_hart);
 
             // Launch into lowest-indexed free RV32M unit
             if (md_in_fire && muldiv_free[u] && !found_free) begin
@@ -275,11 +288,11 @@ module INT_ExecCluster (
 
             // Suppress RV32M start pulse if flushed/squashed during MD_LAUNCH
             rv32m_start[u] = (md_state_q[u] == MD_LAUNCH) &&
-                             !md_killed_q[u] && !flush_all && !md_squashed[u];
+                             !md_killed_q[u] && !md_squashed[u];
 
             // Fixed-priority 2->1 CDB arbiter over valid unsquashed MD_SKID entries
             md_skid_req[u] = (md_state_q[u] == MD_SKID) &&
-                             !md_killed_q[u] && !flush_all && !md_squashed[u];
+                             !md_killed_q[u] && !md_squashed[u];
             if (md_skid_req[u] && !found_grant) begin
                 md_skid_grant[u] = 1'b1;
                 found_grant      = 1'b1;
@@ -323,19 +336,19 @@ module INT_ExecCluster (
                         if (md_launch_sel[u]) begin
                             md_state_q[u]  <= MD_LAUNCH;
                             md_killed_q[u] <= 1'b0;
-                            md_bmask_q[u]  <= br_clear_fire
+                            md_bmask_q[u]  <= (br_clear_fire && (alu_in_hart[2] == br_resolve_hart))
                                               ? (alu_bmask[2*4 +: 4] & ~br_bit)
                                               : alu_bmask[2*4 +: 4];
                         end
                     end
 
                     MD_LAUNCH: begin
-                        if (flush_all || md_squashed[u] || md_killed_q[u]) begin
+                        if (md_squashed[u] || md_killed_q[u]) begin
                             // Start pulse was gated off; immediately reclaim unit
                             md_state_q[u]  <= MD_IDLE;
                             md_killed_q[u] <= 1'b0;
                         end else begin
-                            if (br_clear_fire) begin
+                            if (md_br_clr[u]) begin
                                 md_bmask_q[u] <= md_bmask_q[u] & ~br_bit;
                             end
                             if (rv32m_valid[u]) begin
@@ -347,7 +360,7 @@ module INT_ExecCluster (
                     end
 
                     MD_BUSY: begin
-                        if (flush_all || md_squashed[u]) begin
+                        if (md_squashed[u]) begin
                             if (rv32m_valid[u]) begin
                                 md_state_q[u]  <= MD_IDLE;
                                 md_killed_q[u] <= 1'b0;
@@ -355,7 +368,7 @@ module INT_ExecCluster (
                                 md_killed_q[u] <= 1'b1;
                             end
                         end else begin
-                            if (br_clear_fire) begin
+                            if (md_br_clr[u]) begin
                                 md_bmask_q[u] <= md_bmask_q[u] & ~br_bit;
                             end
                             if (rv32m_valid[u]) begin
@@ -370,10 +383,10 @@ module INT_ExecCluster (
                     end
 
                     MD_SKID: begin
-                        if (flush_all || md_squashed[u] || md_killed_q[u] || md_skid_grant[u]) begin
+                        if (md_squashed[u] || md_killed_q[u] || md_skid_grant[u]) begin
                             md_state_q[u]  <= MD_IDLE;
                             md_killed_q[u] <= 1'b0;
-                        end else if (br_clear_fire) begin
+                        end else if (md_br_clr[u]) begin
                             md_bmask_q[u] <= md_bmask_q[u] & ~br_bit;
                         end
                     end

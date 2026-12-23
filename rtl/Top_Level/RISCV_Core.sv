@@ -1,19 +1,19 @@
 `timescale 1ns/1ps
 // ============================================================================
-// RISCV_Core.sv — 4-Wide, 10-Stage Out-of-Order Superscalar RV32IMFD+Sv32 Core
+// RISCV_Core.sv — 4-Wide, 10-Stage, 2-Way SMT Out-of-Order RV32IMFD+Sv32 Core
 // ============================================================================
-// Phase 4C.2 Integration:
-//   Stage 1  (IF1)  : PC Gen + BranchPredictor (BTB/Gshare/RAS) + u_itlb + L1I Lookahead
-//   Stage 2  (IF2)  : 4 KB 128-bit VIPT L1I_Cache + 16-Entry FetchBuffer Enqueue
-//   Stage 3  (ID)   : 4-Wide RV32IMFD+Priv Decode & Bundle Truncation
-//   Stage 4  (RN)   : 4-Wide Speculative/Arch RAT + Free Lists + 4x Branch Checkpoints
-//   Stage 5  (DISP) : 4-Wide ROB / 3x IssueQueue / Split LSQ Allocation + PRF Busy Tables
-//   Stage 6  (ISS)  : Distributed Age-Ordered Issue (5-wide INT, 2-wide FP, 1-wide MEM)
-//   Stage 7  (RR)   : PRF_INT (80x32, 12R/8W) + PRF_FP (64x64, 6R/3W) + CDB Bypass
+// Phase 5 (2-Way SMT) Architecture:
+//   Stage 1  (IF1)  : 2x PC + ICOUNT SMT_FetchArbiter + BranchPredictor(2H) + u_itlb
+//   Stage 2  (IF2)  : 4 KB 128b VIPT L1I_Cache + 2x 8-Entry Per-Hart FetchBuffers
+//   Stage 3  (ID)   : ICOUNT-Arbitrated 4-Wide Single-Hart Decode & Bundle Truncation
+//   Stage 4  (RN)   : 2-Hart RenameUnit (2x RAT/4-Ckpt + Shared 96b INT/FP Free Bitmaps)
+//   Stage 5  (DISP) : 4-Wide ROB / 3x IssueQueue / Split 2x6e LSQ Alloc + 96b Busy Tables
+//   Stage 6  (ISS)  : Hart-Tagged Distributed Age-Ordered Issue (4-INT, 2-FP, 1-MEM)
+//   Stage 7  (RR)   : PRF_INT (96x32, 12R/8W) + PRF_FP (96x64, 6R/3W) + WB->EX Bypass
 //   Stage 8  (EX)   : INT_ExecCluster (4x ALU + 2x RV32M) | FP_ExecCluster (3 ACU + 2 FMA + 2 DIV)
-//                     | LSQ AGU + u_dtlb + Sv32_PTW + 4-MSHR L1D_Cache_64
+//                     | Split 2x6e LSQ + Hart-Tagged u_dtlb/Sv32_PTW + 4-MSHR L1D_Cache_64
 //   Stage 9  (WB)   : 9-Port CDB Wakeup / PRF Write / 8-Port ROB Completion
-//   Stage 10 (CM)   : 4-Wide In-Order ROB Commit, Head-Serialized CSR/SYS/MMIO & 4-Wide RVFI
+//   Stage 10 (CM)   : 2x 32e Split ROB (RR 4-Wide Commit), 2x CSR_File, True WFI & 2H RVFI
 // ============================================================================
 
 module RISCV_Core
@@ -23,12 +23,12 @@ module RISCV_Core
     input  logic         reset,
     input  logic         start,
 
-    // External Interrupt & Timer Inputs (from CLINT / PLIC)
-    input  logic         msip_irq,  // Machine software interrupt pending (CLINT)
-    input  logic         mtip_irq,  // Machine timer interrupt pending (CLINT)
-    input  logic         meip_irq,  // Machine external interrupt pending (PLIC)
-    input  logic         seip_irq,  // Supervisor external interrupt pending (PLIC)
-    input  logic [63:0]  mtime_in,  // 64-bit CLINT mtime for RO time/timeh CSRs
+    // Per-Hart External Interrupt & Shared Timer Inputs (from CLINT / PLIC)
+    input  logic [1:0]   msip_irq,  // Per-hart machine software interrupt pending (CLINT)
+    input  logic [1:0]   mtip_irq,  // Per-hart machine timer interrupt pending (CLINT)
+    input  logic [1:0]   meip_irq,  // Per-hart machine external interrupt pending (PLIC)
+    input  logic [1:0]   seip_irq,  // Per-hart supervisor external interrupt pending (PLIC)
+    input  logic [63:0]  mtime_in,  // 64-bit shared CLINT mtime for RO time/timeh CSRs
 
     axi4_if.master       ext_clint_bus,
     axi4_if.master       ext_plic_bus,
@@ -101,7 +101,7 @@ module RISCV_Core
 
     typedef struct packed {
         logic        is_store;
-        logic [2:0]  lsq_idx;
+        logic [3:0]  lsq_idx; // 4-bit global LSQ slot {hart_id, slot[2:0]}
         logic [31:0] imm;
     } iq_mem_payload_t;
 
@@ -154,9 +154,10 @@ module RISCV_Core
     );
 
     // =========================================================================
-    // 1. Forward-Declared Control, Redirect, CSR & Writeback Wires
+    // 1. Forward-Declared Control, Redirect, CSR & Writeback Wires (2-Way SMT)
     // =========================================================================
-    // ROB flush / commit signals
+    // ROB arbitrated commit / flush signals (apply to rob_comm_hart)
+    logic        rob_comm_hart;
     logic        rob_trap_flush_valid;
     logic        rob_trap_is_irq;
     logic [31:0] rob_trap_pc;
@@ -166,47 +167,51 @@ module RISCV_Core
     logic [31:0] rob_replay_pc;
     logic        rob_serial_flush_valid;
     logic        rob_br_flush_valid;
+    logic        rob_br_flush_hart;
     logic [5:0]  rob_br_flush_rob_idx;
     logic [31:0] rob_br_flush_target;
     logic [1:0]  rob_br_flush_ckpt_id;
 
-    logic        full_flush;
+    logic        full_flush_any;
+    logic [1:0]  full_flush_h;
     logic [31:0] full_flush_target;
 
-    // Global branch resolution broadcast (consistent across all OoO units)
+    // Global hart-qualified branch resolution broadcast
     logic        br_resolve_valid;
+    logic        br_resolve_hart;
     logic        br_resolve_mispred;
     logic [1:0]  br_resolve_ckpt_id;
     logic        br_mispred_fire;
     logic        br_clear_fire;
     logic [3:0]  br_bit;
 
-    // CSR_File outputs
-    logic [31:0] csr_rdata_csr;
-    logic        csr_illegal_csr;
-    logic [31:0] trap_target_pc_csr;
-    logic        trap_to_smode_csr;
-    logic [31:0] mepc_csr;
-    logic [31:0] sepc_csr;
-    logic        irq_pending_csr;
-    logic [3:0]  irq_cause_csr;
-    logic        irq_to_smode_csr;
-    logic [2:0]  frm_csr;
-    logic [1:0]  priv_mode_csr;
-    logic [31:0] satp_csr;
-    logic        mstatus_sum_csr;
-    logic        mstatus_mxr_csr;
-    logic        mstatus_tvm_csr;
-    logic        mstatus_tw_csr;
-    logic        mstatus_tsr_csr;
-    logic        mstatus_mprv_csr;
-    logic [1:0]  mstatus_mpp_csr;
+    // Per-hart CSR_File outputs [0:1]
+    logic [31:0] csr_rdata_csr    [0:1];
+    logic [1:0]  csr_illegal_csr;
+    logic [31:0] trap_target_pc_csr [0:1];
+    logic [1:0]  trap_to_smode_csr;
+    logic [31:0] mepc_csr         [0:1];
+    logic [31:0] sepc_csr         [0:1];
+    logic [1:0]  irq_pending_csr;
+    logic [3:0]  irq_cause_csr    [0:1];
+    logic [1:0]  irq_to_smode_csr;
+    logic [1:0]  wfi_wake_csr;
+    logic [2:0]  frm_csr          [0:1];
+    logic [1:0]  priv_mode_csr    [0:1];
+    logic [31:0] satp_csr         [0:1];
+    logic [1:0]  mstatus_sum_csr;
+    logic [1:0]  mstatus_mxr_csr;
+    logic [1:0]  mstatus_tvm_csr;
+    logic [1:0]  mstatus_tw_csr;
+    logic [1:0]  mstatus_tsr_csr;
+    logic [1:0]  mstatus_mprv_csr;
+    logic [1:0]  mstatus_mpp_csr  [0:1];
 `ifdef SIMULATION
-    logic [31:0] csr_rvfi_mstatus_out;
-    logic [4:0]  csr_rvfi_fflags_out;
+    logic [31:0] csr_rvfi_mstatus_out [0:1];
+    logic [4:0]  csr_rvfi_fflags_out  [0:1];
 `endif
 
-    // Commit / head-serial control strobes
+    // Commit / head-serial control strobes (apply to rob_comm_hart)
     logic        head_mret_commit;
     logic        head_sret_commit;
     logic        head_sfence_commit;
@@ -216,8 +221,10 @@ module RISCV_Core
     logic        head_sfence_rs2_zero;
     logic [31:0] head_sfence_vaddr;
     logic [8:0]  head_sfence_asid;
+    logic [1:0]  wfi_sleep_h;
+    logic [1:0]  head_is_sfence_h;
 
-    // Shared Sv32_PTW wires
+    // Shared Hart-Tagged Sv32_PTW & TLB wires
     logic        itlb_hit, itlb_miss, itlb_page_fault;
     logic [19:0] itlb_pa_ppn;
     logic        dtlb_hit, dtlb_miss, dtlb_page_fault;
@@ -225,6 +232,8 @@ module RISCV_Core
 
     logic        ptw_itlb_refill_valid, ptw_itlb_page_fault, ptw_itlb_access_fault;
     logic        ptw_dtlb_refill_valid, ptw_dtlb_page_fault, ptw_dtlb_access_fault;
+    logic        ptw_resp_hart;
+    logic        ptw_active_hart;
     logic [19:0] ptw_refill_vpn, ptw_refill_ppn;
     logic [8:0]  ptw_refill_asid;
     logic        ptw_refill_superpage, ptw_refill_global;
@@ -244,27 +253,47 @@ module RISCV_Core
     logic [9:0]  wb_br_ghr_q;
 
     logic        bp_ckpt_save_en;
+    logic        bp_ckpt_save_hart;
     logic [1:0]  bp_ckpt_save_id;
     logic [9:0]  bp_ckpt_save_ghr;
     logic [2:0]  bp_ckpt_save_ras_tos;
     logic [3:0]  bp_ckpt_save_ras_cnt;
 
     logic        bp_comm_valid;
+    logic        bp_comm_hart;
     logic [1:0]  bp_comm_br_type;
     logic        bp_comm_taken;
 
-    // =========================================================================
-    // 2. Stages 1 & 2 (IF1 / IF2): BranchPredictor + u_itlb + L1I_Cache + FetchBuffer
-    // =========================================================================
-    logic [31:0]  pc_IF;
-    logic [31:0]  next_pc_IF;
-    logic         if_exc_hold_q;
-    logic         if_ptw_pf_hold_q;
-    logic         if_ptw_af_hold_q;
-    logic         if_l1i_af_hold_q;
+    // Forward-declared per-hart IQ occupancy & dispatch status for SMT_FetchArbiter
+    logic [5:0]  iq_int_count_h0, iq_int_count_h1;
+    logic [5:0]  iq_fp_count_h0,  iq_fp_count_h1;
+    logic [5:0]  iq_mem_count_h0, iq_mem_count_h1;
+    logic [1:0]  rob_alloc_ready_h;
+    logic [1:0]  lsq_disp_ready_h;
+    logic [1:0]  barrier_inflight_q;
+    logic        id_sel_hart;
+    logic        id_any_runnable;
+    logic        id_advance;
 
-    // Track L1I_Cache AXI refill lifecycle to suppress stale wrong-path bus faults
+    // =========================================================================
+    // 2. Stages 1 & 2 (IF1 / IF2): 2-Hart ICOUNT Fetch + BP(2H) + L1I + 2x FB(8)
+    // =========================================================================
+    logic [31:0]  pc_IF             [0:1];
+    logic [31:0]  next_pc_IF        [0:1];
+    logic         fetch_hart_q;
+    logic         next_fetch_hart;
+    logic         if_any_runnable;
+
+    logic [1:0]   if_exc_hold_q;
+    logic [1:0]   if_ptw_pf_hold_q;
+    logic [1:0]   if_ptw_af_hold_q;
+    logic [1:0]   if_l1i_af_hold_q;
+    logic [1:0]   if_itlb_miss_pend_q;
+    logic [31:0]  if_itlb_miss_va_q [0:1];
+
+    // Track L1I_Cache AXI refill lifecycle & owning hart to suppress stale faults
     logic         l1i_refill_busy_q;
+    logic         l1i_refill_hart_q;
     logic         l1i_alloc_cycle_q;
     logic         l1i_flush_in_flight_q;
 
@@ -284,62 +313,138 @@ module RISCV_Core
     logic [2:0]   bp_pred_ras_tos_out;
     logic [3:0]   bp_pred_ras_cnt_out;
 
-    logic         fb_enq_ready;
-    logic [3:0]   fb_deq_valid;
+    // Per-hart 8-entry FetchBuffer wires
+    logic [1:0]   fb_enq_ready_h;
+    logic [3:0]   fb_deq_valid_h        [0:1];
+    logic [127:0] fb_deq_pc_h           [0:1];
+    logic [127:0] fb_deq_instr_h        [0:1];
+    logic [3:0]   fb_deq_pred_taken_h   [0:1];
+    logic [7:0]   fb_deq_pred_btype_h   [0:1];
+    logic [127:0] fb_deq_pred_target_h  [0:1];
+    logic [39:0]  fb_deq_ghr_h          [0:1];
+    logic [11:0]  fb_deq_ras_tos_h      [0:1];
+    logic [15:0]  fb_deq_ras_cnt_h      [0:1];
+    logic [3:0]   fb_deq_exc_valid_h    [0:1];
+    logic [15:0]  fb_deq_exc_cause_h    [0:1];
+    logic [4:0]   fb_count_h            [0:1];
+    logic [1:0]   fb_empty_h;
+    logic [1:0]   fb_full_h;
+
+    // Selected ID-stage FetchBuffer outputs (muxed by id_sel_hart)
     logic [2:0]   fb_deq_ready_cnt;
-    logic [127:0] fb_deq_pc;
-    logic [127:0] fb_deq_instr;
-    logic [3:0]   fb_deq_pred_taken;
-    logic [7:0]   fb_deq_pred_br_type;
-    logic [127:0] fb_deq_pred_target;
-    logic [39:0]  fb_deq_ghr;
-    logic [11:0]  fb_deq_ras_tos;
-    logic [15:0]  fb_deq_ras_cnt;
-    logic [3:0]   fb_deq_exc_valid;
-    logic [15:0]  fb_deq_exc_cause;
-    logic [4:0]   fb_count;
-    logic         fb_empty;
-    logic         fb_full;
+    wire [3:0]    fb_deq_valid       = id_any_runnable ? fb_deq_valid_h[id_sel_hart]      : 4'b0000;
+    wire [127:0]  fb_deq_pc          = fb_deq_pc_h[id_sel_hart];
+    wire [127:0]  fb_deq_instr       = fb_deq_instr_h[id_sel_hart];
+    wire [3:0]    fb_deq_pred_taken  = fb_deq_pred_taken_h[id_sel_hart];
+    wire [7:0]    fb_deq_pred_br_type= fb_deq_pred_btype_h[id_sel_hart];
+    wire [127:0]  fb_deq_pred_target = fb_deq_pred_target_h[id_sel_hart];
+    wire [39:0]   fb_deq_ghr         = fb_deq_ghr_h[id_sel_hart];
+    wire [11:0]   fb_deq_ras_tos     = fb_deq_ras_tos_h[id_sel_hart];
+    wire [15:0]   fb_deq_ras_cnt     = fb_deq_ras_cnt_h[id_sel_hart];
+    wire [3:0]    fb_deq_exc_valid   = fb_deq_exc_valid_h[id_sel_hart];
+    wire [15:0]   fb_deq_exc_cause   = fb_deq_exc_cause_h[id_sel_hart];
 
-    wire if_redirect        = full_flush || rob_br_flush_valid;
-    wire if_active          = start && !if_exc_hold_q;
-    wire l1i_in_flight      = l1i_refill_busy_q || l1i_alloc_cycle_q;
-    wire l1i_bus_fault_eff  = l1i_bus_fault && !l1i_flush_in_flight_q;
-    wire l1i_stale_alloc    = l1i_alloc_cycle_q && l1i_flush_in_flight_q;
+    // Per-hart redirect signals
+    wire [1:0] if_redirect_h = {
+        full_flush_h[1] || (rob_br_flush_valid && (rob_br_flush_hart == 1'b1)),
+        full_flush_h[0] || (rob_br_flush_valid && (rob_br_flush_hart == 1'b0))
+    };
 
-    wire if_page_fault      = itlb_page_fault || ptw_itlb_page_fault || if_ptw_pf_hold_q;
-    wire if_access_fault    = l1i_bus_fault_eff || if_l1i_af_hold_q ||
-                              ptw_itlb_access_fault || if_ptw_af_hold_q;
-    wire if_tlb_fault       = if_page_fault || ptw_itlb_access_fault || if_ptw_af_hold_q;
-    wire if_exc_valid       = if_active && !l1i_stale_alloc &&
-                              ((pc_IF[1:0] != 2'b00) || if_page_fault || if_access_fault);
-    wire [3:0] if_exc_cause = (pc_IF[1:0] != 2'b00) ? 4'd0  :
-                              if_page_fault         ? 4'd12 : 4'd1;
+    wire [31:0] cur_pc_IF     = pc_IF[fetch_hart_q];
+    wire        if_active_cur = start && !wfi_sleep_h[fetch_hart_q] &&
+                                !if_exc_hold_q[fetch_hart_q] && !if_itlb_miss_pend_q[fetch_hart_q];
+    wire        l1i_in_flight = l1i_refill_busy_q || l1i_alloc_cycle_q;
+    wire        l1i_bus_fault_eff = l1i_bus_fault && !l1i_flush_in_flight_q;
+    wire        l1i_stale_alloc   = l1i_alloc_cycle_q && l1i_flush_in_flight_q;
 
-    wire itlb_req_valid     = if_active && (pc_IF[1:0] == 2'b00);
-    wire if_fetch_ok        = if_active && !if_exc_valid && !l1i_stall && !l1i_in_flight &&
-                              itlb_hit && fb_enq_ready && !if_redirect;
-    wire if_exc_enq_ok      = if_exc_valid && fb_enq_ready && !if_redirect;
-    wire fb_enq_valid       = if_fetch_ok || if_exc_enq_ok;
+    wire ptw_if_pf_cur   = ptw_itlb_page_fault   && (ptw_resp_hart == fetch_hart_q);
+    wire ptw_if_af_cur   = ptw_itlb_access_fault && (ptw_resp_hart == fetch_hart_q);
+    wire if_page_fault   = itlb_page_fault || ptw_if_pf_cur || if_ptw_pf_hold_q[fetch_hart_q];
+    wire if_access_fault = (l1i_bus_fault_eff && (l1i_refill_hart_q == fetch_hart_q)) ||
+                           if_l1i_af_hold_q[fetch_hart_q] || ptw_if_af_cur || if_ptw_af_hold_q[fetch_hart_q];
+    wire if_tlb_fault    = if_page_fault || ptw_if_af_cur || if_ptw_af_hold_q[fetch_hart_q];
+    wire if_exc_valid    = if_active_cur && !l1i_stale_alloc &&
+                           ((cur_pc_IF[1:0] != 2'b00) || if_page_fault || if_access_fault);
+    wire [3:0] if_exc_cause = (cur_pc_IF[1:0] != 2'b00) ? 4'd0  :
+                              if_page_fault             ? 4'd12 : 4'd1;
 
-    // L1I_Cache in-flight refill & stale-flush tracking
+    wire itlb_req_valid  = if_active_cur && (cur_pc_IF[1:0] == 2'b00) &&
+                           !if_ptw_pf_hold_q[fetch_hart_q] && !if_ptw_af_hold_q[fetch_hart_q] &&
+                           !if_l1i_af_hold_q[fetch_hart_q];
+    wire if_fetch_ok     = if_active_cur && !if_exc_valid && !l1i_stall && !l1i_in_flight &&
+                           itlb_hit && fb_enq_ready_h[fetch_hart_q] && !if_redirect_h[fetch_hart_q];
+    wire if_exc_enq_ok   = if_exc_valid && fb_enq_ready_h[fetch_hart_q] && !if_redirect_h[fetch_hart_q];
+    wire fb_enq_valid    = if_fetch_ok || if_exc_enq_ok;
+
+    // Lookahead next-cycle FetchBuffer readiness & ICOUNT per-hart load metrics
+    wire [3:0] fb_enq_mask_eff = if_exc_valid ? (4'b0001 << cur_pc_IF[3:2]) : bp_pred_valid_mask;
+    wire [2:0] fb_enq_popcnt   = {2'b00, fb_enq_mask_eff[0]} + {2'b00, fb_enq_mask_eff[1]} +
+                                 {2'b00, fb_enq_mask_eff[2]} + {2'b00, fb_enq_mask_eff[3]};
+
+    logic [1:0] if_runnable_h;
+    logic [1:0] rn_runnable_h;
+    always_comb begin
+        for (int h = 0; h < 2; h++) begin
+            logic [4:0] nxt_fb_cnt;
+            logic       nxt_itlb_pend;
+            logic       nxt_exc_hold;
+            nxt_fb_cnt = if_redirect_h[h] ? 5'd0 :
+                         (fb_count_h[h]
+                          + ((fb_enq_valid && (fetch_hart_q == h[0])) ? {2'b00, fb_enq_popcnt} : 5'd0)
+                          - ((id_advance   && (id_sel_hart  == h[0])) ? {2'b00, fb_deq_ready_cnt} : 5'd0));
+            nxt_itlb_pend = !if_redirect_h[h] &&
+                            ((if_itlb_miss_pend_q[h] &&
+                              !((ptw_itlb_refill_valid || ptw_itlb_page_fault || ptw_itlb_access_fault) &&
+                                (ptw_resp_hart == h[0]))) ||
+                             (itlb_miss && (fetch_hart_q == h[0])));
+            nxt_exc_hold  = !if_redirect_h[h] &&
+                            (if_exc_hold_q[h] || (if_exc_enq_ok && (fetch_hart_q == h[0])));
+            if_runnable_h[h] = start && !wfi_sleep_h[h] && !nxt_exc_hold && !nxt_itlb_pend &&
+                               (nxt_fb_cnt <= 5'd4);
+            rn_runnable_h[h] = !fb_empty_h[h] && !if_redirect_h[h] && !wfi_sleep_h[h] &&
+                               !barrier_inflight_q[h] && rob_alloc_ready_h[h] && lsq_disp_ready_h[h];
+        end
+    end
+
+    wire [5:0] icount_h0 = {1'b0, fb_count_h[0]} + iq_int_count_h0 + iq_fp_count_h0 + iq_mem_count_h0;
+    wire [5:0] icount_h1 = {1'b0, fb_count_h[1]} + iq_int_count_h1 + iq_fp_count_h1 + iq_mem_count_h1;
+
+    SMT_FetchArbiter u_smt_arb (
+        .clk             (clk),
+        .reset           (reset),
+        .icount_h0       (icount_h0),
+        .icount_h1       (icount_h1),
+        .if_hold_hart    (l1i_in_flight || l1i_miss_pulse),
+        .if_cur_hart     (fetch_hart_q),
+        .if_runnable     (if_runnable_h),
+        .if_advance      (fb_enq_valid),
+        .if_next_hart    (next_fetch_hart),
+        .if_any_runnable (if_any_runnable),
+        .rn_runnable     (rn_runnable_h),
+        .rn_advance      (id_advance),
+        .rn_sel_hart     (id_sel_hart),
+        .rn_any_runnable (id_any_runnable)
+    );
+
+    // L1I_Cache in-flight refill & stale-flush tracking (hart-aware)
     always_ff @(posedge clk) begin
         if (reset) begin
             l1i_refill_busy_q     <= 1'b0;
+            l1i_refill_hart_q     <= 1'b0;
             l1i_alloc_cycle_q     <= 1'b0;
             l1i_flush_in_flight_q <= 1'b0;
         end else begin
-            // Track exact L1I_Cache FSM: COMPARE --(miss)--> AXI_AR/R --(rlast)--> ALLOCATE --> COMPARE
             l1i_alloc_cycle_q <= 1'b0;
             if (l1i_miss_pulse) begin
                 l1i_refill_busy_q <= 1'b1;
+                l1i_refill_hart_q <= fetch_hart_q;
             end else if (l1i_refill_busy_q && l1i_axi.rvalid && l1i_axi.rready && l1i_axi.rlast) begin
                 l1i_refill_busy_q <= 1'b0;
                 l1i_alloc_cycle_q <= 1'b1;
             end
 
-            // Suppress stale fault/data if redirected while an L1I refill is starting or active
-            if (if_redirect && (l1i_miss_pulse || l1i_refill_busy_q)) begin
+            if ((l1i_miss_pulse && if_redirect_h[fetch_hart_q]) ||
+                (l1i_refill_busy_q && if_redirect_h[l1i_refill_hart_q])) begin
                 l1i_flush_in_flight_q <= 1'b1;
             end else if (l1i_alloc_cycle_q) begin
                 l1i_flush_in_flight_q <= 1'b0;
@@ -347,53 +452,83 @@ module RISCV_Core
         end
     end
 
-    // Hold fetch after enqueuing a faulting slot; hold 1-cycle PTW/L1I fault pulses if FB full
+    // Per-hart fetch exception holds & background I-TLB miss tracking
     always_ff @(posedge clk) begin
-        if (reset || if_redirect) begin
-            if_exc_hold_q    <= 1'b0;
-            if_ptw_pf_hold_q <= 1'b0;
-            if_ptw_af_hold_q <= 1'b0;
-            if_l1i_af_hold_q <= 1'b0;
+        if (reset) begin
+            if_exc_hold_q       <= 2'b00;
+            if_ptw_pf_hold_q    <= 2'b00;
+            if_ptw_af_hold_q    <= 2'b00;
+            if_l1i_af_hold_q    <= 2'b00;
+            if_itlb_miss_pend_q <= 2'b00;
+            if_itlb_miss_va_q[0]<= 32'h0;
+            if_itlb_miss_va_q[1]<= 32'h0;
         end else begin
-            if (if_exc_enq_ok) begin
-                if_exc_hold_q    <= 1'b1;
-                if_ptw_pf_hold_q <= 1'b0;
-                if_ptw_af_hold_q <= 1'b0;
-                if_l1i_af_hold_q <= 1'b0;
-            end else if (if_fetch_ok) begin
-                if_ptw_pf_hold_q <= 1'b0;
-                if_ptw_af_hold_q <= 1'b0;
-                if_l1i_af_hold_q <= 1'b0;
-            end else begin
-                if (ptw_itlb_page_fault)   if_ptw_pf_hold_q <= 1'b1;
-                if (ptw_itlb_access_fault) if_ptw_af_hold_q <= 1'b1;
-                if (l1i_bus_fault_eff)     if_l1i_af_hold_q <= 1'b1;
+            for (int h = 0; h < 2; h++) begin
+                if (if_redirect_h[h]) begin
+                    if_exc_hold_q[h]       <= 1'b0;
+                    if_ptw_pf_hold_q[h]    <= 1'b0;
+                    if_ptw_af_hold_q[h]    <= 1'b0;
+                    if_l1i_af_hold_q[h]    <= 1'b0;
+                    if_itlb_miss_pend_q[h] <= 1'b0;
+                end else begin
+                    if (if_exc_enq_ok && (fetch_hart_q == h[0])) begin
+                        if_exc_hold_q[h]    <= 1'b1;
+                        if_ptw_pf_hold_q[h] <= 1'b0;
+                        if_ptw_af_hold_q[h] <= 1'b0;
+                        if_l1i_af_hold_q[h] <= 1'b0;
+                    end else if (if_fetch_ok && (fetch_hart_q == h[0])) begin
+                        if_ptw_pf_hold_q[h] <= 1'b0;
+                        if_ptw_af_hold_q[h] <= 1'b0;
+                        if_l1i_af_hold_q[h] <= 1'b0;
+                    end else begin
+                        if (ptw_itlb_page_fault   && (ptw_resp_hart == h[0])) if_ptw_pf_hold_q[h] <= 1'b1;
+                        if (ptw_itlb_access_fault && (ptw_resp_hart == h[0])) if_ptw_af_hold_q[h] <= 1'b1;
+                        if (l1i_bus_fault_eff && (l1i_refill_hart_q == h[0])) if_l1i_af_hold_q[h] <= 1'b1;
+                    end
+
+                    // Latch I-TLB miss so sibling hart can fetch during PTW walk
+                    if (itlb_miss && (fetch_hart_q == h[0])) begin
+                        if_itlb_miss_pend_q[h] <= 1'b1;
+                        if_itlb_miss_va_q[h]   <= pc_IF[h];
+                    end else if ((ptw_itlb_refill_valid || ptw_itlb_page_fault || ptw_itlb_access_fault) &&
+                                 (ptw_resp_hart == h[0])) begin
+                        if_itlb_miss_pend_q[h] <= 1'b0;
+                    end
+                end
             end
         end
     end
 
-    // Next-PC lookahead (shared by PC register and L1I_Cache lookahead SRAM)
+    // Per-hart Next-PC lookahead (shared by PC registers, L1I_Cache & BranchPredictor SRAM)
     always_comb begin
-        next_pc_IF = pc_IF;
-        if (full_flush) begin
-            next_pc_IF = full_flush_target;
-        end else if (rob_br_flush_valid) begin
-            next_pc_IF = rob_br_flush_target;
-        end else if (if_fetch_ok) begin
-            next_pc_IF = bp_pred_target;
+        for (int h = 0; h < 2; h++) begin
+            next_pc_IF[h] = pc_IF[h];
+            if (full_flush_h[h]) begin
+                next_pc_IF[h] = full_flush_target;
+            end else if (rob_br_flush_valid && (rob_br_flush_hart == h[0])) begin
+                next_pc_IF[h] = rob_br_flush_target;
+            end else if (if_fetch_ok && (fetch_hart_q == h[0])) begin
+                next_pc_IF[h] = bp_pred_target;
+            end
         end
     end
 
+    wire [31:0] lookahead_next_pc = next_pc_IF[next_fetch_hart];
+
     always_ff @(posedge clk) begin
         if (reset) begin
-            pc_IF <= 32'h0000_0000;
+            pc_IF[0]     <= 32'h0000_0000;
+            pc_IF[1]     <= 32'h0000_0000;
+            fetch_hart_q <= 1'b0;
         end else begin
-            pc_IF <= next_pc_IF;
+            pc_IF[0]     <= next_pc_IF[0];
+            pc_IF[1]     <= next_pc_IF[1];
+            fetch_hart_q <= next_fetch_hart;
         end
     end
 
     BranchPredictor #(
-        .NUM_HARTS   (1),
+        .NUM_HARTS   (2),
         .BTB_SETS    (64),
         .GSHARE_ROWS (256),
         .RAS_DEPTH   (8),
@@ -401,11 +536,11 @@ module RISCV_Core
     ) u_branch_predictor (
         .clk               (clk),
         .reset             (reset),
-        .fetch_valid       (if_active && !if_exc_valid),
+        .fetch_valid       (if_active_cur && !if_exc_valid),
         .fetch_advance     (if_fetch_ok),
-        .fetch_hart        (1'b0),
-        .fetch_pc          (pc_IF),
-        .fetch_next_pc     (next_pc_IF),
+        .fetch_hart        (fetch_hart_q),
+        .fetch_pc          (cur_pc_IF),
+        .fetch_next_pc     (lookahead_next_pc),
         .pred_btb_hit      (bp_pred_btb_hit),
         .pred_taken        (bp_pred_taken),
         .pred_br_offset    (bp_pred_br_offset),
@@ -417,12 +552,12 @@ module RISCV_Core
         .pred_ras_cnt_out  (bp_pred_ras_cnt_out),
         .ckpt_save_en      (bp_ckpt_save_en),
         .ckpt_save_id      (bp_ckpt_save_id),
-        .ckpt_save_hart    (1'b0),
+        .ckpt_save_hart    (bp_ckpt_save_hart),
         .ckpt_save_ghr     (bp_ckpt_save_ghr),
         .ckpt_save_ras_tos (bp_ckpt_save_ras_tos),
         .ckpt_save_ras_cnt (bp_ckpt_save_ras_cnt),
-        .upd_valid         (!full_flush && wb_br_valid && !wb_br_exc_valid),
-        .upd_hart          (1'b0),
+        .upd_valid         (!full_flush_h[br_resolve_hart] && wb_br_valid && !wb_br_exc_valid),
+        .upd_hart          (br_resolve_hart),
         .upd_pc            (wb_br_pc),
         .upd_target        (wb_br_target),
         .upd_br_type       (wb_br_type_q),
@@ -434,11 +569,11 @@ module RISCV_Core
         .upd_ras_tos       (3'd0),
         .upd_ras_cnt       (4'd0),
         .comm_valid        (bp_comm_valid),
-        .comm_hart         (1'b0),
+        .comm_hart         (bp_comm_hart),
         .comm_br_type      (bp_comm_br_type),
         .comm_taken        (bp_comm_taken),
-        .trap_flush_valid  (full_flush),
-        .trap_flush_hart   (1'b0)
+        .trap_flush_valid  (full_flush_any),
+        .trap_flush_hart   (rob_comm_hart)
     );
 
     TLB #(
@@ -448,19 +583,21 @@ module RISCV_Core
         .clk              (clk),
         .reset            (reset),
         .req_valid        (itlb_req_valid),
+        .req_hart         (fetch_hart_q),
         .req_is_store     (1'b0),
-        .req_va           (pc_IF),
-        .satp             (satp_csr),
-        .priv_mode        (priv_mode_csr),
-        .mstatus_sum      (mstatus_sum_csr),
-        .mstatus_mxr      (mstatus_mxr_csr),
-        .mstatus_mprv     (mstatus_mprv_csr),
-        .mstatus_mpp      (mstatus_mpp_csr),
+        .req_va           (cur_pc_IF),
+        .satp             (satp_csr[fetch_hart_q]),
+        .priv_mode        (priv_mode_csr[fetch_hart_q]),
+        .mstatus_sum      (mstatus_sum_csr[fetch_hart_q]),
+        .mstatus_mxr      (mstatus_mxr_csr[fetch_hart_q]),
+        .mstatus_mprv     (mstatus_mprv_csr[fetch_hart_q]),
+        .mstatus_mpp      (mstatus_mpp_csr[fetch_hart_q]),
         .tlb_hit          (itlb_hit),
         .tlb_miss         (itlb_miss),
         .pa_ppn           (itlb_pa_ppn),
         .page_fault       (itlb_page_fault),
-        .refill_valid     (ptw_itlb_refill_valid && !head_sfence_commit && !full_flush),
+        .refill_valid     (ptw_itlb_refill_valid && !(head_sfence_commit && (rob_comm_hart == ptw_resp_hart)) && !full_flush_h[ptw_resp_hart]),
+        .refill_hart      (ptw_resp_hart),
         .refill_vpn       (ptw_refill_vpn),
         .refill_asid      (ptw_refill_asid),
         .refill_ppn       (ptw_refill_ppn),
@@ -473,6 +610,7 @@ module RISCV_Core
         .refill_a         (ptw_refill_a),
         .refill_d         (ptw_refill_d),
         .sfence_valid     (head_sfence_commit),
+        .sfence_hart      (rob_comm_hart),
         .sfence_rs1_zero  (head_sfence_rs1_zero),
         .sfence_rs2_zero  (head_sfence_rs2_zero),
         .sfence_vaddr     (head_sfence_vaddr),
@@ -482,8 +620,8 @@ module RISCV_Core
     L1I_Cache l1_icache_inst (
         .clk             (clk),
         .reset           (reset),
-        .cpu_pc          (pc_IF),
-        .cpu_next_pc     (next_pc_IF),
+        .cpu_pc          (cur_pc_IF),
+        .cpu_next_pc     (lookahead_next_pc),
         .cpu_pa_ppn      (itlb_pa_ppn),
         .cpu_tlb_hit     (itlb_hit),
         .cpu_page_fault  (if_tlb_fault),
@@ -507,42 +645,47 @@ module RISCV_Core
         .m_axi_arburst   (l1i_axi.arburst)
     );
 
-    FetchBuffer #(
-        .DEPTH (16)
-    ) u_fetch_buffer (
-        .clk                (clk),
-        .reset              (reset),
-        .flush              (if_redirect),
-        .enq_valid          (fb_enq_valid),
-        .enq_mask           (if_exc_valid ? (4'b0001 << pc_IF[3:2]) : bp_pred_valid_mask),
-        .enq_pc_base        (pc_IF),
-        .enq_fetch_line     (if_exc_valid ? {4{NOP}} : l1i_fetch_line),
-        .enq_pred_taken     (if_exc_valid ? 1'b0 : bp_pred_taken),
-        .enq_pred_br_offset (bp_pred_br_offset),
-        .enq_pred_br_type   (bp_pred_br_type),
-        .enq_pred_target    (bp_pred_target),
-        .enq_ghr            (bp_pred_ghr_out),
-        .enq_ras_tos        (bp_pred_ras_tos_out),
-        .enq_ras_cnt        (bp_pred_ras_cnt_out),
-        .enq_exc_valid      (if_exc_valid),
-        .enq_exc_cause      (if_exc_cause),
-        .enq_ready          (fb_enq_ready),
-        .deq_valid          (fb_deq_valid),
-        .deq_ready_cnt      (fb_deq_ready_cnt),
-        .deq_pc             (fb_deq_pc),
-        .deq_instr          (fb_deq_instr),
-        .deq_pred_taken     (fb_deq_pred_taken),
-        .deq_pred_br_type   (fb_deq_pred_br_type),
-        .deq_pred_target    (fb_deq_pred_target),
-        .deq_ghr            (fb_deq_ghr),
-        .deq_ras_tos        (fb_deq_ras_tos),
-        .deq_ras_cnt        (fb_deq_ras_cnt),
-        .deq_exc_valid      (fb_deq_exc_valid),
-        .deq_exc_cause      (fb_deq_exc_cause),
-        .fb_count           (fb_count),
-        .fb_empty           (fb_empty),
-        .fb_full            (fb_full)
-    );
+    genvar g_fb;
+    generate
+        for (g_fb = 0; g_fb < 2; g_fb++) begin : gen_fb
+            FetchBuffer #(
+                .DEPTH (8)
+            ) u_fetch_buffer (
+                .clk                (clk),
+                .reset              (reset),
+                .flush              (if_redirect_h[g_fb]),
+                .enq_valid          (fb_enq_valid && (fetch_hart_q == g_fb[0])),
+                .enq_mask           (fb_enq_mask_eff),
+                .enq_pc_base        (cur_pc_IF),
+                .enq_fetch_line     (if_exc_valid ? {4{NOP}} : l1i_fetch_line),
+                .enq_pred_taken     (if_exc_valid ? 1'b0 : bp_pred_taken),
+                .enq_pred_br_offset (bp_pred_br_offset),
+                .enq_pred_br_type   (bp_pred_br_type),
+                .enq_pred_target    (bp_pred_target),
+                .enq_ghr            (bp_pred_ghr_out),
+                .enq_ras_tos        (bp_pred_ras_tos_out),
+                .enq_ras_cnt        (bp_pred_ras_cnt_out),
+                .enq_exc_valid      (if_exc_valid),
+                .enq_exc_cause      (if_exc_cause),
+                .enq_ready          (fb_enq_ready_h[g_fb]),
+                .deq_valid          (fb_deq_valid_h[g_fb]),
+                .deq_ready_cnt      ((id_sel_hart == g_fb[0]) ? fb_deq_ready_cnt : 3'd0),
+                .deq_pc             (fb_deq_pc_h[g_fb]),
+                .deq_instr          (fb_deq_instr_h[g_fb]),
+                .deq_pred_taken     (fb_deq_pred_taken_h[g_fb]),
+                .deq_pred_br_type   (fb_deq_pred_btype_h[g_fb]),
+                .deq_pred_target    (fb_deq_pred_target_h[g_fb]),
+                .deq_ghr            (fb_deq_ghr_h[g_fb]),
+                .deq_ras_tos        (fb_deq_ras_tos_h[g_fb]),
+                .deq_ras_cnt        (fb_deq_ras_cnt_h[g_fb]),
+                .deq_exc_valid      (fb_deq_exc_valid_h[g_fb]),
+                .deq_exc_cause      (fb_deq_exc_cause_h[g_fb]),
+                .fb_count           (fb_count_h[g_fb]),
+                .fb_empty           (fb_empty_h[g_fb]),
+                .fb_full            (fb_full_h[g_fb])
+            );
+        end
+    endgenerate
 
     // =========================================================================
     // 3. Stage 3 (ID): 4-Wide Decode & Bundle Truncation
@@ -778,8 +921,9 @@ module RISCV_Core
     end
 
     // =========================================================================
-    // 4. ID -> RN Pipeline Register & Stage 4 (RN): 4-Wide RenameUnit
+    // 4. ID -> RN Pipeline Register & Stage 4 (RN): 2-Way SMT RenameUnit
     // =========================================================================
+    logic        rn_hart_q;
     logic [3:0]  rn_valid_q;
     logic [31:0] rn_pc_q            [0:3];
     logic [31:0] rn_instr_q         [0:3];
@@ -839,7 +983,7 @@ module RISCV_Core
     logic [3:0]  rn_out_valid;
     logic [27:0] rn_prs1;
     logic [27:0] rn_prs2;
-    logic [23:0] rn_prs3;
+    logic [27:0] rn_prs3;
     logic [27:0] rn_prd_new;
     logic [27:0] rn_prd_old;
     logic [3:0]  rn_alloc_rd;
@@ -847,21 +991,25 @@ module RISCV_Core
     logic [15:0] rn_ckpt_mask;
     logic        rn_stall_fl_empty;
     logic        rn_stall_ckpt_full;
-    logic [5:0]  rn_int_fl_free_cnt;
-    logic [5:0]  rn_fp_fl_free_cnt;
-    logic [3:0]  rn_ckpt_busy_out;
+    logic [6:0]  rn_int_fl_free_cnt;
+    logic [6:0]  rn_fp_fl_free_cnt;
+    logic [7:0]  rn_ckpt_busy_out;
 
     logic        rn_disp_can_accept;
-    wire         id_rn_can_accept = (rn_valid_q == 4'b0000) || rn_ready;
-    wire         id_advance       = (id_bundle_valid != 4'b0000) && id_rn_can_accept &&
-                                    !full_flush && !br_mispred_fire;
+    wire         rn_flushed       = (rn_valid_q != 4'b0000) &&
+                                    (full_flush_h[rn_hart_q] || (br_mispred_fire && (br_resolve_hart == rn_hart_q)));
+    wire         id_rn_can_accept = (rn_valid_q == 4'b0000) || rn_ready || rn_flushed;
+    assign       id_advance       = (id_bundle_valid != 4'b0000) && id_rn_can_accept &&
+                                    !full_flush_h[id_sel_hart] && !(br_mispred_fire && (br_resolve_hart == id_sel_hart));
     assign       fb_deq_ready_cnt = id_advance ? id_bundle_cnt : 3'd0;
 
     always_ff @(posedge clk) begin
-        if (reset || full_flush || br_mispred_fire) begin
+        if (reset) begin
             rn_valid_q <= 4'b0000;
+            rn_hart_q  <= 1'b0;
         end else if (id_rn_can_accept) begin
             rn_valid_q <= id_advance ? id_bundle_valid : 4'b0000;
+            if (id_advance) rn_hart_q <= id_sel_hart;
             for (int k = 0; k < 4; k++) begin
                 if (id_advance && id_bundle_valid[k]) begin
                     rn_pc_q[k]           <= id_pc[k];
@@ -943,13 +1091,14 @@ module RISCV_Core
     logic [4:0]   rob_comm_fflags;
 
     RenameUnit #(
-        .INT_PRF_ENTRIES (80),
-        .FP_PRF_ENTRIES  (64),
-        .FL_DEPTH        (64),
-        .NUM_CKPTS       (4)
+        .INT_PRF_ENTRIES (96),
+        .FP_PRF_ENTRIES  (96),
+        .NUM_CKPTS       (4),
+        .NUM_HARTS       (2)
     ) u_rename (
         .clk                (clk),
         .reset              (reset),
+        .rn_hart            (rn_hart_q),
         .rn_valid           (rn_valid_q),
         .rn_disp_ready      (rn_disp_can_accept),
         .rn_rs1_arch        (rn_rs1_arch_pk),
@@ -973,15 +1122,18 @@ module RISCV_Core
         .rn_ckpt_id         (rn_ckpt_id),
         .rn_ckpt_mask       (rn_ckpt_mask),
         .br_resolve_valid   (br_resolve_valid),
+        .br_resolve_hart    (br_resolve_hart),
         .br_resolve_mispred (br_resolve_mispred),
         .br_resolve_ckpt_id (br_resolve_ckpt_id),
+        .comm_hart          (rob_comm_hart),
         .comm_valid         (rob_comm_valid),
         .comm_rd_we         (rob_comm_rd_we),
         .comm_rd_is_fp      (rob_comm_rd_is_fp),
         .comm_rd_arch       (rob_comm_rd_arch),
         .comm_prd_new       (rob_comm_prd_new),
         .comm_prd_old       (rob_comm_prd_old),
-        .trap_flush_valid   (full_flush),
+        .trap_flush_valid   (full_flush_any),
+        .trap_flush_hart    (rob_comm_hart),
         .stall_fl_empty     (rn_stall_fl_empty),
         .stall_ckpt_full    (rn_stall_ckpt_full),
         .int_fl_free_cnt    (rn_int_fl_free_cnt),
@@ -992,6 +1144,7 @@ module RISCV_Core
     // BranchPredictor 1-port checkpoint save (guaranteed <= 1 branch per bundle)
     always_comb begin
         bp_ckpt_save_en      = 1'b0;
+        bp_ckpt_save_hart    = rn_hart_q;
         bp_ckpt_save_id      = 2'd0;
         bp_ckpt_save_ghr     = 10'd0;
         bp_ckpt_save_ras_tos = 3'd0;
@@ -1010,6 +1163,7 @@ module RISCV_Core
     // =========================================================================
     // 5. RN -> DISP Pipeline Register & Stage 5 (DISP): Busy Tables + Allocation
     // =========================================================================
+    logic        disp_hart_q;
     logic [3:0]  disp_valid_q;
     logic [31:0] disp_pc_q            [0:3];
     logic [31:0] disp_instr_q         [0:3];
@@ -1029,7 +1183,7 @@ module RISCV_Core
     logic [3:0]  disp_rd_is_fp_q;
     logic [6:0]  disp_prs1_q          [0:3];
     logic [6:0]  disp_prs2_q          [0:3];
-    logic [5:0]  disp_prs3_q          [0:3];
+    logic [6:0]  disp_prs3_q          [0:3];
     logic [6:0]  disp_prd_new_q       [0:3];
     logic [6:0]  disp_prd_old_q       [0:3];
     logic [3:0]  disp_alloc_rd_q;
@@ -1068,38 +1222,47 @@ module RISCV_Core
     logic [3:0]  disp_exc_cause_q     [0:3];
     logic [31:0] disp_exc_tval_q      [0:3];
 
-    // Downstream DISP readiness (all pure registered signals + barrier dispatch fence)
-    logic       rob_alloc_ready;
+    // Downstream DISP readiness (all pure registered signals + per-hart barrier fence)
     logic       iq_int_disp_ready;
     logic       iq_fp_disp_ready;
     logic       iq_mem_disp_ready;
-    logic       lsq_disp_ready;
-    logic       barrier_inflight_q;
-    logic [3:0] barrier_bmask_q;
+    logic [3:0] barrier_bmask_q [0:1];
 
-    wire disp_all_ready     = !barrier_inflight_q && rob_alloc_ready && iq_int_disp_ready &&
-                              iq_fp_disp_ready && iq_mem_disp_ready && lsq_disp_ready;
-    assign rn_disp_can_accept = (disp_valid_q == 4'b0000) || disp_all_ready;
-    wire disp_fire          = (disp_valid_q != 4'b0000) && disp_all_ready &&
-                              !full_flush && !br_mispred_fire;
+    wire disp_flushed        = (disp_valid_q != 4'b0000) &&
+                               (full_flush_h[disp_hart_q] || (br_mispred_fire && (br_resolve_hart == disp_hart_q)));
+    wire disp_all_ready      = !barrier_inflight_q[disp_hart_q] && rob_alloc_ready_h[disp_hart_q] &&
+                               iq_int_disp_ready && iq_fp_disp_ready && iq_mem_disp_ready &&
+                               lsq_disp_ready_h[disp_hart_q];
+    assign rn_disp_can_accept = (disp_valid_q == 4'b0000) || disp_all_ready || disp_flushed;
+    wire disp_fire           = (disp_valid_q != 4'b0000) && disp_all_ready && !disp_flushed;
 
-    // Hold younger dispatches behind in-flight FENCE / SFENCE.VMA / FENCE.I barriers
+    // Hold younger dispatches behind per-hart in-flight FENCE / SFENCE.VMA / FENCE.I barriers
     always_ff @(posedge clk) begin
-        if (reset || full_flush) begin
-            barrier_inflight_q <= 1'b0;
-            barrier_bmask_q    <= 4'b0000;
-        end else if (br_mispred_fire && barrier_inflight_q && ((barrier_bmask_q & br_bit) != 4'b0000)) begin
-            barrier_inflight_q <= 1'b0;
-            barrier_bmask_q    <= 4'b0000;
+        if (reset) begin
+            barrier_inflight_q <= 2'b00;
+            barrier_bmask_q[0] <= 4'b0000;
+            barrier_bmask_q[1] <= 4'b0000;
         end else begin
-            if (br_clear_fire && barrier_inflight_q) begin
-                barrier_bmask_q <= barrier_bmask_q & ~br_bit;
-            end
-            if (disp_fire) begin
-                for (int k = 0; k < 4; k++) begin
-                    if (disp_valid_q[k] && (disp_is_fence_q[k] || disp_is_sfence_q[k] || disp_is_fence_i_q[k])) begin
-                        barrier_inflight_q <= 1'b1;
-                        barrier_bmask_q    <= br_clear_fire ? (disp_bmask_q[k] & ~br_bit) : disp_bmask_q[k];
+            for (int h = 0; h < 2; h++) begin
+                if (full_flush_h[h]) begin
+                    barrier_inflight_q[h] <= 1'b0;
+                    barrier_bmask_q[h]    <= 4'b0000;
+                end else if (br_mispred_fire && (br_resolve_hart == h[0]) &&
+                             barrier_inflight_q[h] && ((barrier_bmask_q[h] & br_bit) != 4'b0000)) begin
+                    barrier_inflight_q[h] <= 1'b0;
+                    barrier_bmask_q[h]    <= 4'b0000;
+                end else begin
+                    if (br_clear_fire && (br_resolve_hart == h[0]) && barrier_inflight_q[h]) begin
+                        barrier_bmask_q[h] <= barrier_bmask_q[h] & ~br_bit;
+                    end
+                    if (disp_fire && (disp_hart_q == h[0])) begin
+                        for (int k = 0; k < 4; k++) begin
+                            if (disp_valid_q[k] && (disp_is_fence_q[k] || disp_is_sfence_q[k] || disp_is_fence_i_q[k])) begin
+                                barrier_inflight_q[h] <= 1'b1;
+                                barrier_bmask_q[h]    <= (br_clear_fire && (br_resolve_hart == h[0]))
+                                                         ? (disp_bmask_q[k] & ~br_bit) : disp_bmask_q[k];
+                            end
+                        end
                     end
                 end
             end
@@ -1115,18 +1278,20 @@ module RISCV_Core
             raw_bm   = rn_ckpt_mask[k*4 +: 4];
             self_bit = 4'b0001 << rn_ckpt_id[k*2 +: 2];
             rn_lane_bmask[k] = rn_is_branch_q[k] ? (raw_bm & ~self_bit) : raw_bm;
-            if (br_clear_fire) begin
+            if (br_clear_fire && (br_resolve_hart == rn_hart_q)) begin
                 rn_lane_bmask[k] = rn_lane_bmask[k] & ~br_bit;
             end
         end
     end
 
     always_ff @(posedge clk) begin
-        if (reset || full_flush || br_mispred_fire) begin
+        if (reset) begin
             disp_valid_q <= 4'b0000;
+            disp_hart_q  <= 1'b0;
             for (int k = 0; k < 4; k++) disp_bmask_q[k] <= 4'b0000;
         end else if (rn_disp_can_accept) begin
             disp_valid_q <= rn_out_valid;
+            if (rn_out_valid != 4'b0000) disp_hart_q <= rn_hart_q;
             for (int k = 0; k < 4; k++) begin
                 if (rn_out_valid[k]) begin
                     disp_pc_q[k]            <= rn_pc_q[k];
@@ -1147,7 +1312,7 @@ module RISCV_Core
                     disp_rd_is_fp_q[k]      <= rn_rd_is_fp_q[k];
                     disp_prs1_q[k]          <= rn_prs1[k*7 +: 7];
                     disp_prs2_q[k]          <= rn_prs2[k*7 +: 7];
-                    disp_prs3_q[k]          <= rn_prs3[k*6 +: 6];
+                    disp_prs3_q[k]          <= rn_prs3[k*7 +: 7];
                     disp_prd_new_q[k]       <= rn_prd_new[k*7 +: 7];
                     disp_prd_old_q[k]       <= rn_prd_old[k*7 +: 7];
                     disp_alloc_rd_q[k]      <= rn_alloc_rd[k];
@@ -1187,48 +1352,64 @@ module RISCV_Core
                     disp_exc_tval_q[k]      <= rn_exc_tval_q[k];
                 end
             end
-        end else if (br_clear_fire) begin
-            // Stalled in DISP: still clear resolved branch checkpoint bit
+        end else if (br_clear_fire && (br_resolve_hart == disp_hart_q)) begin
+            // Stalled in DISP: still clear resolved branch checkpoint bit for disp_hart_q
             for (int k = 0; k < 4; k++) begin
                 disp_bmask_q[k] <= disp_bmask_q[k] & ~br_bit;
             end
         end
     end
 
-    // --- 10-Port CDB Wakeup Bus (declared here for Busy Table & IQs) ---
+    // --- 9-Port CDB Wakeup Bus (declared here for Busy Table & IQs) ---
     localparam int NUM_WAKEUP = 9;
     logic [NUM_WAKEUP-1:0]   wakeup_valid;
     logic [NUM_WAKEUP-1:0]   wakeup_is_fp;
     logic [NUM_WAKEUP*7-1:0] wakeup_tag;
 
-    // --- PRF Busy Tables (80 INT, 64 FP; p0 always ready) ---
-    logic [79:0] busy_int_q;
-    logic [63:0] busy_fp_q;
+    // --- Per-Hart-Tracked PRF Busy Tables (96 INT, 96 FP; p0 always ready) ---
+    logic [95:0] busy_int_q;
+    logic [95:0] busy_int_hart_q;
+    logic [95:0] busy_fp_q;
+    logic [95:0] busy_fp_hart_q;
 
     always_ff @(posedge clk) begin
-        if (reset || full_flush) begin
-            busy_int_q <= 80'b0;
-            busy_fp_q  <= 64'b0;
+        if (reset) begin
+            busy_int_q      <= 96'b0;
+            busy_int_hart_q <= 96'b0;
+            busy_fp_q       <= 96'b0;
+            busy_fp_hart_q  <= 96'b0;
         end else begin
-            // Clear busy bits on CDB wakeup broadcast
+            // 1. Clear busy bits owned by any hart taking a full flush (leaves sibling intact)
+            for (int p = 0; p < 96; p++) begin
+                if (busy_int_q[p] && full_flush_h[busy_int_hart_q[p]]) begin
+                    busy_int_q[p] <= 1'b0;
+                end
+                if (busy_fp_q[p] && full_flush_h[busy_fp_hart_q[p]]) begin
+                    busy_fp_q[p] <= 1'b0;
+                end
+            end
+
+            // 2. Clear busy bits on CDB wakeup broadcast
             for (int w = 0; w < NUM_WAKEUP; w++) begin
                 if (wakeup_valid[w]) begin
                     if (wakeup_is_fp[w]) begin
-                        busy_fp_q[wakeup_tag[w*7 +: 6]] <= 1'b0;
+                        busy_fp_q[wakeup_tag[w*7 +: 7]] <= 1'b0;
                     end else if (wakeup_tag[w*7 +: 7] != 7'd0) begin
                         busy_int_q[wakeup_tag[w*7 +: 7]] <= 1'b0;
                     end
                 end
             end
 
-            // Set busy bits on DISP allocation (preserved across br_mispred_fire for older ops)
+            // 3. Set busy bits on DISP allocation (recording owning hart)
             if (disp_fire) begin
                 for (int k = 0; k < 4; k++) begin
                     if (disp_valid_q[k] && disp_alloc_rd_q[k] && !disp_exc_valid_q[k]) begin
                         if (disp_rd_is_fp_q[k]) begin
-                            busy_fp_q[disp_prd_new_q[k][5:0]] <= 1'b1;
+                            busy_fp_q[disp_prd_new_q[k]]      <= 1'b1;
+                            busy_fp_hart_q[disp_prd_new_q[k]] <= disp_hart_q;
                         end else if (disp_prd_new_q[k] != 7'd0) begin
-                            busy_int_q[disp_prd_new_q[k]] <= 1'b1;
+                            busy_int_q[disp_prd_new_q[k]]      <= 1'b1;
+                            busy_int_hart_q[disp_prd_new_q[k]] <= disp_hart_q;
                         end
                     end
                 end
@@ -1253,7 +1434,7 @@ module RISCV_Core
         for (int k = 0; k < 4; k++) begin
             s1   = disp_prs1_q[k];
             s2   = disp_prs2_q[k];
-            s3   = {1'b0, disp_prs3_q[k]};
+            s3   = disp_prs3_q[k];
             raw1 = 1'b0;
             raw2 = 1'b0;
             raw3 = 1'b0;
@@ -1278,9 +1459,9 @@ module RISCV_Core
                 end
             end
 
-            b1 = disp_rs1_is_fp_q[k] ? busy_fp_q[s1[5:0]] : busy_int_q[s1];
-            b2 = disp_rs2_is_fp_q[k] ? busy_fp_q[s2[5:0]] : busy_int_q[s2];
-            b3 = busy_fp_q[disp_prs3_q[k]];
+            b1 = disp_rs1_is_fp_q[k] ? busy_fp_q[s1] : busy_int_q[s1];
+            b2 = disp_rs2_is_fp_q[k] ? busy_fp_q[s2] : busy_int_q[s2];
+            b3 = busy_fp_q[s3];
 
             if (!disp_uses_rs1_q[k] || (!disp_rs1_is_fp_q[k] && s1 == 7'd0)) disp_src1_rdy[k] = 1'b1;
             else if (raw1)                                                   disp_src1_rdy[k] = 1'b0;
@@ -1296,16 +1477,19 @@ module RISCV_Core
         end
     end
 
-    // --- ROB Allocation & Writeback Wires ---
+    // --- ROB Per-Hart Head & Occupancy Wires ---
     logic [23:0]  rob_alloc_rob_idx;
-    logic [5:0]   rob_head_idx;
-    logic         rob_head_valid;
-    logic         rob_head_ready;
-    logic         rob_head_is_serial;
-    logic [31:0]  rob_head_pc;
-    logic [6:0]   rob_count;
-    logic         rob_empty;
-    logic         rob_full;
+    logic [11:0]  rob_head_idx_h;
+    logic [1:0]   rob_head_valid_h;
+    logic [1:0]   rob_head_ready_h;
+    logic [1:0]   rob_head_is_serial_h;
+    logic [63:0]  rob_head_pc_h;
+    logic [11:0]  rob_count_h;
+    logic [1:0]   rob_empty_h;
+    logic [1:0]   rob_full_h;
+
+    wire [5:0]  rob_head_idx_cm = rob_head_idx_h[rob_comm_hart*6 +: 6];
+    wire [31:0] rob_head_pc_cm  = rob_head_pc_h[rob_comm_hart*32 +: 32];
 
     // Pack 4-wide ROB allocation inputs
     logic [127:0] rob_alloc_pc_pk;
@@ -1465,7 +1649,7 @@ module RISCV_Core
                 iq_fp_disp_src2_tag[fp_slot[0]*7 +: 7]  = disp_prs2_q[k];
                 iq_fp_disp_src2_is_fp[fp_slot[0]]       = disp_rs2_is_fp_q[k];
                 iq_fp_disp_src2_rdy[fp_slot[0]]         = disp_src2_rdy[k];
-                iq_fp_disp_src3_tag[fp_slot[0]*7 +: 7]  = {1'b0, disp_prs3_q[k]};
+                iq_fp_disp_src3_tag[fp_slot[0]*7 +: 7]  = disp_prs3_q[k];
                 iq_fp_disp_src3_rdy[fp_slot[0]]         = disp_src3_rdy[k];
                 iq_fp_disp_bmask[fp_slot[0]*4 +: 4]     = disp_bmask_q[k];
 
@@ -1506,7 +1690,7 @@ module RISCV_Core
     logic [1:0]              lsq_disp_rd_is_fp;
     logic [5:0]              lsq_disp_funct3;
     logic [7:0]              lsq_disp_bmask;
-    logic [5:0]              lsq_disp_idx;
+    logic [7:0]              lsq_disp_idx;
 
     logic [13:0]             iq_mem_disp_src1_tag;
     logic [1:0]              iq_mem_disp_src1_rdy;
@@ -1563,7 +1747,7 @@ module RISCV_Core
         for (int m = 0; m < 2; m++) begin
             mpl          = '0;
             mpl.is_store = lsq_disp_is_store[m];
-            mpl.lsq_idx  = lsq_disp_idx[m*3 +: 3];
+            mpl.lsq_idx  = lsq_disp_idx[m*4 +: 4];
             mpl.imm      = iq_mem_disp_imm[m];
             iq_mem_disp_payload[m*IQ_MEM_PW +: IQ_MEM_PW] = mpl;
         end
@@ -1640,14 +1824,16 @@ module RISCV_Core
     ) u_iq_int (
         .clk                (clk),
         .reset              (reset),
-        .flush_all          (full_flush),
+        .flush_hart         (full_flush_h),
         .br_resolve_valid   (br_resolve_valid),
+        .br_resolve_hart    (br_resolve_hart),
         .br_resolve_mispred (br_resolve_mispred),
         .br_resolve_ckpt_id (br_resolve_ckpt_id),
         .fu_avail_cnt       ({3'd0, eff_muldiv_free, 3'd1, 3'd4}),
         .wakeup_valid       (wakeup_valid),
         .wakeup_is_fp       (wakeup_is_fp),
         .wakeup_tag         (wakeup_tag),
+        .disp_hart          (disp_hart_q),
         .disp_valid         (iq_int_disp_valid),
         .disp_ready         (iq_int_disp_ready),
         .disp_rob_idx       (iq_int_disp_rob_idx),
@@ -1680,6 +1866,8 @@ module RISCV_Core
         .iss_bmask          (iq_int_iss_bmask),
         .iss_payload        (iq_int_iss_payload),
         .iq_count           (iq_int_count),
+        .iq_count_h0        (iq_int_count_h0),
+        .iq_count_h1        (iq_int_count_h1),
         .iq_empty           (iq_int_empty),
         .iq_full            (iq_int_full)
     );
@@ -1694,14 +1882,16 @@ module RISCV_Core
     ) u_iq_fp (
         .clk                (clk),
         .reset              (reset),
-        .flush_all          (full_flush),
+        .flush_hart         (full_flush_h),
         .br_resolve_valid   (br_resolve_valid),
+        .br_resolve_hart    (br_resolve_hart),
         .br_resolve_mispred (br_resolve_mispred),
         .br_resolve_ckpt_id (br_resolve_ckpt_id),
         .fu_avail_cnt       ({3'd0, eff_div_free, eff_fma_free, eff_acu_free}),
         .wakeup_valid       (wakeup_valid),
         .wakeup_is_fp       (wakeup_is_fp),
         .wakeup_tag         (wakeup_tag),
+        .disp_hart          (disp_hart_q),
         .disp_valid         (iq_fp_disp_valid),
         .disp_ready         (iq_fp_disp_ready),
         .disp_rob_idx       (iq_fp_disp_rob_idx),
@@ -1734,6 +1924,8 @@ module RISCV_Core
         .iss_bmask          (iq_fp_iss_bmask),
         .iss_payload        (iq_fp_iss_payload),
         .iq_count           (iq_fp_count),
+        .iq_count_h0        (iq_fp_count_h0),
+        .iq_count_h1        (iq_fp_count_h1),
         .iq_empty           (iq_fp_empty),
         .iq_full            (iq_fp_full)
     );
@@ -1748,14 +1940,16 @@ module RISCV_Core
     ) u_iq_mem (
         .clk                (clk),
         .reset              (reset),
-        .flush_all          (full_flush),
+        .flush_hart         (full_flush_h),
         .br_resolve_valid   (br_resolve_valid),
+        .br_resolve_hart    (br_resolve_hart),
         .br_resolve_mispred (br_resolve_mispred),
         .br_resolve_ckpt_id (br_resolve_ckpt_id),
         .fu_avail_cnt       ({9'd0, rr_mem_hold ? 3'd0 : 3'd1}),
         .wakeup_valid       (wakeup_valid),
         .wakeup_is_fp       (wakeup_is_fp),
         .wakeup_tag         (wakeup_tag),
+        .disp_hart          (disp_hart_q),
         .disp_valid         (lsq_disp_valid),
         .disp_ready         (iq_mem_disp_ready),
         .disp_rob_idx       (lsq_disp_rob_idx),
@@ -1788,6 +1982,8 @@ module RISCV_Core
         .iss_bmask          (iq_mem_iss_bmask),
         .iss_payload        (iq_mem_iss_payload),
         .iq_count           (iq_mem_count),
+        .iq_count_h0        (iq_mem_count_h0),
+        .iq_count_h1        (iq_mem_count_h1),
         .iq_empty           (iq_mem_empty),
         .iq_full            (iq_mem_full)
     );
@@ -1842,12 +2038,12 @@ module RISCV_Core
         // Ports 8..9: IQ_MEM base (rs1) & INT store data (rs2)
         prf_int_raddr[8*7 +: 7] = iq_mem_iss_src1_tag;
         prf_int_raddr[9*7 +: 7] = iq_mem_iss_src2_tag;
-        // Port 10: IQ_FP Port 0 rs1_int (shared with ROB-head SFENCE.VMA rs2; pipeline drained on SFENCE)
-        prf_int_raddr[10*7 +: 7] = (rob_head_valid && head_is_sfence)
-                                   ? rob_serial_prs2_q[rob_head_idx]
+        // Port 10: IQ_FP Port 0 rs1_int (shared with ROB-head SFENCE.VMA rs2; ACU gated when SFENCE at head)
+        prf_int_raddr[10*7 +: 7] = (rob_head_valid_h[rob_comm_hart] && head_is_sfence_h[rob_comm_hart])
+                                   ? rob_serial_prs2_q[rob_head_idx_cm]
                                    : iq_fp_iss_src1_tag[6:0];
-        // Port 11: ROB-head serialized CSR/SFENCE.VMA rs1
-        prf_int_raddr[11*7 +: 7] = rob_serial_prs1_q[rob_head_idx];
+        // Port 11: ROB-head serialized CSR/SFENCE.VMA rs1 for rob_comm_hart
+        prf_int_raddr[11*7 +: 7] = rob_serial_prs1_q[rob_head_idx_cm];
 
         // Write Ports 0..3: ALU0..ALU3
         for (int p = 0; p < 4; p++) begin
@@ -1867,14 +2063,14 @@ module RISCV_Core
         prf_int_we[6]             = wb_fp_valid[0] && wb_fp_rd_we[0] && wb_fp_rd_is_int[0];
         prf_int_waddr[6*7 +: 7]   = wb_fp_prd[6:0];
         prf_int_wdata[6*32 +: 32] = wb_fp_data[31:0];
-        // Write Port 7: ROB-head CSR commit
+        // Write Port 7: ROB-head CSR commit (for rob_comm_hart)
         prf_int_we[7]             = head_csr_commit && rob_comm_rd_we[0] && (rob_comm_rd_arch[4:0] != 5'd0);
         prf_int_waddr[7*7 +: 7]   = rob_comm_prd_new[6:0];
-        prf_int_wdata[7*32 +: 32] = csr_rdata_csr;
+        prf_int_wdata[7*32 +: 32] = csr_rdata_csr[rob_comm_hart];
     end
 
     PRF_INT #(
-        .ENTRIES         (80),
+        .ENTRIES         (96),
         .NUM_READ_PORTS  (12),
         .NUM_WRITE_PORTS (8)
     ) u_prf_int (
@@ -1890,38 +2086,38 @@ module RISCV_Core
     wire [31:0] prf_head_rs1_data = prf_int_rdata[11*32 +: 32];
     wire [31:0] prf_head_rs2_data = prf_int_rdata[10*32 +: 32];
 
-    // PRF_FP 6R / 3W
-    logic [6*6-1:0]  prf_fp_raddr;
+    // PRF_FP 6R / 3W (96x64, 7-bit tags)
+    logic [6*7-1:0]  prf_fp_raddr;
     logic [6*64-1:0] prf_fp_rdata;
     logic [2:0]      prf_fp_we;
-    logic [3*6-1:0]  prf_fp_waddr;
+    logic [3*7-1:0]  prf_fp_waddr;
     logic [3*64-1:0] prf_fp_wdata;
 
     always_comb begin
         // Ports 0..2: IQ_FP Port 0 (rs1, rs2, rs3)
-        prf_fp_raddr[0*6 +: 6] = iq_fp_iss_src1_tag[5:0];
-        prf_fp_raddr[1*6 +: 6] = iq_fp_iss_src2_tag[5:0];
-        prf_fp_raddr[2*6 +: 6] = iq_fp_iss_src3_tag[5:0];
+        prf_fp_raddr[0*7 +: 7] = iq_fp_iss_src1_tag[6:0];
+        prf_fp_raddr[1*7 +: 7] = iq_fp_iss_src2_tag[6:0];
+        prf_fp_raddr[2*7 +: 7] = iq_fp_iss_src3_tag[6:0];
         // Ports 3..4: IQ_FP Port 1 (rs1, rs2)
-        prf_fp_raddr[3*6 +: 6] = iq_fp_iss_src1_tag[7 +: 6];
-        prf_fp_raddr[4*6 +: 6] = iq_fp_iss_src2_tag[7 +: 6];
+        prf_fp_raddr[3*7 +: 7] = iq_fp_iss_src1_tag[7 +: 7];
+        prf_fp_raddr[4*7 +: 7] = iq_fp_iss_src2_tag[7 +: 7];
         // Port 5: IQ_MEM FP store data (rs2)
-        prf_fp_raddr[5*6 +: 6] = iq_mem_iss_src2_tag[5:0];
+        prf_fp_raddr[5*7 +: 7] = iq_mem_iss_src2_tag[6:0];
 
         // Write Ports 0..1: FP_ExecCluster FP-to-FP
         for (int c = 0; c < 2; c++) begin
             prf_fp_we[c]             = wb_fp_valid[c] && wb_fp_rd_we[c] && !wb_fp_rd_is_int[c];
-            prf_fp_waddr[c*6 +: 6]   = wb_fp_prd[c*7 +: 6];
+            prf_fp_waddr[c*7 +: 7]   = wb_fp_prd[c*7 +: 7];
             prf_fp_wdata[c*64 +: 64] = wb_fp_data[c*64 +: 64];
         end
         // Write Port 2: LSU FP load
-        prf_fp_we[2]           = lsq_ld_wb_valid && lsq_ld_wb_rd_we && lsq_ld_wb_rd_is_fp;
-        prf_fp_waddr[2*6 +: 6] = lsq_ld_wb_prd[5:0];
+        prf_fp_we[2]             = lsq_ld_wb_valid && lsq_ld_wb_rd_we && lsq_ld_wb_rd_is_fp;
+        prf_fp_waddr[2*7 +: 7]   = lsq_ld_wb_prd[6:0];
         prf_fp_wdata[2*64 +: 64] = lsq_ld_wb_data;
     end
 
     PRF_FP #(
-        .ENTRIES         (64),
+        .ENTRIES         (96),
         .NUM_READ_PORTS  (6),
         .NUM_WRITE_PORTS (3)
     ) u_prf_fp (
@@ -1935,18 +2131,16 @@ module RISCV_Core
     );
 
     // 9-Port CDB Wakeup Broadcast Bus (4 Early ISS-ALU + 1 RV32M + 2 FP + 1 LSU + 1 CSR)
-    // Stage 4.5C-2: Single-cycle ALU ops broadcast speculative wakeup directly from ISS
-    // (`iq_int_iss_prd`, gated on !is_muldiv on Port 2). Woken consumers issue back-to-back
-    // on the next cycle (1-cycle ALU latency), compare tags against `rr_int_prd_q` in RR,
-    // and grab `wb_alu_data` via a registered 1-hot WB->EX bypass mux in EX.
     iq_int_payload_t iss_pl2_c;
     assign iss_pl2_c = iq_int_iss_payload[2*IQ_INT_PW +: IQ_INT_PW];
 
     always_comb begin
         for (int p = 0; p < 4; p++) begin
+            logic p_hart;
+            p_hart                = iq_int_iss_rob_idx[p*6 + 5];
             wakeup_valid[p]       = iq_int_iss_valid[p] && iq_int_iss_rd_we[p] &&
                                     !((p == 2) && iss_pl2_c.is_muldiv) &&
-                                    !full_flush &&
+                                    !full_flush_h[p_hart] &&
                                     (iq_int_iss_prd[p*7 +: 7] != 7'd0);
             wakeup_is_fp[p]       = 1'b0;
             wakeup_tag[p*7 +: 7]  = iq_int_iss_prd[p*7 +: 7];
@@ -2008,17 +2202,20 @@ module RISCV_Core
     logic [3:0] ex_alu_byp_v;
     always_comb begin
         for (int j = 0; j < 4; j++) begin
-            logic j_sqsh;
-            j_sqsh          = br_mispred_fire && ((rr_int_bmask_q[j*4 +: 4] & br_bit) != 4'b0000);
+            logic j_hart, j_sqsh;
+            j_hart          = rr_int_rob_idx_q[j*6 + 5];
+            j_sqsh          = full_flush_h[j_hart] ||
+                              (br_mispred_fire && (br_resolve_hart == j_hart) &&
+                               ((rr_int_bmask_q[j*4 +: 4] & br_bit) != 4'b0000));
             ex_alu_byp_v[j] = rr_int_valid_q[j] && rr_int_rd_we_q[j] &&
                               !((j == 2) && rr_muldiv_launch_q) &&
-                              !j_sqsh && !full_flush &&
+                              !j_sqsh &&
                               (rr_int_prd_q[j*7 +: 7] != 7'd0);
         end
     end
 
     always_ff @(posedge clk) begin
-        if (reset || full_flush) begin
+        if (reset) begin
             rr_int_valid_q     <= 4'b0000;
             rr_br_en_q         <= 1'b0;
             rr_muldiv_launch_q <= 1'b0;
@@ -2122,7 +2319,7 @@ module RISCV_Core
     logic [3:0]  rr_fp_bmask_q     [0:1];
 
     always_ff @(posedge clk) begin
-        if (reset || full_flush) begin
+        if (reset) begin
             rr_fp_valid_q    <= 2'b00;
             rr_fp0_byp_int_q <= 4'b0000;
             rr_fp_bmask_q[0] <= 4'b0000;
@@ -2178,7 +2375,7 @@ module RISCV_Core
     // --- C. RR_MEM[0] (holds when !lsq_agu_ready during D-TLB miss) ---
     logic        rr_mem_valid_q;
     logic        rr_mem_is_store_q;
-    logic [2:0]  rr_mem_lsq_idx_q;
+    logic [3:0]  rr_mem_lsq_idx_q;
     logic [5:0]  rr_mem_rob_idx_q;
     logic [31:0] rr_mem_base_q;
     logic [31:0] rr_mem_imm_q;
@@ -2203,11 +2400,14 @@ module RISCV_Core
     end
 
     logic        lsq_agu_ready;
-    wire         rr_mem_squashed = br_mispred_fire && ((rr_mem_bmask_q & br_bit) != 4'b0000);
-    assign       rr_mem_hold     = rr_mem_valid_q && !lsq_agu_ready && !full_flush && !rr_mem_squashed;
+    wire         rr_mem_hart     = rr_mem_rob_idx_q[5];
+    wire         rr_mem_squashed = full_flush_h[rr_mem_hart] ||
+                                   (br_mispred_fire && (br_resolve_hart == rr_mem_hart) &&
+                                    ((rr_mem_bmask_q & br_bit) != 4'b0000));
+    assign       rr_mem_hold     = rr_mem_valid_q && !lsq_agu_ready && !rr_mem_squashed;
 
     always_ff @(posedge clk) begin
-        if (reset || full_flush) begin
+        if (reset) begin
             rr_mem_valid_q    <= 1'b0;
             rr_mem_bmask_q    <= 4'b0000;
             rr_mem_byp_base_q <= 4'b0000;
@@ -2218,8 +2418,7 @@ module RISCV_Core
             rr_mem_store_data_q <= rr_mem_store_data_eff;
             rr_mem_byp_base_q   <= 4'b0000;
             rr_mem_byp_st_q     <= 4'b0000;
-            // Hold current AGU op while D-TLB / PTW resolves; still clear resolved branch bit
-            if (br_clear_fire) begin
+            if (br_clear_fire && (br_resolve_hart == rr_mem_hart)) begin
                 rr_mem_bmask_q <= rr_mem_bmask_q & ~br_bit;
             end
         end else begin
@@ -2263,8 +2462,9 @@ module RISCV_Core
     INT_ExecCluster u_int_exec (
         .clk                (clk),
         .reset              (reset),
-        .flush_all          (full_flush),
+        .flush_hart         (full_flush_h),
         .br_resolve_valid   (br_resolve_valid),
+        .br_resolve_hart    (br_resolve_hart),
         .br_resolve_mispred (br_resolve_mispred),
         .br_resolve_ckpt_id (br_resolve_ckpt_id),
         .alu_valid          (rr_int_valid_q),
@@ -2309,9 +2509,12 @@ module RISCV_Core
     );
 
     // 1-cycle sideband registering br_type & br_ghr alongside INT_ExecCluster Port 3 EX->WB
-    wire rr_p3_squashed = br_mispred_fire && ((rr_int_bmask_q[3*4 +: 4] & br_bit) != 4'b0000);
+    wire rr_p3_hart     = rr_int_rob_idx_q[3*6 + 5];
+    wire rr_p3_squashed = full_flush_h[rr_p3_hart] ||
+                          (br_mispred_fire && (br_resolve_hart == rr_p3_hart) &&
+                           ((rr_int_bmask_q[3*4 +: 4] & br_bit) != 4'b0000));
     always_ff @(posedge clk) begin
-        if (reset || full_flush) begin
+        if (reset) begin
             wb_br_type_q <= BR_COND;
             wb_br_ghr_q  <= 10'd0;
         end else if (rr_int_valid_q[3] && rr_br_en_q && !rr_p3_squashed) begin
@@ -2328,9 +2531,10 @@ module RISCV_Core
     FP_ExecCluster u_fp_exec (
         .clk                (clk),
         .reset              (reset),
-        .flush_all          (full_flush),
-        .frm_in             (frm_csr),
+        .flush_hart         (full_flush_h),
+        .frm_in_h           ({frm_csr[1], frm_csr[0]}),
         .br_resolve_valid   (br_resolve_valid),
+        .br_resolve_hart    (br_resolve_hart),
         .br_resolve_mispred (br_resolve_mispred),
         .br_resolve_ckpt_id (br_resolve_ckpt_id),
         .p0_valid           (rr_fp_valid_q[0]),
@@ -2373,26 +2577,36 @@ module RISCV_Core
         .wb_fp_rob_idx      (wb_fp_rob_idx)
     );
 
-    // Subtract RR in-flight multi-cycle ops from cluster free counts so IQs never over-issue
+    // Subtract RR in-flight multi-cycle ops from cluster free counts so IQs never over-issue;
+    // gate ACU issue to 0 while either hart has SFENCE.VMA at ROB head (dedicates PRF_INT Port 10)
+    wire any_head_is_sfence = (rob_head_valid_h[0] && head_is_sfence_h[0]) ||
+                              (rob_head_valid_h[1] && head_is_sfence_h[1]);
     always_comb begin
-        logic       rr_p2_sqsh, rr_md_if;
+        logic       rr_p2_hart, rr_p2_sqsh, rr_md_if;
         logic [2:0] rr_acu_c, rr_fma_c, rr_div_c;
-        logic       fp_sqsh, is_f, is_d;
+        logic       fp_hart, fp_sqsh, is_f, is_d;
 
-        rr_p2_sqsh      = br_mispred_fire && ((rr_int_bmask_q[2*4 +: 4] & br_bit) != 4'b0000);
-        rr_md_if        = rr_int_valid_q[2] && rr_muldiv_launch_q && !rr_p2_sqsh && !full_flush;
+        rr_p2_hart      = rr_int_rob_idx_q[2*6 + 5];
+        rr_p2_sqsh      = full_flush_h[rr_p2_hart] ||
+                          (br_mispred_fire && (br_resolve_hart == rr_p2_hart) &&
+                           ((rr_int_bmask_q[2*4 +: 4] & br_bit) != 4'b0000));
+        rr_md_if        = rr_int_valid_q[2] && rr_muldiv_launch_q && !rr_p2_sqsh;
         eff_muldiv_free = (muldiv_free_cnt > {2'b00, rr_md_if})
                           ? (muldiv_free_cnt - {2'b00, rr_md_if}) : 3'd0;
 
         rr_acu_c = 3'd0;
         rr_fma_c = 3'd0;
         rr_div_c = 3'd0;
+        fp_hart  = 1'b0;
         fp_sqsh  = 1'b0;
         is_f     = 1'b0;
         is_d     = 1'b0;
         for (int c = 0; c < 2; c++) begin
-            fp_sqsh = br_mispred_fire && ((rr_fp_bmask_q[c] & br_bit) != 4'b0000);
-            if (rr_fp_valid_q[c] && !fp_sqsh && !full_flush) begin
+            fp_hart = rr_fp_rob_idx_q[c][5];
+            fp_sqsh = full_flush_h[fp_hart] ||
+                      (br_mispred_fire && (br_resolve_hart == fp_hart) &&
+                       ((rr_fp_bmask_q[c] & br_bit) != 4'b0000));
+            if (rr_fp_valid_q[c] && !fp_sqsh) begin
                 is_f = (rr_fp_ctrl_q[c] == FPU_FMUL) || (rr_fp_ctrl_q[c][4:2] == 3'b100);
                 is_d = (rr_fp_ctrl_q[c] == FPU_FDIV) || (rr_fp_ctrl_q[c] == FPU_FSQRT);
                 if (is_f)      rr_fma_c = rr_fma_c + 3'd1;
@@ -2400,15 +2614,17 @@ module RISCV_Core
                 else           rr_acu_c = rr_acu_c + 3'd1;
             end
         end
-        eff_acu_free = (fp_acu_free_cnt > rr_acu_c) ? (fp_acu_free_cnt - rr_acu_c) : 3'd0;
+        eff_acu_free = any_head_is_sfence ? 3'd0 :
+                       ((fp_acu_free_cnt > rr_acu_c) ? (fp_acu_free_cnt - rr_acu_c) : 3'd0);
         eff_fma_free = (fp_fma_free_cnt > rr_fma_c) ? (fp_fma_free_cnt - rr_fma_c) : 3'd0;
         eff_div_free = (fp_div_free_cnt > rr_div_c) ? (fp_div_free_cnt - rr_div_c) : 3'd0;
     end
 
     // =========================================================================
-    // 11. Stage 8/9 (MEM): Split LSQ + u_dtlb + Sv32_PTW + Non-Blocking L1D_Cache_64
+    // 11. Stage 8/9 (MEM): Split 2x6e LSQ + Hart-Tagged u_dtlb/PTW + L1D_Cache_64
     // =========================================================================
     logic        lsq_dtlb_req_valid;
+    logic        lsq_dtlb_req_hart;
     logic        lsq_dtlb_req_is_store;
     logic [31:0] lsq_dtlb_req_va;
 
@@ -2419,12 +2635,12 @@ module RISCV_Core
     logic [19:0] lsq_dcache_req_pa_ppn;
     logic [7:0]  lsq_dcache_req_wstrb;
     logic [63:0] lsq_dcache_req_wdata;
-    logic [2:0]  lsq_dcache_req_lq_idx;
+    logic [3:0]  lsq_dcache_req_lq_idx;
 
     logic        l1d_req_ready;
     logic        l1d_resp_valid;
     logic        l1d_resp_is_store;
-    logic [2:0]  l1d_resp_tag;
+    logic [3:0]  l1d_resp_tag;
     logic [63:0] l1d_resp_data;
     logic        l1d_resp_bus_fault;
     logic        l1d_miss_pulse;
@@ -2438,44 +2654,42 @@ module RISCV_Core
     logic [31:0] lsq_rob_wb_exc_tval;
     logic        lsq_rob_wb_replay;
 
-    logic        lsq_head_mmio_done;
-    logic        lsq_head_mmio_exc_valid;
-    logic [3:0]  lsq_head_mmio_exc_cause;
-    logic [31:0] lsq_head_mmio_exc_tval;
+    logic [1:0]  lsq_head_mmio_done_h;
+    logic [1:0]  lsq_head_mmio_exc_valid_h;
+    logic [7:0]  lsq_head_mmio_exc_cause_h;
+    logic [63:0] lsq_head_mmio_exc_tval_h;
     logic [2:0]  lsq_comm_ld_cnt;
     logic [2:0]  lsq_comm_st_cnt;
-    logic [3:0]  lsq_lq_count;
-    logic [3:0]  lsq_sq_count;
-    logic [3:0]  lsq_sq_comm_pending;
-    logic        lsq_empty;
+    logic [7:0]  lsq_lq_count_h;
+    logic [7:0]  lsq_sq_count_h;
+    logic [7:0]  lsq_sq_comm_pending_h;
+    logic [1:0]  lsq_empty_h;
 
-    // 1-Entry Bridge for Uncacheable MMIO Stores & Strictly-Once MMIO IRQ Gating
-    // (Preserves unmodified formal-verified LSQ.sv)
-    logic        l1d_mmio_st_inflight_q;
-    logic [5:0]  l1d_mmio_st_rob_idx_q;
-    logic        l1d_mmio_ld_inflight_q;
-    logic        mmio_ld_commit_pend_q;
-    logic [5:0]  mmio_ld_rob_idx_q;
+    // Per-Hart 1-Entry Bridge for Uncacheable MMIO Stores & Strictly-Once MMIO IRQ Gating
+    logic [1:0]  l1d_mmio_st_inflight_q;
+    logic [5:0]  l1d_mmio_st_rob_idx_q       [0:1];
+    logic [1:0]  l1d_mmio_ld_inflight_q;
+    logic [1:0]  mmio_ld_commit_pend_q;
+    logic [5:0]  mmio_ld_rob_idx_q           [0:1];
 
-    logic        mmio_st_wb_pend_q;
-    logic [5:0]  mmio_st_wb_rob_idx_q;
-    logic        mmio_st_wb_exc_valid_q;
-    logic [3:0]  mmio_st_wb_exc_cause_q;
-    logic [31:0] mmio_st_wb_exc_tval_q;
-    logic        mmio_st_retired_rob_valid_q;
-    logic [5:0]  mmio_st_retired_rob_idx_q;
-    logic        mmio_st_fault_hold_q;
+    logic [1:0]  mmio_st_wb_pend_q;
+    logic [5:0]  mmio_st_wb_rob_idx_q        [0:1];
+    logic [1:0]  mmio_st_wb_exc_valid_q;
+    logic [3:0]  mmio_st_wb_exc_cause_q      [0:1];
+    logic [31:0] mmio_st_wb_exc_tval_q       [0:1];
+    logic [1:0]  mmio_st_retired_rob_valid_q;
+    logic [5:0]  mmio_st_retired_rob_idx_q   [0:1];
+    logic [1:0]  mmio_st_fault_hold_q;
 
-    // Track active L1D load tags (prevents stale squashed MSHR tag collisions) and
-    // in-flight L1D load-vs-store AGU aliasing replay (covers LSQ lq_issued_q window)
-    logic [7:0]  l1d_ld_outstanding_q;
-    logic [7:0]  l1d_ld_stale_q;
-    logic [5:0]  lq_rob_idx_shadow_q  [0:7];
-    logic [3:0]  lq_bmask_shadow_q    [0:7];
-    logic [1:0]  lq_size_shadow_q     [0:7];
-    logic [28:0] lq_pa_dw_shadow_q    [0:7];
-    logic [7:0]  lq_mask_shadow_q     [0:7];
-    logic [1:0]  sq_size_shadow_q     [0:7];
+    // Track active 4-bit L1D load tags ({hart, lq_slot[2:0]}) & in-flight same-hart aliasing replay
+    logic [15:0] l1d_ld_outstanding_q;
+    logic [15:0] l1d_ld_stale_q;
+    logic [5:0]  lq_rob_idx_shadow_q  [0:15];
+    logic [3:0]  lq_bmask_shadow_q    [0:15];
+    logic [1:0]  lq_size_shadow_q     [0:15];
+    logic [28:0] lq_pa_dw_shadow_q    [0:15];
+    logic [7:0]  lq_mask_shadow_q     [0:15];
+    logic [1:0]  sq_size_shadow_q     [0:15];
     logic [63:0] ld_inflight_replay_q;
 
     wire l1d_ld_tag_blocked    = lsq_dcache_req_valid && !lsq_dcache_req_is_store &&
@@ -2498,24 +2712,30 @@ module RISCV_Core
         endcase
     end
 
-    wire agu_fire_clean = rr_mem_valid_q && lsq_agu_ready && !full_flush && !rr_mem_squashed &&
+    wire ptw_dtlb_pf_cur = ptw_dtlb_page_fault   && (ptw_resp_hart == lsq_dtlb_req_hart);
+    wire ptw_dtlb_af_cur = ptw_dtlb_access_fault && (ptw_resp_hart == lsq_dtlb_req_hart);
+
+    wire agu_fire_clean = rr_mem_valid_q && lsq_agu_ready && !rr_mem_squashed &&
                           lsq_dtlb_req_valid && dtlb_hit && !dtlb_page_fault &&
-                          !ptw_dtlb_page_fault && !ptw_dtlb_access_fault;
+                          !ptw_dtlb_pf_cur && !ptw_dtlb_af_cur;
     wire [28:0] agu_pa_dw_core = {dtlb_pa_ppn, agu_va_core[11:3]};
 
-    wire mmio_st_fire_req = l1d_cpu_req_valid_eff && l1d_req_ready &&
-                            lsq_dcache_req_uncacheable && lsq_dcache_req_is_store;
-    wire mmio_ld_fire_req = l1d_cpu_req_valid_eff && l1d_req_ready &&
-                            lsq_dcache_req_uncacheable && !lsq_dcache_req_is_store;
-    wire mmio_st_done_evt = lsq_head_mmio_done && l1d_mmio_st_inflight_q;
-    wire mmio_st_wb_fire  = mmio_st_wb_pend_q && !lsq_rob_wb_valid;
+    wire       req_mmio_hart  = lsq_dcache_req_lq_idx[3];
+    wire       mmio_st_fire_req = l1d_cpu_req_valid_eff && l1d_req_ready &&
+                                  lsq_dcache_req_uncacheable && lsq_dcache_req_is_store;
+    wire       mmio_ld_fire_req = l1d_cpu_req_valid_eff && l1d_req_ready &&
+                                  lsq_dcache_req_uncacheable && !lsq_dcache_req_is_store;
+    wire [1:0] mmio_st_done_evt = lsq_head_mmio_done_h & l1d_mmio_st_inflight_q;
+    wire       mmio_st_wb_sel_h = mmio_st_wb_pend_q[0] ? 1'b0 : 1'b1;
+    wire       mmio_st_wb_any   = |mmio_st_wb_pend_q;
+    wire       mmio_st_wb_fire  = mmio_st_wb_any && !lsq_rob_wb_valid;
 
     always_ff @(posedge clk) begin
         if (reset) begin
-            l1d_ld_outstanding_q <= 8'b0;
-            l1d_ld_stale_q       <= 8'b0;
+            l1d_ld_outstanding_q <= 16'b0;
+            l1d_ld_stale_q       <= 16'b0;
             ld_inflight_replay_q <= 64'b0;
-            for (int l = 0; l < 8; l++) begin
+            for (int l = 0; l < 16; l++) begin
                 lq_rob_idx_shadow_q[l] <= 6'd0;
                 lq_bmask_shadow_q[l]   <= 4'b0000;
                 lq_size_shadow_q[l]    <= 2'd0;
@@ -2524,9 +2744,9 @@ module RISCV_Core
                 sq_size_shadow_q[l]    <= 2'd0;
             end
         end else begin
-            // 1. Update L1D outstanding / stale load tag bitmaps
-            logic [7:0] next_out;
-            logic [7:0] next_stale;
+            // 1. Update 16-tag L1D outstanding / stale bitmaps (per-hart isolated)
+            logic [15:0] next_out;
+            logic [15:0] next_stale;
             next_out   = l1d_ld_outstanding_q;
             next_stale = l1d_ld_stale_q;
 
@@ -2538,12 +2758,14 @@ module RISCV_Core
                 next_out[lsq_dcache_req_lq_idx] = 1'b1;
             end
 
-            if (full_flush) begin
-                next_stale = next_stale | next_out;
-            end else if (br_mispred_fire) begin
-                for (int l = 0; l < 8; l++) begin
-                    if (next_out[l] && ((lq_bmask_shadow_q[l] & br_bit) != 4'b0000)) begin
-                        next_stale[l] = 1'b1;
+            for (int h = 0; h < 2; h++) begin
+                if (full_flush_h[h]) begin
+                    next_stale[h*8 +: 8] = next_stale[h*8 +: 8] | next_out[h*8 +: 8];
+                end else if (br_mispred_fire && (br_resolve_hart == h[0])) begin
+                    for (int s = 0; s < 8; s++) begin
+                        if (next_out[h*8 + s] && ((lq_bmask_shadow_q[h*8 + s] & br_bit) != 4'b0000)) begin
+                            next_stale[h*8 + s] = 1'b1;
+                        end
                     end
                 end
             end
@@ -2551,21 +2773,25 @@ module RISCV_Core
             l1d_ld_stale_q       <= next_stale;
 
             // 2. Shadow LQ/SQ metadata from DISP & AGU
-            if (!full_flush && !br_mispred_fire) begin
-                if (br_clear_fire) begin
-                    for (int l = 0; l < 8; l++) begin
-                        lq_bmask_shadow_q[l] <= lq_bmask_shadow_q[l] & ~br_bit;
+            if (br_clear_fire) begin
+                for (int s = 0; s < 8; s++) begin
+                    if (!full_flush_h[br_resolve_hart]) begin
+                        lq_bmask_shadow_q[{br_resolve_hart, s[2:0]}] <=
+                            lq_bmask_shadow_q[{br_resolve_hart, s[2:0]}] & ~br_bit;
                     end
                 end
+            end
+
+            if (!full_flush_h[disp_hart_q] && !(br_mispred_fire && (br_resolve_hart == disp_hart_q))) begin
                 for (int m = 0; m < 2; m++) begin
-                    if (lsq_disp_valid[m] && lsq_disp_ready) begin
-                        logic [2:0] midx;
-                        midx = lsq_disp_idx[m*3 +: 3];
+                    if (lsq_disp_valid[m] && lsq_disp_ready_h[disp_hart_q]) begin
+                        logic [3:0] midx;
+                        midx = lsq_disp_idx[m*4 +: 4];
                         if (lsq_disp_is_store[m]) begin
                             sq_size_shadow_q[midx] <= lsq_disp_funct3[m*3 +: 2];
                         end else begin
                             lq_rob_idx_shadow_q[midx] <= lsq_disp_rob_idx[m*6 +: 6];
-                            lq_bmask_shadow_q[midx]   <= br_clear_fire
+                            lq_bmask_shadow_q[midx]   <= (br_clear_fire && (br_resolve_hart == disp_hart_q))
                                                          ? (lsq_disp_bmask[m*4 +: 4] & ~br_bit)
                                                          :  lsq_disp_bmask[m*4 +: 4];
                             lq_size_shadow_q[midx]    <= lsq_disp_funct3[m*3 +: 2];
@@ -2579,32 +2805,36 @@ module RISCV_Core
                 lq_mask_shadow_q[rr_mem_lsq_idx_q]  <= agu_mask8_core;
             end
 
-            // 3. Detect older store AGU aliasing any younger in-flight (or same-cycle issuing) L1D load
-            if (full_flush) begin
-                ld_inflight_replay_q <= 64'b0;
-            end else begin
-                if (disp_fire) begin
-                    for (int k = 0; k < 4; k++) begin
-                        if (disp_valid_q[k]) begin
-                            ld_inflight_replay_q[rob_alloc_rob_idx[k*6 +: 6]] <= 1'b0;
-                        end
+            // 3. Detect older store AGU aliasing any younger same-hart in-flight L1D load
+            for (int h = 0; h < 2; h++) begin
+                if (full_flush_h[h]) begin
+                    ld_inflight_replay_q[h*32 +: 32] <= 32'b0;
+                end
+            end
+            if (disp_fire) begin
+                for (int k = 0; k < 4; k++) begin
+                    if (disp_valid_q[k]) begin
+                        ld_inflight_replay_q[rob_alloc_rob_idx[k*6 +: 6]] <= 1'b0;
                     end
                 end
-                if (agu_fire_clean && rr_mem_is_store_q) begin
-                    logic [5:0] st_age;
-                    st_age = rr_mem_rob_idx_q - rob_head_idx;
-                    for (int l = 0; l < 8; l++) begin
-                        logic       ld_in_flight;
-                        logic [5:0] ld_age;
-                        ld_in_flight = (l1d_ld_outstanding_q[l] && !l1d_ld_stale_q[l]) ||
-                                       (l1d_cpu_req_valid_eff && l1d_req_ready && !lsq_dcache_req_is_store &&
-                                        !lsq_dcache_req_uncacheable && (lsq_dcache_req_lq_idx == l[2:0]));
-                        ld_age = lq_rob_idx_shadow_q[l] - rob_head_idx;
-                        if (ld_in_flight && (st_age < ld_age) &&
-                            (lq_pa_dw_shadow_q[l] == agu_pa_dw_core) &&
-                            ((lq_mask_shadow_q[l] & agu_mask8_core) != 8'h00)) begin
-                            ld_inflight_replay_q[lq_rob_idx_shadow_q[l]] <= 1'b1;
-                        end
+            end
+            if (agu_fire_clean && rr_mem_is_store_q && !full_flush_h[rr_mem_hart]) begin
+                logic [4:0] head_s, st_age;
+                head_s = rob_head_idx_h[rr_mem_hart*6 +: 5];
+                st_age = rr_mem_rob_idx_q[4:0] - head_s;
+                for (int s = 0; s < 8; s++) begin
+                    logic [3:0] ltag;
+                    logic       ld_in_flight;
+                    logic [4:0] ld_age;
+                    ltag = {rr_mem_hart, s[2:0]};
+                    ld_in_flight = (l1d_ld_outstanding_q[ltag] && !l1d_ld_stale_q[ltag]) ||
+                                   (l1d_cpu_req_valid_eff && l1d_req_ready && !lsq_dcache_req_is_store &&
+                                    !lsq_dcache_req_uncacheable && (lsq_dcache_req_lq_idx == ltag));
+                    ld_age = lq_rob_idx_shadow_q[ltag][4:0] - head_s;
+                    if (ld_in_flight && (st_age < ld_age) &&
+                        (lq_pa_dw_shadow_q[ltag] == agu_pa_dw_core) &&
+                        ((lq_mask_shadow_q[ltag] & agu_mask8_core) != 8'h00)) begin
+                        ld_inflight_replay_q[lq_rob_idx_shadow_q[ltag]] <= 1'b1;
                     end
                 end
             end
@@ -2613,94 +2843,96 @@ module RISCV_Core
 
     always_ff @(posedge clk) begin
         if (reset) begin
-            l1d_mmio_st_inflight_q      <= 1'b0;
-            l1d_mmio_st_rob_idx_q       <= 6'd0;
-            l1d_mmio_ld_inflight_q      <= 1'b0;
-            mmio_ld_commit_pend_q       <= 1'b0;
-            mmio_ld_rob_idx_q           <= 6'd0;
-            mmio_st_wb_pend_q           <= 1'b0;
-            mmio_st_wb_rob_idx_q        <= 6'd0;
-            mmio_st_wb_exc_valid_q      <= 1'b0;
-            mmio_st_wb_exc_cause_q      <= 4'd0;
-            mmio_st_wb_exc_tval_q       <= 32'h0;
-            mmio_st_retired_rob_valid_q <= 1'b0;
-            mmio_st_retired_rob_idx_q   <= 6'd0;
-            mmio_st_fault_hold_q        <= 1'b0;
+            l1d_mmio_st_inflight_q      <= 2'b00;
+            l1d_mmio_ld_inflight_q      <= 2'b00;
+            mmio_ld_commit_pend_q       <= 2'b00;
+            mmio_st_wb_pend_q           <= 2'b00;
+            mmio_st_wb_exc_valid_q      <= 2'b00;
+            mmio_st_retired_rob_valid_q <= 2'b00;
+            mmio_st_fault_hold_q        <= 2'b00;
+            for (int h = 0; h < 2; h++) begin
+                l1d_mmio_st_rob_idx_q[h]     <= 6'd0;
+                mmio_ld_rob_idx_q[h]         <= 6'd0;
+                mmio_st_wb_rob_idx_q[h]      <= 6'd0;
+                mmio_st_wb_exc_cause_q[h]    <= 4'd0;
+                mmio_st_wb_exc_tval_q[h]     <= 32'h0;
+                mmio_st_retired_rob_idx_q[h] <= 6'd0;
+            end
         end else begin
-            // Track active uncacheable transactions on L1D_Cache_64
-            if (mmio_st_fire_req) begin
-                l1d_mmio_st_inflight_q <= 1'b1;
-                l1d_mmio_st_rob_idx_q  <= rob_head_idx;
-            end else if (l1d_resp_valid && l1d_resp_is_store && l1d_mmio_st_inflight_q) begin
-                l1d_mmio_st_inflight_q <= 1'b0;
-            end
-
-            if (mmio_ld_fire_req) begin
-                l1d_mmio_ld_inflight_q <= 1'b1;
-                mmio_ld_commit_pend_q  <= 1'b1;
-                mmio_ld_rob_idx_q      <= rob_head_idx;
-            end else if (l1d_resp_valid && !l1d_resp_is_store && l1d_mmio_ld_inflight_q) begin
-                l1d_mmio_ld_inflight_q <= 1'b0;
-            end
-
-            if (full_flush) begin
-                mmio_ld_commit_pend_q       <= 1'b0;
-                mmio_st_wb_pend_q           <= 1'b0;
-                mmio_st_retired_rob_valid_q <= 1'b0;
-                mmio_st_fault_hold_q        <= 1'b0;
-            end else begin
-                if (mmio_ld_commit_pend_q && rob_comm_valid[0] &&
-                    (rob_comm_rob_idx[5:0] == mmio_ld_rob_idx_q)) begin
-                    mmio_ld_commit_pend_q <= 1'b0;
+            for (int h = 0; h < 2; h++) begin
+                if (mmio_st_fire_req && (req_mmio_hart == h[0])) begin
+                    l1d_mmio_st_inflight_q[h] <= 1'b1;
+                    l1d_mmio_st_rob_idx_q[h]  <= rob_head_idx_h[h*6 +: 6];
+                end else if (l1d_resp_valid && l1d_resp_is_store && l1d_mmio_st_inflight_q[h]) begin
+                    l1d_mmio_st_inflight_q[h] <= 1'b0;
                 end
 
-                // Capture MMIO store completion for ROB.wb_lsu_* forwarding
-                if (mmio_st_done_evt) begin
-                    mmio_st_wb_pend_q      <= 1'b1;
-                    mmio_st_wb_rob_idx_q   <= l1d_mmio_st_rob_idx_q;
-                    mmio_st_wb_exc_valid_q <= lsq_head_mmio_exc_valid;
-                    mmio_st_wb_exc_cause_q <= lsq_head_mmio_exc_cause;
-                    mmio_st_wb_exc_tval_q  <= lsq_head_mmio_exc_tval;
-                    if (!lsq_head_mmio_exc_valid) begin
-                        // LSQ already retired clean MMIO store from SQ; exclude from comm_st_cnt
-                        mmio_st_retired_rob_valid_q <= 1'b1;
-                        mmio_st_retired_rob_idx_q   <= l1d_mmio_st_rob_idx_q;
-                    end else begin
-                        // Prevent LSQ from re-issuing faulting MMIO store before ROB traps
-                        mmio_st_fault_hold_q <= 1'b1;
+                if (mmio_ld_fire_req && (req_mmio_hart == h[0])) begin
+                    l1d_mmio_ld_inflight_q[h] <= 1'b1;
+                    mmio_ld_commit_pend_q[h]  <= 1'b1;
+                    mmio_ld_rob_idx_q[h]      <= rob_head_idx_h[h*6 +: 6];
+                end else if (l1d_resp_valid && !l1d_resp_is_store && (l1d_resp_tag[3] == h[0]) && l1d_mmio_ld_inflight_q[h]) begin
+                    l1d_mmio_ld_inflight_q[h] <= 1'b0;
+                end
+
+                if (full_flush_h[h]) begin
+                    mmio_ld_commit_pend_q[h]       <= 1'b0;
+                    mmio_st_wb_pend_q[h]           <= 1'b0;
+                    mmio_st_retired_rob_valid_q[h] <= 1'b0;
+                    mmio_st_fault_hold_q[h]        <= 1'b0;
+                end else begin
+                    if (mmio_ld_commit_pend_q[h] && rob_comm_valid[0] && (rob_comm_hart == h[0]) &&
+                        (rob_comm_rob_idx[5:0] == mmio_ld_rob_idx_q[h])) begin
+                        mmio_ld_commit_pend_q[h] <= 1'b0;
                     end
-                end else if (mmio_st_wb_fire) begin
-                    mmio_st_wb_pend_q <= 1'b0;
-                end
 
-                if (mmio_st_retired_rob_valid_q && rob_comm_valid[0] &&
-                    (rob_comm_rob_idx[5:0] == mmio_st_retired_rob_idx_q)) begin
-                    mmio_st_retired_rob_valid_q <= 1'b0;
+                    if (mmio_st_done_evt[h]) begin
+                        mmio_st_wb_pend_q[h]      <= 1'b1;
+                        mmio_st_wb_rob_idx_q[h]   <= l1d_mmio_st_rob_idx_q[h];
+                        mmio_st_wb_exc_valid_q[h] <= lsq_head_mmio_exc_valid_h[h];
+                        mmio_st_wb_exc_cause_q[h] <= lsq_head_mmio_exc_cause_h[h*4 +: 4];
+                        mmio_st_wb_exc_tval_q[h]  <= lsq_head_mmio_exc_tval_h[h*32 +: 32];
+                        if (!lsq_head_mmio_exc_valid_h[h]) begin
+                            mmio_st_retired_rob_valid_q[h] <= 1'b1;
+                            mmio_st_retired_rob_idx_q[h]   <= l1d_mmio_st_rob_idx_q[h];
+                        end else begin
+                            mmio_st_fault_hold_q[h] <= 1'b1;
+                        end
+                    end else if (mmio_st_wb_fire && (mmio_st_wb_sel_h == h[0])) begin
+                        mmio_st_wb_pend_q[h] <= 1'b0;
+                    end
+
+                    if (mmio_st_retired_rob_valid_q[h] && rob_comm_valid[0] && (rob_comm_hart == h[0]) &&
+                        (rob_comm_rob_idx[5:0] == mmio_st_retired_rob_idx_q[h])) begin
+                        mmio_st_retired_rob_valid_q[h] <= 1'b0;
+                    end
                 end
             end
         end
     end
 
-    // Mux LSQ ROB completion with 1-entry MMIO store completion bridge & in-flight replay flag
-    wire        rob_wb_lsu_valid     = lsq_rob_wb_valid || mmio_st_wb_pend_q;
-    wire [5:0]  rob_wb_lsu_rob_idx   = lsq_rob_wb_valid ? lsq_rob_wb_rob_idx   : mmio_st_wb_rob_idx_q;
-    wire        rob_wb_lsu_exc_valid = lsq_rob_wb_valid ? lsq_rob_wb_exc_valid : mmio_st_wb_exc_valid_q;
-    wire [3:0]  rob_wb_lsu_exc_cause = lsq_rob_wb_valid ? lsq_rob_wb_exc_cause : mmio_st_wb_exc_cause_q;
-    wire [31:0] rob_wb_lsu_exc_tval  = lsq_rob_wb_valid ? lsq_rob_wb_exc_tval  : mmio_st_wb_exc_tval_q;
+    // Mux LSQ ROB completion with per-hart MMIO store completion bridge & in-flight replay flag
+    wire        rob_wb_lsu_valid     = lsq_rob_wb_valid || mmio_st_wb_any;
+    wire [5:0]  rob_wb_lsu_rob_idx   = lsq_rob_wb_valid ? lsq_rob_wb_rob_idx   : mmio_st_wb_rob_idx_q[mmio_st_wb_sel_h];
+    wire        rob_wb_lsu_exc_valid = lsq_rob_wb_valid ? lsq_rob_wb_exc_valid : mmio_st_wb_exc_valid_q[mmio_st_wb_sel_h];
+    wire [3:0]  rob_wb_lsu_exc_cause = lsq_rob_wb_valid ? lsq_rob_wb_exc_cause : mmio_st_wb_exc_cause_q[mmio_st_wb_sel_h];
+    wire [31:0] rob_wb_lsu_exc_tval  = lsq_rob_wb_valid ? lsq_rob_wb_exc_tval  : mmio_st_wb_exc_tval_q[mmio_st_wb_sel_h];
     wire        rob_wb_lsu_replay    = lsq_rob_wb_valid
                                        ? (lsq_rob_wb_replay || ld_inflight_replay_q[lsq_rob_wb_rob_idx])
                                        : 1'b0;
 
     LSQ #(
-        .LQ_DEPTH (8),
-        .SQ_DEPTH (8)
+        .LQ_DEPTH (6),
+        .SQ_DEPTH (6)
     ) u_lsq (
         .clk                    (clk),
         .reset                  (reset),
-        .flush_all              (full_flush),
+        .flush_hart             (full_flush_h),
         .br_resolve_valid       (br_resolve_valid),
+        .br_resolve_hart        (br_resolve_hart),
         .br_resolve_mispred     (br_resolve_mispred),
         .br_resolve_ckpt_id     (br_resolve_ckpt_id),
+        .disp_hart              (disp_hart_q),
         .disp_valid             (lsq_disp_valid),
         .disp_is_store          (lsq_disp_is_store),
         .disp_rob_idx           (lsq_disp_rob_idx),
@@ -2709,7 +2941,7 @@ module RISCV_Core
         .disp_rd_is_fp          (lsq_disp_rd_is_fp),
         .disp_funct3            (lsq_disp_funct3),
         .disp_bmask             (lsq_disp_bmask),
-        .disp_ready             (lsq_disp_ready),
+        .disp_ready             (lsq_disp_ready_h),
         .disp_lsq_idx           (lsq_disp_idx),
         .agu_valid              (rr_mem_valid_q),
         .agu_is_store           (rr_mem_is_store_q),
@@ -2719,12 +2951,13 @@ module RISCV_Core
         .agu_store_data         (rr_mem_store_data_eff),
         .agu_ready              (lsq_agu_ready),
         .dtlb_req_valid         (lsq_dtlb_req_valid),
+        .dtlb_req_hart          (lsq_dtlb_req_hart),
         .dtlb_req_is_store      (lsq_dtlb_req_is_store),
         .dtlb_req_va            (lsq_dtlb_req_va),
         .dtlb_hit               (dtlb_hit),
-        .dtlb_page_fault        (dtlb_page_fault || ptw_dtlb_page_fault),
+        .dtlb_page_fault        (dtlb_page_fault || ptw_dtlb_pf_cur),
         .dtlb_pa_ppn            (dtlb_pa_ppn),
-        .ptw_access_fault       (ptw_dtlb_access_fault),
+        .ptw_access_fault       (ptw_dtlb_af_cur),
         .dcache_req_valid       (lsq_dcache_req_valid),
         .dcache_req_is_store    (lsq_dcache_req_is_store),
         .dcache_req_uncacheable (lsq_dcache_req_uncacheable),
@@ -2751,18 +2984,19 @@ module RISCV_Core
         .rob_wb_exc_cause       (lsq_rob_wb_exc_cause),
         .rob_wb_exc_tval        (lsq_rob_wb_exc_tval),
         .rob_wb_replay          (lsq_rob_wb_replay),
-        .rob_head_valid         (rob_head_valid && !mmio_st_fault_hold_q),
-        .rob_head_idx           (rob_head_idx),
-        .head_mmio_done         (lsq_head_mmio_done),
-        .head_mmio_exc_valid    (lsq_head_mmio_exc_valid),
-        .head_mmio_exc_cause    (lsq_head_mmio_exc_cause),
-        .head_mmio_exc_tval     (lsq_head_mmio_exc_tval),
+        .rob_head_valid_h       (rob_head_valid_h & ~mmio_st_fault_hold_q),
+        .rob_head_idx_h         (rob_head_idx_h),
+        .head_mmio_done_h       (lsq_head_mmio_done_h),
+        .head_mmio_exc_valid_h  (lsq_head_mmio_exc_valid_h),
+        .head_mmio_exc_cause_h  (lsq_head_mmio_exc_cause_h),
+        .head_mmio_exc_tval_h   (lsq_head_mmio_exc_tval_h),
+        .comm_hart              (rob_comm_hart),
         .comm_ld_cnt            (lsq_comm_ld_cnt),
         .comm_st_cnt            (lsq_comm_st_cnt),
-        .lq_count               (lsq_lq_count),
-        .sq_count               (lsq_sq_count),
-        .sq_comm_pending        (lsq_sq_comm_pending),
-        .lsq_empty              (lsq_empty)
+        .lq_count_h             (lsq_lq_count_h),
+        .sq_count_h             (lsq_sq_count_h),
+        .sq_comm_pending_h      (lsq_sq_comm_pending_h),
+        .lsq_empty_h            (lsq_empty_h)
     );
 
     TLB #(
@@ -2772,19 +3006,21 @@ module RISCV_Core
         .clk              (clk),
         .reset            (reset),
         .req_valid        (lsq_dtlb_req_valid),
+        .req_hart         (lsq_dtlb_req_hart),
         .req_is_store     (lsq_dtlb_req_is_store),
         .req_va           (lsq_dtlb_req_va),
-        .satp             (satp_csr),
-        .priv_mode        (priv_mode_csr),
-        .mstatus_sum      (mstatus_sum_csr),
-        .mstatus_mxr      (mstatus_mxr_csr),
-        .mstatus_mprv     (mstatus_mprv_csr),
-        .mstatus_mpp      (mstatus_mpp_csr),
+        .satp             (satp_csr[lsq_dtlb_req_hart]),
+        .priv_mode        (priv_mode_csr[lsq_dtlb_req_hart]),
+        .mstatus_sum      (mstatus_sum_csr[lsq_dtlb_req_hart]),
+        .mstatus_mxr      (mstatus_mxr_csr[lsq_dtlb_req_hart]),
+        .mstatus_mprv     (mstatus_mprv_csr[lsq_dtlb_req_hart]),
+        .mstatus_mpp      (mstatus_mpp_csr[lsq_dtlb_req_hart]),
         .tlb_hit          (dtlb_hit),
         .tlb_miss         (dtlb_miss),
         .pa_ppn           (dtlb_pa_ppn),
         .page_fault       (dtlb_page_fault),
-        .refill_valid     (ptw_dtlb_refill_valid && !head_sfence_commit && !full_flush),
+        .refill_valid     (ptw_dtlb_refill_valid && !(head_sfence_commit && (rob_comm_hart == ptw_resp_hart)) && !full_flush_h[ptw_resp_hart]),
+        .refill_hart      (ptw_resp_hart),
         .refill_vpn       (ptw_refill_vpn),
         .refill_asid      (ptw_refill_asid),
         .refill_ppn       (ptw_refill_ppn),
@@ -2797,34 +3033,58 @@ module RISCV_Core
         .refill_a         (ptw_refill_a),
         .refill_d         (ptw_refill_d),
         .sfence_valid     (head_sfence_commit),
+        .sfence_hart      (rob_comm_hart),
         .sfence_rs1_zero  (head_sfence_rs1_zero),
         .sfence_rs2_zero  (head_sfence_rs2_zero),
         .sfence_vaddr     (head_sfence_vaddr),
         .sfence_asid      (head_sfence_asid)
     );
 
+    // Background I-TLB miss selection for Sv32_PTW (serves pending harts while sibling fetches)
+    wire        ptw_itlb_pend0  = if_itlb_miss_pend_q[0] && !if_ptw_pf_hold_q[0] && !if_ptw_af_hold_q[0] && !if_redirect_h[0];
+    wire        ptw_itlb_pend1  = if_itlb_miss_pend_q[1] && !if_ptw_pf_hold_q[1] && !if_ptw_af_hold_q[1] && !if_redirect_h[1];
+    wire        ptw_itlb_live   = itlb_miss && !if_ptw_pf_hold_q[fetch_hart_q] && !if_ptw_af_hold_q[fetch_hart_q] && !if_redirect_h[fetch_hart_q];
+    wire        ptw_itlb_miss_i = ptw_itlb_pend0 || ptw_itlb_pend1 || ptw_itlb_live;
+    wire        ptw_itlb_hart_i = ptw_itlb_pend0 ? 1'b0 :
+                                  ptw_itlb_pend1 ? 1'b1 : fetch_hart_q;
+    wire [31:0] ptw_itlb_va_i   = ptw_itlb_pend0 ? if_itlb_miss_va_q[0] :
+                                  ptw_itlb_pend1 ? if_itlb_miss_va_q[1] : cur_pc_IF;
+
+    wire [1:0]  ptw_dtlb_abort_h = {
+        full_flush_h[1] || (br_mispred_fire && (br_resolve_hart == 1'b1) && rr_mem_valid_q && (rr_mem_hart == 1'b1) && rr_mem_squashed),
+        full_flush_h[0] || (br_mispred_fire && (br_resolve_hart == 1'b0) && rr_mem_valid_q && (rr_mem_hart == 1'b0) && rr_mem_squashed)
+    };
+    wire [1:0]  ptw_sfence_abort_h = {
+        (head_sfence_commit && (rob_comm_hart == 1'b1)),
+        (head_sfence_commit && (rob_comm_hart == 1'b0))
+    };
+
     Sv32_PTW u_ptw (
         .clk               (clk),
         .reset             (reset),
-        .itlb_miss         (itlb_miss && !if_ptw_pf_hold_q && !if_ptw_af_hold_q),
-        .itlb_va           (pc_IF),
-        .itlb_abort        (full_flush || rob_br_flush_valid),
+        .itlb_miss         (ptw_itlb_miss_i),
+        .itlb_hart         (ptw_itlb_hart_i),
+        .itlb_va           (ptw_itlb_va_i),
+        .itlb_abort        (if_redirect_h),
         .itlb_refill_valid (ptw_itlb_refill_valid),
         .itlb_page_fault   (ptw_itlb_page_fault),
         .itlb_access_fault (ptw_itlb_access_fault),
         .dtlb_miss         (dtlb_miss),
+        .dtlb_hart         (lsq_dtlb_req_hart),
         .dtlb_va           (lsq_dtlb_req_va),
         .dtlb_is_store     (lsq_dtlb_req_is_store),
+        .dtlb_abort        (ptw_dtlb_abort_h),
         .dtlb_refill_valid (ptw_dtlb_refill_valid),
         .dtlb_page_fault   (ptw_dtlb_page_fault),
         .dtlb_access_fault (ptw_dtlb_access_fault),
-        .sfence_abort      (head_sfence_commit || full_flush || (br_mispred_fire && rr_mem_valid_q && rr_mem_squashed)),
-        .satp              (satp_csr),
-        .priv_mode         (priv_mode_csr),
-        .mstatus_sum       (mstatus_sum_csr),
-        .mstatus_mxr       (mstatus_mxr_csr),
-        .mstatus_mprv      (mstatus_mprv_csr),
-        .mstatus_mpp       (mstatus_mpp_csr),
+        .sfence_abort      (ptw_sfence_abort_h),
+        .satp_h            ({satp_csr[1], satp_csr[0]}),
+        .priv_mode_h       ({priv_mode_csr[1], priv_mode_csr[0]}),
+        .mstatus_sum_h     (mstatus_sum_csr),
+        .mstatus_mxr_h     (mstatus_mxr_csr),
+        .mstatus_mprv_h    (mstatus_mprv_csr),
+        .mstatus_mpp_h     ({mstatus_mpp_csr[1], mstatus_mpp_csr[0]}),
+        .resp_hart         (ptw_resp_hart),
         .refill_vpn        (ptw_refill_vpn),
         .refill_asid       (ptw_refill_asid),
         .refill_ppn        (ptw_refill_ppn),
@@ -2837,6 +3097,7 @@ module RISCV_Core
         .refill_a          (ptw_refill_a),
         .refill_d          (ptw_refill_d),
         .ptw_busy          (ptw_busy),
+        .ptw_active_hart   (ptw_active_hart),
         .m_axi_araddr      (ptw_axi.araddr),
         .m_axi_arlen       (ptw_axi.arlen),
         .m_axi_arsize      (ptw_axi.arsize),
@@ -2850,7 +3111,9 @@ module RISCV_Core
         .m_axi_rready      (ptw_axi.rready)
     );
 
-    L1D_Cache_64 l1_dcache_inst (
+    L1D_Cache_64 #(
+        .REQ_TAG_W (4)
+    ) l1_dcache_inst (
         .clk                (clk),
         .reset              (reset),
         .cpu_req_addr       (lsq_dcache_req_addr),
@@ -2975,38 +3238,26 @@ module RISCV_Core
         end
     end
 
-    // --- Head-Serialized Op Evaluation at ROB Head ---
-    wire [31:0] head_instr        = rob_instr_q[rob_head_idx];
-    wire [11:0] head_csr_addr     = head_instr[31:20];
-    wire        head_is_serial_op = rob_is_serial_op_q[rob_head_idx];
-    wire        head_is_csr       = rob_is_csr_q[rob_head_idx];
-    wire        head_csr_we       = rob_csr_we_q[rob_head_idx];
-    wire        head_is_ecall     = rob_is_ecall_q[rob_head_idx];
-    wire        head_is_mret      = rob_is_mret_q[rob_head_idx];
-    wire        head_is_sret      = rob_is_sret_q[rob_head_idx];
-    wire        head_is_wfi       = rob_is_wfi_q[rob_head_idx];
-    wire        head_is_sfence    = rob_is_sfence_q[rob_head_idx];
-    wire        head_is_fence_i   = rob_is_fence_i_q[rob_head_idx];
-    wire        head_is_fence     = rob_is_fence_q[rob_head_idx];
-    wire        head_btb_fp       = rob_btb_false_pos_q[rob_head_idx];
-
-    wire head_priv_illegal =
-        (head_is_mret   && (priv_mode_csr != 2'b11)) ||
-        (head_is_sret   && ((priv_mode_csr == 2'b00) || (priv_mode_csr == 2'b01 && mstatus_tsr_csr))) ||
-        (head_is_sfence && ((priv_mode_csr == 2'b00) || (priv_mode_csr == 2'b01 && mstatus_tvm_csr))) ||
-        (head_is_wfi    && (priv_mode_csr != 2'b11) && mstatus_tw_csr) ||
-        (head_is_csr    && csr_illegal_csr);
-
-    wire head_needs_mem_drain = head_is_mret || head_is_sret || head_is_sfence ||
-                                head_is_fence_i || head_is_fence || head_is_ecall ||
-                                (head_is_csr && head_csr_we && (
-                                    (head_csr_addr == 12'h100) || // sstatus
-                                    (head_csr_addr == 12'h180) || // satp
-                                    (head_csr_addr == 12'h300)    // mstatus
-                                ));
+    // --- Per-Hart Head-Serialized Op Evaluation & True WFI Sleep ---
+    logic [31:0] head_instr_h        [0:1];
+    logic [11:0] head_csr_addr_h     [0:1];
+    logic [1:0]  head_is_serial_op_h;
+    logic [1:0]  head_is_csr_h;
+    logic [1:0]  head_csr_we_h;
+    logic [1:0]  head_is_ecall_h;
+    logic [1:0]  head_is_mret_h;
+    logic [1:0]  head_is_sret_h;
+    logic [1:0]  head_is_wfi_h;
+    logic [1:0]  head_is_fence_i_h;
+    logic [1:0]  head_is_fence_h;
+    logic [1:0]  head_btb_fp_h;
+    logic [1:0]  head_priv_illegal_h;
+    logic [1:0]  head_needs_mem_drain_h;
+    logic [1:0]  head_mem_drained_h;
+    logic [1:0]  head_serial_op_rdy_h;
+    logic [1:0]  head_csr_serialize_h;
 
     // Track any active L1D AXI4 write burst (Victim Buffer dirty writeback or MMIO write)
-    // so FENCE / SFENCE.VMA / FENCE.I guarantee dirty lines have reached L2_Cache.
     logic l1d_axi_wr_inflight_q;
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -3018,64 +3269,111 @@ module RISCV_Core
         end
     end
 
-    wire head_mem_drained    = (lsq_sq_comm_pending == 4'd0) && !l1d_mshr_busy &&
-                               !l1d_axi_wr_inflight_q && !l1d_axi.awvalid;
-    wire head_serial_op_rdy  = !head_needs_mem_drain || head_mem_drained;
-
-    wire head_csr_serialize  = head_is_csr && !csr_illegal_csr && head_csr_we && (
-                               (head_csr_addr == 12'h001) || // fflags
-                               (head_csr_addr == 12'h002) || // frm
-                               (head_csr_addr == 12'h003) || // fcsr
-                               (head_csr_addr == 12'h100) || // sstatus
-                               (head_csr_addr == 12'h180) || // satp
-                               (head_csr_addr == 12'h300)    // mstatus
-    );
-
-    logic        rob_head_serial_done;
-    logic        rob_head_serial_flush;
-    logic        rob_head_serial_exc_valid;
-    logic [3:0]  rob_head_serial_exc_cause;
-    logic [31:0] rob_head_serial_exc_tval;
+    logic [1:0]  rob_head_serial_done_h;
+    logic [1:0]  rob_head_serial_flush_h;
+    logic [1:0]  rob_head_serial_exc_valid_h;
+    logic [7:0]  rob_head_serial_exc_cause_h;
+    logic [63:0] rob_head_serial_exc_tval_h;
+    logic [1:0]  rob_irq_pending_h;
 
     always_comb begin
-        rob_head_serial_done      = 1'b0;
-        rob_head_serial_flush     = 1'b0;
-        rob_head_serial_exc_valid = 1'b0;
-        rob_head_serial_exc_cause = 4'd0;
-        rob_head_serial_exc_tval  = 32'h0;
-
-        if (rob_head_valid && rob_head_is_serial) begin
-            if (head_is_serial_op) begin
-                rob_head_serial_done      = head_serial_op_rdy;
-                rob_head_serial_exc_valid = head_serial_op_rdy && (head_priv_illegal || head_is_ecall);
-                rob_head_serial_exc_cause = head_priv_illegal ? 4'd2 :
-                                            ((priv_mode_csr == 2'b11) ? 4'd11 :
-                                             (priv_mode_csr == 2'b01) ? 4'd9  : 4'd8);
-                rob_head_serial_exc_tval  = head_priv_illegal ? head_instr : 32'h0;
-                rob_head_serial_flush     = head_is_mret || head_is_sret || head_is_sfence ||
-                                            head_is_fence_i || head_is_fence || head_csr_serialize ||
-                                            head_btb_fp;
-            end else if (head_btb_fp) begin
-                // Normal ALU/FP/MEM op that experienced a stale BTB false-positive prediction
-                rob_head_serial_done  = rob_head_ready;
-                rob_head_serial_flush = 1'b1;
-            end
+        for (int h = 0; h < 2; h++) begin
+            logic [5:0] hidx;
+            hidx                   = rob_head_idx_h[h*6 +: 6];
+            head_instr_h[h]        = rob_instr_q[hidx];
+            head_csr_addr_h[h]     = head_instr_h[h][31:20];
+            head_is_serial_op_h[h] = rob_is_serial_op_q[hidx];
+            head_is_csr_h[h]       = rob_is_csr_q[hidx];
+            head_csr_we_h[h]       = rob_csr_we_q[hidx];
+            head_is_ecall_h[h]     = rob_is_ecall_q[hidx];
+            head_is_mret_h[h]      = rob_is_mret_q[hidx];
+            head_is_sret_h[h]      = rob_is_sret_q[hidx];
+            head_is_wfi_h[h]       = rob_is_wfi_q[hidx];
+            head_is_sfence_h[h]    = rob_is_sfence_q[hidx];
+            head_is_fence_i_h[h]   = rob_is_fence_i_q[hidx];
+            head_is_fence_h[h]     = rob_is_fence_q[hidx];
+            head_btb_fp_h[h]       = rob_btb_false_pos_q[hidx];
         end
     end
 
-    // Gate async interrupts while any ROB-head uncacheable MMIO op is in flight or awaiting commit
-    wire rob_irq_pending = irq_pending_csr &&
-                           !l1d_mmio_st_inflight_q && !l1d_mmio_ld_inflight_q &&
-                           !mmio_st_wb_pend_q && !mmio_st_retired_rob_valid_q &&
-                           !mmio_st_fault_hold_q && !mmio_ld_commit_pend_q;
+    always_comb begin
+        for (int h = 0; h < 2; h++) begin
+            head_priv_illegal_h[h] =
+                (head_is_mret_h[h]   && (priv_mode_csr[h] != 2'b11)) ||
+                (head_is_sret_h[h]   && ((priv_mode_csr[h] == 2'b00) || (priv_mode_csr[h] == 2'b01 && mstatus_tsr_csr[h]))) ||
+                (head_is_sfence_h[h] && ((priv_mode_csr[h] == 2'b00) || (priv_mode_csr[h] == 2'b01 && mstatus_tvm_csr[h]))) ||
+                (head_is_wfi_h[h]    && (priv_mode_csr[h] != 2'b11) && mstatus_tw_csr[h]) ||
+                (head_is_csr_h[h]    && csr_illegal_csr[h]);
+
+            head_needs_mem_drain_h[h] = head_is_mret_h[h] || head_is_sret_h[h] || head_is_sfence_h[h] ||
+                                        head_is_fence_i_h[h] || head_is_fence_h[h] || head_is_ecall_h[h] ||
+                                        (head_is_csr_h[h] && head_csr_we_h[h] && (
+                                            (head_csr_addr_h[h] == 12'h100) ||
+                                            (head_csr_addr_h[h] == 12'h180) ||
+                                            (head_csr_addr_h[h] == 12'h300)
+                                        ));
+
+            // FENCE drains both harts' committed stores for RVWMO global visibility; other ops drain own hart
+            head_mem_drained_h[h] = (head_is_fence_h[h] ? (lsq_sq_comm_pending_h == 8'd0)
+                                                        : (lsq_sq_comm_pending_h[h*4 +: 4] == 4'd0)) &&
+                                    !l1d_mshr_busy && !l1d_axi_wr_inflight_q && !l1d_axi.awvalid;
+            head_serial_op_rdy_h[h] = !head_needs_mem_drain_h[h] || head_mem_drained_h[h];
+
+            head_csr_serialize_h[h] = head_is_csr_h[h] && !csr_illegal_csr[h] && head_csr_we_h[h] && (
+                                      (head_csr_addr_h[h] == 12'h001) ||
+                                      (head_csr_addr_h[h] == 12'h002) ||
+                                      (head_csr_addr_h[h] == 12'h003) ||
+                                      (head_csr_addr_h[h] == 12'h100) ||
+                                      (head_csr_addr_h[h] == 12'h180) ||
+                                      (head_csr_addr_h[h] == 12'h300));
+
+            // True per-hart WFI sleep: stalls Hart h at ROB head & yields frontend until |(mip & mie) != 0
+            wfi_sleep_h[h] = rob_head_valid_h[h] && rob_head_is_serial_h[h] &&
+                             head_is_wfi_h[h] && !head_priv_illegal_h[h] && !wfi_wake_csr[h];
+
+            rob_head_serial_done_h[h]             = 1'b0;
+            rob_head_serial_flush_h[h]            = 1'b0;
+            rob_head_serial_exc_valid_h[h]        = 1'b0;
+            rob_head_serial_exc_cause_h[h*4 +: 4] = 4'd0;
+            rob_head_serial_exc_tval_h[h*32 +: 32]= 32'h0;
+
+            if (rob_head_valid_h[h] && rob_head_is_serial_h[h]) begin
+                if (head_is_serial_op_h[h]) begin
+                    rob_head_serial_done_h[h]      = head_serial_op_rdy_h[h] && !wfi_sleep_h[h];
+                    rob_head_serial_exc_valid_h[h] = head_serial_op_rdy_h[h] && !wfi_sleep_h[h] &&
+                                                     (head_priv_illegal_h[h] || head_is_ecall_h[h]);
+                    rob_head_serial_exc_cause_h[h*4 +: 4] = head_priv_illegal_h[h] ? 4'd2 :
+                                                            ((priv_mode_csr[h] == 2'b11) ? 4'd11 :
+                                                             (priv_mode_csr[h] == 2'b01) ? 4'd9  : 4'd8);
+                    rob_head_serial_exc_tval_h[h*32 +: 32] = head_priv_illegal_h[h] ? head_instr_h[h] : 32'h0;
+                    rob_head_serial_flush_h[h]     = head_is_mret_h[h] || head_is_sret_h[h] || head_is_sfence_h[h] ||
+                                                     head_is_fence_i_h[h] || head_is_fence_h[h] || head_is_wfi_h[h] ||
+                                                     head_csr_serialize_h[h] || head_btb_fp_h[h];
+                end else if (head_btb_fp_h[h]) begin
+                    rob_head_serial_done_h[h]  = rob_head_ready_h[h];
+                    rob_head_serial_flush_h[h] = 1'b1;
+                end
+            end
+
+            // Gate async interrupts while MMIO op is in-flight OR while retiring WFI
+            // (WFI retires first with pc_wdata = pc + 4; enabled IRQ triggers on next insn per Priv Spec)
+            rob_irq_pending_h[h] = irq_pending_csr[h] &&
+                                   !(rob_head_valid_h[h] && head_is_wfi_h[h]) &&
+                                   !l1d_mmio_st_inflight_q[h] && !l1d_mmio_ld_inflight_q[h] &&
+                                   !mmio_st_wb_pend_q[h] && !mmio_st_retired_rob_valid_q[h] &&
+                                   !mmio_st_fault_hold_q[h] && !mmio_ld_commit_pend_q[h];
+        end
+    end
 
     ROB #(
-        .DEPTH (64)
+        .DEPTH     (32),
+        .NUM_HARTS (2)
     ) u_rob (
         .clk                   (clk),
         .reset                 (reset),
+        .alloc_hart            (disp_hart_q),
         .alloc_valid           (disp_fire ? disp_valid_q : 4'b0000),
-        .alloc_ready           (rob_alloc_ready),
+        .alloc_ready           (rob_alloc_ready_h),
         .alloc_rob_idx         (rob_alloc_rob_idx),
         .alloc_pc              (rob_alloc_pc_pk),
         .alloc_rd_we           (disp_alloc_rd_q),
@@ -3107,13 +3405,14 @@ module RISCV_Core
         .wb_lsu_exc_cause      (rob_wb_lsu_exc_cause),
         .wb_lsu_exc_tval       (rob_wb_lsu_exc_tval),
         .wb_lsu_replay         (rob_wb_lsu_replay),
-        .head_serial_done      (rob_head_serial_done),
-        .head_serial_flush     (rob_head_serial_flush),
-        .head_serial_exc_valid (rob_head_serial_exc_valid),
-        .head_serial_exc_cause (rob_head_serial_exc_cause),
-        .head_serial_exc_tval  (rob_head_serial_exc_tval),
-        .irq_pending           (rob_irq_pending),
-        .irq_cause             (irq_cause_csr),
+        .head_serial_done      (rob_head_serial_done_h),
+        .head_serial_flush     (rob_head_serial_flush_h),
+        .head_serial_exc_valid (rob_head_serial_exc_valid_h),
+        .head_serial_exc_cause (rob_head_serial_exc_cause_h),
+        .head_serial_exc_tval  (rob_head_serial_exc_tval_h),
+        .irq_pending           (rob_irq_pending_h),
+        .irq_cause             ({irq_cause_csr[1], irq_cause_csr[0]}),
+        .comm_hart             (rob_comm_hart),
         .comm_valid            (rob_comm_valid),
         .comm_count            (rob_comm_count),
         .comm_rob_idx          (rob_comm_rob_idx),
@@ -3126,11 +3425,11 @@ module RISCV_Core
         .comm_is_store         (rob_comm_is_store),
         .comm_is_branch        (rob_comm_is_branch),
         .comm_fflags           (rob_comm_fflags),
-        .rob_head_idx          (rob_head_idx),
-        .rob_head_valid        (rob_head_valid),
-        .rob_head_ready        (rob_head_ready),
-        .rob_head_is_serial    (rob_head_is_serial),
-        .rob_head_pc           (rob_head_pc),
+        .rob_head_idx_h        (rob_head_idx_h),
+        .rob_head_valid_h      (rob_head_valid_h),
+        .rob_head_ready_h      (rob_head_ready_h),
+        .rob_head_is_serial_h  (rob_head_is_serial_h),
+        .rob_head_pc_h         (rob_head_pc_h),
         .trap_flush_valid      (rob_trap_flush_valid),
         .trap_is_irq           (rob_trap_is_irq),
         .trap_pc               (rob_trap_pc),
@@ -3140,42 +3439,46 @@ module RISCV_Core
         .replay_pc             (rob_replay_pc),
         .serial_flush_valid    (rob_serial_flush_valid),
         .br_flush_valid        (rob_br_flush_valid),
+        .br_flush_hart         (rob_br_flush_hart),
         .br_flush_rob_idx      (rob_br_flush_rob_idx),
         .br_flush_target       (rob_br_flush_target),
         .br_flush_ckpt_id      (rob_br_flush_ckpt_id),
-        .rob_count             (rob_count),
-        .rob_empty             (rob_empty),
-        .rob_full              (rob_full)
+        .rob_count_h           (rob_count_h),
+        .rob_empty_h           (rob_empty_h),
+        .rob_full_h            (rob_full_h)
     );
 
-    // Derive commit strobes, global flush, and branch resolution broadcast
-    assign full_flush          = rob_trap_flush_valid || rob_replay_flush_valid || rob_serial_flush_valid;
-    assign head_mret_commit    = rob_comm_valid[0] && head_is_mret    && !head_priv_illegal;
-    assign head_sret_commit    = rob_comm_valid[0] && head_is_sret    && !head_priv_illegal;
-    assign head_sfence_commit  = rob_comm_valid[0] && head_is_sfence  && !head_priv_illegal;
-    assign head_fence_i_commit = rob_comm_valid[0] && head_is_fence_i;
-    assign head_csr_commit     = rob_comm_valid[0] && head_is_csr     && !csr_illegal_csr;
+    // Derive commit strobes, per-hart full flush, and hart-qualified branch resolution broadcast
+    assign full_flush_any      = rob_trap_flush_valid || rob_replay_flush_valid || rob_serial_flush_valid;
+    assign full_flush_h[0]     = full_flush_any && (rob_comm_hart == 1'b0);
+    assign full_flush_h[1]     = full_flush_any && (rob_comm_hart == 1'b1);
+    assign head_mret_commit    = rob_comm_valid[0] && head_is_mret_h[rob_comm_hart]    && !head_priv_illegal_h[rob_comm_hart];
+    assign head_sret_commit    = rob_comm_valid[0] && head_is_sret_h[rob_comm_hart]    && !head_priv_illegal_h[rob_comm_hart];
+    assign head_sfence_commit  = rob_comm_valid[0] && head_is_sfence_h[rob_comm_hart]  && !head_priv_illegal_h[rob_comm_hart];
+    assign head_fence_i_commit = rob_comm_valid[0] && head_is_fence_i_h[rob_comm_hart];
+    assign head_csr_commit     = rob_comm_valid[0] && head_is_csr_h[rob_comm_hart]     && !csr_illegal_csr[rob_comm_hart];
 
-    assign head_sfence_rs1_zero = (head_instr[19:15] == 5'd0);
-    assign head_sfence_rs2_zero = (head_instr[24:20] == 5'd0);
+    assign head_sfence_rs1_zero = (head_instr_h[rob_comm_hart][19:15] == 5'd0);
+    assign head_sfence_rs2_zero = (head_instr_h[rob_comm_hart][24:20] == 5'd0);
     assign head_sfence_vaddr    = prf_head_rs1_data;
     assign head_sfence_asid     = prf_head_rs2_data[8:0];
 
-    assign full_flush_target = rob_trap_flush_valid   ? trap_target_pc_csr :
-                               head_mret_commit       ? mepc_csr           :
-                               head_sret_commit       ? sepc_csr           :
-                               rob_replay_flush_valid ? rob_replay_pc      :
-                                                        (rob_head_pc + 32'd4);
+    assign full_flush_target = rob_trap_flush_valid   ? trap_target_pc_csr[rob_comm_hart] :
+                               head_mret_commit       ? mepc_csr[rob_comm_hart]           :
+                               head_sret_commit       ? sepc_csr[rob_comm_hart]           :
+                               rob_replay_flush_valid ? rob_replay_pc                     :
+                                                        (rob_head_pc_cm + 32'd4);
 
-    // Consistent branch resolution broadcast (br_resolve_mispred == rob_br_flush_valid)
-    assign br_resolve_valid   = !full_flush && wb_br_valid;
+    // Consistent hart-qualified branch resolution broadcast
+    assign br_resolve_hart    = wb_alu_rob_idx[3*6 + 5];
+    assign br_resolve_valid   = !full_flush_h[br_resolve_hart] && wb_br_valid;
     assign br_resolve_mispred = rob_br_flush_valid;
     assign br_resolve_ckpt_id = wb_br_ckpt_id;
     assign br_mispred_fire    = br_resolve_valid && br_resolve_mispred;
     assign br_clear_fire      = br_resolve_valid && !br_resolve_mispred;
     assign br_bit             = 4'b0001 << br_resolve_ckpt_id;
 
-    // LSQ 4-wide load/store commit counts (excluding already-retired clean MMIO store)
+    // LSQ 4-wide load/store commit counts for rob_comm_hart (excluding already-retired clean MMIO store)
     always_comb begin
         logic [3:0] ld_mask, st_mask;
         logic [5:0] cidx;
@@ -3183,7 +3486,7 @@ module RISCV_Core
             cidx       = rob_comm_rob_idx[k*6 +: 6];
             ld_mask[k] = rob_comm_valid[k] && rob_is_load_q[cidx];
             st_mask[k] = rob_comm_valid[k] && rob_comm_is_store[k] &&
-                         !(mmio_st_retired_rob_valid_q && (cidx == mmio_st_retired_rob_idx_q));
+                         !(mmio_st_retired_rob_valid_q[rob_comm_hart] && (cidx == mmio_st_retired_rob_idx_q[rob_comm_hart]));
         end
         lsq_comm_ld_cnt = {2'b00, ld_mask[0]} + {2'b00, ld_mask[1]} +
                           {2'b00, ld_mask[2]} + {2'b00, ld_mask[3]};
@@ -3191,11 +3494,12 @@ module RISCV_Core
                           {2'b00, st_mask[2]} + {2'b00, st_mask[3]};
     end
 
-    // Committed branch history update to BranchPredictor (oldest retiring branch in cycle)
+    // Committed branch history update to BranchPredictor
     always_comb begin
         logic [5:0] bidx;
         bidx            = 6'd0;
         bp_comm_valid   = 1'b0;
+        bp_comm_hart    = rob_comm_hart;
         bp_comm_br_type = BR_COND;
         bp_comm_taken   = 1'b0;
         for (int k = 0; k < 4; k++) begin
@@ -3208,68 +3512,78 @@ module RISCV_Core
         end
     end
 
-    // Architectural CSR File (committed at ROB Head)
-    wire [31:0] head_csr_wdata = rob_csr_use_imm_q[rob_head_idx]
-                                 ? {27'b0, head_instr[19:15]}
-                                 : prf_head_rs1_data;
+    // Dual Architectural CSR Files (Hart 0: HART_ID=0, Hart 1: HART_ID=1)
+    genvar g_csr;
+    generate
+        for (g_csr = 0; g_csr < 2; g_csr++) begin : gen_csr
+            wire [5:0]  h_head_idx = rob_head_idx_h[g_csr*6 +: 6];
+            wire [31:0] h_csr_wdata = rob_csr_use_imm_q[h_head_idx]
+                                      ? {27'b0, head_instr_h[g_csr][19:15]}
+                                      : prf_head_rs1_data;
+            wire        h_is_cm     = (rob_comm_hart == g_csr[0]);
 
-    CSR_File csr_file (
-        .clk              (clk),
-        .reset            (reset),
-        .csr_addr         (head_csr_addr),
-        .csr_req          (rob_head_valid && head_is_csr),
-        .csr_we           (head_csr_we),
-        .csr_cmd          (rob_csr_cmd_q[rob_head_idx]),
-        .csr_wdata        (head_csr_wdata),
-        .csr_commit       (head_csr_commit),
-        .csr_rdata        (csr_rdata_csr),
-        .csr_illegal      (csr_illegal_csr),
-        .trap_valid       (rob_trap_flush_valid),
-        .trap_is_irq      (rob_trap_is_irq),
-        .trap_cause       (rob_trap_cause),
-        .trap_pc          (rob_trap_pc),
-        .trap_tval        (rob_trap_tval),
-        .mret_valid       (head_mret_commit),
-        .sret_valid       (head_sret_commit),
-        .trap_target_pc   (trap_target_pc_csr),
-        .trap_to_smode    (trap_to_smode_csr),
-        .mepc_out         (mepc_csr),
-        .sepc_out         (sepc_csr),
-        .msip_irq         (msip_irq),
-        .mtip_irq         (mtip_irq),
-        .meip_irq         (meip_irq),
-        .seip_irq         (seip_irq),
-        .irq_pending      (irq_pending_csr),
-        .irq_cause        (irq_cause_csr),
-        .irq_to_smode     (irq_to_smode_csr),
-        .fpu_fflags_we    (rob_comm_fflags != 5'b00000),
-        .fpu_fflags_in    (rob_comm_fflags),
-        .frm_out          (frm_csr),
-        .instret_inc      (rob_comm_count),
-        .l1i_miss_inc     (l1i_miss_pulse),
-        .l1d_miss_inc     (l1d_miss_pulse),
-        .mtime_in         (mtime_in),
-        .priv_mode_out    (priv_mode_csr),
-        .satp_out         (satp_csr),
-        .mstatus_sum_out  (mstatus_sum_csr),
-        .mstatus_mxr_out  (mstatus_mxr_csr),
-        .mstatus_tvm_out  (mstatus_tvm_csr),
-        .mstatus_tw_out   (mstatus_tw_csr),
-        .mstatus_tsr_out  (mstatus_tsr_csr),
-        .mstatus_mprv_out (mstatus_mprv_csr),
-        .mstatus_mpp_out  (mstatus_mpp_csr)
+            CSR_File #(
+                .HART_ID (32'(g_csr))
+            ) u_csr_file (
+                .clk              (clk),
+                .reset            (reset),
+                .csr_addr         (head_csr_addr_h[g_csr]),
+                .csr_req          (rob_head_valid_h[g_csr] && head_is_csr_h[g_csr]),
+                .csr_we           (head_csr_we_h[g_csr]),
+                .csr_cmd          (rob_csr_cmd_q[h_head_idx]),
+                .csr_wdata        (h_csr_wdata),
+                .csr_commit       (head_csr_commit && h_is_cm),
+                .csr_rdata        (csr_rdata_csr[g_csr]),
+                .csr_illegal      (csr_illegal_csr[g_csr]),
+                .trap_valid       (rob_trap_flush_valid && h_is_cm),
+                .trap_is_irq      (rob_trap_is_irq),
+                .trap_cause       (rob_trap_cause),
+                .trap_pc          (rob_trap_pc),
+                .trap_tval        (rob_trap_tval),
+                .mret_valid       (head_mret_commit && h_is_cm),
+                .sret_valid       (head_sret_commit && h_is_cm),
+                .trap_target_pc   (trap_target_pc_csr[g_csr]),
+                .trap_to_smode    (trap_to_smode_csr[g_csr]),
+                .mepc_out         (mepc_csr[g_csr]),
+                .sepc_out         (sepc_csr[g_csr]),
+                .msip_irq         (msip_irq[g_csr]),
+                .mtip_irq         (mtip_irq[g_csr]),
+                .meip_irq         (meip_irq[g_csr]),
+                .seip_irq         (seip_irq[g_csr]),
+                .irq_pending      (irq_pending_csr[g_csr]),
+                .irq_cause        (irq_cause_csr[g_csr]),
+                .irq_to_smode     (irq_to_smode_csr[g_csr]),
+                .wfi_wake         (wfi_wake_csr[g_csr]),
+                .fpu_fflags_we    (h_is_cm && (rob_comm_fflags != 5'b00000)),
+                .fpu_fflags_in    (rob_comm_fflags),
+                .frm_out          (frm_csr[g_csr]),
+                .instret_inc      (h_is_cm ? rob_comm_count : 3'd0),
+                .l1i_miss_inc     (l1i_miss_pulse && (fetch_hart_q == g_csr[0])),
+                .l1d_miss_inc     (l1d_miss_pulse && (g_csr == 0)),
+                .mtime_in         (mtime_in),
+                .priv_mode_out    (priv_mode_csr[g_csr]),
+                .satp_out         (satp_csr[g_csr]),
+                .mstatus_sum_out  (mstatus_sum_csr[g_csr]),
+                .mstatus_mxr_out  (mstatus_mxr_csr[g_csr]),
+                .mstatus_tvm_out  (mstatus_tvm_csr[g_csr]),
+                .mstatus_tw_out   (mstatus_tw_csr[g_csr]),
+                .mstatus_tsr_out  (mstatus_tsr_csr[g_csr]),
+                .mstatus_mprv_out (mstatus_mprv_csr[g_csr]),
+                .mstatus_mpp_out  (mstatus_mpp_csr[g_csr])
 `ifdef SIMULATION
-        ,
-        .rvfi_mstatus_out (csr_rvfi_mstatus_out),
-        .rvfi_fflags_out  (csr_rvfi_fflags_out)
+                ,
+                .rvfi_mstatus_out (csr_rvfi_mstatus_out[g_csr]),
+                .rvfi_fflags_out  (csr_rvfi_fflags_out[g_csr])
 `endif
-    );
+            );
+        end
+    endgenerate
 
     // Tie off diagnostic/status outputs intentionally unused in core datapath
     logic _unused_core_signals;
     assign _unused_core_signals = &{1'b0,
         l1i_instr_out_unused, l1d_snoop_ready_unused,
-        bp_pred_btb_hit, fb_deq_pred_br_type, fb_count, fb_empty, fb_full,
+        bp_pred_btb_hit, fb_deq_pred_br_type, fb_full_h, if_any_runnable,
         rn_stall_fl_empty, rn_stall_ckpt_full, rn_int_fl_free_cnt, rn_fp_fl_free_cnt, rn_ckpt_busy_out,
         iq_int_iss_rd_is_fp_unused, iq_int_iss_src1_is_fp_unused, iq_int_iss_src2_is_fp_unused,
         iq_int_iss_src3_tag_unused, iq_int_iss_fu_class_unused, iq_int_count, iq_int_empty, iq_int_full,
@@ -3279,9 +3593,9 @@ module RISCV_Core
         iq_mem_iss_src1_is_fp_unused, iq_mem_iss_src3_tag_unused, iq_mem_iss_fu_class_unused,
         iq_mem_count, iq_mem_empty, iq_mem_full,
         muldiv_free, fp_subcore_free,
-        lsq_ld_wb_rob_idx, lsq_lq_count, lsq_sq_count, lsq_empty,
-        rob_br_flush_rob_idx, rob_br_flush_ckpt_id, rob_count, rob_empty, rob_full,
-        trap_to_smode_csr, irq_to_smode_csr, ptw_busy,
+        lsq_ld_wb_rob_idx, lsq_lq_count_h, lsq_sq_count_h, lsq_empty_h,
+        rob_br_flush_rob_idx, rob_br_flush_ckpt_id, rob_count_h, rob_empty_h, rob_full_h,
+        trap_to_smode_csr, irq_to_smode_csr, ptw_busy, ptw_active_hart,
         RVFI_NRET[0]
     };
 
@@ -3361,7 +3675,7 @@ module RISCV_Core
             end
 
             // Capture AGU virtual address & unshifted store data when LSQ accepts AGU op
-            if (rr_mem_valid_q && lsq_agu_ready && !full_flush && !rr_mem_squashed) begin
+            if (rr_mem_valid_q && lsq_agu_ready && !rr_mem_squashed) begin
                 rvfi_rob_mem_addr_q[rr_mem_rob_idx_q]  <= rr_mem_base_eff + rr_mem_imm_q;
                 rvfi_rob_mem_wdata_q[rr_mem_rob_idx_q] <= rr_mem_store_data_eff;
             end
@@ -3376,19 +3690,20 @@ module RISCV_Core
         end
     end
 
-    // Registered 4-wide RVFI outputs (CSR mstatus/satp live post-commit; fflags prefix-OR or CSR post-commit)
-    logic [63:0] rvfi_order_q;
+    // Registered 4-wide 2-Hart RVFI outputs (CSR mstatus/satp live post-commit for rvfi_hart_q)
+    logic [63:0] rvfi_order_q [0:1];
+    logic        rvfi_hart_q;
     logic        rvfi_lane0_is_csr_q;
     logic [4:0]  rvfi_fflags_prefix_q [0:3];
 
-    assign rvfi_hart_id = 16'd0;
+    assign rvfi_hart_id = {4{3'd0, rvfi_hart_q}};
 
     always_comb begin
         for (int k = 0; k < 4; k++) begin
-            rvfi_csr_mstatus[k*32 +: 32] = csr_rvfi_mstatus_out;
-            rvfi_csr_satp[k*32 +: 32]    = satp_csr;
+            rvfi_csr_mstatus[k*32 +: 32] = csr_rvfi_mstatus_out[rvfi_hart_q];
+            rvfi_csr_satp[k*32 +: 32]    = satp_csr[rvfi_hart_q];
         end
-        rvfi_csr_fflags[0*5 +: 5] = rvfi_lane0_is_csr_q ? csr_rvfi_fflags_out : rvfi_fflags_prefix_q[0];
+        rvfi_csr_fflags[0*5 +: 5] = rvfi_lane0_is_csr_q ? csr_rvfi_fflags_out[rvfi_hart_q] : rvfi_fflags_prefix_q[0];
         rvfi_csr_fflags[1*5 +: 5] = rvfi_fflags_prefix_q[1];
         rvfi_csr_fflags[2*5 +: 5] = rvfi_fflags_prefix_q[2];
         rvfi_csr_fflags[3*5 +: 5] = rvfi_fflags_prefix_q[3];
@@ -3397,8 +3712,10 @@ module RISCV_Core
     always_ff @(posedge clk) begin
         if (reset) begin
             rvfi_valid          <= 4'b0000;
+            rvfi_hart_q         <= 1'b0;
             rvfi_order          <= 256'd0;
-            rvfi_order_q        <= 64'd0;
+            rvfi_order_q[0]     <= 64'd0;
+            rvfi_order_q[1]     <= 64'd0;
             rvfi_insn           <= 128'd0;
             rvfi_trap           <= 4'b0000;
             rvfi_trap_cause     <= 128'd0;
@@ -3417,19 +3734,20 @@ module RISCV_Core
             for (int k = 0; k < 4; k++) rvfi_fflags_prefix_q[k] <= 5'b0;
         end else if (rob_trap_flush_valid) begin
             rvfi_valid            <= 4'b0001;
+            rvfi_hart_q           <= rob_comm_hart;
             rvfi_order            <= 256'd0;
-            rvfi_order[63:0]      <= rvfi_order_q;
-            rvfi_order_q          <= rvfi_order_q + 64'd1;
+            rvfi_order[63:0]      <= rvfi_order_q[rob_comm_hart];
+            rvfi_order_q[rob_comm_hart] <= rvfi_order_q[rob_comm_hart] + 64'd1;
             rvfi_insn             <= 128'd0;
-            rvfi_insn[31:0]       <= rob_instr_q[rob_head_idx];
+            rvfi_insn[31:0]       <= rob_instr_q[rob_head_idx_cm];
             rvfi_trap             <= 4'b0001;
             rvfi_trap_cause       <= 128'd0;
             rvfi_trap_cause[31:0] <= {rob_trap_is_irq, 27'b0, rob_trap_cause};
-            rvfi_mode             <= {4{priv_mode_csr}};
+            rvfi_mode             <= {4{priv_mode_csr[rob_comm_hart]}};
             rvfi_pc_rdata         <= 128'd0;
             rvfi_pc_rdata[31:0]   <= rob_trap_pc;
             rvfi_pc_wdata         <= 128'd0;
-            rvfi_pc_wdata[31:0]   <= trap_target_pc_csr;
+            rvfi_pc_wdata[31:0]   <= trap_target_pc_csr[rob_comm_hart];
             rvfi_rd_addr          <= 20'd0;
             rvfi_rd_wdata         <= 256'd0;
             rvfi_rd_is_fp         <= 4'b0000;
@@ -3439,19 +3757,20 @@ module RISCV_Core
             rvfi_mem_rdata        <= 256'd0;
             rvfi_mem_wdata        <= 256'd0;
             rvfi_lane0_is_csr_q   <= 1'b0;
-            rvfi_fflags_prefix_q[0] <= csr_rvfi_fflags_out;
-            rvfi_fflags_prefix_q[1] <= csr_rvfi_fflags_out;
-            rvfi_fflags_prefix_q[2] <= csr_rvfi_fflags_out;
-            rvfi_fflags_prefix_q[3] <= csr_rvfi_fflags_out;
+            rvfi_fflags_prefix_q[0] <= csr_rvfi_fflags_out[rob_comm_hart];
+            rvfi_fflags_prefix_q[1] <= csr_rvfi_fflags_out[rob_comm_hart];
+            rvfi_fflags_prefix_q[2] <= csr_rvfi_fflags_out[rob_comm_hart];
+            rvfi_fflags_prefix_q[3] <= csr_rvfi_fflags_out[rob_comm_hart];
         end else if (rob_comm_valid != 4'b0000) begin
             logic [4:0] f_run;
-            f_run = csr_rvfi_fflags_out;
+            f_run = csr_rvfi_fflags_out[rob_comm_hart];
 
-            rvfi_valid          <= rob_comm_valid;
-            rvfi_order_q        <= rvfi_order_q + {61'd0, rob_comm_count};
-            rvfi_trap           <= 4'b0000;
-            rvfi_trap_cause     <= 128'd0;
-            rvfi_lane0_is_csr_q <= head_csr_commit;
+            rvfi_valid                  <= rob_comm_valid;
+            rvfi_hart_q                 <= rob_comm_hart;
+            rvfi_order_q[rob_comm_hart] <= rvfi_order_q[rob_comm_hart] + {61'd0, rob_comm_count};
+            rvfi_trap                   <= 4'b0000;
+            rvfi_trap_cause             <= 128'd0;
+            rvfi_lane0_is_csr_q         <= head_csr_commit;
 
             for (int k = 0; k < 4; k++) begin
                 logic [5:0]  cidx;
@@ -3465,13 +3784,13 @@ module RISCV_Core
                     f_run = f_run | rvfi_rob_fflags_q[cidx];
                     rvfi_fflags_prefix_q[k] <= f_run;
 
-                    rvfi_order[k*64 +: 64]   <= rvfi_order_q + {61'd0, k[2:0]};
+                    rvfi_order[k*64 +: 64]   <= rvfi_order_q[rob_comm_hart] + {61'd0, k[2:0]};
                     rvfi_insn[k*32 +: 32]    <= rob_instr_q[cidx];
-                    rvfi_mode[k*2 +: 2]      <= priv_mode_csr;
+                    rvfi_mode[k*2 +: 2]      <= priv_mode_csr[rob_comm_hart];
                     rvfi_pc_rdata[k*32 +: 32]<= rob_comm_pc[k*32 +: 32];
 
-                    if (k == 0 && head_mret_commit)      cpc_w = mepc_csr;
-                    else if (k == 0 && head_sret_commit) cpc_w = sepc_csr;
+                    if (k == 0 && head_mret_commit)      cpc_w = mepc_csr[rob_comm_hart];
+                    else if (k == 0 && head_sret_commit) cpc_w = sepc_csr[rob_comm_hart];
                     else                                 cpc_w = rvfi_rob_pc_wdata_q[cidx];
                     rvfi_pc_wdata[k*32 +: 32] <= cpc_w;
 
@@ -3482,7 +3801,7 @@ module RISCV_Core
                     end else if (rob_comm_rd_we[k] && (crd != 5'd0)) begin
                         rvfi_rd_addr[k*5 +: 5]    <= crd;
                         rvfi_rd_wdata[k*64 +: 64] <= (k == 0 && head_csr_commit)
-                                                     ? {32'h0, csr_rdata_csr}
+                                                     ? {32'h0, csr_rdata_csr[rob_comm_hart]}
                                                      : rvfi_rob_rd_wdata_q[cidx];
                         rvfi_rd_is_fp[k]          <= 1'b0;
                     end else begin
@@ -3514,7 +3833,7 @@ module RISCV_Core
                     rvfi_fflags_prefix_q[k]    <= f_run;
                     rvfi_order[k*64 +: 64]     <= 64'd0;
                     rvfi_insn[k*32 +: 32]      <= 32'h0;
-                    rvfi_mode[k*2 +: 2]        <= priv_mode_csr;
+                    rvfi_mode[k*2 +: 2]        <= priv_mode_csr[rob_comm_hart];
                     rvfi_pc_rdata[k*32 +: 32]  <= 32'h0;
                     rvfi_pc_wdata[k*32 +: 32]  <= 32'h0;
                     rvfi_rd_addr[k*5 +: 5]     <= 5'd0;
