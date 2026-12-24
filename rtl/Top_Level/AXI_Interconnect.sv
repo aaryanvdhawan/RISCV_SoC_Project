@@ -940,6 +940,7 @@ module AXI_Interconnect (
     assign s_timer.arid   = 2'd0;
     assign s_spi.arid     = 2'd0;
 
+    /* verilator lint_off WIDTHEXPAND */
     AXI_Interconnect_core u_core (
         .clk               (clk),
         .reset             (reset),
@@ -1170,6 +1171,7 @@ module AXI_Interconnect (
         .s_mainmem_bvalid  (s_mainmem.bvalid),
         .s_mainmem_bready  (s_mainmem.bready)
     );
+    /* verilator lint_on WIDTHEXPAND */
 
 endmodule
 `endif

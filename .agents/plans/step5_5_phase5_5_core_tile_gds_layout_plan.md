@@ -175,6 +175,7 @@ Once Pass 1 passes all visual, PDN, DRC/LVS, and timing checks:
 - Sync RTL documentation (`sv-doc-gen sync --modified` + `render` `docs/RTL_Documentation.pdf`).
 - Update `.agents/CONTEXT.md` and `docs/ROADMAP.md` with verified `RISCV_Core_Tile` & `RISCV_SoC_Top` Tier-2 PPA, die dimensions, and Fmax (and retire the stale Phase 0 OpenRAM `route_supplies = False` note).
 - Generate high-resolution KLayout GDSII renders of `RISCV_Core_Tile` and `RISCV_SoC_Top` for **GitHub Release 2** notes.
+- **LibreLane Tag Collision Handling (`scripts/run_librelane.py` & `scripts/run_librelane_batch.py`):** Update the LibreLane runners so that re-running a module with an already-existing `--tag` either cleanly overwrites the prior run directory (`--overwrite-tag` / clean replace) or auto-creates a new timestamp-sorted folder (e.g., `runs/<tag>_YYYYMMDD_HHMMSS/`), rather than appending higher step numbers onto an old run directory.
 
 ---
 

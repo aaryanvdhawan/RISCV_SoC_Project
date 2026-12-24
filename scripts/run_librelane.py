@@ -235,16 +235,23 @@ def resolve_rtl_hierarchy(
     seed_files: List[Path],
     project_root: Path,
     excludes: Optional[List[str]] = None,
+    blackbox_modules: Optional[Set[str]] = None,
 ) -> List[Path]:
     """
     Recursively discovers all packages, interfaces, and submodules referenced by seed_files
     under rtl/ and returns a deduplicated, dependency-ordered list (packages first, leaf
     dependencies before parents, top module last).
+    Any module listed in `blackbox_modules` is excluded along with its exclusive subtree
+    (its hardened `final/vh/<Mod>.vh` blackbox header is injected separately).
     """
     unit_to_file, unit_to_kind = index_rtl_units(project_root)
     exclude_patterns = excludes or []
+    bb_mods = set(blackbox_modules or ())
+    bb_files = {unit_to_file[m] for m in bb_mods if m in unit_to_file}
 
     def is_excluded(p: Path) -> bool:
+        if p in bb_files:
+            return True
         return any(pat in str(p) or pat in p.name for pat in exclude_patterns)
 
     # Pre-compile instantiation/reference patterns against known RTL unit names
@@ -288,6 +295,8 @@ def resolve_rtl_hierarchy(
         )
         candidate_names = (set(ident_re.findall(src)) & non_pkg_units) - local_decl
         for uname in sorted(candidate_names):
+            if uname in bb_mods:
+                continue
             # Confirm actual instantiation `uname #(...) inst (` or `uname inst (` or interface port `uname.modport`
             inst_pat = re.compile(
                 rf"\b{re.escape(uname)}\s*(?:#\s*\(|[A-Za-z_]\w*\s*(?:\[[^\]]*\]\s*)?\(|\.\s*[A-Za-z_]\w*\b)"
@@ -444,12 +453,12 @@ def _default_sram_floorplan(
       - sky130_sram_704b_1rw_88x64    : 675.420 x 244.675 um
     """
     if design_name in ("BranchPredictor", "BranchPredictor_PD"):
-        # Phase 4D SRAM-backed BTB: 1x 896B (112x64) macro (~850 x 245 um est.)
+        # Phase 5.5 SMT SRAM-backed BTB + perimeter ring_met5: 1050 x 850 um
         return (
-            [0.0, 0.0, 960.0, 720.0],
+            [0.0, 0.0, 1050.0, 850.0],
             {
                 "sky130_sram_896b_1rw_112x64": {
-                    "gen_btb_sram.u_btb_sram.u_sram_macro": {"location": [40.0, 40.0], "orientation": "N"},
+                    "gen_btb_sram.u_btb_sram.u_sram_macro": {"location": [100.0, 70.0], "orientation": "N"},
                 }
             },
         )
@@ -461,8 +470,8 @@ def _default_sram_floorplan(
                 "sky130_sram_1kbyte_1rw_64x128": {
                     "gen_way[0].u_data_sram_lo.u_sram_macro": {"location": [40.0, 40.0], "orientation": "N"},
                     "gen_way[0].u_data_sram_hi.u_sram_macro": {"location": [670.0, 40.0], "orientation": "N"},
-                    "gen_way[1].u_data_sram_lo.u_sram_macro": {"location": [40.0, 655.0], "orientation": "N"},
-                    "gen_way[1].u_data_sram_hi.u_sram_macro": {"location": [670.0, 655.0], "orientation": "N"},
+                    "gen_way[1].u_data_sram_lo.u_sram_macro": {"location": [40.0, 640.0], "orientation": "N"},
+                    "gen_way[1].u_data_sram_hi.u_sram_macro": {"location": [670.0, 640.0], "orientation": "N"},
                 }
             },
         )
@@ -473,8 +482,8 @@ def _default_sram_floorplan(
                 "sky130_sram_1kbyte_1rw_64x128": {
                     "gen_way[0].u_data_sram.u_sram_macro": {"location": [40.0, 40.0], "orientation": "N"},
                     "gen_way[1].u_data_sram.u_sram_macro": {"location": [670.0, 40.0], "orientation": "N"},
-                    "gen_way[2].u_data_sram.u_sram_macro": {"location": [40.0, 810.0], "orientation": "N"},
-                    "gen_way[3].u_data_sram.u_sram_macro": {"location": [670.0, 810.0], "orientation": "N"},
+                    "gen_way[2].u_data_sram.u_sram_macro": {"location": [40.0, 800.0], "orientation": "N"},
+                    "gen_way[3].u_data_sram.u_sram_macro": {"location": [670.0, 800.0], "orientation": "N"},
                 },
                 "sky130_sram_704b_1rw_88x64": {
                     "u_tag_sram.u_sram_macro": {"location": [290.0, 450.0], "orientation": "N"},
@@ -746,6 +755,249 @@ def resolve_sky130_sram_macros(
     return updated_files, macros_cfg, die_area, all_have_pg_shapes
 
 
+# =============================================================================
+# Phase 5.5 Hierarchical Sky130 PDN, Fixed Die Areas & User-Macro Floorplans
+# =============================================================================
+PHASE55_PDN_DEFAULTS: Dict[str, str] = {
+    # Tier 0: Leaf compute macros (met4_only vertical rails, no met5)
+    "ACU_Core": "met4_only",
+    "FMA_Core": "met4_only",
+    "DIV_SQRT_Core": "met4_only",
+    "RV32M": "met4_only",
+    # Tier 1A: Pure-stdcell core/uncore macros (met4_only vertical rails)
+    "ROB": "met4_only",
+    "PRF_INT": "met4_only",
+    "PRF_FP": "met4_only",
+    "INT_ExecCluster": "met4_only",
+    "Core_Ctrl_MMU": "met4_only",
+    "SoC_Peripherals": "met4_only",
+    # Tier 1B: Nested-macro subsystems (internal met4/met5 mesh + perimeter ring)
+    "BranchPredictor": "ring_met5",
+    "L1I_Cache": "ring_met5",
+    "L1D_Cache_64": "ring_met5",
+    "L2_Cache": "ring_met5",
+    "FP_ExecCluster": "ring_met5",
+    # Tier 2: Tile & full-chip top (outer core ring + custom macro-ring tap PDN)
+    "RISCV_Core_Tile": "top_ring",
+    "RISCV_SoC_Top": "top_ring",
+}
+
+PHASE55_LEAF_MACROS: Set[str] = {"ACU_Core", "FMA_Core", "DIV_SQRT_Core", "RV32M"}
+
+PHASE55_DIE_AREAS: Dict[str, List[float]] = {
+    "ROB": [0.0, 0.0, 1450.0, 1350.0],
+    "BranchPredictor": [0.0, 0.0, 1050.0, 850.0],
+    "Core_Ctrl_MMU": [0.0, 0.0, 1350.0, 750.0],
+    "L1I_Cache": [0.0, 0.0, 1260.0, 1020.0],
+    "L1D_Cache_64": [0.0, 0.0, 1260.0, 1180.0],
+    "L2_Cache": [0.0, 0.0, 2600.0, 2100.0],
+    "INT_ExecCluster": [0.0, 0.0, 1300.0, 700.0],
+    "FP_ExecCluster": [0.0, 0.0, 1560.0, 2540.0],
+    "PRF_INT": [0.0, 0.0, 1600.0, 1650.0],
+    "PRF_FP": [0.0, 0.0, 1200.0, 1950.0],
+    "SoC_Peripherals": [0.0, 0.0, 1800.0, 580.0],
+    "RISCV_Core_Tile": [0.0, 0.0, 5900.0, 6000.0],
+    "RISCV_SoC_Top": [0.0, 0.0, 6100.0, 6900.0],
+}
+
+PHASE55_SYNTH_PARAMETERS: Dict[str, List[str]] = {
+    "L1D_Cache_64": ["REQ_TAG_W=4"],
+}
+
+HIERARCHICAL_FLOORPLANS: Dict[str, Dict[str, Any]] = {
+    "FP_ExecCluster": {
+        "die_area": [0.0, 0.0, 1560.0, 2540.0],
+        "macros": ["FMA_Core", "ACU_Core", "DIV_SQRT_Core"],
+        "instances": {
+            "FMA_Core": {
+                "gen_fma[0].u_fma_core": {"location": [60.0, 60.0], "orientation": "N"},
+                "gen_fma[1].u_fma_core": {"location": [60.0, 1055.0], "orientation": "N"},
+            },
+            "ACU_Core": {
+                "gen_acu[0].u_acu_core": {"location": [1040.0, 60.0], "orientation": "N"},
+                "gen_acu[1].u_acu_core": {"location": [1040.0, 1055.0], "orientation": "N"},
+                "gen_acu[2].u_acu_core": {"location": [550.0, 2015.0], "orientation": "N"},
+            },
+            "DIV_SQRT_Core": {
+                "gen_div[0].u_div_core": {"location": [1060.0, 565.0], "orientation": "N"},
+                "gen_div[1].u_div_core": {"location": [1060.0, 1560.0], "orientation": "N"},
+            },
+        },
+    },
+    "RISCV_Core_Tile": {
+        "die_area": [0.0, 0.0, 5900.0, 6000.0],
+        "macros": [
+            "FP_ExecCluster",
+            "INT_ExecCluster",
+            "ROB",
+            "BranchPredictor",
+            "PRF_INT",
+            "PRF_FP",
+            "L2_Cache",
+            "L1D_Cache_64",
+            "L1I_Cache",
+            "Core_Ctrl_MMU",
+        ],
+        "instances": {
+            "FP_ExecCluster": {
+                "u_riscv_core.u_fp_exec": {"location": [100.0, 100.0], "orientation": "N"},
+            },
+            "INT_ExecCluster": {
+                "u_riscv_core.u_int_exec": {"location": [100.0, 2900.0], "orientation": "N"},
+            },
+            "ROB": {
+                "u_riscv_core.u_rob": {"location": [100.0, 4550.0], "orientation": "N"},
+            },
+            "BranchPredictor": {
+                "u_riscv_core.u_branch_predictor": {"location": [1850.0, 5050.0], "orientation": "N"},
+            },
+            "PRF_INT": {
+                "u_riscv_core.u_prf_int": {"location": [1800.0, 3150.0], "orientation": "N"},
+            },
+            "PRF_FP": {
+                "u_riscv_core.u_prf_fp": {"location": [1820.0, 1000.0], "orientation": "N"},
+            },
+            "L2_Cache": {
+                "u_l2_cache": {"location": [3200.0, 100.0], "orientation": "N"},
+            },
+            "L1D_Cache_64": {
+                "u_riscv_core.l1_dcache_inst": {"location": [4540.0, 2400.0], "orientation": "N"},
+            },
+            "L1I_Cache": {
+                "u_riscv_core.l1_icache_inst": {"location": [4540.0, 3880.0], "orientation": "N"},
+            },
+            "Core_Ctrl_MMU": {
+                "u_riscv_core.u_core_ctrl_mmu": {"location": [4450.0, 5150.0], "orientation": "N"},
+            },
+        },
+    },
+    "RISCV_SoC_Top": {
+        "die_area": [0.0, 0.0, 6100.0, 6900.0],
+        "macros": ["RISCV_Core_Tile", "SoC_Peripherals"],
+        "instances": {
+            "RISCV_Core_Tile": {
+                "u_core_tile": {"location": [100.0, 100.0], "orientation": "N"},
+            },
+            "SoC_Peripherals": {
+                "u_peripherals": {"location": [4200.0, 6220.0], "orientation": "N"},
+            },
+        },
+    },
+}
+
+
+def resolve_user_macros(
+    design_name: str,
+    macro_specs: List[str],
+    project_root: Path,
+    run_dir: Path,
+    default_tag: Optional[str] = None,
+    prefer_prod: bool = False,
+    dry_run: bool = False,
+) -> Tuple[List[Path], Dict[str, Any], List[str], Optional[List[float]]]:
+    """Resolves hardened LibreLane user macros into (vh_headers, MACROS dict, PDN_MACRO_CONNECTIONS, die_area)."""
+    hier_fp = HIERARCHICAL_FLOORPLANS.get(design_name, {})
+    hier_instances = hier_fp.get("instances", {})
+    hier_die = hier_fp.get("die_area")
+
+    vh_headers: List[Path] = []
+    macros_cfg: Dict[str, Any] = {}
+    pdn_conns: List[str] = []
+
+    def _rel(fp: Path) -> str:
+        return Path(os.path.relpath(fp.resolve(), start=run_dir.resolve())).as_posix()
+
+    for spec in macro_specs:
+        if ":" in spec:
+            mname, mtag = spec.split(":", 1)
+        else:
+            mname, mtag = spec, default_tag
+
+        base = project_root / "LibreLane" / mname
+        search_roots = [base / "run", base / "test_run"] if prefer_prod else [base / "test_run", base / "run"]
+        # Always check both; if explicit mtag matches in either, pick that first
+        final_dir: Optional[Path] = None
+        if mtag:
+            for sr in search_roots:
+                cand = sr / "runs" / mtag / "final"
+                if (cand / "lef" / f"{mname}.lef").is_file():
+                    final_dir = cand
+                    break
+        if final_dir is None and not mtag:
+            for sr in search_roots:
+                runs_dir = sr / "runs"
+                if runs_dir.is_dir():
+                    cands = [d / "final" for d in runs_dir.iterdir() if (d / "final" / "lef" / f"{mname}.lef").is_file()]
+                    if cands:
+                        final_dir = max(cands, key=lambda d: d.stat().st_mtime)
+                        break
+
+        if final_dir is None:
+            tag_label = mtag or "p55_p1"
+            subdir = "run" if prefer_prod else "test_run"
+            placeholder = base / subdir / "runs" / tag_label / "final"
+            if not dry_run:
+                raise FileNotFoundError(
+                    f"Hardened LibreLane macro '{mname}' not found under {base}/{{run,test_run}}/runs/"
+                    f"{mtag or '*'}/final/lef/{mname}.lef. Harden '{mname}' first."
+                )
+            print_warning(
+                f"[dry-run] Macro '{mname}' not yet hardened; using planned path "
+                f"{Path(os.path.relpath(placeholder, start=project_root)).as_posix()}"
+            )
+            final_dir = placeholder
+
+        vh_path = final_dir / "vh" / f"{mname}.vh"
+        vh_headers.append(vh_path)
+
+        # Collect per-corner Liberty (.lib) and SPEF files
+        lib_map: Dict[str, List[str]] = {}
+        lib_root = final_dir / "lib"
+        if lib_root.is_dir():
+            for corner_dir in sorted(lib_root.iterdir()):
+                if corner_dir.is_dir():
+                    libs = sorted(corner_dir.glob("*.lib"))
+                    if libs:
+                        lib_map[corner_dir.name] = [_rel(libs[0])]
+        if not lib_map:
+            lib_map = {
+                "nom_tt_025C_1v80": [_rel(final_dir / "lib" / "nom_tt_025C_1v80" / f"{mname}__nom_tt_025C_1v80.lib")],
+                "min_ff_n40C_1v95": [_rel(final_dir / "lib" / "min_ff_n40C_1v95" / f"{mname}__min_ff_n40C_1v95.lib")],
+            }
+
+        spef_map: Dict[str, List[str]] = {}
+        spef_root = final_dir / "spef"
+        if spef_root.is_dir():
+            for corner_dir in sorted(spef_root.iterdir()):
+                if corner_dir.is_dir():
+                    spefs = sorted(corner_dir.glob("*.spef"))
+                    if spefs:
+                        spef_map[f"{corner_dir.name}_*"] = [_rel(spefs[0])]
+
+        entry: Dict[str, Any] = {
+            "gds": [_rel(final_dir / "gds" / f"{mname}.gds")],
+            "lef": [_rel(final_dir / "lef" / f"{mname}.lef")],
+            "nl": [_rel(final_dir / "nl" / f"{mname}.nl.v")],
+            "pnl": [_rel(final_dir / "pnl" / f"{mname}.pnl.v")],
+            "lib": lib_map,
+        }
+        if spef_map:
+            entry["spef"] = spef_map
+
+        inst_map = hier_instances.get(mname)
+        if inst_map:
+            entry["instances"] = inst_map
+            for inst_name in inst_map.keys():
+                esc = re.escape(inst_name)
+                pdn_conns.append(f"^{esc}$ VPWR VGND VPWR VGND")
+        else:
+            pdn_conns.append(f".* VPWR VGND VPWR VGND")
+
+        macros_cfg[mname] = entry
+
+    return vh_headers, macros_cfg, pdn_conns, hier_die
+
+
 def _detect_system_resources() -> Tuple[int, float]:
     """Returns (cpu_count, total_ram_gb) for thread/memory-aware LibreLane configuration."""
     n_cpus = os.cpu_count() or 8
@@ -789,6 +1041,11 @@ def generate_config_yaml(
     macros: Optional[Dict[str, Any]] = None,
     die_area: Optional[List[float]] = None,
     pdn_connect_macros: Optional[bool] = None,
+    pdn_macro_connections: Optional[List[str]] = None,
+    pdn_mode: Optional[str] = None,
+    pdn_cfg: Optional[Path] = None,
+    verilog_defines: Optional[List[str]] = None,
+    synth_parameters: Optional[List[str]] = None,
     sdc_file: Optional[Path] = None,
     pin_order_cfg: Optional[Path] = None,
     run_dir: Optional[Path] = None,
@@ -861,10 +1118,25 @@ def generate_config_yaml(
         config["KLAYOUT_XOR_THREADS"] = t_cap
         config["STA_THREADS"] = 2
         config["DRT_OPT_ITERS"] = 20
+    elif tier == "pass1":
+        # Phase 5.5 Pass 1: fast 2-corner full RTL-to-GDSII (validates floorplan, PDN/PSM, DRC, LVS, timing)
+        drc_cap = min(8, n_cpus)
+        config["STA_CORNERS"] = ["nom_tt_025C_1v80", "min_ff_n40C_1v95"]
+        config["RSZ_CORNERS"] = ["nom_tt_025C_1v80"]
+        config["PL_RESIZER_SETUP_REPAIR_TNS_PCT"] = 50
+        config["GRT_RESIZER_SETUP_REPAIR_TNS_PCT"] = 50
+        config["PL_RESIZER_HOLD_SLACK_MARGIN"] = 0.20
+        config["GRT_RESIZER_HOLD_SLACK_MARGIN"] = 0.20
+        config["DRT_THREADS"] = n_cpus
+        config["KLAYOUT_DRC_THREADS"] = drc_cap
+        config["KLAYOUT_XOR_THREADS"] = drc_cap
+        config["STA_THREADS"] = max(2, min(n_cpus // 2, int(ram_gb // 5)))
+        config["DRT_OPT_ITERS"] = 24
     elif tier == "tier2":
         # Plugged-in 80W Full-Bore preset: all 9 PDK corners across all stages,
         # full 16-core DRT/KLayout utilization, RAM-safe parallel multi-corner STA
         ram_safe_sta = max(2, min(n_cpus, int(ram_gb // 5)))
+        drc_cap = min(8, n_cpus) if design_name in ("RISCV_Core_Tile", "RISCV_SoC_Top") else n_cpus
         config["PL_RESIZER_SETUP_REPAIR_TNS_PCT"] = 100
         config["GRT_RESIZER_SETUP_REPAIR_TNS_PCT"] = 100
         config["PL_RESIZER_HOLD_SLACK_MARGIN"] = 0.25
@@ -874,8 +1146,8 @@ def generate_config_yaml(
         config["GRT_ANTENNA_REPAIR_MARGIN"] = 15
         config["DRT_ANTENNA_REPAIR_MARGIN"] = 15
         config["DRT_THREADS"] = n_cpus
-        config["KLAYOUT_DRC_THREADS"] = n_cpus
-        config["KLAYOUT_XOR_THREADS"] = n_cpus
+        config["KLAYOUT_DRC_THREADS"] = drc_cap
+        config["KLAYOUT_XOR_THREADS"] = drc_cap
         config["STA_THREADS"] = ram_safe_sta
         config["DRT_OPT_ITERS"] = 64
     elif tt_only:
@@ -913,14 +1185,66 @@ def generate_config_yaml(
             pin_rel = str(pin_resolved)
         config["FP_PIN_ORDER_CFG"] = pin_rel
 
+    if verilog_defines:
+        config["VERILOG_DEFINES"] = list(verilog_defines)
+    if synth_parameters:
+        config["SYNTH_PARAMETERS"] = list(synth_parameters)
+
+    # 3-Tier Sky130 Hierarchical PDN rules (Phase 5.5)
+    if pdn_mode == "met4_only":
+        config["FP_PDN_MULTILAYER"] = False
+        config["FP_PDN_CORE_RING"] = False
+        config["RT_MAX_LAYER"] = "met4"
+        config["FP_PDN_VWIDTH"] = 1.6
+        config["FP_PDN_VSPACING"] = 1.7
+        if design_name in PHASE55_LEAF_MACROS:
+            config["FP_PDN_VPITCH"] = 60.0
+        elif design_name in ("PRF_INT", "PRF_FP"):
+            config["FP_PDN_VPITCH"] = 120.0
+        elif design_name == "ROB":
+            config["FP_PDN_VPITCH"] = 100.0
+        else:
+            config["FP_PDN_VPITCH"] = 80.0
+    elif pdn_mode == "ring_met5":
+        config["FP_PDN_MULTILAYER"] = True
+        config["FP_PDN_CORE_RING"] = True
+        config["FP_PDN_CORE_RING_VWIDTH"] = 3.1
+        config["FP_PDN_CORE_RING_HWIDTH"] = 3.1
+        config["FP_PDN_CORE_RING_VSPACING"] = 1.7
+        config["FP_PDN_CORE_RING_HSPACING"] = 1.7
+        config["FP_PDN_CORE_RING_VOFFSET"] = 10.0
+        config["FP_PDN_CORE_RING_HOFFSET"] = 10.0
+        config["RT_MAX_LAYER"] = "met4"
+    elif pdn_mode == "top_ring":
+        config["FP_PDN_MULTILAYER"] = True
+        config["FP_PDN_CORE_RING"] = True
+        config["FP_PDN_CORE_RING_VWIDTH"] = 4.0
+        config["FP_PDN_CORE_RING_HWIDTH"] = 4.0
+        config["FP_PDN_CORE_RING_VSPACING"] = 2.0
+        config["FP_PDN_CORE_RING_HSPACING"] = 2.0
+        config["FP_PDN_CORE_RING_VOFFSET"] = 16.0
+        config["FP_PDN_CORE_RING_HOFFSET"] = 16.0
+
+    if pdn_cfg is not None and pdn_cfg.is_file():
+        pdn_resolved = pdn_cfg.resolve()
+        if run_dir is not None and (project_root is None or pdn_resolved.is_relative_to(project_root.resolve())):
+            pdn_rel = Path(os.path.relpath(pdn_resolved, start=run_dir.resolve())).as_posix()
+        else:
+            pdn_rel = str(pdn_resolved)
+        config["PDN_CFG"] = pdn_rel
+
+    if die_area:
+        config["FP_SIZING"] = "absolute"
+        config["DIE_AREA"] = [float(v) for v in die_area]
+
     if macros:
         config["MACROS"] = macros
-        if die_area:
-            config["FP_SIZING"] = "absolute"
-            config["DIE_AREA"] = [float(v) for v in die_area]
         if pdn_connect_macros is True:
             config["PDN_CONNECT_MACROS_TO_GRID"] = True
-            config["PDN_MACRO_CONNECTIONS"] = [".*u_sram_macro VPWR VGND vccd1 vssd1"]
+            conns = list(pdn_macro_connections or [])
+            if not conns:
+                conns = [".*u_sram_macro VPWR VGND vccd1 vssd1"]
+            config["PDN_MACRO_CONNECTIONS"] = conns
         elif pdn_connect_macros is False:
             config["PDN_CONNECT_MACROS_TO_GRID"] = False
 
@@ -964,6 +1288,12 @@ def run_librelane(
     pin_order_path: Optional[str] = None,
     use_custom_pin_order: bool = True,
     sky130_sram: Optional[bool] = None,
+    user_macros: Optional[List[str]] = None,
+    hierarchical: bool = False,
+    macro_tag: Optional[str] = None,
+    pdn_mode: Optional[str] = "auto",
+    pdn_cfg_path: Optional[str] = None,
+    use_fixed_die: bool = True,
     pdk: str = "sky130A",
     scl: str = "sky130_fd_sc_hd",
     run_dir: Optional[str] = None,
@@ -1019,9 +1349,24 @@ def run_librelane(
     primary_file = seed_files[0]
     design_name = module_name or inferred_module or primary_file.stem
 
+    # Resolve hierarchical user macros (explicit --macro or --hierarchical preset)
+    effective_macro_specs: List[str] = list(user_macros or [])
+    if hierarchical and design_name in HIERARCHICAL_FLOORPLANS:
+        preset_mods = HIERARCHICAL_FLOORPLANS[design_name]["macros"]
+        existing_names = {s.split(":", 1)[0] for s in effective_macro_specs}
+        for pm in preset_mods:
+            if pm not in existing_names:
+                effective_macro_specs.append(pm)
+    blackbox_mod_names: Set[str] = {s.split(":", 1)[0] for s in effective_macro_specs}
+
     # Automatically inherit packages & submodule hierarchy unless disabled or using explicit -F filelist
     if auto_deps and not filelist:
-        resolved_files = resolve_rtl_hierarchy(seed_files, project_root, excludes=excludes)
+        resolved_files = resolve_rtl_hierarchy(
+            seed_files,
+            project_root,
+            excludes=excludes,
+            blackbox_modules=blackbox_mod_names if blackbox_mod_names else None,
+        )
     else:
         resolved_files = seed_files
 
@@ -1088,6 +1433,8 @@ def run_librelane(
     macros_cfg: Dict[str, Any] = {}
     macro_die_area: Optional[List[float]] = None
     pdn_connect_macros: Optional[bool] = None
+    pdn_macro_conns: List[str] = []
+    verilog_defines: List[str] = []
     if use_sky130_sram and has_behav_sram:
         try:
             resolved_files, macros_cfg, macro_die_area, macros_have_pg = resolve_sky130_sram_macros(
@@ -1098,7 +1445,9 @@ def run_librelane(
             )
             if macros_cfg:
                 pdn_connect_macros = macros_have_pg
-                if not macros_have_pg:
+                if macros_have_pg:
+                    pdn_macro_conns.append(".*u_sram_macro VPWR VGND vccd1 vssd1")
+                else:
                     print_warning(
                         "OpenRAM macro LEF has empty vccd1/vssd1 PORT shapes (route_supplies=False); "
                         "setting PDN_CONNECT_MACROS_TO_GRID=false for timing/PnR."
@@ -1106,6 +1455,57 @@ def run_librelane(
         except FileNotFoundError as exc:
             print_error(str(exc))
             return 1
+
+    # 5b-2. Resolve hardened LibreLane user macros (--macro / --hierarchical)
+    if effective_macro_specs:
+        try:
+            vh_headers, user_macros_cfg, user_pdn_conns, hier_die = resolve_user_macros(
+                design_name=design_name,
+                macro_specs=effective_macro_specs,
+                project_root=project_root,
+                run_dir=module_run_dir,
+                default_tag=macro_tag or run_tag,
+                prefer_prod=not bool(is_test),
+                dry_run=dry_run,
+            )
+            # Prepend blackbox .vh headers before parent RTL so read_slang sees macro ports
+            resolved_files = vh_headers + resolved_files
+            macros_cfg.update(user_macros_cfg)
+            pdn_macro_conns.extend(user_pdn_conns)
+            pdn_connect_macros = True
+            if hier_die is not None:
+                macro_die_area = hier_die
+            if "LIBRELANE_BLACKBOX" not in verilog_defines:
+                verilog_defines.append("LIBRELANE_BLACKBOX")
+        except FileNotFoundError as exc:
+            print_error(str(exc))
+            return 1
+
+    # 5b-3. Resolve 3-tier Sky130 PDN mode, custom PDN_CFG, fixed Phase 5.5 die area & SYNTH_PARAMETERS
+    effective_pdn_mode: Optional[str] = None
+    if pdn_mode == "auto":
+        effective_pdn_mode = PHASE55_PDN_DEFAULTS.get(design_name)
+    elif pdn_mode in ("met4_only", "ring_met5", "top_ring"):
+        effective_pdn_mode = pdn_mode
+
+    if macro_die_area is None and use_fixed_die and design_name in PHASE55_DIE_AREAS:
+        macro_die_area = PHASE55_DIE_AREAS[design_name]
+
+    synth_parameters = PHASE55_SYNTH_PARAMETERS.get(design_name)
+
+    resolved_pdn_cfg: Optional[Path] = None
+    if pdn_cfg_path:
+        pc = Path(pdn_cfg_path)
+        if not pc.is_file():
+            pc = project_root / pdn_cfg_path
+        if not pc.is_file():
+            print_error(f"Custom PDN_CFG file not found: {pdn_cfg_path}")
+            return 1
+        resolved_pdn_cfg = pc.resolve()
+    elif effective_pdn_mode == "top_ring":
+        default_pdn = project_root / "LibreLane" / "constraints" / f"{design_name}_pdn.tcl"
+        if default_pdn.is_file():
+            resolved_pdn_cfg = default_pdn.resolve()
 
     # 5c. Resolve custom SDC file (explicit --sdc or auto LibreLane/constraints/<design_name>.sdc)
     resolved_sdc: Optional[Path] = None
@@ -1165,6 +1565,11 @@ def run_librelane(
         macros=macros_cfg if macros_cfg else None,
         die_area=macro_die_area,
         pdn_connect_macros=pdn_connect_macros,
+        pdn_macro_connections=pdn_macro_conns if pdn_macro_conns else None,
+        pdn_mode=effective_pdn_mode,
+        pdn_cfg=resolved_pdn_cfg,
+        verilog_defines=verilog_defines if verilog_defines else None,
+        synth_parameters=synth_parameters,
         sdc_file=resolved_sdc,
         pin_order_cfg=resolved_pin_cfg,
         run_dir=module_run_dir,
@@ -1186,8 +1591,15 @@ def run_librelane(
     print_info("Flow Mode", f"{BOLD}{GREEN if mode in ('synthesis', 'sta', 'mid_pnr') else CYAN}{mode.upper()}{RESET}")
     if tier == "tier1":
         print_info("Workflow Preset", f"{BOLD}{GREEN}TIER 1 (Battery / Fast Estimate — 2 corners, capped threads){RESET}")
+    elif tier == "pass1":
+        print_info("Workflow Preset", f"{BOLD}{CYAN}PASS 1 (Phase 5.5 Fast 2-Corner Full RTL-to-GDSII — TT+FF, DRC/LVS/PSM){RESET}")
     elif tier == "tier2":
         print_info("Workflow Preset", f"{BOLD}{CYAN}TIER 2 (Plugged-In 80W Full Bore — all 9 corners, full optimization){RESET}")
+    if effective_pdn_mode:
+        pdn_extra = f" | PDN_CFG={resolved_pdn_cfg.name}" if resolved_pdn_cfg else ""
+        print_info("Sky130 PDN Tier", f"{BOLD}{CYAN}{effective_pdn_mode}{RESET}{pdn_extra}")
+    if effective_macro_specs:
+        print_info("Hardened Macros", f"{BOLD}{len(effective_macro_specs)}{RESET} ({', '.join(sorted(blackbox_mod_names))})")
     print_info("SystemVerilog Slang", f"{BOLD}{GREEN if effective_slang else DIM}{'ENABLED (USE_SLANG: true)' if effective_slang else 'disabled'}{RESET}")
     print_info("Hierarchy Mode", f"{hierarchy_mode}")
     if synth_strategy or synth_mul_booth or synth_abc_buffering or synth_sizing or pl_timing_driven or post_grt_resizer:
@@ -1585,12 +1997,55 @@ Examples:
         help="Tier 1 (Battery / Best Efficiency): fast mid-PnR estimate, 2 corners (TT+FF), capped threads (DRT/KLayout=6, STA=2), DELAY 4 + Booth.",
     )
     tier_group.add_argument(
+        "--pass1",
+        dest="pass1",
+        action="store_true",
+        help="Phase 5.5 Pass 1: fast 2-corner (TT+FF) full RTL-to-GDSII through DRT, DRC, LVS, and PSM.",
+    )
+    tier_group.add_argument(
         "--tier2",
         "--full-opt",
         "--signoff",
         dest="tier2",
         action="store_true",
         help="Tier 2 (Plugged-In 80W Full Bore): full RTL-to-GDSII, all 9 PDK corners across all stages, ABC buffering/sizing, timing-driven GPL, 100%% TNS post-CTS & post-GRT resizer, full 16-core DRT/KLayout, RAM-safe STA.",
+    )
+    parser.add_argument(
+        "--macro",
+        dest="user_macros",
+        action="append",
+        default=[],
+        help="Hardened LibreLane child macro to blackbox & place, as <ModName> or <ModName>:<run_tag> (repeatable).",
+    )
+    parser.add_argument(
+        "--hierarchical",
+        action="store_true",
+        help="Auto-expand known Phase 5.5 hierarchical macro lists & floorplans (FP_ExecCluster, RISCV_Core_Tile, RISCV_SoC_Top).",
+    )
+    parser.add_argument(
+        "--macro-tag",
+        dest="macro_tag",
+        default=None,
+        help="Default run tag when resolving hardened child macro artifacts under LibreLane/<Mod>/{run,test_run}/runs/<tag>/final/.",
+    )
+    parser.add_argument(
+        "--pdn-mode",
+        dest="pdn_mode",
+        choices=("auto", "met4_only", "ring_met5", "top_ring", "default"),
+        default="auto",
+        help="3-tier Sky130 hierarchical PDN mode (default: auto-select per Phase 5.5 block tier).",
+    )
+    parser.add_argument(
+        "--pdn-cfg",
+        dest="pdn_cfg_path",
+        default=None,
+        help="Explicit custom OpenROAD PDN_CFG Tcl script (default: auto-loads LibreLane/constraints/<DesignName>_pdn.tcl for top_ring).",
+    )
+    parser.add_argument(
+        "--no-fixed-die",
+        dest="no_fixed_die",
+        action="store_true",
+        help="Use relative FP_CORE_UTIL sizing instead of Phase 5.5 fixed DIE_AREA dimensions.",
     )
     parser.add_argument(
         "--perf",
@@ -1765,25 +2220,29 @@ Examples:
         tier = "tier1"
         if mode is None:
             mode = "mid_pnr"
+    elif args.pass1:
+        tier = "pass1"
+        if mode is None:
+            mode = "entire"
     elif args.tier2:
         tier = "tier2"
         if mode is None:
             mode = "entire"
 
-    synth_strategy = args.synth_strategy or ("DELAY 4" if (args.perf_preset or tier in ("tier1", "tier2")) else None)
-    synth_mul_booth = args.synth_mul_booth or args.perf_preset or (tier in ("tier1", "tier2"))
+    synth_strategy = args.synth_strategy or ("DELAY 4" if (args.perf_preset or tier in ("tier1", "pass1", "tier2")) else None)
+    synth_mul_booth = args.synth_mul_booth or args.perf_preset or (tier in ("tier1", "pass1", "tier2"))
     synth_abc_buffering = args.synth_abc_buffering or (tier == "tier2")
     synth_sizing = args.synth_sizing or (tier == "tier2")
-    pl_timing_driven = args.pl_timing_driven or args.perf_preset or (tier == "tier2")
+    pl_timing_driven = args.pl_timing_driven or args.perf_preset or (tier in ("pass1", "tier2"))
     post_cts_resizer: Optional[bool] = None
     post_grt_design_repair: Optional[bool] = None
     if tier == "tier1":
         post_cts_resizer = False
         post_grt_design_repair = False
-    elif tier == "tier2":
+    elif tier in ("pass1", "tier2"):
         post_cts_resizer = True
         post_grt_design_repair = True
-    post_grt_resizer = args.post_grt_resizer or args.perf_preset or (tier == "tier2")
+    post_grt_resizer = args.post_grt_resizer or args.perf_preset or (tier in ("pass1", "tier2"))
 
     ret = run_librelane(
         files=input_files,
@@ -1817,6 +2276,12 @@ Examples:
         pin_order_path=args.pin_order_path,
         use_custom_pin_order=not args.no_pin_order,
         sky130_sram=args.sky130_sram,
+        user_macros=args.user_macros,
+        hierarchical=args.hierarchical,
+        macro_tag=args.macro_tag,
+        pdn_mode=args.pdn_mode,
+        pdn_cfg_path=args.pdn_cfg_path,
+        use_fixed_die=not args.no_fixed_die,
         run_dir=args.run_dir,
         run_tag=args.run_tag,
         dry_run=args.dry_run,

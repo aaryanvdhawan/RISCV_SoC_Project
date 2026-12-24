@@ -97,6 +97,26 @@ PRESETS: Dict[str, List[str]] = {
         "L1D_Cache_64",
         "L2_Cache",
     ],
+    "p55-wave1": [
+        "ACU_Core",
+        "FMA_Core",
+        "DIV_SQRT_Core",
+    ],
+    "p55-wave2": [
+        "ROB",
+        "PRF_INT",
+        "PRF_FP",
+        "INT_ExecCluster",
+        "Core_Ctrl_MMU",
+        "SoC_Peripherals",
+    ],
+    "p55-wave3": [
+        "BranchPredictor",
+        "L1I_Cache",
+        "L1D_Cache_64",
+        "L2_Cache",
+        "FP_ExecCluster",
+    ],
 }
 
 
@@ -290,7 +310,11 @@ def main() -> int:
     )
     ap.add_argument("--prod", "--production", dest="is_prod", action="store_true", help="Production run -> LibreLane/<mod>/run/")
     ap.add_argument("--tier1", "--fast", dest="tier1", action="store_true", help="Tier 1 fast mid-PnR preset (2 corners, capped threads)")
+    ap.add_argument("--pass1", dest="pass1", action="store_true", help="Phase 5.5 Pass 1 fast 2-corner full RTL-to-GDSII preset")
     ap.add_argument("--tier2", "--full-opt", dest="tier2", action="store_true", help="Tier 2 full signoff preset (all 9 corners)")
+    ap.add_argument("--pdn-mode", choices=("auto", "met4_only", "ring_met5", "top_ring", "default"), default="auto", help="3-tier Sky130 PDN mode (default: auto)")
+    ap.add_argument("--hierarchical", action="store_true", help="Enable hierarchical user-macro blackboxing where applicable (e.g. FP_ExecCluster)")
+    ap.add_argument("--macro-tag", dest="macro_tag", default=None, help="Run tag to resolve child macros from (e.g. p55_p1)")
     ap.add_argument("--synth", dest="synth_only", action="store_true", help="Synthesis only")
     ap.add_argument("--sta", dest="sta_mode", action="store_true", help="Synthesis + Pre-PnR STA")
     ap.add_argument("--mid-pnr", dest="mid_pnr_mode", action="store_true", help="Mid-PnR + CTS STA")
@@ -338,7 +362,7 @@ def main() -> int:
         mode = "sta"
     elif args.mid_pnr_mode:
         mode = "mid_pnr"
-    elif args.entire_flow or (args.tier2 and not args.tier1):
+    elif args.entire_flow or args.pass1 or (args.tier2 and not args.tier1):
         mode = "entire"
     elif args.tier1:
         mode = "mid_pnr"
@@ -378,8 +402,16 @@ def main() -> int:
             prep_cmd.extend(["--clock", args.clock_port])
         if args.tier1:
             prep_cmd.append("--tier1")
+        elif args.pass1:
+            prep_cmd.append("--pass1")
         elif args.tier2:
             prep_cmd.append("--tier2")
+        if args.pdn_mode and args.pdn_mode != "default":
+            prep_cmd.extend(["--pdn-mode", args.pdn_mode])
+        if args.hierarchical:
+            prep_cmd.append("--hierarchical")
+        if args.macro_tag:
+            prep_cmd.extend(["--macro-tag", args.macro_tag])
         if mode == "synthesis":
             prep_cmd.append("--synth")
         elif mode == "sta":

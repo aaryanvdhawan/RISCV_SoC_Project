@@ -22,21 +22,62 @@ module RISCV_Core
     input  logic         clk,
     input  logic         reset,
     input  logic         start,
+    input  logic [1:0]   core_id,
 
-    // Per-Hart External Interrupt & Shared Timer Inputs (from CLINT / PLIC)
+    // Per-Hart External Interrupt & Shared Timer Inputs (from SoC_Peripherals / Uncore)
     input  logic [1:0]   msip_irq,  // Per-hart machine software interrupt pending (CLINT)
     input  logic [1:0]   mtip_irq,  // Per-hart machine timer interrupt pending (CLINT)
     input  logic [1:0]   meip_irq,  // Per-hart machine external interrupt pending (PLIC)
     input  logic [1:0]   seip_irq,  // Per-hart supervisor external interrupt pending (PLIC)
     input  logic [63:0]  mtime_in,  // 64-bit shared CLINT mtime for RO time/timeh CSRs
 
-    axi4_if.master       ext_clint_bus,
-    axi4_if.master       ext_plic_bus,
-    axi4_if.master       ext_uart_bus,
-    axi4_if.master       ext_gpio_bus,
-    axi4_if.master       ext_timer_bus,
-    axi4_if.master       ext_spi_bus,
-    axi4_if.master       ext_mainmem_bus
+    // Flat 64-bit Cacheable AXI4 Master Port (PA[31]==1 -> Private L2_Cache)
+    output logic [1:0]   m_mem_axi_arid,
+    output logic [31:0]  m_mem_axi_araddr,
+    output logic [7:0]   m_mem_axi_arlen,
+    output logic         m_mem_axi_arvalid,
+    input  logic         m_mem_axi_arready,
+    input  logic [1:0]   m_mem_axi_rid,
+    input  logic [63:0]  m_mem_axi_rdata,
+    input  logic         m_mem_axi_rlast,
+    input  logic         m_mem_axi_rvalid,
+    output logic         m_mem_axi_rready,
+    input  logic [1:0]   m_mem_axi_rresp,
+    output logic [31:0]  m_mem_axi_awaddr,
+    output logic [7:0]   m_mem_axi_awlen,
+    output logic         m_mem_axi_awvalid,
+    input  logic         m_mem_axi_awready,
+    output logic [63:0]  m_mem_axi_wdata,
+    output logic         m_mem_axi_wlast,
+    output logic         m_mem_axi_wvalid,
+    input  logic         m_mem_axi_wready,
+    output logic [7:0]   m_mem_axi_wstrb,
+    input  logic [1:0]   m_mem_axi_bresp,
+    input  logic         m_mem_axi_bvalid,
+    output logic         m_mem_axi_bready,
+
+    // Flat 32-bit Uncacheable MMIO AXI4 Master Port (PA[31]==0 -> SoC_Peripherals / Uncore)
+    output logic [31:0]  m_mmio_axi_araddr,
+    output logic [7:0]   m_mmio_axi_arlen,
+    output logic         m_mmio_axi_arvalid,
+    input  logic         m_mmio_axi_arready,
+    input  logic [31:0]  m_mmio_axi_rdata,
+    input  logic         m_mmio_axi_rlast,
+    input  logic         m_mmio_axi_rvalid,
+    output logic         m_mmio_axi_rready,
+    input  logic [1:0]   m_mmio_axi_rresp,
+    output logic [31:0]  m_mmio_axi_awaddr,
+    output logic [7:0]   m_mmio_axi_awlen,
+    output logic         m_mmio_axi_awvalid,
+    input  logic         m_mmio_axi_awready,
+    output logic [31:0]  m_mmio_axi_wdata,
+    output logic         m_mmio_axi_wlast,
+    output logic         m_mmio_axi_wvalid,
+    input  logic         m_mmio_axi_wready,
+    output logic [3:0]   m_mmio_axi_wstrb,
+    input  logic [1:0]   m_mmio_axi_bresp,
+    input  logic         m_mmio_axi_bvalid,
+    output logic         m_mmio_axi_bready
 `ifdef SIMULATION
     ,
     // Simulation-only 4-Wide RVFI Commit Port (zero synthesis overhead; lane k at [k*W +: W])
@@ -110,48 +151,11 @@ module RISCV_Core
     localparam int IQ_MEM_PW = $bits(iq_mem_payload_t);
 
     // =========================================================================
-    // 0. Internal AXI4 Buses, BootROM & Interconnect (Preserved Top-Level Fabric)
+    // 0. Internal L1I / L1D AXI4 Buses (routed into Core_Ctrl_MMU u_core_ctrl_mmu)
     // =========================================================================
     axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(32)) l1i_axi();
-    axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(32)) ptw_axi();
     axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(64)) l1d_axi();
-    axi4_if #(.ADDR_WIDTH(32), .DATA_WIDTH(32)) bootrom_axi();
-
-    // Tie off unused write channels & arid of read-only L1I / Sv32_PTW AXI4 masters
-    assign l1i_axi.arid    = 2'd0;
-    assign ptw_axi.arid    = 2'd0;
-    assign ptw_axi.awaddr  = 32'h0;
-    assign ptw_axi.awlen   = 8'd0;
-    assign ptw_axi.awsize  = 3'b010;
-    assign ptw_axi.awburst = 2'b01;
-    assign ptw_axi.awvalid = 1'b0;
-    assign ptw_axi.wdata   = 32'h0;
-    assign ptw_axi.wstrb   = 4'h0;
-    assign ptw_axi.wlast   = 1'b0;
-    assign ptw_axi.wvalid  = 1'b0;
-    assign ptw_axi.bready  = 1'b1;
-
-    AXI_Interconnect bus_matrix_inst (
-        .clk       (clk),
-        .reset     (reset),
-        .m_l1i     (l1i_axi),
-        .m_ptw     (ptw_axi),
-        .m_l1d     (l1d_axi),
-        .s_bootrom (bootrom_axi),
-        .s_clint   (ext_clint_bus),
-        .s_plic    (ext_plic_bus),
-        .s_uart    (ext_uart_bus),
-        .s_gpio    (ext_gpio_bus),
-        .s_timer   (ext_timer_bus),
-        .s_spi     (ext_spi_bus),
-        .s_mainmem (ext_mainmem_bus)
-    );
-
-    BootROM_AXI boot_rom (
-        .clk   (clk),
-        .reset (reset),
-        .bus   (bootrom_axi.slave)
-    );
+    assign l1i_axi.arid = 2'd0;
 
     // =========================================================================
     // 1. Forward-Declared Control, Redirect, CSR & Writeback Wires (2-Way SMT)
@@ -234,10 +238,6 @@ module RISCV_Core
     logic        ptw_dtlb_refill_valid, ptw_dtlb_page_fault, ptw_dtlb_access_fault;
     logic        ptw_resp_hart;
     logic        ptw_active_hart;
-    logic [19:0] ptw_refill_vpn, ptw_refill_ppn;
-    logic [8:0]  ptw_refill_asid;
-    logic        ptw_refill_superpage, ptw_refill_global;
-    logic        ptw_refill_r, ptw_refill_w, ptw_refill_x, ptw_refill_u, ptw_refill_a, ptw_refill_d;
     logic        ptw_busy;
 
     // Branch resolution WB & commit sidebands for BranchPredictor
@@ -527,13 +527,7 @@ module RISCV_Core
         end
     end
 
-    BranchPredictor #(
-        .NUM_HARTS   (2),
-        .BTB_SETS    (64),
-        .GSHARE_ROWS (256),
-        .RAS_DEPTH   (8),
-        .NUM_CKPTS   (4)
-    ) u_branch_predictor (
+    BranchPredictor u_branch_predictor (
         .clk               (clk),
         .reset             (reset),
         .fetch_valid       (if_active_cur && !if_exc_valid),
@@ -576,46 +570,7 @@ module RISCV_Core
         .trap_flush_hart   (rob_comm_hart)
     );
 
-    TLB #(
-        .ENTRIES (16),
-        .IS_ITLB (1'b1)
-    ) u_itlb (
-        .clk              (clk),
-        .reset            (reset),
-        .req_valid        (itlb_req_valid),
-        .req_hart         (fetch_hart_q),
-        .req_is_store     (1'b0),
-        .req_va           (cur_pc_IF),
-        .satp             (satp_csr[fetch_hart_q]),
-        .priv_mode        (priv_mode_csr[fetch_hart_q]),
-        .mstatus_sum      (mstatus_sum_csr[fetch_hart_q]),
-        .mstatus_mxr      (mstatus_mxr_csr[fetch_hart_q]),
-        .mstatus_mprv     (mstatus_mprv_csr[fetch_hart_q]),
-        .mstatus_mpp      (mstatus_mpp_csr[fetch_hart_q]),
-        .tlb_hit          (itlb_hit),
-        .tlb_miss         (itlb_miss),
-        .pa_ppn           (itlb_pa_ppn),
-        .page_fault       (itlb_page_fault),
-        .refill_valid     (ptw_itlb_refill_valid && !(head_sfence_commit && (rob_comm_hart == ptw_resp_hart)) && !full_flush_h[ptw_resp_hart]),
-        .refill_hart      (ptw_resp_hart),
-        .refill_vpn       (ptw_refill_vpn),
-        .refill_asid      (ptw_refill_asid),
-        .refill_ppn       (ptw_refill_ppn),
-        .refill_superpage (ptw_refill_superpage),
-        .refill_global    (ptw_refill_global),
-        .refill_r         (ptw_refill_r),
-        .refill_w         (ptw_refill_w),
-        .refill_x         (ptw_refill_x),
-        .refill_u         (ptw_refill_u),
-        .refill_a         (ptw_refill_a),
-        .refill_d         (ptw_refill_d),
-        .sfence_valid     (head_sfence_commit),
-        .sfence_hart      (rob_comm_hart),
-        .sfence_rs1_zero  (head_sfence_rs1_zero),
-        .sfence_rs2_zero  (head_sfence_rs2_zero),
-        .sfence_vaddr     (head_sfence_vaddr),
-        .sfence_asid      (head_sfence_asid)
-    );
+    // u_itlb is housed inside Core_Ctrl_MMU (u_core_ctrl_mmu)
 
     L1I_Cache l1_icache_inst (
         .clk             (clk),
@@ -2069,11 +2024,7 @@ module RISCV_Core
         prf_int_wdata[7*32 +: 32] = csr_rdata_csr[rob_comm_hart];
     end
 
-    PRF_INT #(
-        .ENTRIES         (96),
-        .NUM_READ_PORTS  (12),
-        .NUM_WRITE_PORTS (8)
-    ) u_prf_int (
+    PRF_INT u_prf_int (
         .clk   (clk),
         .reset (reset),
         .raddr (prf_int_raddr),
@@ -2116,11 +2067,7 @@ module RISCV_Core
         prf_fp_wdata[2*64 +: 64] = lsq_ld_wb_data;
     end
 
-    PRF_FP #(
-        .ENTRIES         (96),
-        .NUM_READ_PORTS  (6),
-        .NUM_WRITE_PORTS (3)
-    ) u_prf_fp (
+    PRF_FP u_prf_fp (
         .clk   (clk),
         .reset (reset),
         .raddr (prf_fp_raddr),
@@ -2999,47 +2946,6 @@ module RISCV_Core
         .lsq_empty_h            (lsq_empty_h)
     );
 
-    TLB #(
-        .ENTRIES (16),
-        .IS_ITLB (1'b0)
-    ) u_dtlb (
-        .clk              (clk),
-        .reset            (reset),
-        .req_valid        (lsq_dtlb_req_valid),
-        .req_hart         (lsq_dtlb_req_hart),
-        .req_is_store     (lsq_dtlb_req_is_store),
-        .req_va           (lsq_dtlb_req_va),
-        .satp             (satp_csr[lsq_dtlb_req_hart]),
-        .priv_mode        (priv_mode_csr[lsq_dtlb_req_hart]),
-        .mstatus_sum      (mstatus_sum_csr[lsq_dtlb_req_hart]),
-        .mstatus_mxr      (mstatus_mxr_csr[lsq_dtlb_req_hart]),
-        .mstatus_mprv     (mstatus_mprv_csr[lsq_dtlb_req_hart]),
-        .mstatus_mpp      (mstatus_mpp_csr[lsq_dtlb_req_hart]),
-        .tlb_hit          (dtlb_hit),
-        .tlb_miss         (dtlb_miss),
-        .pa_ppn           (dtlb_pa_ppn),
-        .page_fault       (dtlb_page_fault),
-        .refill_valid     (ptw_dtlb_refill_valid && !(head_sfence_commit && (rob_comm_hart == ptw_resp_hart)) && !full_flush_h[ptw_resp_hart]),
-        .refill_hart      (ptw_resp_hart),
-        .refill_vpn       (ptw_refill_vpn),
-        .refill_asid      (ptw_refill_asid),
-        .refill_ppn       (ptw_refill_ppn),
-        .refill_superpage (ptw_refill_superpage),
-        .refill_global    (ptw_refill_global),
-        .refill_r         (ptw_refill_r),
-        .refill_w         (ptw_refill_w),
-        .refill_x         (ptw_refill_x),
-        .refill_u         (ptw_refill_u),
-        .refill_a         (ptw_refill_a),
-        .refill_d         (ptw_refill_d),
-        .sfence_valid     (head_sfence_commit),
-        .sfence_hart      (rob_comm_hart),
-        .sfence_rs1_zero  (head_sfence_rs1_zero),
-        .sfence_rs2_zero  (head_sfence_rs2_zero),
-        .sfence_vaddr     (head_sfence_vaddr),
-        .sfence_asid      (head_sfence_asid)
-    );
-
     // Background I-TLB miss selection for Sv32_PTW (serves pending harts while sibling fetches)
     wire        ptw_itlb_pend0  = if_itlb_miss_pend_q[0] && !if_ptw_pf_hold_q[0] && !if_ptw_af_hold_q[0] && !if_redirect_h[0];
     wire        ptw_itlb_pend1  = if_itlb_miss_pend_q[1] && !if_ptw_pf_hold_q[1] && !if_ptw_af_hold_q[1] && !if_redirect_h[1];
@@ -3054,66 +2960,16 @@ module RISCV_Core
         full_flush_h[1] || (br_mispred_fire && (br_resolve_hart == 1'b1) && rr_mem_valid_q && (rr_mem_hart == 1'b1) && rr_mem_squashed),
         full_flush_h[0] || (br_mispred_fire && (br_resolve_hart == 1'b0) && rr_mem_valid_q && (rr_mem_hart == 1'b0) && rr_mem_squashed)
     };
-    wire [1:0]  ptw_sfence_abort_h = {
-        (head_sfence_commit && (rob_comm_hart == 1'b1)),
-        (head_sfence_commit && (rob_comm_hart == 1'b0))
-    };
 
-    Sv32_PTW u_ptw (
-        .clk               (clk),
-        .reset             (reset),
-        .itlb_miss         (ptw_itlb_miss_i),
-        .itlb_hart         (ptw_itlb_hart_i),
-        .itlb_va           (ptw_itlb_va_i),
-        .itlb_abort        (if_redirect_h),
-        .itlb_refill_valid (ptw_itlb_refill_valid),
-        .itlb_page_fault   (ptw_itlb_page_fault),
-        .itlb_access_fault (ptw_itlb_access_fault),
-        .dtlb_miss         (dtlb_miss),
-        .dtlb_hart         (lsq_dtlb_req_hart),
-        .dtlb_va           (lsq_dtlb_req_va),
-        .dtlb_is_store     (lsq_dtlb_req_is_store),
-        .dtlb_abort        (ptw_dtlb_abort_h),
-        .dtlb_refill_valid (ptw_dtlb_refill_valid),
-        .dtlb_page_fault   (ptw_dtlb_page_fault),
-        .dtlb_access_fault (ptw_dtlb_access_fault),
-        .sfence_abort      (ptw_sfence_abort_h),
-        .satp_h            ({satp_csr[1], satp_csr[0]}),
-        .priv_mode_h       ({priv_mode_csr[1], priv_mode_csr[0]}),
-        .mstatus_sum_h     (mstatus_sum_csr),
-        .mstatus_mxr_h     (mstatus_mxr_csr),
-        .mstatus_mprv_h    (mstatus_mprv_csr),
-        .mstatus_mpp_h     ({mstatus_mpp_csr[1], mstatus_mpp_csr[0]}),
-        .resp_hart         (ptw_resp_hart),
-        .refill_vpn        (ptw_refill_vpn),
-        .refill_asid       (ptw_refill_asid),
-        .refill_ppn        (ptw_refill_ppn),
-        .refill_superpage  (ptw_refill_superpage),
-        .refill_global     (ptw_refill_global),
-        .refill_r          (ptw_refill_r),
-        .refill_w          (ptw_refill_w),
-        .refill_x          (ptw_refill_x),
-        .refill_u          (ptw_refill_u),
-        .refill_a          (ptw_refill_a),
-        .refill_d          (ptw_refill_d),
-        .ptw_busy          (ptw_busy),
-        .ptw_active_hart   (ptw_active_hart),
-        .m_axi_araddr      (ptw_axi.araddr),
-        .m_axi_arlen       (ptw_axi.arlen),
-        .m_axi_arsize      (ptw_axi.arsize),
-        .m_axi_arburst     (ptw_axi.arburst),
-        .m_axi_arvalid     (ptw_axi.arvalid),
-        .m_axi_arready     (ptw_axi.arready),
-        .m_axi_rdata       (ptw_axi.rdata),
-        .m_axi_rresp       (ptw_axi.rresp),
-        .m_axi_rlast       (ptw_axi.rlast),
-        .m_axi_rvalid      (ptw_axi.rvalid),
-        .m_axi_rready      (ptw_axi.rready)
-    );
+    // u_dtlb and u_ptw are housed inside Core_Ctrl_MMU (u_core_ctrl_mmu)
 
-    L1D_Cache_64 #(
+    L1D_Cache_64
+`ifndef LIBRELANE_BLACKBOX
+    #(
         .REQ_TAG_W (4)
-    ) l1_dcache_inst (
+    )
+`endif
+    l1_dcache_inst (
         .clk                (clk),
         .reset              (reset),
         .cpu_req_addr       (lsq_dcache_req_addr),
@@ -3365,10 +3221,7 @@ module RISCV_Core
         end
     end
 
-    ROB #(
-        .DEPTH     (32),
-        .NUM_HARTS (2)
-    ) u_rob (
+    ROB u_rob (
         .clk                   (clk),
         .reset                 (reset),
         .alloc_hart            (disp_hart_q),
@@ -3512,72 +3365,212 @@ module RISCV_Core
         end
     end
 
-    // Dual Architectural CSR Files (Hart 0: HART_ID=0, Hart 1: HART_ID=1)
-    genvar g_csr;
-    generate
-        for (g_csr = 0; g_csr < 2; g_csr++) begin : gen_csr
-            wire [5:0]  h_head_idx = rob_head_idx_h[g_csr*6 +: 6];
-            wire [31:0] h_csr_wdata = rob_csr_use_imm_q[h_head_idx]
-                                      ? {27'b0, head_instr_h[g_csr][19:15]}
-                                      : prf_head_rs1_data;
-            wire        h_is_cm     = (rob_comm_hart == g_csr[0]);
+    // NE Control, MMU & Local AXI Arbiter Macro (2x CSR_File + I/D-TLB + Sv32_PTW + Core_AXI_Arbiter)
+    wire [5:0]  h0_head_idx = rob_head_idx_h[5:0];
+    wire [5:0]  h1_head_idx = rob_head_idx_h[11:6];
+    wire [31:0] h0_csr_wdata = rob_csr_use_imm_q[h0_head_idx]
+                               ? {27'b0, head_instr_h[0][19:15]} : prf_head_rs1_data;
+    wire [31:0] h1_csr_wdata = rob_csr_use_imm_q[h1_head_idx]
+                               ? {27'b0, head_instr_h[1][19:15]} : prf_head_rs1_data;
+    wire [1:0]  h_is_cm_vec  = {rob_comm_hart, ~rob_comm_hart};
 
-            CSR_File #(
-                .HART_ID (32'(g_csr))
-            ) u_csr_file (
-                .clk              (clk),
-                .reset            (reset),
-                .csr_addr         (head_csr_addr_h[g_csr]),
-                .csr_req          (rob_head_valid_h[g_csr] && head_is_csr_h[g_csr]),
-                .csr_we           (head_csr_we_h[g_csr]),
-                .csr_cmd          (rob_csr_cmd_q[h_head_idx]),
-                .csr_wdata        (h_csr_wdata),
-                .csr_commit       (head_csr_commit && h_is_cm),
-                .csr_rdata        (csr_rdata_csr[g_csr]),
-                .csr_illegal      (csr_illegal_csr[g_csr]),
-                .trap_valid       (rob_trap_flush_valid && h_is_cm),
-                .trap_is_irq      (rob_trap_is_irq),
-                .trap_cause       (rob_trap_cause),
-                .trap_pc          (rob_trap_pc),
-                .trap_tval        (rob_trap_tval),
-                .mret_valid       (head_mret_commit && h_is_cm),
-                .sret_valid       (head_sret_commit && h_is_cm),
-                .trap_target_pc   (trap_target_pc_csr[g_csr]),
-                .trap_to_smode    (trap_to_smode_csr[g_csr]),
-                .mepc_out         (mepc_csr[g_csr]),
-                .sepc_out         (sepc_csr[g_csr]),
-                .msip_irq         (msip_irq[g_csr]),
-                .mtip_irq         (mtip_irq[g_csr]),
-                .meip_irq         (meip_irq[g_csr]),
-                .seip_irq         (seip_irq[g_csr]),
-                .irq_pending      (irq_pending_csr[g_csr]),
-                .irq_cause        (irq_cause_csr[g_csr]),
-                .irq_to_smode     (irq_to_smode_csr[g_csr]),
-                .wfi_wake         (wfi_wake_csr[g_csr]),
-                .fpu_fflags_we    (h_is_cm && (rob_comm_fflags != 5'b00000)),
-                .fpu_fflags_in    (rob_comm_fflags),
-                .frm_out          (frm_csr[g_csr]),
-                .instret_inc      (h_is_cm ? rob_comm_count : 3'd0),
-                .l1i_miss_inc     (l1i_miss_pulse && (fetch_hart_q == g_csr[0])),
-                .l1d_miss_inc     (l1d_miss_pulse && (g_csr == 0)),
-                .mtime_in         (mtime_in),
-                .priv_mode_out    (priv_mode_csr[g_csr]),
-                .satp_out         (satp_csr[g_csr]),
-                .mstatus_sum_out  (mstatus_sum_csr[g_csr]),
-                .mstatus_mxr_out  (mstatus_mxr_csr[g_csr]),
-                .mstatus_tvm_out  (mstatus_tvm_csr[g_csr]),
-                .mstatus_tw_out   (mstatus_tw_csr[g_csr]),
-                .mstatus_tsr_out  (mstatus_tsr_csr[g_csr]),
-                .mstatus_mprv_out (mstatus_mprv_csr[g_csr]),
-                .mstatus_mpp_out  (mstatus_mpp_csr[g_csr])
+    logic [63:0] ctrl_csr_rdata_pk, ctrl_trap_target_pk, ctrl_mepc_pk, ctrl_sepc_pk, ctrl_satp_pk;
+    logic [7:0]  ctrl_irq_cause_pk;
+    logic [5:0]  ctrl_frm_pk;
+    logic [3:0]  ctrl_priv_mode_pk, ctrl_mstatus_mpp_pk;
 `ifdef SIMULATION
-                ,
-                .rvfi_mstatus_out (csr_rvfi_mstatus_out[g_csr]),
-                .rvfi_fflags_out  (csr_rvfi_fflags_out[g_csr])
+    logic [63:0] ctrl_rvfi_mstatus_pk;
+    logic [9:0]  ctrl_rvfi_fflags_pk;
+    assign csr_rvfi_mstatus_out[0] = ctrl_rvfi_mstatus_pk[31:0];
+    assign csr_rvfi_mstatus_out[1] = ctrl_rvfi_mstatus_pk[63:32];
+    assign csr_rvfi_fflags_out[0]  = ctrl_rvfi_fflags_pk[4:0];
+    assign csr_rvfi_fflags_out[1]  = ctrl_rvfi_fflags_pk[9:5];
 `endif
-            );
-        end
-    endgenerate
+
+    assign csr_rdata_csr[0]      = ctrl_csr_rdata_pk[31:0];
+    assign csr_rdata_csr[1]      = ctrl_csr_rdata_pk[63:32];
+    assign trap_target_pc_csr[0] = ctrl_trap_target_pk[31:0];
+    assign trap_target_pc_csr[1] = ctrl_trap_target_pk[63:32];
+    assign mepc_csr[0]           = ctrl_mepc_pk[31:0];
+    assign mepc_csr[1]           = ctrl_mepc_pk[63:32];
+    assign sepc_csr[0]           = ctrl_sepc_pk[31:0];
+    assign sepc_csr[1]           = ctrl_sepc_pk[63:32];
+    assign satp_csr[0]           = ctrl_satp_pk[31:0];
+    assign satp_csr[1]           = ctrl_satp_pk[63:32];
+    assign irq_cause_csr[0]      = ctrl_irq_cause_pk[3:0];
+    assign irq_cause_csr[1]      = ctrl_irq_cause_pk[7:4];
+    assign frm_csr[0]            = ctrl_frm_pk[2:0];
+    assign frm_csr[1]            = ctrl_frm_pk[5:3];
+    assign priv_mode_csr[0]      = ctrl_priv_mode_pk[1:0];
+    assign priv_mode_csr[1]      = ctrl_priv_mode_pk[3:2];
+    assign mstatus_mpp_csr[0]    = ctrl_mstatus_mpp_pk[1:0];
+    assign mstatus_mpp_csr[1]    = ctrl_mstatus_mpp_pk[3:2];
+
+    Core_Ctrl_MMU u_core_ctrl_mmu (
+        .clk                   (clk),
+        .reset                 (reset),
+        .core_id               (core_id),
+        .msip_irq              (msip_irq),
+        .mtip_irq              (mtip_irq),
+        .meip_irq              (meip_irq),
+        .seip_irq              (seip_irq),
+        .mtime_in              (mtime_in),
+        .csr_addr_pk           ({head_csr_addr_h[1], head_csr_addr_h[0]}),
+        .csr_req               ({rob_head_valid_h[1] && head_is_csr_h[1], rob_head_valid_h[0] && head_is_csr_h[0]}),
+        .csr_we                ({head_csr_we_h[1], head_csr_we_h[0]}),
+        .csr_cmd_pk            ({rob_csr_cmd_q[h1_head_idx], rob_csr_cmd_q[h0_head_idx]}),
+        .csr_wdata_pk          ({h1_csr_wdata, h0_csr_wdata}),
+        .csr_commit            (h_is_cm_vec & {2{head_csr_commit}}),
+        .csr_rdata_pk          (ctrl_csr_rdata_pk),
+        .csr_illegal           (csr_illegal_csr),
+        .trap_valid            (h_is_cm_vec & {2{rob_trap_flush_valid}}),
+        .trap_is_irq           (rob_trap_is_irq),
+        .trap_cause            (rob_trap_cause),
+        .trap_pc               (rob_trap_pc),
+        .trap_tval             (rob_trap_tval),
+        .mret_valid            (h_is_cm_vec & {2{head_mret_commit}}),
+        .sret_valid            (h_is_cm_vec & {2{head_sret_commit}}),
+        .trap_target_pc_pk     (ctrl_trap_target_pk),
+        .trap_to_smode         (trap_to_smode_csr),
+        .mepc_pk               (ctrl_mepc_pk),
+        .sepc_pk               (ctrl_sepc_pk),
+        .irq_pending           (irq_pending_csr),
+        .irq_cause_pk          (ctrl_irq_cause_pk),
+        .irq_to_smode          (irq_to_smode_csr),
+        .wfi_wake              (wfi_wake_csr),
+        .fpu_fflags_we         (h_is_cm_vec & {2{(rob_comm_fflags != 5'b00000)}}),
+        .fpu_fflags_in         (rob_comm_fflags),
+        .frm_pk                (ctrl_frm_pk),
+        .instret_inc_pk        ({(rob_comm_hart ? rob_comm_count : 3'd0), (~rob_comm_hart ? rob_comm_count : 3'd0)}),
+        .l1i_miss_inc          ({l1i_miss_pulse && fetch_hart_q, l1i_miss_pulse && !fetch_hart_q}),
+        .l1d_miss_inc          ({1'b0, l1d_miss_pulse}),
+        .priv_mode_pk          (ctrl_priv_mode_pk),
+        .satp_pk               (ctrl_satp_pk),
+        .mstatus_sum           (mstatus_sum_csr),
+        .mstatus_mxr           (mstatus_mxr_csr),
+        .mstatus_tvm           (mstatus_tvm_csr),
+        .mstatus_tw            (mstatus_tw_csr),
+        .mstatus_tsr           (mstatus_tsr_csr),
+        .mstatus_mprv          (mstatus_mprv_csr),
+        .mstatus_mpp_pk        (ctrl_mstatus_mpp_pk),
+        .itlb_req_valid        (itlb_req_valid),
+        .itlb_req_hart         (fetch_hart_q),
+        .itlb_req_va           (cur_pc_IF),
+        .itlb_hit              (itlb_hit),
+        .itlb_miss             (itlb_miss),
+        .itlb_pa_ppn           (itlb_pa_ppn),
+        .itlb_page_fault       (itlb_page_fault),
+        .dtlb_req_valid        (lsq_dtlb_req_valid),
+        .dtlb_req_hart         (lsq_dtlb_req_hart),
+        .dtlb_req_is_store     (lsq_dtlb_req_is_store),
+        .dtlb_req_va           (lsq_dtlb_req_va),
+        .dtlb_hit              (dtlb_hit),
+        .dtlb_miss             (dtlb_miss),
+        .dtlb_pa_ppn           (dtlb_pa_ppn),
+        .dtlb_page_fault       (dtlb_page_fault),
+        .sfence_valid          (head_sfence_commit),
+        .sfence_hart           (rob_comm_hart),
+        .sfence_rs1_zero       (head_sfence_rs1_zero),
+        .sfence_rs2_zero       (head_sfence_rs2_zero),
+        .sfence_vaddr          (head_sfence_vaddr),
+        .sfence_asid           (head_sfence_asid),
+        .full_flush_h          (full_flush_h),
+        .ptw_itlb_miss_i       (ptw_itlb_miss_i),
+        .ptw_itlb_hart_i       (ptw_itlb_hart_i),
+        .ptw_itlb_va_i         (ptw_itlb_va_i),
+        .ptw_itlb_abort_h      (if_redirect_h),
+        .ptw_dtlb_abort_h      (ptw_dtlb_abort_h),
+        .ptw_itlb_refill_valid (ptw_itlb_refill_valid),
+        .ptw_itlb_page_fault   (ptw_itlb_page_fault),
+        .ptw_itlb_access_fault (ptw_itlb_access_fault),
+        .ptw_dtlb_refill_valid (ptw_dtlb_refill_valid),
+        .ptw_dtlb_page_fault   (ptw_dtlb_page_fault),
+        .ptw_dtlb_access_fault (ptw_dtlb_access_fault),
+        .ptw_resp_hart         (ptw_resp_hart),
+        .ptw_busy              (ptw_busy),
+        .ptw_active_hart       (ptw_active_hart),
+        .l1i_axi_araddr        (l1i_axi.araddr),
+        .l1i_axi_arlen         (l1i_axi.arlen),
+        .l1i_axi_arvalid       (l1i_axi.arvalid),
+        .l1i_axi_arready       (l1i_axi.arready),
+        .l1i_axi_rdata         (l1i_axi.rdata),
+        .l1i_axi_rlast         (l1i_axi.rlast),
+        .l1i_axi_rvalid        (l1i_axi.rvalid),
+        .l1i_axi_rready        (l1i_axi.rready),
+        .l1i_axi_rresp         (l1i_axi.rresp),
+        .l1d_axi_arid          (l1d_axi.arid),
+        .l1d_axi_araddr        (l1d_axi.araddr),
+        .l1d_axi_arlen         (l1d_axi.arlen),
+        .l1d_axi_arvalid       (l1d_axi.arvalid),
+        .l1d_axi_arready       (l1d_axi.arready),
+        .l1d_axi_rid           (l1d_axi.rid),
+        .l1d_axi_rdata         (l1d_axi.rdata),
+        .l1d_axi_rlast         (l1d_axi.rlast),
+        .l1d_axi_rvalid        (l1d_axi.rvalid),
+        .l1d_axi_rready        (l1d_axi.rready),
+        .l1d_axi_rresp         (l1d_axi.rresp),
+        .l1d_axi_awaddr        (l1d_axi.awaddr),
+        .l1d_axi_awlen         (l1d_axi.awlen),
+        .l1d_axi_awvalid       (l1d_axi.awvalid),
+        .l1d_axi_awready       (l1d_axi.awready),
+        .l1d_axi_wdata         (l1d_axi.wdata),
+        .l1d_axi_wlast         (l1d_axi.wlast),
+        .l1d_axi_wvalid        (l1d_axi.wvalid),
+        .l1d_axi_wready        (l1d_axi.wready),
+        .l1d_axi_wstrb         (l1d_axi.wstrb),
+        .l1d_axi_bresp         (l1d_axi.bresp),
+        .l1d_axi_bvalid        (l1d_axi.bvalid),
+        .l1d_axi_bready        (l1d_axi.bready),
+        .m_mem_arid            (m_mem_axi_arid),
+        .m_mem_araddr          (m_mem_axi_araddr),
+        .m_mem_arlen           (m_mem_axi_arlen),
+        .m_mem_arvalid         (m_mem_axi_arvalid),
+        .m_mem_arready         (m_mem_axi_arready),
+        .m_mem_rid             (m_mem_axi_rid),
+        .m_mem_rdata           (m_mem_axi_rdata),
+        .m_mem_rlast           (m_mem_axi_rlast),
+        .m_mem_rvalid          (m_mem_axi_rvalid),
+        .m_mem_rready          (m_mem_axi_rready),
+        .m_mem_rresp           (m_mem_axi_rresp),
+        .m_mem_awaddr          (m_mem_axi_awaddr),
+        .m_mem_awlen           (m_mem_axi_awlen),
+        .m_mem_awvalid         (m_mem_axi_awvalid),
+        .m_mem_awready         (m_mem_axi_awready),
+        .m_mem_wdata           (m_mem_axi_wdata),
+        .m_mem_wlast           (m_mem_axi_wlast),
+        .m_mem_wvalid          (m_mem_axi_wvalid),
+        .m_mem_wready          (m_mem_axi_wready),
+        .m_mem_wstrb           (m_mem_axi_wstrb),
+        .m_mem_bresp           (m_mem_axi_bresp),
+        .m_mem_bvalid          (m_mem_axi_bvalid),
+        .m_mem_bready          (m_mem_axi_bready),
+        .m_mmio_araddr         (m_mmio_axi_araddr),
+        .m_mmio_arlen          (m_mmio_axi_arlen),
+        .m_mmio_arvalid        (m_mmio_axi_arvalid),
+        .m_mmio_arready        (m_mmio_axi_arready),
+        .m_mmio_rdata          (m_mmio_axi_rdata),
+        .m_mmio_rlast          (m_mmio_axi_rlast),
+        .m_mmio_rvalid         (m_mmio_axi_rvalid),
+        .m_mmio_rready         (m_mmio_axi_rready),
+        .m_mmio_rresp          (m_mmio_axi_rresp),
+        .m_mmio_awaddr         (m_mmio_axi_awaddr),
+        .m_mmio_awlen          (m_mmio_axi_awlen),
+        .m_mmio_awvalid        (m_mmio_axi_awvalid),
+        .m_mmio_awready        (m_mmio_axi_awready),
+        .m_mmio_wdata          (m_mmio_axi_wdata),
+        .m_mmio_wlast          (m_mmio_axi_wlast),
+        .m_mmio_wvalid         (m_mmio_axi_wvalid),
+        .m_mmio_wready         (m_mmio_axi_wready),
+        .m_mmio_wstrb          (m_mmio_axi_wstrb),
+        .m_mmio_bresp          (m_mmio_axi_bresp),
+        .m_mmio_bvalid         (m_mmio_axi_bvalid),
+        .m_mmio_bready         (m_mmio_axi_bready)
+`ifdef SIMULATION
+        ,
+        .csr_rvfi_mstatus_pk   (ctrl_rvfi_mstatus_pk),
+        .csr_rvfi_fflags_pk    (ctrl_rvfi_fflags_pk)
+`endif
+    );
 
     // Tie off diagnostic/status outputs intentionally unused in core datapath
     logic _unused_core_signals;

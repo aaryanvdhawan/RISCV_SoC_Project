@@ -13,6 +13,7 @@ module CSR_File #(
 ) (
     input  logic        clk,             // System clock (rising-edge triggered)
     input  logic        reset,           // Active-high synchronous reset
+    input  logic [1:0]  core_id = 2'd0,  // Multi-core tile ID (upper bits of mhartid)
 
     // -------------------------------------------------------------------------
     // CSR Read / Write Interface (Zicsr)
@@ -371,7 +372,7 @@ module CSR_File #(
             CSR_MVENDORID:     csr_rdata = 32'h0;
             CSR_MARCHID:       csr_rdata = 32'h0;
             CSR_MIMPID:        csr_rdata = 32'h0000_0001;
-            CSR_MHARTID:       csr_rdata = HART_ID;
+            CSR_MHARTID:       csr_rdata = HART_ID | {29'd0, core_id, 1'b0};
 
             default: begin
                 csr_exists = 1'b0;
