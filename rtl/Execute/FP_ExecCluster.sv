@@ -24,12 +24,13 @@ module FP_ExecCluster
 (
     input  logic         clk,                 // System clock
     input  logic         reset,               // Synchronous active-high reset
-    input  logic         flush_all,           // Full pipeline flush (trap / replay / serial)
-    input  logic [2:0]   frm_in,              // Dynamic rounding mode from CSR fcsr.frm
+    input  logic [1:0]   flush_hart,          // Per-hart full pipeline flush (trap / replay / serial)
+    input  logic [5:0]   frm_in_h,            // 2 x 3-bit dynamic rounding modes {frm_h1, frm_h0}
 
     // --- Branch Resolution & Speculative Squash Input ---
     input  logic         br_resolve_valid,    // High when a checkpointed branch resolves
-    input  logic         br_resolve_mispred,  // 1=squash in-flight ops matching ckpt_id, 0=clear bit
+    input  logic         br_resolve_hart,     // Hart ID of resolving branch [0..1]
+    input  logic         br_resolve_mispred,  // 1=squash matching-hart in-flight ops, 0=clear bit
     input  logic [1:0]   br_resolve_ckpt_id,  // Resolving branch checkpoint ID [0..3]
 
     // --- Asymmetric FP Issue Port 0 (3R: FMA / FMUL / ACU / DIV_SQRT) ---
@@ -100,13 +101,17 @@ module FP_ExecCluster
     wire [3:0] br_bit          = 4'b0001 << br_resolve_ckpt_id;
 
     // ------------------------------------------------------------------------
-    // 1. Input Classification, Unpacking & Dynamic RM Resolution (Port 0 & Port 1)
+    // 1. Input Classification, Unpacking & Per-Hart Dynamic RM Resolution
     // ------------------------------------------------------------------------
-    wire p0_in_squashed = br_mispred_fire && ((p0_bmask & br_bit) != 4'b0000);
-    wire p1_in_squashed = br_mispred_fire && ((p1_bmask & br_bit) != 4'b0000);
+    wire p0_hart        = p0_rob_idx[5];
+    wire p1_hart        = p1_rob_idx[5];
+    wire p0_in_squashed = flush_hart[p0_hart] ||
+                          (br_mispred_fire && (p0_hart == br_resolve_hart) && ((p0_bmask & br_bit) != 4'b0000));
+    wire p1_in_squashed = flush_hart[p1_hart] ||
+                          (br_mispred_fire && (p1_hart == br_resolve_hart) && ((p1_bmask & br_bit) != 4'b0000));
 
-    wire p0_fire    = p0_valid && !flush_all && !p0_in_squashed && (p0_fpu_ctrl != FPU_INVALID);
-    wire p1_fire    = p1_valid && !flush_all && !p1_in_squashed && (p1_fpu_ctrl != FPU_INVALID);
+    wire p0_fire    = p0_valid && !p0_in_squashed && (p0_fpu_ctrl != FPU_INVALID);
+    wire p1_fire    = p1_valid && !p1_in_squashed && (p1_fpu_ctrl != FPU_INVALID);
 
     wire p0_is_fma  = p0_fire && ((p0_fpu_ctrl == FPU_FMUL) || (p0_fpu_ctrl[4:2] == 3'b100));
     wire p0_is_div  = p0_fire && ((p0_fpu_ctrl == FPU_FDIV) || (p0_fpu_ctrl == FPU_FSQRT));
@@ -127,8 +132,10 @@ module FP_ExecCluster
     assign p1_opA_u = unpack_fp(p1_opA, p1_src_fmt);
     assign p1_opB_u = unpack_fp(p1_opB, p1_fmt);
 
-    wire [2:0] p0_rm_eff = (p0_funct3 == 3'b111) ? frm_in : p0_funct3;
-    wire [2:0] p1_rm_eff = (p1_funct3 == 3'b111) ? frm_in : p1_funct3;
+    wire [2:0] p0_frm    = p0_hart ? frm_in_h[5:3] : frm_in_h[2:0];
+    wire [2:0] p1_frm    = p1_hart ? frm_in_h[5:3] : frm_in_h[2:0];
+    wire [2:0] p0_rm_eff = (p0_funct3 == 3'b111) ? p0_frm : p0_funct3;
+    wire [2:0] p1_rm_eff = (p1_funct3 == 3'b111) ? p1_frm : p1_funct3;
 
     // ------------------------------------------------------------------------
     // 2. Unified Per-Subcore OoO Shim Control & Skid Storage (Slots 0..6)
@@ -239,7 +246,9 @@ module FP_ExecCluster
     // 4. Subcore Free Masks, Dual-Port Launch Allocation & 7->2 CDB Arbiter
     // ------------------------------------------------------------------------
     logic [NUM_SUB-1:0] sub_free;
+    logic [NUM_SUB-1:0] sub_flushed;
     logic [NUM_SUB-1:0] sub_squashed;
+    logic [NUM_SUB-1:0] sub_br_clr;
     logic [NUM_SUB-1:0] launch_from_p0;
     logic [NUM_SUB-1:0] launch_from_p1;
     logic [NUM_SUB-1:0] skid_req;
@@ -265,11 +274,15 @@ module FP_ExecCluster
 
         for (int s = 0; s < NUM_SUB; s++) begin
             sub_free[s]     = (sub_state_q[s] == FP_IDLE);
-            sub_squashed[s] = br_mispred_fire && ((sub_bmask_q[s] & br_bit) != 4'b0000);
+            sub_flushed[s]  = flush_hart[sub_rob_idx_q[s][5]];
+            sub_squashed[s] = sub_flushed[s] ||
+                              (br_mispred_fire && (sub_rob_idx_q[s][5] == br_resolve_hart) &&
+                               ((sub_bmask_q[s] & br_bit) != 4'b0000));
+            sub_br_clr[s]   = br_clear_fire && (sub_rob_idx_q[s][5] == br_resolve_hart);
             sub_start[s]    = (sub_state_q[s] == FP_LAUNCH) &&
-                              !sub_killed_q[s] && !flush_all && !sub_squashed[s];
+                              !sub_killed_q[s] && !sub_squashed[s];
             skid_req[s]     = (sub_state_q[s] == FP_SKID) &&
-                              !sub_killed_q[s] && !flush_all && !sub_squashed[s];
+                              !sub_killed_q[s] && !sub_squashed[s];
         end
 
         // --- Port 0 allocation (lowest free matching subcore) ---
@@ -385,21 +398,23 @@ module FP_ExecCluster
                 case (sub_state_q[s])
                     FP_IDLE: begin
                         if (launch_any[s]) begin
+                            logic l_hart;
+                            l_hart = launch_from_p0[s] ? p0_hart : p1_hart;
                             sub_state_q[s]  <= FP_LAUNCH;
                             sub_killed_q[s] <= 1'b0;
-                            sub_bmask_q[s]  <= br_clear_fire
+                            sub_bmask_q[s]  <= (br_clear_fire && (l_hart == br_resolve_hart))
                                                ? ((launch_from_p0[s] ? p0_bmask : p1_bmask) & ~br_bit)
                                                :  (launch_from_p0[s] ? p0_bmask : p1_bmask);
                         end
                     end
 
                     FP_LAUNCH: begin
-                        if (flush_all || sub_squashed[s] || sub_killed_q[s]) begin
+                        if (sub_squashed[s] || sub_killed_q[s]) begin
                             // Start pulse was gated off; immediately reclaim subcore
                             sub_state_q[s]  <= FP_IDLE;
                             sub_killed_q[s] <= 1'b0;
                         end else begin
-                            if (br_clear_fire) begin
+                            if (sub_br_clr[s]) begin
                                 sub_bmask_q[s] <= sub_bmask_q[s] & ~br_bit;
                             end
                             // Support 1-cycle fast-path ACU ops that assert done combinationally on start
@@ -412,7 +427,7 @@ module FP_ExecCluster
                     end
 
                     FP_BUSY: begin
-                        if (flush_all || sub_squashed[s]) begin
+                        if (sub_squashed[s]) begin
                             if (sub_done[s]) begin
                                 sub_state_q[s]  <= FP_IDLE;
                                 sub_killed_q[s] <= 1'b0;
@@ -420,7 +435,7 @@ module FP_ExecCluster
                                 sub_killed_q[s] <= 1'b1;
                             end
                         end else begin
-                            if (br_clear_fire) begin
+                            if (sub_br_clr[s]) begin
                                 sub_bmask_q[s] <= sub_bmask_q[s] & ~br_bit;
                             end
                             if (sub_done[s]) begin
@@ -435,10 +450,10 @@ module FP_ExecCluster
                     end
 
                     FP_SKID: begin
-                        if (flush_all || sub_squashed[s] || sub_killed_q[s] || skid_granted[s]) begin
+                        if (sub_squashed[s] || sub_killed_q[s] || skid_granted[s]) begin
                             sub_state_q[s]  <= FP_IDLE;
                             sub_killed_q[s] <= 1'b0;
-                        end else if (br_clear_fire) begin
+                        end else if (sub_br_clr[s]) begin
                             sub_bmask_q[s] <= sub_bmask_q[s] & ~br_bit;
                         end
                     end

@@ -2,18 +2,16 @@
 
 // ============================================================================
 // PLIC_AXI_core - Flat-Port RISC-V Platform-Level Interrupt Controller
-// Address Map (16 MB window @ 0x0C00_0000):
+// Address Map (16 MB window @ 0x0C00_0000, parameterized NUM_HARTS):
 //   +0x000004..+0x000020 : Source 1..NUM_SOURCES priority (RW, 3-bit 0..7)
 //   +0x001000            : Interrupt pending bitmap (RO, bit i = source i)
-//   +0x002000            : Context 0 (M-mode) enable bitmap (RW)
-//   +0x002080            : Context 1 (S-mode) enable bitmap (RW)
-//   +0x200000            : Context 0 (M-mode) priority threshold (RW, 3-bit)
-//   +0x200004            : Context 0 (M-mode) claim (R) / complete (W)
-//   +0x201000            : Context 1 (S-mode) priority threshold (RW, 3-bit)
-//   +0x201004            : Context 1 (S-mode) claim (R) / complete (W)
+//   +0x002000 + 0x80*c   : Context c enable bitmap (RW; c=2*h M-mode, 2*h+1 S-mode)
+//   +0x200000 + 0x1000*c : Context c priority threshold (RW, 3-bit)
+//   +0x200004 + 0x1000*c : Context c claim (R) / complete (W)
 // ============================================================================
 module PLIC_AXI_core #(
     parameter int NUM_SOURCES = 8,
+    parameter int NUM_HARTS   = 2,
     parameter int ADDR_WIDTH  = 32,
     parameter int DATA_WIDTH  = 32
 ) (
@@ -44,11 +42,12 @@ module PLIC_AXI_core #(
     input  logic                   s_axi_bready,
 
     input  logic [NUM_SOURCES:1]   irq_src,
-    output logic                   meip_irq, // Context 0: Hart 0 M-mode
-    output logic                   seip_irq  // Context 1: Hart 0 S-mode
+    output logic [NUM_HARTS-1:0]   meip_irq, // Context 2*h:   Hart h M-mode
+    output logic [NUM_HARTS-1:0]   seip_irq  // Context 2*h+1: Hart h S-mode
 );
 
-    localparam int ID_W = $clog2(NUM_SOURCES + 1);
+    localparam int ID_W         = $clog2(NUM_SOURCES + 1);
+    localparam int NUM_CONTEXTS = 2 * NUM_HARTS;
 
     // ------------------------------------------------------------------------
     // Architectural Registers
@@ -56,18 +55,18 @@ module PLIC_AXI_core #(
     logic [2:0]             priority_q  [1:NUM_SOURCES];
     logic [NUM_SOURCES:1]   pending_q;
     logic [NUM_SOURCES:1]   in_flight_q;
-    logic [NUM_SOURCES:1]   enable_q    [0:1];
-    logic [2:0]             threshold_q [0:1];
+    logic [NUM_SOURCES:1]   enable_q    [0:NUM_CONTEXTS-1];
+    logic [2:0]             threshold_q [0:NUM_CONTEXTS-1];
 
     // ------------------------------------------------------------------------
     // Highest-Priority Pending & Enabled Arbitration (per context)
     // Ties break in favor of lowest source ID (1..NUM_SOURCES).
     // ------------------------------------------------------------------------
-    logic [ID_W-1:0] best_id   [0:1];
-    logic [2:0]      best_prio [0:1];
+    logic [ID_W-1:0] best_id   [0:NUM_CONTEXTS-1];
+    logic [2:0]      best_prio [0:NUM_CONTEXTS-1];
 
     always_comb begin
-        for (int c = 0; c < 2; c++) begin
+        for (int c = 0; c < NUM_CONTEXTS; c++) begin
             best_id[c]   = '0;
             best_prio[c] = threshold_q[c];
             for (int i = 1; i <= NUM_SOURCES; i++) begin
@@ -79,8 +78,12 @@ module PLIC_AXI_core #(
         end
     end
 
-    assign meip_irq = (best_id[0] != '0);
-    assign seip_irq = (best_id[1] != '0);
+    always_comb begin
+        for (int h = 0; h < NUM_HARTS; h++) begin
+            meip_irq[h] = (best_id[2*h]     != '0);
+            seip_irq[h] = (best_id[2*h + 1] != '0);
+        end
+    end
 
     // ------------------------------------------------------------------------
     // AXI4 Read Channel FSM
@@ -103,19 +106,21 @@ module PLIC_AXI_core #(
     assign r_off = {r_addr_q[23:2], 2'b00};
 
     function automatic logic [31:0] read_reg_comb(input logic [23:0] off);
+        read_reg_comb = 32'h0;
         if ((off >= 24'h000004) && (off <= 24'(NUM_SOURCES * 4))) begin
             read_reg_comb = {29'h0, priority_q[off[ID_W+1:2]]};
+        end else if (off == 24'h001000) begin
+            read_reg_comb = {{(31-NUM_SOURCES){1'b0}}, pending_q, 1'b0};
         end else begin
-            case (off)
-                24'h001000: read_reg_comb = {{(31-NUM_SOURCES){1'b0}}, pending_q, 1'b0};
-                24'h002000: read_reg_comb = {{(31-NUM_SOURCES){1'b0}}, enable_q[0], 1'b0};
-                24'h002080: read_reg_comb = {{(31-NUM_SOURCES){1'b0}}, enable_q[1], 1'b0};
-                24'h200000: read_reg_comb = {29'h0, threshold_q[0]};
-                24'h200004: read_reg_comb = {{(32-ID_W){1'b0}}, best_id[0]};
-                24'h201000: read_reg_comb = {29'h0, threshold_q[1]};
-                24'h201004: read_reg_comb = {{(32-ID_W){1'b0}}, best_id[1]};
-                default:    read_reg_comb = 32'h0;
-            endcase
+            for (int c = 0; c < NUM_CONTEXTS; c++) begin
+                if (off == (24'h002000 + 24'(c * 128))) begin
+                    read_reg_comb = {{(31-NUM_SOURCES){1'b0}}, enable_q[c], 1'b0};
+                end else if (off == (24'h200000 + 24'(c * 4096))) begin
+                    read_reg_comb = {29'h0, threshold_q[c]};
+                end else if (off == (24'h200004 + 24'(c * 4096))) begin
+                    read_reg_comb = {{(32-ID_W){1'b0}}, best_id[c]};
+                end
+            end
         end
     endfunction
 
@@ -136,8 +141,24 @@ module PLIC_AXI_core #(
     assign w_off = {w_addr_q[23:2], 2'b00};
 
     logic _unused_plic;
+    logic [NUM_CONTEXTS-1:0] best_prio_unused;
+    always_comb begin
+        for (int c = 0; c < NUM_CONTEXTS; c++) begin
+            best_prio_unused[c] = &best_prio[c];
+        end
+    end
     assign _unused_plic = &{1'b0, r_addr_q[31:24], r_addr_q[1:0], w_addr_q[31:24], w_addr_q[1:0],
-                            s_axi_awlen, s_axi_wstrb[3:2], best_prio[0], best_prio[1]};
+                            s_axi_awlen, s_axi_wstrb[3:2], best_prio_unused};
+
+    logic r_is_claim_off;
+    always_comb begin
+        r_is_claim_off = 1'b0;
+        for (int c = 0; c < NUM_CONTEXTS; c++) begin
+            if (r_off == (24'h200004 + 24'(c * 4096))) begin
+                r_is_claim_off = 1'b1;
+            end
+        end
+    end
 
     // ------------------------------------------------------------------------
     // Sequential State, Gateway & Register Updates
@@ -156,12 +177,12 @@ module PLIC_AXI_core #(
             for (int i = 1; i <= NUM_SOURCES; i++) begin
                 priority_q[i] <= 3'd0;
             end
-            pending_q      <= '0;
-            in_flight_q    <= '0;
-            enable_q[0]    <= '0;
-            enable_q[1]    <= '0;
-            threshold_q[0] <= 3'd0;
-            threshold_q[1] <= 3'd0;
+            pending_q   <= '0;
+            in_flight_q <= '0;
+            for (int c = 0; c < NUM_CONTEXTS; c++) begin
+                enable_q[c]    <= '0;
+                threshold_q[c] <= 3'd0;
+            end
         end else begin
             // 1. Interrupt Gateway: latch active irq_src[i] when not in_flight
             for (int i = 1; i <= NUM_SOURCES; i++) begin
@@ -183,7 +204,7 @@ module PLIC_AXI_core #(
                 end
                 R_DATA: begin
                     if (s_axi_rvalid && s_axi_rready) begin
-                        if (((r_off == 24'h200004) || (r_off == 24'h201004)) &&
+                        if (r_is_claim_off &&
                             (r_rdata_q[ID_W-1:0] != '0) && (r_rdata_q[31:0] <= 32'(NUM_SOURCES))) begin
                             pending_q[r_rdata_q[ID_W-1:0]]   <= 1'b0;
                             in_flight_q[r_rdata_q[ID_W-1:0]] <= 1'b1;
@@ -217,31 +238,20 @@ module PLIC_AXI_core #(
                                     priority_q[w_off[ID_W+1:2]] <= s_axi_wdata[2:0];
                                 end
                             end else begin
-                                case (w_off)
-                                    24'h002000: begin
+                                for (int c = 0; c < NUM_CONTEXTS; c++) begin
+                                    if (w_off == (24'h002000 + 24'(c * 128))) begin
                                         for (int i = 1; i <= NUM_SOURCES; i++) begin
-                                            if (s_axi_wstrb[i / 8]) enable_q[0][i] <= s_axi_wdata[i];
+                                            if (s_axi_wstrb[i / 8]) enable_q[c][i] <= s_axi_wdata[i];
                                         end
-                                    end
-                                    24'h002080: begin
-                                        for (int i = 1; i <= NUM_SOURCES; i++) begin
-                                            if (s_axi_wstrb[i / 8]) enable_q[1][i] <= s_axi_wdata[i];
-                                        end
-                                    end
-                                    24'h200000: begin
-                                        if (s_axi_wstrb[0]) threshold_q[0] <= s_axi_wdata[2:0];
-                                    end
-                                    24'h201000: begin
-                                        if (s_axi_wstrb[0]) threshold_q[1] <= s_axi_wdata[2:0];
-                                    end
-                                    24'h200004, 24'h201004: begin
+                                    end else if (w_off == (24'h200000 + 24'(c * 4096))) begin
+                                        if (s_axi_wstrb[0]) threshold_q[c] <= s_axi_wdata[2:0];
+                                    end else if (w_off == (24'h200004 + 24'(c * 4096))) begin
                                         if (s_axi_wstrb[0] && (s_axi_wdata[31:0] >= 32'd1) &&
                                             (s_axi_wdata[31:0] <= 32'(NUM_SOURCES))) begin
                                             in_flight_q[s_axi_wdata[ID_W-1:0]] <= 1'b0;
                                         end
                                     end
-                                    default: ;
-                                endcase
+                                end
                             end
                         end
 
@@ -263,27 +273,39 @@ module PLIC_AXI_core #(
     end
 
 `ifdef FORMAL
+    logic f_past_valid_plic;
+    initial f_past_valid_plic = 1'b0;
+
     always @(posedge clk) begin
+        f_past_valid_plic <= 1'b1;
+        if (!f_past_valid_plic) assume(reset == 1'b1);
         if (!reset) begin
             // 1. Gateway Mutual Exclusion: never both pending and in_flight
             for (int i = 1; i <= NUM_SOURCES; i++) begin
                 assert(!(pending_q[i] && in_flight_q[i]));
             end
 
-            // 2. Enable & Threshold Masking
-            if (enable_q[0] == '0) assert(!meip_irq);
-            if (enable_q[1] == '0) assert(!seip_irq);
-            if (threshold_q[0] == 3'd7) assert(!meip_irq);
-            if (threshold_q[1] == 3'd7) assert(!seip_irq);
+            // 2. Enable & Threshold Masking across all contexts
+            for (int h = 0; h < NUM_HARTS; h++) begin
+                if (enable_q[2*h]     == '0)    assert(!meip_irq[h]);
+                if (enable_q[2*h + 1] == '0)    assert(!seip_irq[h]);
+                if (threshold_q[2*h]     == 3'd7) assert(!meip_irq[h]);
+                if (threshold_q[2*h + 1] == 3'd7) assert(!seip_irq[h]);
+            end
 
             // 3. Claim ID Bounds
-            assert(best_id[0] <= ID_W'(NUM_SOURCES));
-            assert(best_id[1] <= ID_W'(NUM_SOURCES));
+            for (int c = 0; c < NUM_CONTEXTS; c++) begin
+                assert(best_id[c] <= ID_W'(NUM_SOURCES));
+            end
 
             // 4. Internal Reachability Covers
             cover(s_axi_rvalid && s_axi_rready && (r_off == 24'h200004) && (s_axi_rdata != 32'h0));
             cover(|in_flight_q && (s_axi_wvalid && s_axi_wready && (w_off == 24'h200004)));
-            cover((pending_q[1] && pending_q[2]) && meip_irq);
+            cover((pending_q[1] && pending_q[2]) && meip_irq[0]);
+            if (NUM_HARTS > 1) begin
+                cover(s_axi_rvalid && s_axi_rready && (r_off == 24'h202004) && (s_axi_rdata != 32'h0));
+                cover(meip_irq[1] && !meip_irq[0]);
+            end
         end
     end
 `endif
@@ -296,6 +318,7 @@ endmodule
 // ============================================================================
 module PLIC_AXI #(
     parameter int NUM_SOURCES = 8,
+    parameter int NUM_HARTS   = 2,
     parameter int ADDR_WIDTH  = 32,
     parameter int DATA_WIDTH  = 32
 ) (
@@ -305,12 +328,13 @@ module PLIC_AXI #(
     axi4_if.slave                  bus,
 
     input  logic [NUM_SOURCES:1]   irq_src,
-    output logic                   meip_irq, // Context 0: Hart 0 M-mode
-    output logic                   seip_irq  // Context 1: Hart 0 S-mode
+    output logic [NUM_HARTS-1:0]   meip_irq, // Context 2*h:   Hart h M-mode
+    output logic [NUM_HARTS-1:0]   seip_irq  // Context 2*h+1: Hart h S-mode
 );
 
     PLIC_AXI_core #(
         .NUM_SOURCES(NUM_SOURCES),
+        .NUM_HARTS  (NUM_HARTS),
         .ADDR_WIDTH (ADDR_WIDTH),
         .DATA_WIDTH (DATA_WIDTH)
     ) u_core (

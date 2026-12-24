@@ -1,0 +1,415 @@
+{
+  "module_name": "RISCV_Core_Tile",
+  "unit_kind": "module",
+  "category": "Top_Level",
+  "source_file": "rtl/Top_Level/RISCV_Core_Tile.sv",
+  "file_sha256": "739f3349eedefe51af606eeaf5bd61d763a17448ba55d93c2d36107992e93d91",
+  "module_sha256": "8cba993ba2274b1a149e83b7498705dfe0aada0d8468a7cad1aafa5663ecc2ed",
+  "last_updated": "2026-12-24 00:38 UTC",
+  "overview": "",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_SoC_Top",
+        "instance_name": "u_core_tile"
+      }
+    ],
+    "submodules": [
+      {
+        "module_type": "RISCV_Core",
+        "instance_name": "u_riscv_core",
+        "description": ""
+      },
+      {
+        "module_type": "L2_Cache",
+        "instance_name": "u_l2_cache",
+        "description": ""
+      }
+    ]
+  },
+  "parameters": [],
+  "custom_types": [],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "start",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "core_id",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
+    },
+    {
+      "name": "msip_irq",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
+    },
+    {
+      "name": "mtip_irq",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
+    },
+    {
+      "name": "meip_irq",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
+    },
+    {
+      "name": "seip_irq",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
+    },
+    {
+      "name": "mtime_in",
+      "direction": "input",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_araddr",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_arlen",
+      "direction": "output",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_arvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_arready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_rdata",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_rlast",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_rvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_rready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_rresp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_awaddr",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_awlen",
+      "direction": "output",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_awvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_awready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_wdata",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_wlast",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_wvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_wready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_wstrb",
+      "direction": "output",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_bresp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_bvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_bready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_araddr",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_arlen",
+      "direction": "output",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_arvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_arready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_rdata",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_rlast",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_rvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_rready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_rresp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_awaddr",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_awlen",
+      "direction": "output",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_awvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_awready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_wdata",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_wlast",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_wvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_wready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_wstrb",
+      "direction": "output",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_bresp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_bvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_bready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "snoop_inval_valid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "snoop_inval_addr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "snoop_inval_ready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    }
+  ],
+  "state_machines": [],
+  "datapath_and_logic": [],
+  "documented_sha256": ""
+}

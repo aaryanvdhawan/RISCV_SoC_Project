@@ -3,17 +3,12 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/CSR_File.sv",
-  "file_sha256": "ce28a51fb1232ce7f3d70ee23f2abea6c78b58dcfeb6170d6394d4b01088572b",
-  "module_sha256": "5cd8a47bb89d2ad13555ce60c607b191313c45d71e3ee8ecf8bc11ac92f1eae6",
-  "last_updated": "2026-12-15 02:46 UTC",
+  "file_sha256": "7ceb095b2966c4e48f9cd28a7afbd2f9db27c3817aa8cbc40b3d67ec462751a8",
+  "module_sha256": "c769b16ac1767df019d089d6222900581acf420c0b330ee4692d20a99dbac33a",
+  "last_updated": "2026-12-24 00:38 UTC",
   "overview": "Manages the processor's privilege levels (Machine, Supervisor, and User modes), system configuration, interrupt routing, exception handling, and performance counters according to the RISC-V Privileged Specification v1.12. It also stores the floating-point rounding mode and accrued exception flags, virtual memory page-table root (Sv32 satp), and 64-bit cycle/instruction/cache-miss counters.",
   "hierarchy": {
-    "instantiated_by": [
-      {
-        "parent_module": "RISCV_Core",
-        "instance_name": "csr_file"
-      }
-    ],
+    "instantiated_by": [],
     "submodules": []
   },
   "parameters": [
@@ -455,6 +450,13 @@
       "description": "Synchronous active-high reset; sets M-mode, mstatus.FS=Dirty, and clears other CSRs."
     },
     {
+      "name": "d0",
+      "direction": "input",
+      "type": "logic core_id",
+      "width": "[1:0]",
+      "description": "Multi-core tile ID (upper bits of mhartid)"
+    },
+    {
       "name": "csr_addr",
       "direction": "input",
       "type": "logic",
@@ -637,6 +639,13 @@
       "description": "High when the highest-priority pending interrupt delegates to S-mode."
     },
     {
+      "name": "wfi_wake",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Combinational: |(mip & mie) wake condition for WFI sleep"
+    },
+    {
       "name": "fpu_fflags_we",
       "direction": "input",
       "type": "logic",
@@ -761,7 +770,7 @@
     },
     {
       "title": "Interrupt Priority Resolution",
-      "description": "Combinational interrupt arbitration follows RISC-V Priv v1.12 Section 3.1.9. M-mode global enable is m_global_ie = (priv_mode_out != PRIV_M) || mstatus.MIE; S-mode global enable is s_global_ie = (priv_mode_out == PRIV_U) || (priv_mode_out == PRIV_S && mstatus.SIE). Eligible M-mode interrupts are m_irqs = m_global_ie ? (mip & mie & ~mideleg) : 0; eligible S-mode interrupts are s_irqs = s_global_ie ? (mip & mie & mideleg) : 0. Any non-zero m_irqs takes strict priority over s_irqs (irq_to_smode=0) with descending priority MEI(11) > MSI(3) > MTI(7) > SEI(9) > SSI(1) > STI(5). Otherwise if s_irqs != 0, irq_to_smode=1 with descending priority SEI(9) > SSI(1) > STI(5)."
+      "description": "Combinational interrupt arbitration follows RISC-V Priv v1.12 Section 3.1.9. M-mode global enable is m_global_ie = (priv_mode_out != PRIV_M) || mstatus.MIE; S-mode global enable is s_global_ie = (priv_mode_out == PRIV_U) || (priv_mode_out == PRIV_S && mstatus.SIE). Eligible M-mode interrupts are m_irqs = m_global_ie ? (mip & mie & ~mideleg) : 0; eligible S-mode interrupts are s_irqs = s_global_ie ? (mip & mie & mideleg) : 0. Any non-zero m_irqs takes strict priority over s_irqs (irq_to_smode=0) with descending priority MEI(11) > MSI(3) > MTI(7) > SEI(9) > SSI(1) > STI(5). Otherwise if s_irqs != 0, irq_to_smode=1 with descending priority SEI(9) > SSI(1) > STI(5). Independently of mstatus.MIE/SIE, wfi_wake = |(mip & mie) signals the core to wake a hart parked in WFI sleep whenever any locally enabled interrupt becomes pending (per RISC-V Priv v1.12 WFI semantics)."
     },
     {
       "title": "Trap Entry, Delegation, Vectoring & MRET/SRET",
@@ -772,6 +781,6 @@
       "description": "Every non-reset posedge clk increments mcycle by 1, and conditionally increments minstret (on instret_inc), mhpmcounter3 (on l1i_miss_inc), and mhpmcounter4 (on l1d_miss_inc) with full 64-bit carry across low/high halves. If software explicitly writes the low or high 32-bit half of a counter via a committing CSR write in the same cycle, the written 32-bit half takes the CSR write value while the unwritten half retains its incremented value (if a 32-bit rollover occurred on that edge, the high half reflects the carry unless explicitly written). Similarly, fpu_fflags_we ORs fpu_fflags_in into fflags on every non-reset clock, unless an explicit CSR write to fflags (0x001) or fcsr (0x003) commits in the same cycle, in which case the CSR write value wins."
     }
   ],
-  "documented_sha256": "5cd8a47bb89d2ad13555ce60c607b191313c45d71e3ee8ecf8bc11ac92f1eae6",
-  "detailed_operation": "CSR_File operates at the MEM stage single commit point, combining combinational CSR read/legality checking and interrupt arbitration with synchronous register updates on posedge clk. When csr_req is asserted, csr_rdata returns the addressed CSR (32'h0 if unimplemented) and csr_illegal flags unimplemented addresses, insufficient privilege (priv_mode_out < csr_addr[9:8]), writes to read-only CSRs (csr_we && csr_addr[11:10] == 2'b11), S-mode satp accesses when mstatus.TVM=1, or counter-shadow accesses gated by mcounteren/scounteren. Interrupt arbitration resolves pending enabled interrupts in strict priority: M-mode (MEI > MSI > MTI > SEI > SSI > STI) over S-mode (SEI > SSI > STI), respecting mstatus.MIE/SIE and mideleg.\n\nOn posedge clk, state updates follow strict priority: trap_valid > mret_valid > sret_valid > (csr_commit && csr_we && !csr_illegal). Trap entry checks trap_to_smode (delegating to S-mode when priv_mode != M and medeleg/mideleg is set), saves PC (4-byte aligned), cause, and tval into mepc/mcause/mtval or sepc/scause/stval, pushes the privilege/enable stack, and redirects via mtvec/stvec (Direct or Vectored for interrupts). MRET and SRET pop the saved privilege and interrupt-enable state. Independently, 64-bit counters (mcycle, minstret, mhpmcounter3/4) increment on their respective strobes, and fpu_fflags_in ORs into fflags unless overridden by a same-cycle CSR write."
+  "documented_sha256": "585e58fe292e7d7977c38f0b01276aa4e90d0ef6f323e8f5d110f52c6e072b4a",
+  "detailed_operation": "CSR_File operates at the MEM stage single commit point, combining combinational CSR read/legality checking and interrupt arbitration with synchronous register updates on posedge clk. When csr_req is asserted, csr_rdata returns the addressed CSR (32'h0 if unimplemented) and csr_illegal flags unimplemented addresses, insufficient privilege (priv_mode_out < csr_addr[9:8]), writes to read-only CSRs (csr_we && csr_addr[11:10] == 2'b11), S-mode satp accesses when mstatus.TVM=1, or counter-shadow accesses gated by mcounteren/scounteren. Interrupt arbitration resolves pending enabled interrupts in strict priority: M-mode (MEI > MSI > MTI > SEI > SSI > STI) over S-mode (SEI > SSI > STI), respecting mstatus.MIE/SIE and mideleg, while also exposing wfi_wake = |(mip & mie) (ungated by global MIE/SIE) to wake harts halted in WFI.\n\nOn posedge clk, state updates follow strict priority: trap_valid > mret_valid > sret_valid > (csr_commit && csr_we && !csr_illegal). Trap entry checks trap_to_smode (delegating to S-mode when priv_mode != M and medeleg/mideleg is set), saves PC (4-byte aligned), cause, and tval into mepc/mcause/mtval or sepc/scause/stval, pushes the privilege/enable stack, and redirects via mtvec/stvec (Direct or Vectored for interrupts). MRET and SRET pop the saved privilege and interrupt-enable state. Independently, 64-bit counters (mcycle, minstret, mhpmcounter3/4) increment on their respective strobes, and fpu_fflags_in ORs into fflags unless overridden by a same-cycle CSR write."
 }

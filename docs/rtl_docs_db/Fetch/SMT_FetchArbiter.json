@@ -1,0 +1,138 @@
+{
+  "module_name": "SMT_FetchArbiter",
+  "unit_kind": "module",
+  "category": "Fetch",
+  "source_file": "rtl/Fetch/SMT_FetchArbiter.sv",
+  "file_sha256": "c41d0cca697b88160a4c6d611f725a39f48377448b3029696a1316e050a3cf58",
+  "module_sha256": "fe15e74b57db32e2d1df54aa3ef22a4798d6e919ed90c8e7f59360ecdfa0eb5f",
+  "last_updated": "2026-12-23 17:43 UTC",
+  "overview": "2-way SMT frontend thread arbiter implementing Tullsen et al.'s ICOUNT policy for both Instruction Fetch (IF1 lookahead) and 4-wide Decode/Rename/Dispatch (ID/RN/DISP). Dynamically steers fetch and decode bandwidth toward the runnable hart with fewer in-flight instructions in the FetchBuffers and Issue Queues while using round-robin tie-breaking for starvation-free fairness and preserving the active fetch hart while an L1I miss is in flight.",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_Core",
+        "instance_name": "u_smt_arb"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [],
+  "custom_types": [],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock"
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Synchronous active-high reset"
+    },
+    {
+      "name": "icount_h0",
+      "direction": "input",
+      "type": "logic",
+      "width": "[5:0]",
+      "description": "In-flight frontend+IQ count for Hart 0"
+    },
+    {
+      "name": "icount_h1",
+      "direction": "input",
+      "type": "logic",
+      "width": "[5:0]",
+      "description": "In-flight frontend+IQ count for Hart 1"
+    },
+    {
+      "name": "if_hold_hart",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "1 = lock next_fetch_hart to if_cur_hart (e.g. L1I miss in flight)"
+    },
+    {
+      "name": "if_cur_hart",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Currently fetching hart ID (fetch_hart_q)"
+    },
+    {
+      "name": "if_runnable",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Per-hart fetch eligibility (active, !WFI, !ITLB miss, FB ready)"
+    },
+    {
+      "name": "if_advance",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "High when IF actually advanced a fetch block (updates RR tie-breaker)"
+    },
+    {
+      "name": "if_next_hart",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Selected hart ID for next-cycle IF1 / lookahead SRAM read"
+    },
+    {
+      "name": "if_any_runnable",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High if at least one hart is fetch-eligible"
+    },
+    {
+      "name": "rn_runnable",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": "Per-hart RN eligibility (!FB empty, ROB ready, !barrier, !flush)"
+    },
+    {
+      "name": "rn_advance",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "High when ID/RN/DISP accepted a bundle (updates RR tie-breaker)"
+    },
+    {
+      "name": "rn_sel_hart",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Selected hart ID for 4-wide ID -> RN -> DISP this cycle"
+    },
+    {
+      "name": "rn_any_runnable",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "High if at least one hart is RN-eligible"
+    }
+  ],
+  "detailed_operation": "SMT_FetchArbiter provides two independent, purely combinational thread-selection datapaths paired with two 1-bit synchronous round-robin tie-breaker flip-flops (`rr_if_q` and `rr_rn_q`, reset synchronously to `1'b0`). For Fetch arbitration (`if_next_hart`), `if_hold_hart` unconditionally locks the selection to `if_cur_hart` (preventing thread switches mid-L1I refill); otherwise, if exactly one hart is runnable (`if_runnable == 2'b01` or `2'b10`), that hart is selected immediately (work-conserving). When both harts are runnable (`2'b11`), the hart with the strictly smaller 6-bit ICOUNT metric (`icount_h0` vs. `icount_h1`, representing FetchBuffer + IssueQueue occupancy) wins, and equal counts break ties via `rr_if_q`. If neither hart is runnable (`2'b00`), `if_next_hart` holds `if_cur_hart` to suppress spurious SRAM toggles.\n\nFor Decode/Rename arbitration (`rn_sel_hart`), a work-conserving single-runnable check precedes the same ICOUNT comparison and `rr_rn_q` tie-breaker (`2'b00` falls back to `rr_rn_q`). On each rising clock edge when `!reset`, `rr_if_q` flips to `~if_next_hart` whenever `!if_hold_hart && if_advance && (if_runnable == 2'b11)`, and `rr_rn_q` flips to `~rn_sel_hart` whenever `rn_advance && (rn_runnable == 2'b11)`, guaranteeing alternating service on sustained equal-ICOUNT ties.",
+  "state_machines": [],
+  "datapath_and_logic": [
+    {
+      "section": "IF-Stage ICOUNT + Hold-Lock Selection",
+      "description": "Evaluates `if_hold_hart > single-hart if_runnable > (icount_h0 vs. icount_h1) > rr_if_q`, defaulting to `if_cur_hart` when `if_runnable == 2'b00`. Drives `if_any_runnable = |if_runnable` so the frontend knows whether to advance fetch."
+    },
+    {
+      "section": "ID/RN-Stage ICOUNT Selection",
+      "description": "Selects one hart per cycle (`rn_sel_hart`) for 4-wide Decode/Rename/Dispatch using `single-hart rn_runnable > (icount_h0 vs. icount_h1) > rr_rn_q` and drives `rn_any_runnable = |rn_runnable`."
+    },
+    {
+      "section": "Starvation-Free Round-Robin Tie-Breakers",
+      "description": "Two synchronous active-high-reset flip-flops (`rr_if_q`, `rr_rn_q`) toggle to the sibling hart (`~selected_hart`) whenever both harts are runnable and the corresponding stage advances (`if_advance` without `if_hold_hart`, or `rn_advance`), ensuring 2-cycle alternating fairness on equal-ICOUNT ties."
+    }
+  ],
+  "documented_sha256": "fe15e74b57db32e2d1df54aa3ef22a4798d6e919ed90c8e7f59360ecdfa0eb5f"
+}

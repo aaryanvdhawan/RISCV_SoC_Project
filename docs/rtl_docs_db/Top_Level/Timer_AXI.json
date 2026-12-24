@@ -10,7 +10,7 @@
   "hierarchy": {
     "instantiated_by": [
       {
-        "parent_module": "RISCV_SoC_Top",
+        "parent_module": "SoC_Peripherals",
         "instance_name": "u_timer"
       }
     ],

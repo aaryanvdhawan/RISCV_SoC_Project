@@ -3,17 +3,12 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/AXI_Interconnect.sv",
-  "file_sha256": "1bfd6e56ce6f273f8102c3b62e6e8cafa9bfe7178726b4d7d1daeb239da1f746",
-  "module_sha256": "df8c503851bdf67ed831e3333e4fbfc15c04e066b5e18b0dc2dfa0e701ea1f84",
-  "last_updated": "2026-12-21 23:44 UTC",
+  "file_sha256": "02f001db604d2ea00bd85c70d32d03a9093bce8941edd51abd5c895ab6eda1b6",
+  "module_sha256": "d298e12a93eeb971ce7612dec2545ac1224f9d4c04b43fbd2219fe7a41c65fb0",
+  "last_updated": "2026-12-24 00:38 UTC",
   "overview": "Routes memory and peripheral requests from the processor's instruction and data caches to eight on-chip and external targets over the AXI4 system bus. It arbitrates between simultaneous instruction fetches and data accesses, converts between the data cache's 64-bit bus and the 32-bit peripheral/memory buses, and returns a decode error for invalid addresses or attempted writes to read-only Boot ROM.",
   "hierarchy": {
-    "instantiated_by": [
-      {
-        "parent_module": "RISCV_Core",
-        "instance_name": "bus_matrix_inst"
-      }
-    ],
+    "instantiated_by": [],
     "submodules": [
       {
         "module_type": "AXI_Interconnect_core",

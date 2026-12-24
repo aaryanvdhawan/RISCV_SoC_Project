@@ -3,14 +3,14 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/PLIC_AXI.sv",
-  "file_sha256": "7768347ba4103b274fab3f8d98ed6cbbd4601d6f00e70f1d6b7ecc71200f08cc",
-  "module_sha256": "c9b72e539d64b1752690cf50451e895985e4274e9b5429ad8d888f0c30b5fb95",
-  "last_updated": "2026-12-06 04:15 UTC",
-  "overview": "Routes and prioritizes external peripheral interrupts (such as UART, GPIO, Timer, and SPI) to the RISC-V processor's Machine and Supervisor contexts. Software configures interrupt priorities, per-context enable masks, and priority thresholds over the system bus (AXI4 at 0x0C00_0000 - 0x0CFF_FFFF), and uses an atomic claim-and-complete handshake to service each interrupt.",
+  "file_sha256": "cbb1bbb159fe2378dc73a0ebeb7d6b87172c37b2fb4f67afc19a75a51c28cdda",
+  "module_sha256": "86905021324f90824f18a55879553ed5c53e9074241fd9c2da5aaad6b1af39f0",
+  "last_updated": "2026-12-23 17:43 UTC",
+  "overview": "Routes and prioritizes external peripheral interrupts (such as UART, GPIO, Timer, and SPI) across `2 * NUM_HARTS` Machine and Supervisor interrupt contexts (default `NUM_HARTS=2`, 4 contexts for 2-way SMT). Software configures interrupt priorities, per-context enable masks, and priority thresholds over the system bus (AXI4 at 0x0C00_0000 - 0x0CFF_FFFF), and uses an atomic claim-and-complete handshake to service each interrupt.",
   "hierarchy": {
     "instantiated_by": [
       {
-        "parent_module": "RISCV_SoC_Top",
+        "parent_module": "SoC_Peripherals",
         "instance_name": "u_plic"
       }
     ],
@@ -29,6 +29,13 @@
       "type": "int",
       "default": "8",
       "description": "Number of external interrupt sources (IDs 1..NUM_SOURCES; ID 0 is reserved)."
+    },
+    {
+      "name": "NUM_HARTS",
+      "kind": "parameter",
+      "type": "int",
+      "default": "2",
+      "description": "Number of hardware threads (harts); instantiates `2 * NUM_HARTS` contexts (`2*h` = Hart `h` M-mode, `2*h+1` = Hart `h` S-mode)."
     },
     {
       "name": "ADDR_WIDTH",
@@ -79,18 +86,17 @@
       "name": "meip_irq",
       "direction": "output",
       "type": "logic",
-      "width": "1",
-      "description": "Machine-mode external interrupt output (Context 0) sent to Hart 0."
+      "width": "[NUM_HARTS-1:0]",
+      "description": "Per-hart Machine-mode external interrupt outputs (`meip_irq[h]` driven by Context `2*h`)."
     },
     {
       "name": "seip_irq",
       "direction": "output",
       "type": "logic",
-      "width": "1",
-      "description": "Supervisor-mode external interrupt output (Context 1) sent to Hart 0."
+      "width": "[NUM_HARTS-1:0]",
+      "description": "Per-hart Supervisor-mode external interrupt outputs (`seip_irq[h]` driven by Context `2*h + 1`)."
     }
   ],
-  "detailed_operation": "PLIC_AXI wraps PLIC_AXI_core and connects it to the system's axi4_if slave interface, supporting single-beat and INCR burst transfers across a 16 MB address window. The register map includes 3-bit source priorities (+0x000004..+0x000020 for sources 1..NUM_SOURCES, where 0 disables the source), a read-only pending bitmap (+0x001000), per-context enable bitmaps (+0x002000 for Context 0 M-mode, +0x002080 for Context 1 S-mode), 3-bit priority thresholds (+0x200000 / +0x201000), and claim/complete registers (+0x200004 / +0x201004).\n\nAn interrupt gateway latches pending_q[i] whenever irq_src[i] is asserted and source i is not already in-flight. For each context, priority arbitration selects the highest-priority pending and enabled source exceeding the context threshold (breaking ties by lowest source ID) and asserts meip_irq or seip_irq when a valid ID is present. Reading the claim register atomically returns the winning source ID (captured into r_rdata_q for AXI4 stability), clears pending_q[id], and sets in_flight_q[id] until software writes that ID back to the complete register.",
   "state_machines": [
     {
       "name": "r_state_t",
@@ -106,7 +112,7 @@
         {
           "name": "R_DATA",
           "encoding": "1",
-          "behavior": "Drives bus.rvalid=1, bus.rdata=r_rdata_q, bus.rresp=2'b00, bus.rlast=(r_beat_q==r_len_q). On claim (+0x200004/+0x201004) handshake with non-zero ID, clears pending_q[id] and sets in_flight_q[id].",
+          "behavior": "Drives bus.rvalid=1, bus.rdata=r_rdata_q, bus.rresp=2'b00, bus.rlast=(r_beat_q==r_len_q). On any context claim (`+0x200004 + 0x1000*c`) handshake with non-zero ID, clears pending_q[id] and sets in_flight_q[id].",
           "transitions": "R_DATA -> R_IDLE on (bus.rvalid && bus.rready && bus.rlast); otherwise advances beat and latches next r_rdata_q."
         }
       ]
@@ -140,7 +146,7 @@
   "datapath_and_logic": [
     {
       "section": "Register Map",
-      "description": "24-bit offset: +0x000004..+0x000020 priority_q[1..NUM_SOURCES] (3-bit), +0x001000 pending bitmap (RO), +0x002000 Context 0 enable bitmap, +0x002080 Context 1 enable bitmap, +0x200000/+0x201000 Context 0/1 threshold (3-bit), +0x200004/+0x201004 Context 0/1 claim(R)/complete(W)."
+      "description": "24-bit offset for `c in 0..(2*NUM_HARTS-1)` (`c=2*h` M-mode, `c=2*h+1` S-mode): `+0x000004..+0x000020` `priority_q[1..NUM_SOURCES]` (3-bit), `+0x001000` pending bitmap (RO), `+0x002000 + 0x80*c` Context `c` enable bitmap, `+0x200000 + 0x1000*c` Context `c` threshold (3-bit), `+0x200004 + 0x1000*c` Context `c` claim(R)/complete(W)."
     },
     {
       "section": "Interrupt Gateway",
@@ -151,5 +157,6 @@
       "description": "For each context, selects pending_q[i] && enable_q[c][i] && (priority_q[i] > threshold_q[c]) with maximum priority_q[i], breaking ties in favor of the lowest source ID."
     }
   ],
-  "documented_sha256": "c9b72e539d64b1752690cf50451e895985e4274e9b5429ad8d888f0c30b5fb95"
+  "documented_sha256": "86905021324f90824f18a55879553ed5c53e9074241fd9c2da5aaad6b1af39f0",
+  "detailed_operation": "PLIC_AXI wraps PLIC_AXI_core and connects it to the system's axi4_if slave interface, supporting single-beat and INCR burst transfers across a 16 MB address window for `NUM_HARTS` harts (`NUM_CONTEXTS = 2 * NUM_HARTS`, with Context `2*h` = Hart `h` M-mode and Context `2*h+1` = Hart `h` S-mode). The register map includes 3-bit source priorities (+0x000004..+0x000020 for sources 1..NUM_SOURCES, where 0 disables the source), a read-only pending bitmap (+0x001000), per-context enable bitmaps (+0x002000 + 0x80*c), 3-bit priority thresholds (+0x200000 + 0x1000*c), and claim/complete registers (+0x200004 + 0x1000*c).\n\nAn interrupt gateway latches pending_q[i] whenever irq_src[i] is asserted and source i is not already in-flight. For each context c, priority arbitration selects the highest-priority pending and enabled source exceeding threshold_q[c] (breaking ties by lowest source ID) and asserts meip_irq[h] (Context 2*h) or seip_irq[h] (Context 2*h+1) when a valid ID is present. Reading any context's claim register atomically returns the winning source ID (captured into r_rdata_q for AXI4 stability), clears pending_q[id], and sets in_flight_q[id] until software writes that ID back to a complete register."
 }

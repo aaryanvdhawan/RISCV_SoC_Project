@@ -84,260 +84,143 @@ module RISCV_SoC_Top #(
 `endif
 );
 
-    axi4_if #(
-        .ADDR_WIDTH(ADDR_WIDTH),
-        .DATA_WIDTH(DATA_WIDTH)
-    ) ext_mainmem_bus();
+    // Internal 32-bit MMIO Bus (RISCV_Core_Tile <-> North SoC_Peripherals Strip)
+    logic [31:0] mmio_araddr, mmio_rdata, mmio_awaddr, mmio_wdata;
+    logic [7:0]  mmio_arlen, mmio_awlen;
+    logic [3:0]  mmio_wstrb;
+    logic [1:0]  mmio_rresp, mmio_bresp;
+    logic        mmio_arvalid, mmio_arready, mmio_rlast, mmio_rvalid, mmio_rready;
+    logic        mmio_awvalid, mmio_awready, mmio_wlast, mmio_wvalid, mmio_wready;
+    logic        mmio_bvalid, mmio_bready;
 
-    // Master -> External AXI4 outputs
-    assign m_axi_araddr  = ext_mainmem_bus.araddr;
-    assign m_axi_arlen   = ext_mainmem_bus.arlen;
-    assign m_axi_arvalid = ext_mainmem_bus.arvalid;
-    assign m_axi_rready  = ext_mainmem_bus.rready;
-    assign m_axi_awaddr  = ext_mainmem_bus.awaddr;
-    assign m_axi_awlen   = ext_mainmem_bus.awlen;
-    assign m_axi_awvalid = ext_mainmem_bus.awvalid;
-    assign m_axi_wdata   = ext_mainmem_bus.wdata;
-    assign m_axi_wlast   = ext_mainmem_bus.wlast;
-    assign m_axi_wvalid  = ext_mainmem_bus.wvalid;
-    assign m_axi_bready  = ext_mainmem_bus.bready;
-    assign m_axi_wstrb   = ext_mainmem_bus.wstrb;
-
-    // External AXI4 inputs -> Master
-    assign ext_mainmem_bus.arready = m_axi_arready;
-    assign ext_mainmem_bus.rdata   = m_axi_rdata;
-    assign ext_mainmem_bus.rlast   = m_axi_rlast;
-    assign ext_mainmem_bus.rvalid  = m_axi_rvalid;
-    assign ext_mainmem_bus.awready = m_axi_awready;
-    assign ext_mainmem_bus.wready  = m_axi_wready;
-    assign ext_mainmem_bus.bresp   = m_axi_bresp;
-    assign ext_mainmem_bus.bvalid  = m_axi_bvalid;
-    assign ext_mainmem_bus.rresp   = m_axi_rresp;
-
-    axi4_if #(
-        .ADDR_WIDTH(ADDR_WIDTH),
-        .DATA_WIDTH(DATA_WIDTH)
-    ) ext_clint_bus();
-
-    axi4_if #(
-        .ADDR_WIDTH(ADDR_WIDTH),
-        .DATA_WIDTH(DATA_WIDTH)
-    ) ext_plic_bus();
-
-    axi4_if #(
-        .ADDR_WIDTH(ADDR_WIDTH),
-        .DATA_WIDTH(DATA_WIDTH)
-    ) ext_uart_bus();
-
-    axi4_if #(
-        .ADDR_WIDTH(ADDR_WIDTH),
-        .DATA_WIDTH(DATA_WIDTH)
-    ) ext_gpio_bus();
-
-    axi4_if #(
-        .ADDR_WIDTH(ADDR_WIDTH),
-        .DATA_WIDTH(DATA_WIDTH)
-    ) ext_timer_bus();
-
-    axi4_if #(
-        .ADDR_WIDTH(ADDR_WIDTH),
-        .DATA_WIDTH(DATA_WIDTH)
-    ) ext_spi_bus();
-
-    logic        msip_irq;
-    logic        mtip_irq;
-    logic        meip_irq;
-    logic        seip_irq;
+    // Shared Chip-Wide Interrupts & Global CLINT mtime
+    logic [1:0]  msip_irq, mtip_irq, meip_irq, seip_irq;
     logic [63:0] mtime_val;
+    logic        tile_snoop_ready_unused;
 
-    logic        uart_irq;
-    logic        gpio_irq;
-    logic        timer_irq;
-    logic        spi_irq;
-    logic [7:0]  plic_irq_src;
+    logic _unused_soc_params;
+    assign _unused_soc_params = &{1'b0, ENABLE_L2_CACHE, ENABLE_OBL_PREFETCH, tile_snoop_ready_unused};
 
-    assign plic_irq_src = {4'b0000, spi_irq, timer_irq, gpio_irq, uart_irq};
-
-    CLINT_AXI u_clint (
-        .clk       (clk),
-        .reset     (reset),
-        .bus       (ext_clint_bus.slave),
-        .msip_irq  (msip_irq),
-        .mtip_irq  (mtip_irq),
-        .mtime_out (mtime_val)
+    // North Gray Strip: Chip-Wide Shared Peripherals (BootROM, CLINT, PLIC, UART, GPIO, Timer, SPI)
+    SoC_Peripherals u_peripherals (
+        .clk            (clk),
+        .reset          (reset),
+        .s_mmio_araddr  (mmio_araddr),
+        .s_mmio_arlen   (mmio_arlen),
+        .s_mmio_arvalid (mmio_arvalid),
+        .s_mmio_arready (mmio_arready),
+        .s_mmio_rdata   (mmio_rdata),
+        .s_mmio_rlast   (mmio_rlast),
+        .s_mmio_rvalid  (mmio_rvalid),
+        .s_mmio_rready  (mmio_rready),
+        .s_mmio_rresp   (mmio_rresp),
+        .s_mmio_awaddr  (mmio_awaddr),
+        .s_mmio_awlen   (mmio_awlen),
+        .s_mmio_awvalid (mmio_awvalid),
+        .s_mmio_awready (mmio_awready),
+        .s_mmio_wdata   (mmio_wdata),
+        .s_mmio_wlast   (mmio_wlast),
+        .s_mmio_wvalid  (mmio_wvalid),
+        .s_mmio_wready  (mmio_wready),
+        .s_mmio_wstrb   (mmio_wstrb),
+        .s_mmio_bresp   (mmio_bresp),
+        .s_mmio_bvalid  (mmio_bvalid),
+        .s_mmio_bready  (mmio_bready),
+        .msip_irq       (msip_irq),
+        .mtip_irq       (mtip_irq),
+        .meip_irq       (meip_irq),
+        .seip_irq       (seip_irq),
+        .mtime_out      (mtime_val),
+        .uart_tx        (uart_tx),
+        .uart_rx        (uart_rx),
+        .gpio_in        (gpio_in),
+        .gpio_out       (gpio_out),
+        .gpio_oe        (gpio_oe),
+        .pwm_out        (pwm_out),
+        .spi_sclk       (spi_sclk),
+        .spi_mosi       (spi_mosi),
+        .spi_miso       (spi_miso),
+        .spi_cs_n       (spi_cs_n)
     );
 
-    PLIC_AXI #(
-        .NUM_SOURCES(8)
-    ) u_plic (
-        .clk      (clk),
-        .reset    (reset),
-        .bus      (ext_plic_bus.slave),
-        .irq_src  (plic_irq_src),
-        .meip_irq (meip_irq),
-        .seip_irq (seip_irq)
-    );
-
-    UART_AXI u_uart (
-        .clk      (clk),
-        .reset    (reset),
-        .bus      (ext_uart_bus.slave),
-        .uart_tx  (uart_tx),
-        .uart_rx  (uart_rx),
-        .uart_irq (uart_irq)
-    );
-
-    GPIO_AXI u_gpio (
-        .clk      (clk),
-        .reset    (reset),
-        .bus      (ext_gpio_bus.slave),
-        .gpio_in  (gpio_in),
-        .gpio_out (gpio_out),
-        .gpio_oe  (gpio_oe),
-        .gpio_irq (gpio_irq)
-    );
-
-    Timer_AXI u_timer (
-        .clk       (clk),
-        .reset     (reset),
-        .bus       (ext_timer_bus.slave),
-        .pwm_out   (pwm_out),
-        .timer_irq (timer_irq)
-    );
-
-    SPI_AXI u_spi (
-        .clk      (clk),
-        .reset    (reset),
-        .bus      (ext_spi_bus.slave),
-        .spi_sclk (spi_sclk),
-        .spi_mosi (spi_mosi),
-        .spi_miso (spi_miso),
-        .spi_cs_n (spi_cs_n),
-        .spi_irq  (spi_irq)
-    );
-
-    axi4_if #(
-        .ADDR_WIDTH(ADDR_WIDTH),
-        .DATA_WIDTH(64)
-    ) core_mainmem_bus();
-
-    logic perf_l2_hit_pulse;
-    logic perf_l2_miss_pulse;
-    logic perf_l2_prefetch_pulse;
-    logic l2_snoop_inval_ready;
-    logic _unused_soc_l2;
-    assign _unused_soc_l2 = &{1'b0, perf_l2_hit_pulse, perf_l2_miss_pulse,
-                              perf_l2_prefetch_pulse, l2_snoop_inval_ready,
-                              ENABLE_L2_CACHE};
-
-    L2_Cache #(
-        .ADDR_WIDTH          (ADDR_WIDTH),
-        .S_DATA_WIDTH        (64),
-        .M_DATA_WIDTH        (DATA_WIDTH),
-        .ENABLE_OBL_PREFETCH (ENABLE_OBL_PREFETCH)
-    ) u_l2_cache (
-        .clk                    (clk),
-        .reset                  (reset),
-
-        .s_axi_arid             (core_mainmem_bus.arid),
-        .s_axi_araddr           (core_mainmem_bus.araddr),
-        .s_axi_arlen            (core_mainmem_bus.arlen),
-        .s_axi_arvalid          (core_mainmem_bus.arvalid),
-        .s_axi_arready          (core_mainmem_bus.arready),
-        .s_axi_rid              (core_mainmem_bus.rid),
-        .s_axi_rdata            (core_mainmem_bus.rdata),
-        .s_axi_rresp            (core_mainmem_bus.rresp),
-        .s_axi_rlast            (core_mainmem_bus.rlast),
-        .s_axi_rvalid           (core_mainmem_bus.rvalid),
-        .s_axi_rready           (core_mainmem_bus.rready),
-
-        .s_axi_awaddr           (core_mainmem_bus.awaddr),
-        .s_axi_awlen            (core_mainmem_bus.awlen),
-        .s_axi_awvalid          (core_mainmem_bus.awvalid),
-        .s_axi_awready          (core_mainmem_bus.awready),
-        .s_axi_wdata            (core_mainmem_bus.wdata),
-        .s_axi_wstrb            (core_mainmem_bus.wstrb),
-        .s_axi_wlast            (core_mainmem_bus.wlast),
-        .s_axi_wvalid           (core_mainmem_bus.wvalid),
-        .s_axi_wready           (core_mainmem_bus.wready),
-        .s_axi_bresp            (core_mainmem_bus.bresp),
-        .s_axi_bvalid           (core_mainmem_bus.bvalid),
-        .s_axi_bready           (core_mainmem_bus.bready),
-
-        .m_axi_araddr           (ext_mainmem_bus.araddr),
-        .m_axi_arlen            (ext_mainmem_bus.arlen),
-        .m_axi_arsize           (ext_mainmem_bus.arsize),
-        .m_axi_arburst          (ext_mainmem_bus.arburst),
-        .m_axi_arvalid          (ext_mainmem_bus.arvalid),
-        .m_axi_arready          (ext_mainmem_bus.arready),
-        .m_axi_rdata            (ext_mainmem_bus.rdata),
-        .m_axi_rresp            (ext_mainmem_bus.rresp),
-        .m_axi_rlast            (ext_mainmem_bus.rlast),
-        .m_axi_rvalid           (ext_mainmem_bus.rvalid),
-        .m_axi_rready           (ext_mainmem_bus.rready),
-
-        .m_axi_awaddr           (ext_mainmem_bus.awaddr),
-        .m_axi_awlen            (ext_mainmem_bus.awlen),
-        .m_axi_awsize           (ext_mainmem_bus.awsize),
-        .m_axi_awburst          (ext_mainmem_bus.awburst),
-        .m_axi_awvalid          (ext_mainmem_bus.awvalid),
-        .m_axi_awready          (ext_mainmem_bus.awready),
-        .m_axi_wdata            (ext_mainmem_bus.wdata),
-        .m_axi_wstrb            (ext_mainmem_bus.wstrb),
-        .m_axi_wlast            (ext_mainmem_bus.wlast),
-        .m_axi_wvalid           (ext_mainmem_bus.wvalid),
-        .m_axi_wready           (ext_mainmem_bus.wready),
-        .m_axi_bresp            (ext_mainmem_bus.bresp),
-        .m_axi_bvalid           (ext_mainmem_bus.bvalid),
-        .m_axi_bready           (ext_mainmem_bus.bready),
-
-        .snoop_inval_valid      (1'b0),
-        .snoop_inval_addr       ('0),
-        .snoop_inval_ready      (l2_snoop_inval_ready),
-
-        .perf_l2_hit_pulse      (perf_l2_hit_pulse),
-        .perf_l2_miss_pulse     (perf_l2_miss_pulse),
-        .perf_l2_prefetch_pulse (perf_l2_prefetch_pulse)
-    );
-
-    RISCV_Core u_riscv_core (
-        .clk             (clk),
-        .reset           (reset),
-        .start           (start),
-        .msip_irq        (msip_irq),
-        .mtip_irq        (mtip_irq),
-        .meip_irq        (meip_irq),
-        .seip_irq        (seip_irq),
-        .mtime_in        (mtime_val),
-        .ext_clint_bus   (ext_clint_bus.master),
-        .ext_plic_bus    (ext_plic_bus.master),
-        .ext_uart_bus    (ext_uart_bus.master),
-        .ext_gpio_bus    (ext_gpio_bus.master),
-        .ext_timer_bus   (ext_timer_bus.master),
-        .ext_spi_bus     (ext_spi_bus.master),
-        .ext_mainmem_bus (core_mainmem_bus.master)
+    // Reusable Hardened 2-Hart SMT Core + Private L2 Tile Macro
+    RISCV_Core_Tile u_core_tile (
+        .clk                (clk),
+        .reset              (reset),
+        .start              (start),
+        .core_id            (2'd0),
+        .msip_irq           (msip_irq),
+        .mtip_irq           (mtip_irq),
+        .meip_irq           (meip_irq),
+        .seip_irq           (seip_irq),
+        .mtime_in           (mtime_val),
+        .m_mem_axi_araddr   (m_axi_araddr),
+        .m_mem_axi_arlen    (m_axi_arlen),
+        .m_mem_axi_arvalid  (m_axi_arvalid),
+        .m_mem_axi_arready  (m_axi_arready),
+        .m_mem_axi_rdata    (m_axi_rdata),
+        .m_mem_axi_rlast    (m_axi_rlast),
+        .m_mem_axi_rvalid   (m_axi_rvalid),
+        .m_mem_axi_rready   (m_axi_rready),
+        .m_mem_axi_rresp    (m_axi_rresp),
+        .m_mem_axi_awaddr   (m_axi_awaddr),
+        .m_mem_axi_awlen    (m_axi_awlen),
+        .m_mem_axi_awvalid  (m_axi_awvalid),
+        .m_mem_axi_awready  (m_axi_awready),
+        .m_mem_axi_wdata    (m_axi_wdata),
+        .m_mem_axi_wlast    (m_axi_wlast),
+        .m_mem_axi_wvalid   (m_axi_wvalid),
+        .m_mem_axi_wready   (m_axi_wready),
+        .m_mem_axi_wstrb    (m_axi_wstrb),
+        .m_mem_axi_bresp    (m_axi_bresp),
+        .m_mem_axi_bvalid   (m_axi_bvalid),
+        .m_mem_axi_bready   (m_axi_bready),
+        .m_mmio_axi_araddr  (mmio_araddr),
+        .m_mmio_axi_arlen   (mmio_arlen),
+        .m_mmio_axi_arvalid (mmio_arvalid),
+        .m_mmio_axi_arready (mmio_arready),
+        .m_mmio_axi_rdata   (mmio_rdata),
+        .m_mmio_axi_rlast   (mmio_rlast),
+        .m_mmio_axi_rvalid  (mmio_rvalid),
+        .m_mmio_axi_rready  (mmio_rready),
+        .m_mmio_axi_rresp   (mmio_rresp),
+        .m_mmio_axi_awaddr  (mmio_awaddr),
+        .m_mmio_axi_awlen   (mmio_awlen),
+        .m_mmio_axi_awvalid (mmio_awvalid),
+        .m_mmio_axi_awready (mmio_awready),
+        .m_mmio_axi_wdata   (mmio_wdata),
+        .m_mmio_axi_wlast   (mmio_wlast),
+        .m_mmio_axi_wvalid  (mmio_wvalid),
+        .m_mmio_axi_wready  (mmio_wready),
+        .m_mmio_axi_wstrb   (mmio_wstrb),
+        .m_mmio_axi_bresp   (mmio_bresp),
+        .m_mmio_axi_bvalid  (mmio_bvalid),
+        .m_mmio_axi_bready  (mmio_bready),
+        .snoop_inval_valid  (1'b0),
+        .snoop_inval_addr   (32'h0),
+        .snoop_inval_ready  (tile_snoop_ready_unused)
 `ifdef SIMULATION
         ,
-        .rvfi_valid       (rvfi_valid),
-        .rvfi_hart_id     (rvfi_hart_id),
-        .rvfi_order       (rvfi_order),
-        .rvfi_insn        (rvfi_insn),
-        .rvfi_trap        (rvfi_trap),
-        .rvfi_trap_cause  (rvfi_trap_cause),
-        .rvfi_mode        (rvfi_mode),
-        .rvfi_pc_rdata    (rvfi_pc_rdata),
-        .rvfi_pc_wdata    (rvfi_pc_wdata),
-        .rvfi_rd_addr     (rvfi_rd_addr),
-        .rvfi_rd_wdata    (rvfi_rd_wdata),
-        .rvfi_rd_is_fp    (rvfi_rd_is_fp),
-        .rvfi_mem_addr    (rvfi_mem_addr),
-        .rvfi_mem_rmask   (rvfi_mem_rmask),
-        .rvfi_mem_wmask   (rvfi_mem_wmask),
-        .rvfi_mem_rdata   (rvfi_mem_rdata),
-        .rvfi_mem_wdata   (rvfi_mem_wdata),
-        .rvfi_csr_mstatus (rvfi_csr_mstatus),
-        .rvfi_csr_fflags  (rvfi_csr_fflags),
-        .rvfi_csr_satp    (rvfi_csr_satp)
+        .rvfi_valid         (rvfi_valid),
+        .rvfi_hart_id       (rvfi_hart_id),
+        .rvfi_order         (rvfi_order),
+        .rvfi_insn          (rvfi_insn),
+        .rvfi_trap          (rvfi_trap),
+        .rvfi_trap_cause    (rvfi_trap_cause),
+        .rvfi_mode          (rvfi_mode),
+        .rvfi_pc_rdata      (rvfi_pc_rdata),
+        .rvfi_pc_wdata      (rvfi_pc_wdata),
+        .rvfi_rd_addr       (rvfi_rd_addr),
+        .rvfi_rd_wdata      (rvfi_rd_wdata),
+        .rvfi_rd_is_fp      (rvfi_rd_is_fp),
+        .rvfi_mem_addr      (rvfi_mem_addr),
+        .rvfi_mem_rmask     (rvfi_mem_rmask),
+        .rvfi_mem_wmask     (rvfi_mem_wmask),
+        .rvfi_mem_rdata     (rvfi_mem_rdata),
+        .rvfi_mem_wdata     (rvfi_mem_wdata),
+        .rvfi_csr_mstatus   (rvfi_csr_mstatus),
+        .rvfi_csr_fflags    (rvfi_csr_fflags),
+        .rvfi_csr_satp      (rvfi_csr_satp)
 `endif
     );
 

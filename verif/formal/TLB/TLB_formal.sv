@@ -1,14 +1,16 @@
 `timescale 1ns/1ps
 
 // ============================================================================
-// TLB_formal - SymbiYosys Formal Harness for TLB (ENTRIES=4, IS_ITLB=0 or 1)
+// TLB_formal - SymbiYosys Formal Harness for 2-Hart TLB (ENTRIES=4, IS_ITLB=0/1)
 // Proves (combined with `ifdef FORMAL invariants in TLB.sv):
 //   1. Zero-cycle Bare-mode bypass (satp.MODE==0 or eff_priv==M)
 //   2. MPRV applies only to D-TLB (IS_ITLB=0), never to I-TLB (IS_ITLB=1)
 //   3. Hit/miss mutual exclusion and page_fault gating
-//   4. Immediate post-refill hit, 4 KB vs. 4 MB superpage PPN composition,
-//      9-bit ASID + Global (G) matching, and full Svade permission/A/D checks
-//   5. All 4 SFENCE.VMA invalidation modes (incl. Global preservation rules)
+//   4. Immediate post-refill hit (hart-qualified), 4 KB vs. 4 MB superpage PPN
+//      composition, 9-bit ASID + Global (G) matching, and Svade permission/A/D
+//   5. All 4 SFENCE.VMA invalidation modes with strict per-hart isolation:
+//      SFENCE on hart h invalidates matching entries of hart h only and NEVER
+//      invalidates entries belonging to hart 1-h!
 // ============================================================================
 module TLB_formal #(
     parameter int ENTRIES = 4,
@@ -18,6 +20,7 @@ module TLB_formal #(
     input logic        reset,
 
     input logic        req_valid,
+    input logic        req_hart,
     input logic        req_is_store,
     input logic [31:0] req_va,
 
@@ -29,6 +32,7 @@ module TLB_formal #(
     input logic [1:0]  mstatus_mpp,
 
     input logic        refill_valid,
+    input logic        refill_hart,
     input logic [19:0] refill_vpn,
     input logic [8:0]  refill_asid,
     input logic [19:0] refill_ppn,
@@ -42,6 +46,7 @@ module TLB_formal #(
     input logic        refill_d,
 
     input logic        sfence_valid,
+    input logic        sfence_hart,
     input logic        sfence_rs1_zero,
     input logic        sfence_rs2_zero,
     input logic [31:0] sfence_vaddr,
@@ -55,6 +60,7 @@ module TLB_formal #(
         .clk              (clk),
         .reset            (reset),
         .req_valid        (req_valid),
+        .req_hart         (req_hart),
         .req_is_store     (IS_ITLB ? 1'b0 : req_is_store),
         .req_va           (req_va),
         .satp             (satp),
@@ -68,6 +74,7 @@ module TLB_formal #(
         .pa_ppn           (pa_ppn),
         .page_fault       (page_fault),
         .refill_valid     (refill_valid),
+        .refill_hart      (refill_hart),
         .refill_vpn       (refill_vpn),
         .refill_asid      (refill_asid),
         .refill_ppn       (refill_ppn),
@@ -80,6 +87,7 @@ module TLB_formal #(
         .refill_a         (refill_a),
         .refill_d         (refill_d),
         .sfence_valid     (sfence_valid),
+        .sfence_hart      (sfence_hart),
         .sfence_rs1_zero  (sfence_rs1_zero),
         .sfence_rs2_zero  (sfence_rs2_zero),
         .sfence_vaddr     (sfence_vaddr),
@@ -122,13 +130,16 @@ module TLB_formal #(
                 assert(page_fault == 1'b0);
             end
 
-            // 3. Post-reset and post-SFENCE-all: translated lookup MUST miss
-            if ($past(reset) || ($past(sfence_valid && sfence_rs1_zero && sfence_rs2_zero))) begin
+            // 3. Post-reset and post-SFENCE-all (for matching hart): translated lookup MUST miss
+            if ($past(reset) ||
+                ($past(sfence_valid && sfence_rs1_zero && sfence_rs2_zero) && (req_hart == $past(sfence_hart)))) begin
                 if (req_valid && !bare_mode) assert(tlb_miss);
             end
 
-            // 4. Immediate post-refill hit
-            if (!$past(reset) && $past(refill_valid && !sfence_valid) && req_valid && !bare_mode) begin
+            // 4. Immediate post-refill hit (requires matching hart; survives sibling SFENCE!)
+            if (!$past(reset) && $past(refill_valid) &&
+                (!$past(sfence_valid) || ($past(sfence_hart) != $past(refill_hart))) &&
+                req_valid && !bare_mode && (req_hart == $past(refill_hart))) begin
                 if (($past(refill_global) || ($past(refill_asid) == satp[30:22])) &&
                     ($past(refill_vpn[19:10]) == req_va[31:22]) &&
                     ($past(refill_superpage) || ($past(refill_vpn[9:0]) == req_va[21:12]))) begin
@@ -136,15 +147,19 @@ module TLB_formal #(
                 end
             end
 
-            // 5. Post-SFENCE Mode 2 (by VA, incl. global): matching VA MUST miss
+            // 5. Post-SFENCE Mode 2 (by VA, incl. global, matching hart): matching VA MUST miss
             if (!$past(reset) && $past(sfence_valid && !sfence_rs1_zero && sfence_rs2_zero) &&
-                req_valid && !bare_mode && (req_va[31:12] == $past(sfence_vaddr[31:12]))) begin
+                req_valid && !bare_mode && (req_hart == $past(sfence_hart)) &&
+                (req_va[31:12] == $past(sfence_vaddr[31:12]))) begin
                 assert(tlb_miss);
             end
 
-            // 6. Reachability Covers
-            cover(req_valid && !bare_mode && tlb_hit && !page_fault);
-            cover(req_valid && !bare_mode && tlb_hit &&  page_fault);
+            // 6. Reachability Covers (Both Harts + Cross-Hart SFENCE Survival)
+            cover(req_valid && !bare_mode && !req_hart && tlb_hit && !page_fault);
+            cover(req_valid && !bare_mode &&  req_hart && tlb_hit && !page_fault);
+            cover(req_valid && !bare_mode && tlb_hit && page_fault);
+            cover(!$past(reset) && $past(sfence_valid && sfence_rs1_zero && sfence_rs2_zero && !sfence_hart) &&
+                  req_valid && !bare_mode && req_hart && tlb_hit);
             cover(sfence_valid &&  sfence_rs1_zero &&  sfence_rs2_zero);
             cover(sfence_valid &&  sfence_rs1_zero && !sfence_rs2_zero);
             cover(sfence_valid && !sfence_rs1_zero &&  sfence_rs2_zero);

@@ -90,10 +90,34 @@ module BootROM_AXI #(
     // -----------------------------------------
     initial begin
 `ifdef BOOT_TO_RAM
-        // Boot-to-RAM stub: jump directly to 0x8000_0000 in Main Memory
-        rom[0] = 32'h800000b7; // lui  x1, 0x80000  (x1 = 0x8000_0000)
-        rom[1] = 32'h00008067; // jalr x0, 0(x1)    (PC <- 0x8000_0000)
-        for (int i = 2; i < DEPTH; i++) begin
+        // Multi-Hart Boot-to-RAM Trampoline:
+        //   - Hart 0 (mhartid == 0): jumps directly to 0x8000_0000 in Main Memory.
+        //   - Secondary Harts (mhartid != 0): enable mie.MSIE and park in WFI until
+        //     woken via CLINT.msip[mhartid], then clear msip/mie and jump to 0x8000_0000.
+        rom[0]  = 32'hF14022F3; // 0x00: csrr t0, mhartid
+        rom[1]  = 32'h00029663; // 0x04: bnez t0, h1_park (0x10)
+        rom[2]  = 32'h800000B7; // 0x08: lui  x1, 0x80000
+        rom[3]  = 32'h00008067; // 0x0C: jalr x0, 0(x1)
+        // h1_park (0x10):
+        rom[4]  = 32'h00800293; // 0x10: addi t0, x0, 8      (MSIE bit 3)
+        rom[5]  = 32'h3042A073; // 0x14: csrs mie, t0
+        // h1_wfi (0x18):
+        rom[6]  = 32'h10500073; // 0x18: wfi
+        rom[7]  = 32'h34402373; // 0x1C: csrr t1, mip
+        rom[8]  = 32'h00837313; // 0x20: andi t1, t1, 8
+        rom[9]  = 32'hFE030AE3; // 0x24: beqz t1, h1_wfi (0x18)
+        // Clear CLINT.msip[mhartid] (0x0200_0000 + 4*mhartid), clear mie, jump to 0x8000_0000
+        rom[10] = 32'hF14022F3; // 0x28: csrr t0, mhartid
+        rom[11] = 32'h00229293; // 0x2C: slli t0, t0, 2
+        rom[12] = 32'h02000337; // 0x30: lui  t1, 0x02000
+        rom[13] = 32'h006282B3; // 0x34: add  t0, t0, t1
+        rom[14] = 32'h0002A023; // 0x38: sw   x0, 0(t0)
+        rom[15] = 32'h30401073; // 0x3C: csrw mie, x0
+        rom[16] = 32'h00000293; // 0x40: addi t0, x0, 0
+        rom[17] = 32'h00000313; // 0x44: addi t1, x0, 0
+        rom[18] = 32'h800000B7; // 0x48: lui  x1, 0x80000
+        rom[19] = 32'h00008067; // 0x4C: jalr x0, 0(x1)
+        for (int i = 20; i < DEPTH; i++) begin
             rom[i] = 32'h00000013; // NOP
         end
 `else

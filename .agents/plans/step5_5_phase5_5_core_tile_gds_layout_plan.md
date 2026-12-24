@@ -175,6 +175,7 @@ Once Pass 1 passes all visual, PDN, DRC/LVS, and timing checks:
 - Sync RTL documentation (`sv-doc-gen sync --modified` + `render` `docs/RTL_Documentation.pdf`).
 - Update `.agents/CONTEXT.md` and `docs/ROADMAP.md` with verified `RISCV_Core_Tile` & `RISCV_SoC_Top` Tier-2 PPA, die dimensions, and Fmax (and retire the stale Phase 0 OpenRAM `route_supplies = False` note).
 - Generate high-resolution KLayout GDSII renders of `RISCV_Core_Tile` and `RISCV_SoC_Top` for **GitHub Release 2** notes.
+- **LibreLane Tag Collision Handling (`scripts/run_librelane.py` & `scripts/run_librelane_batch.py`):** Update the LibreLane runners so that re-running a module with an already-existing `--tag` either cleanly overwrites the prior run directory (`--overwrite-tag` / clean replace) or auto-creates a new timestamp-sorted folder (e.g., `runs/<tag>_YYYYMMDD_HHMMSS/`), rather than appending higher step numbers onto an old run directory.
 
 ---
 
@@ -186,3 +187,14 @@ Once Pass 1 passes all visual, PDN, DRC/LVS, and timing checks:
 | **Top-level `met5` PDN collision over Tier-1B macros (`L2`, `L1D`, `L1I`, `BP`, `FP_ExecCluster`)** | Enforced via custom `RISCV_Core_Tile_pdn.tcl`: `PDN_OBSTRUCTIONS` / macro-ring grid stops top-level `met5` straps at the Tier-1B perimeter ring and connects via `via4` on the `3.1 µm` ring edges (`PSM-0040` verified in Pass 1 before Tier 2). |
 | **Macro-to-macro boundary setup violations (`ROB` ↔ `Rename`, `PRF` ↔ `Exec`, `LSQ` ↔ `L1D`)** | Per-macro `*_pins.cfg` places every bus directly facing its consumer macro (`~120–300 µm` wirelength instead of cross-die routing) + matched inter-macro SDC input/output delay splits. |
 | **KLayout DRC RAM / runtime on `~31.6 mm²` die** | Hierarchical GDS streaming + capped `KLAYOUT_DRC_THREADS` (tuned from Phase 2.5's `4.72 GB` observation) + Pass 1 validation before 9-corner Tier 2. |
+
+---
+
+## 6. Live Progress Checkpoint (2026-12-23, `SMT` Branch)
+
+- **5.5A (RTL Refactoring): COMPLETE** — Added `Core_AXI_Arbiter.sv`, `Core_Ctrl_MMU.sv`, `SoC_Peripherals.sv`, `RISCV_Core_Tile.sv`; updated `CSR_File.sv` (`core_id`), `RISCV_Core.sv`, `RISCV_SoC_Top.sv`; `verilator lint` 0 err, `42/42` RVFI co-sim PASS, `11/11` cocotb PASS.
+- **5.5B (Tooling & Constraints): COMPLETE** — Added `--pass1`, `--pdn-mode`, `--macro`, `--hierarchical`, `--macro-tag`, `p55-wave1..3` presets, custom `RISCV_Core_Tile_pdn.tcl` / `RISCV_SoC_Top_pdn.tcl`, 13 audited `*_pins.cfg`, and inter-macro SDCs; scaled `RISCV_Core_Tile` to `5900×6000 µm` and `RISCV_SoC_Top` to `6100×6900 µm` with `0` overlaps.
+- **5.5C (Pass 1 Hardening, `--tag p55_p1`):**
+  - **Wave 1 (3/3 physically clean):** `ACU_Core` (`451.7×462.4 µm`, `+1.47 ns`, `137.9 MHz`), `DIV_SQRT_Core` (`413.9×424.6 µm`, `+2.29 ns`, `131.1 MHz`), `FMA_Core` (`903.9×914.7 µm`, `-0.81 ns` Pass 1 setup only) — all `0` Magic/KLayout DRC, `0` LVS, `PSM-0040` PASS.
+  - **Wave 2 (in progress):** `ROB` (`1450×1350 µm`, `83.6k` cells) `0` Magic/KLayout DRC, `0` LVS, `PSM-0040` PASS (deferred Pass 1 setup/hold only); `INT_ExecCluster` stopped/active in `46-openroad-detailedrouting` (`no final/metrics.json`); `Core_Ctrl_MMU` & `SoC_Peripherals` not yet started.
+  - **Banked `PRF_INT` & `PRF_FP` Refactor: COMPLETE & VERIFIED** — Flat 96-entry PRFs passed `100 MHz` post-CTS STA (`+0.45 ns` @ `nom_tt`) but choked in `met4_only` GRT (`12.66 m` / `8.77 m` wirelength). Refactored into `3×` identical 32-entry leaf macros (`PRF_INT_Bank.sv` `32×32` `12R/8W`, `1550×550 µm`, `met4_only`; `PRF_FP_Bank.sv` `32×64` `6R/3W`, `950×520 µm`, `met4_only`) + 0-cycle 3:1 output mux & `p0==0` bank-0 gating in `PRF_INT.sv` (`1800×1850 µm`, `ring_met5`) / `PRF_FP.sv` (`1200×1850 µm`, `ring_met5`). Verified with `setup_sv_pathfinder.py`, `./flow.py verilator lint` (0 err), `./flow.py verilator PRF_INT PRF_FP` (2/2 PASS), and `./flow.py sys-sim --cosim` (14/14 PASS, 0 cycle/IPC delta). Updated `run_librelane.py`, `run_librelane_batch.py`, `RISCV_Core_Tile_pdn.tcl` (moved `PRF_INT`/`PRF_FP` to `macro_ring_met5`), `PRF_*_Bank_{pins.cfg,.sdc}`, and dry-run validated all 5 configs (`0` overlaps). **Next:** run local Pass 1 hardening for `PRF_INT_Bank`/`PRF_FP_Bank` + remaining Wave 2 (`INT_ExecCluster`, `Core_Ctrl_MMU`, `SoC_Peripherals`) → Wave 3 (`BranchPredictor`, `L1I_Cache`, `L1D_Cache_64`, `L2_Cache`, `FP_ExecCluster`, `PRF_INT`, `PRF_FP`) → Wave 4 (`RISCV_Core_Tile`) → Wave 5 (`RISCV_SoC_Top`).

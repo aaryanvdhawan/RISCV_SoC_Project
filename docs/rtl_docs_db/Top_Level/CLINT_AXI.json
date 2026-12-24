@@ -3,14 +3,14 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/CLINT_AXI.sv",
-  "file_sha256": "390ad3b2cc284973d9f52e4acd1cd3fb2c0ef3fffea5c6fb4cd76034dbeb2cab",
-  "module_sha256": "118c62047ce6e6d06d4339e85b8bc928899a9f4bd07c7e09013d372e1ec26768",
-  "last_updated": "2026-12-22 00:10 UTC",
-  "overview": "Provides the RISC-V Core-Local Interruptor (CLINT) with a free-running 64-bit system timer and software interrupt trigger for the processor. Software accesses its registers over the system bus (AXI4 at 0x0200_0000 - 0x0200_FFFF) to schedule timer interrupts, trigger machine software interrupts, and read the current time counter.",
+  "file_sha256": "93950d0641a3f7999981213cbf467a2ed9ecff18e0bc0acbaaeaef16d1f6110c",
+  "module_sha256": "10e066ce930a6f595551f73fb87f2109fa8f91489d0578e17d7ce94e4ab43856",
+  "last_updated": "2026-12-23 17:43 UTC",
+  "overview": "Provides the RISC-V Core-Local Interruptor (CLINT) with a shared free-running 64-bit system timer (`mtime`) and per-hart `msip[h]` / `mtimecmp[h]` interrupt triggers parameterized by `NUM_HARTS` (default `2` for 2-way SMT). Software accesses its registers over the system bus (AXI4 at 0x0200_0000 - 0x0200_FFFF) to schedule per-hart timer interrupts, trigger machine software interrupts, and read the global time counter.",
   "hierarchy": {
     "instantiated_by": [
       {
-        "parent_module": "RISCV_SoC_Top",
+        "parent_module": "SoC_Peripherals",
         "instance_name": "u_clint"
       }
     ],
@@ -18,11 +18,18 @@
       {
         "module_type": "CLINT_AXI_core",
         "instance_name": "u_core",
-        "description": "Flat-port CLINT core implementing the 64-bit mtime/mtimecmp timer, msip register, and AXI4 read/write slave FSMs (separated from the axi4_if interface wrapper for formal verification)."
+        "description": "Flat-port CLINT core implementing the shared 64-bit mtime timer, per-hart mtimecmp[h]/msip[h] registers, and AXI4 read/write slave FSMs (separated from the axi4_if interface wrapper for formal verification)."
       }
     ]
   },
   "parameters": [
+    {
+      "name": "NUM_HARTS",
+      "kind": "parameter",
+      "type": "int",
+      "default": "2",
+      "description": "Number of hardware threads (harts) supported with independent msip[h] and mtimecmp[h] registers (default `2`)."
+    },
     {
       "name": "ADDR_WIDTH",
       "kind": "parameter",
@@ -65,15 +72,15 @@
       "name": "msip_irq",
       "direction": "output",
       "type": "logic",
-      "width": "1",
-      "description": "Machine software interrupt request sent to the processor core."
+      "width": "[NUM_HARTS-1:0]",
+      "description": "Per-hart machine software interrupt requests (`msip_irq[h]` reflects `msip_q[h]`)."
     },
     {
       "name": "mtip_irq",
       "direction": "output",
       "type": "logic",
-      "width": "1",
-      "description": "Machine timer interrupt request asserted when mtime reaches or exceeds mtimecmp."
+      "width": "[NUM_HARTS-1:0]",
+      "description": "Per-hart machine timer interrupt requests (`mtip_irq[h]` asserted when `mtime_q >= mtimecmp_q[h]`)."
     },
     {
       "name": "mtime_out",
@@ -132,7 +139,7 @@
   "datapath_and_logic": [
     {
       "section": "Register Map",
-      "description": "Offset addr[15:2]: 0x0000 -> msip ({31'h0, msip_q}), 0x4000 -> mtimecmp[31:0], 0x4004 -> mtimecmp[63:32], 0xBFF8 -> mtime[31:0], 0xBFFC -> mtime[63:32]; all other offsets RAZ/WI with OKAY."
+      "description": "Offset addr[15:2] for `h in 0..NUM_HARTS-1`: `+0x0000 + 4*h` -> `msip[h]` (`{31'h0, msip_q[h]}`), `+0x4000 + 8*h` -> `mtimecmp[h][31:0]`, `+0x4004 + 8*h` -> `mtimecmp[h][63:32]`, `+0xBFF8` -> shared `mtime[31:0]`, `+0xBFFC` -> shared `mtime[63:32]`; all other offsets RAZ/WI with OKAY."
     },
     {
       "section": "mtime Counter & Byte-Write Precedence",
@@ -143,6 +150,6 @@
       "description": "Writes with bus.wstrb == 4'b0000 are ignored without side effects (supports 64->32 AXI_Interconnect unpacking)."
     }
   ],
-  "documented_sha256": "118c62047ce6e6d06d4339e85b8bc928899a9f4bd07c7e09013d372e1ec26768",
-  "detailed_operation": "Software accesses CLINT_AXI over a 32-bit AXI4 slave interface supporting single-beat and INCR burst transfers with byte-level write strobes (writes with wstrb == 4'b0000 are ignored). The register map exposes msip (+0x0000, bit 0) for software interrupts, 64-bit mtimecmp (+0x4000 low / +0x4004 high, resetting to 0xFFFF_FFFF_FFFF_FFFF), and 64-bit mtime (+0xBFF8 low / +0xBFFC high, resetting to 0). Unmapped offsets read as zero and ignore writes with an OKAY response.\n\nEach non-reset clock cycle, mtime_q increments by 1 (next_mtime = mtime_q + 1). If software writes to mtime (+0xBFF8 or +0xBFFC), only the bytes selected by bus.wstrb are overridden with wdata while unwritten bytes receive next_mtime. The combinational mtip_irq output asserts whenever mtime_q >= mtimecmp_q, and msip_irq directly reflects msip_q."
+  "documented_sha256": "10e066ce930a6f595551f73fb87f2109fa8f91489d0578e17d7ce94e4ab43856",
+  "detailed_operation": "Software accesses CLINT_AXI over a 32-bit AXI4 slave interface supporting single-beat and INCR burst transfers with byte-level write strobes (writes with wstrb == 4'b0000 are ignored). Parameterized for NUM_HARTS (default 2), the register map exposes per-hart msip[h] (+0x0000 + 4*h, bit 0) for inter-hart/software interrupts, per-hart 64-bit mtimecmp[h] (+0x4000 + 8*h low / +0x4004 + 8*h high, each resetting to 0xFFFF_FFFF_FFFF_FFFF), and a single shared 64-bit mtime (+0xBFF8 low / +0xBFFC high, resetting to 0). Unmapped offsets read as zero and ignore writes with an OKAY response.\n\nEach non-reset clock cycle, mtime_q increments by 1 (next_mtime = mtime_q + 1). If software writes to mtime (+0xBFF8 or +0xBFFC), only the bytes selected by bus.wstrb are overridden with wdata while unwritten bytes receive next_mtime. For each hart h, combinational mtip_irq[h] asserts whenever mtime_q >= mtimecmp_q[h], and msip_irq[h] directly reflects msip_q[h]."
 }

@@ -1,18 +1,17 @@
 `timescale 1ns/1ps
 // ============================================================================
-// IssueQueue_formal.sv — SymbiYosys Formal Suite for IssueQueue
+// IssueQueue_formal.sv — SymbiYosys Formal Suite for 2-Way SMT IssueQueue
 //                        (DEPTH=6, DISPATCH_W=2, ISSUE_W=2, NUM_WAKEUP=2)
 // Proves:
-//   1. Reset & flush_all clear occupancy/valid/iss_valid
-//   2. Registered-only disp_ready == ((DEPTH - iq_count) >= DISPATCH_W)
-//   3. Strict total order on age_q across all valid entries:
-//      irreflexive (!age[i][i]) & antisymmetric (i!=j => age[i][j] ^ age[j][i])
-//   4. Per-class resource count enforcement: issued ops of class c <= fu_avail_cnt[c]
-//   5. Branch mispredict safety: no squashed entry ever issues, and all
-//      entries matching bmask[ckpt_id] clear valid_q on the next cycle
-//   6. Correct branch resolution clears bit ckpt_id on resident & issued ops
-//   7. Oldest-first selection: Port 0 always picks the strictly oldest
-//      ready/eligible entry (no older eligible entry left unpicked!)
+//   1. Reset & dual-hart flush clear occupancy/valid/iss_valid
+//   2. Per-hart occupancy accuracy: iq_count_h0 + iq_count_h1 == iq_count
+//   3. Registered-only disp_ready == ((DEPTH - iq_count) >= DISPATCH_W)
+//   4. Strict total order on age_q across all valid entries (in IssueQueue.sv)
+//   5. Per-class resource count enforcement: issued ops of class c <= fu_avail_cnt[c]
+//   6. Per-hart flush & branch mispredict isolation:
+//        * Flushing hart h suppresses issuing hart h entries while allowing
+//          hart 1-h entries to issue & remain resident undisturbed!
+//        * Branch mispredict on br_resolve_hart squashes ONLY matching hart entries!
 // ============================================================================
 module IssueQueue_formal #(
     parameter int DEPTH      = 6,
@@ -24,9 +23,10 @@ module IssueQueue_formal #(
 ) (
     input logic                             clk,
     input logic                             reset,
-    input logic                             flush_all,
+    input logic [1:0]                       flush_hart,
 
     input logic                             br_resolve_valid,
+    input logic                             br_resolve_hart,
     input logic                             br_resolve_mispred,
     input logic [1:0]                       br_resolve_ckpt_id,
 
@@ -36,6 +36,7 @@ module IssueQueue_formal #(
     input logic [NUM_WAKEUP-1:0]            wakeup_is_fp,
     input logic [NUM_WAKEUP*TAG_W-1:0]      wakeup_tag,
 
+    input logic                             disp_hart,
     input logic [DISPATCH_W-1:0]            disp_valid,
     input logic [DISPATCH_W*6-1:0]          disp_rob_idx,
     input logic [DISPATCH_W*TAG_W-1:0]      disp_prd,
@@ -70,8 +71,18 @@ module IssueQueue_formal #(
     logic [ISSUE_W*4-1:0]              iss_bmask;
     logic [ISSUE_W*PAYLOAD_W-1:0]      iss_payload;
     logic [5:0]                        iq_count;
+    logic [5:0]                        iq_count_h0;
+    logic [5:0]                        iq_count_h1;
     logic                              iq_empty;
     logic                              iq_full;
+
+    // Ensure rob_idx bit 5 consistently carries disp_hart (as guaranteed by ROB)
+    logic [DISPATCH_W*6-1:0] disp_rob_idx_tagged;
+    always_comb begin
+        for (int k = 0; k < DISPATCH_W; k++) begin
+            disp_rob_idx_tagged[k*6 +: 6] = {disp_hart, disp_rob_idx[k*6 +: 5]};
+        end
+    end
 
     IssueQueue #(
         .DEPTH      (DEPTH),
@@ -83,17 +94,19 @@ module IssueQueue_formal #(
     ) dut (
         .clk                (clk),
         .reset              (reset),
-        .flush_all          (flush_all),
+        .flush_hart         (flush_hart),
         .br_resolve_valid   (br_resolve_valid),
+        .br_resolve_hart    (br_resolve_hart),
         .br_resolve_mispred (br_resolve_mispred),
         .br_resolve_ckpt_id (br_resolve_ckpt_id),
         .fu_avail_cnt       (fu_avail_cnt),
         .wakeup_valid       (wakeup_valid),
         .wakeup_is_fp       (wakeup_is_fp),
         .wakeup_tag         (wakeup_tag),
+        .disp_hart          (disp_hart),
         .disp_valid         (disp_valid),
         .disp_ready         (disp_ready),
-        .disp_rob_idx       (disp_rob_idx),
+        .disp_rob_idx       (disp_rob_idx_tagged),
         .disp_prd           (disp_prd),
         .disp_rd_we         (disp_rd_we),
         .disp_rd_is_fp      (disp_rd_is_fp),
@@ -123,6 +136,8 @@ module IssueQueue_formal #(
         .iss_bmask          (iss_bmask),
         .iss_payload        (iss_payload),
         .iq_count           (iq_count),
+        .iq_count_h0        (iq_count_h0),
+        .iq_count_h1        (iq_count_h1),
         .iq_empty           (iq_empty),
         .iq_full            (iq_full)
     );
@@ -153,18 +168,26 @@ module IssueQueue_formal #(
         end else begin
             assume(reset == 1'b0);
 
-            // --- 1. Occupancy & Registered Readiness ---
+            // --- 1. Occupancy, Per-Hart Count & Registered Readiness ---
             assert(iq_count <= DEPTH[5:0]);
+            assert((iq_count_h0 + iq_count_h1) == iq_count);
             assert(iq_empty == (iq_count == 6'd0));
             assert(iq_full  == (iq_count == DEPTH[5:0]));
             assert(disp_ready == ((DEPTH[5:0] - iq_count) >= DISPATCH_W[5:0]));
 
-            if ($past(reset) || $past(flush_all)) begin
+            if ($past(reset) || ($past(flush_hart) == 2'b11)) begin
                 assert(iq_count   == 6'd0);
                 assert(iq_empty   == 1'b1);
                 assert(disp_ready == 1'b1);
             end
-            if (flush_all) begin
+            if ($past(flush_hart[0]) && !$past(reset)) begin
+                // Hart 0 count is 0 unless Hart 0 dispatched on a non-flushed cycle (impossible while flush_hart[0]=1)
+                assert(iq_count_h0 == 6'd0);
+            end
+            if ($past(flush_hart[1]) && !$past(reset)) begin
+                assert(iq_count_h1 == 6'd0);
+            end
+            if (flush_hart == 2'b11) begin
                 assert(iss_valid == '0);
             end
 
@@ -173,21 +196,22 @@ module IssueQueue_formal #(
                 assert(iss_cls_cnt[c] <= fu_avail_cnt[c*3 +: 3]);
             end
 
-            // --- 3. Branch-Squash Safety & Branch-Clear Propagation ---
+            // --- 3. Per-Hart Flush & Branch-Squash Safety ---
             for (int p = 0; p < ISSUE_W; p++) begin
                 if (iss_valid[p]) begin
-                    if (br_resolve_valid) begin
+                    assert(!flush_hart[iss_rob_idx[p*6 + 5]]);
+                    if (br_resolve_valid && (iss_rob_idx[p*6 + 5] == br_resolve_hart)) begin
                         assert((iss_bmask[p*4 +: 4] & br_bit) == 4'b0000);
                     end
                 end
             end
 
-            // --- 4. Cover Properties ---
-            cover(iq_full);
-            cover(iss_valid == 2'b11);
+            // --- 4. Cover Properties (Dual-Hart Concurrent Issue + Single-Hart Flush Survival) ---
+            cover(iq_full && (iq_count_h0 >= 6'd2) && (iq_count_h1 >= 6'd2));
+            cover((iss_valid == 2'b11) && (iss_rob_idx[5] != iss_rob_idx[11]));
+            cover(flush_hart == 2'b01 && (iss_valid != 2'b00));
+            cover(br_resolve_valid && br_resolve_mispred && !br_resolve_hart && (iq_count_h1 >= 6'd2));
             cover(iss_valid[0] && !iss_valid[1] && (fu_avail_cnt[2:0] == 3'd1) && (iq_count >= 6'd2));
-            cover(br_resolve_valid && br_resolve_mispred && (iq_count >= 6'd2));
-            cover((disp_valid == 2'b11) && disp_ready && !flush_all && !(br_resolve_valid && br_resolve_mispred) && (iss_valid == 2'b11));
         end
     end
 

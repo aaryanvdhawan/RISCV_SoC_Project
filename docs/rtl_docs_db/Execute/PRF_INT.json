@@ -3,10 +3,10 @@
   "unit_kind": "module",
   "category": "Execute",
   "source_file": "rtl/Execute/PRF_INT.sv",
-  "file_sha256": "7ea7cb339a54ef1337f48320b28720e63b1a6be90d41557ea1f1ed2239d6489b",
-  "module_sha256": "fa8331fd83f57b49aa657ee3fdb4a75399f9f0105020ebe45d4a5a698390f76b",
-  "last_updated": "2026-12-21 19:03 UTC",
-  "overview": "80-entry, 32-bit Integer Physical Register File (`12R / 8W` default) for Stage 7 (RR) and Stage 9 (WB) of the 4-wide, 10-stage OoO core. Replicates storage across two identical `p1..p79` banks (`bank_a` serving lower read ports `0..5`, `bank_b` serving upper read ports `6..11`) to halve read-mux fanout for 100 MHz Sky130 timing, hardwires `p0` to `32'b0`, ignores out-of-range writes (`>= 80`), and provides same-cycle write-to-read bypass forwarding across all 8 write ports.",
+  "file_sha256": "0483efaf381b63b6a509b6d7180c8ac18fe7d910e83e8cafc945388a9b863096",
+  "module_sha256": "4fd99c6766c3465249b612856f9cc763038303c15edc25509767b094a792d534",
+  "last_updated": "2026-12-24 00:38 UTC",
+  "overview": "96-entry, 32-bit Integer Physical Register File (`12R / 8W` default) for Stage 7 (RR) and Stage 9 (WB) of the 4-wide, 10-stage, 2-way SMT OoO core. Replicates storage across two identical `p1..p95` banks (`bank_a` serving lower read ports `0..5`, `bank_b` serving upper read ports `6..11`) to halve read-mux fanout for 100 MHz Sky130 timing, hardwires `p0` to `32'b0`, ignores out-of-range writes (`>= 96`), and provides same-cycle write-to-read bypass forwarding across all 8 write ports.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -14,15 +14,21 @@
         "instance_name": "u_prf_int"
       }
     ],
-    "submodules": []
+    "submodules": [
+      {
+        "module_type": "PRF_INT_Bank",
+        "instance_name": "u_bank",
+        "description": ""
+      }
+    ]
   },
   "parameters": [
     {
       "name": "ENTRIES",
       "kind": "parameter",
       "type": "int",
-      "default": "80",
-      "description": "Physical integer register count (p0..p79)"
+      "default": "96",
+      "description": "Physical integer register count (p0..p95 for 2-way SMT)"
     },
     {
       "name": "NUM_READ_PORTS",
@@ -46,11 +52,25 @@
       "description": "7-bit physical register tag width"
     },
     {
-      "name": "BANK_B",
+      "name": "NUM_BANKS",
       "kind": "localparam",
       "type": "int",
-      "default": "NUM_READ_PORTS / 2",
-      "description": "Split read ports evenly across replicated banks (6 + 6)"
+      "default": "3",
+      "description": ""
+    },
+    {
+      "name": "BANK_ENTRIES",
+      "kind": "localparam",
+      "type": "int",
+      "default": "32",
+      "description": ""
+    },
+    {
+      "name": "BANK_ADDR_W",
+      "kind": "localparam",
+      "type": "int",
+      "default": "5",
+      "description": ""
     }
   ],
   "custom_types": [],
@@ -67,7 +87,7 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Synchronous active-high reset (clears p1..p79 to 0)"
+      "description": "Synchronous active-high reset (clears p1..p95 to 0)"
     },
     {
       "name": "raddr",
@@ -109,13 +129,13 @@
   "datapath_and_logic": [
     {
       "section": "2-Copy Replicated Storage & Hardwired Zero p0",
-      "description": "Stores 32-bit physical integer registers `p1..p79` identically in `bank_a` (read by ports `0..BANK_B-1`, default `0..5`) and `bank_b` (read by ports `BANK_B..NUM_READ_PORTS-1`, default `6..11`). On synchronous `reset`, clears all entries `p1..p79` in both banks to `32'b0`. Any read of `raddr == 0` or `raddr >= ENTRIES (80)` returns `32'b0`; any write with `waddr == 0` or `waddr >= ENTRIES` is ignored."
+      "description": "Stores 32-bit physical integer registers `p1..p95` identically in `bank_a` (read by ports `0..BANK_B-1`, default `0..5`) and `bank_b` (read by ports `BANK_B..NUM_READ_PORTS-1`, default `6..11`). On synchronous `reset`, clears all entries `p1..p95` in both banks to `32'b0`. Any read of `raddr == 0` or `raddr >= ENTRIES (96)` returns `32'b0`; any write with `waddr == 0` or `waddr >= ENTRIES` is ignored."
     },
     {
       "section": "8-Port Synchronous Write & Same-Cycle Write-to-Read Bypass",
       "description": "On each non-reset rising edge of `clk`, every active write port `w in 0..NUM_WRITE_PORTS-1` (default `0..7`) with `we[w] == 1 && waddr[w] != 0 && waddr[w] < ENTRIES` updates both `bank_a[waddr[w]]` and `bank_b[waddr[w]]`. If multiple write ports target the same physical register in the same cycle, the highest port index `w` wins. Combinational reads on each port `r in 0..NUM_READ_PORTS-1` (default `0..11`) check all 8 active write ports and forward `wdata[w]` on exact address match (highest matching `w` wins), guaranteeing zero-bubble WB-to-RR forwarding."
     }
   ],
-  "documented_sha256": "fa8331fd83f57b49aa657ee3fdb4a75399f9f0105020ebe45d4a5a698390f76b",
-  "detailed_operation": "PRF_INT implements an 80 x 32-bit physical integer register file with 12 combinational read ports (`raddr[r*7 +: 7]` -> `rdata[r*32 +: 32]`) and 8 synchronous write ports (`we[w]`, `waddr[w*7 +: 7]`, `wdata[w*32 +: 32]`). Register `p0` is hardwired to zero and out-of-range addresses (`>= 80`) read as zero and ignore writes. Two identical flip-flop banks (`bank_a` for read ports 0..5, `bank_b` for read ports 6..11) are cleared to zero on synchronous `reset` and updated identically on every rising clock edge. Combinational reads incorporate same-cycle write-to-read bypass across all 8 write ports, with higher write port indices taking priority on same-cycle write-address collisions."
+  "documented_sha256": "ac7c14cf2a0fcac9cf5d0df06033effb2e3fcf1f85746740886fd405bf6b830f",
+  "detailed_operation": "PRF_INT implements a 96 x 32-bit physical integer register file with 12 combinational read ports (`raddr[r*7 +: 7]` -> `rdata[r*32 +: 32]`) and 8 synchronous write ports (`we[w]`, `waddr[w*7 +: 7]`, `wdata[w*32 +: 32]`). Register `p0` is hardwired to zero and out-of-range addresses (`>= 96`) read as zero and ignore writes. Two identical flip-flop banks (`bank_a` for read ports 0..5, `bank_b` for read ports 6..11) are cleared to zero on synchronous `reset` and updated identically on every rising clock edge. Combinational reads incorporate same-cycle write-to-read bypass across all 8 write ports, with higher write port indices taking priority on same-cycle write-address collisions."
 }

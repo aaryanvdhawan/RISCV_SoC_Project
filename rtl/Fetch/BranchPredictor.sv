@@ -16,7 +16,7 @@
 // ============================================================================
 
 module BranchPredictor #(
-    parameter int NUM_HARTS      = 1,    // Number of hardware threads (1=Phase 4, 2=Phase 5 SMT)
+    parameter int NUM_HARTS      = 2,    // Number of hardware threads (1=Phase 4, 2=Phase 5 SMT)
     parameter int BTB_SETS       = 64,   // Number of BTB sets (2 ways -> 128 total entries)
     parameter int GSHARE_ROWS    = 256,  // Number of 4-slot Gshare rows (256 x 4 = 1024 counters)
     parameter int RAS_DEPTH      = 8,    // Depth of per-hart Return Address Stack
@@ -317,8 +317,9 @@ module BranchPredictor #(
     wire [RAS_PTR_W-1:0] f_ras_top_idx = f_ras_tos - RAS_PTR_ONE;
     wire [31:0]          f_ras_top_pc  = ras_stack[f_hart][f_ras_top_idx];
 
-    // Parallel Gshare row lookup (runs concurrently with BTB tag compare)
-    wire [ROW_IDX_W-1:0] f_gshare_row_idx = fetch_pc[11:4] ^ f_ghr[9:2];
+    // Parallel Gshare row lookup (runs concurrently with BTB tag compare;
+    // XORs f_hart into LSB when NUM_HARTS > 1 to reduce cross-thread PHT aliasing)
+    wire [ROW_IDX_W-1:0] f_gshare_row_idx = fetch_pc[11:4] ^ f_ghr[9:2] ^ {{(ROW_IDX_W-1){1'b0}}, f_hart};
     wire [1:0]           f_gshare_row [0:3];
     assign f_gshare_row[0] = gshare_pht[f_gshare_row_idx][0];
     assign f_gshare_row[1] = gshare_pht[f_gshare_row_idx][1];
@@ -371,8 +372,8 @@ module BranchPredictor #(
     // ------------------------------------------------------------------------
     // 5. Update & Recovery Helper Signals (Gshare & Checkpoints)
     // ------------------------------------------------------------------------
-    // Gshare training index matches lookup: {upd_pc[11:4] ^ upd_ghr[9:2], upd_pc[3:2] ^ upd_ghr[1:0]}
-    wire [ROW_IDX_W-1:0] u_gshare_row  = upd_pc[11:4] ^ upd_ghr[9:2];
+    // Gshare training index matches lookup: {upd_pc[11:4] ^ upd_ghr[9:2] ^ u_hart, upd_pc[3:2] ^ upd_ghr[1:0]}
+    wire [ROW_IDX_W-1:0] u_gshare_row  = upd_pc[11:4] ^ upd_ghr[9:2] ^ {{(ROW_IDX_W-1){1'b0}}, u_hart};
     wire [1:0]           u_gshare_slot = upd_pc[3:2]  ^ upd_ghr[1:0];
     wire [1:0]           u_old_cnt     = gshare_pht[u_gshare_row][u_gshare_slot];
     logic [1:0]          u_new_cnt;
@@ -541,26 +542,30 @@ module BranchPredictor #(
     initial f_past_valid = 1'b0;
     logic f_prev_reset;
     logic f_prev_trap;
+    logic f_prev_trap_hart;
 
     always @(posedge clk) begin
-        f_past_valid <= 1'b1;
-        f_prev_reset <= reset;
-        f_prev_trap  <= trap_flush_valid;
+        f_past_valid     <= 1'b1;
+        f_prev_reset     <= reset;
+        f_prev_trap      <= trap_flush_valid;
+        f_prev_trap_hart <= (NUM_HARTS > 1) ? trap_flush_hart : 1'b0;
 
         if (!f_past_valid) begin
             assume(reset == 1'b1);
         end
         if (!reset) begin
-            assert(spec_ras_cnt[0] <= RAS_CNT_MAX);
-            assert(comm_ras_cnt[0] <= RAS_CNT_MAX);
-            for (int c = 0; c < NUM_CKPTS; c++) begin
-                assert(ckpt_ras_cnt[0][c] <= RAS_CNT_MAX);
+            for (int h = 0; h < H_MAX; h++) begin
+                assert(spec_ras_cnt[h] <= RAS_CNT_MAX);
+                assert(comm_ras_cnt[h] <= RAS_CNT_MAX);
+                for (int c = 0; c < NUM_CKPTS; c++) begin
+                    assert(ckpt_ras_cnt[h][c] <= RAS_CNT_MAX);
+                end
             end
-            // Trap flush exact restoration from committed history
+            // Trap flush exact restoration from committed history for flushed hart
             if (f_past_valid && f_prev_trap && !f_prev_reset) begin
-                assert(spec_ghr[0]     == comm_ghr[0]);
-                assert(spec_ras_tos[0] == comm_ras_tos[0]);
-                assert(spec_ras_cnt[0] == comm_ras_cnt[0]);
+                assert(spec_ghr[f_prev_trap_hart]     == comm_ghr[f_prev_trap_hart]);
+                assert(spec_ras_tos[f_prev_trap_hart] == comm_ras_tos[f_prev_trap_hart]);
+                assert(spec_ras_cnt[f_prev_trap_hart] == comm_ras_cnt[f_prev_trap_hart]);
             end
             // Earliest-slot BTB priority cover when both ways match in same 16B fetch block
             cover(w0_elig && w1_elig && (f_w0_off != f_w1_off));

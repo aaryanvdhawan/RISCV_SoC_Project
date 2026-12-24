@@ -8,12 +8,7 @@
   "last_updated": "2026-12-21 23:14 UTC",
   "overview": "4KB 4-way set-associative non-blocking write-back, write-allocate L1 Data Cache (64 sets x 4 ways x 16-byte lines, Zero-Synonym VIPT) with a 4-entry Miss Status Holding Register (MSHR) table (`NUM_MSHR = 4`, up to `MSHR_SUB_DEPTH = 4` merged requests per MSHR) for hit-under-miss, miss-under-miss, secondary-miss merging with in-order FIFO drain/store-merging, out-of-order/beat-interleaved 2-bit AXI4 `ARID`/`RID` refill return, and a 4 KB page-clamped stride-gated +2 hardware prefetcher (`ENABLE_PREFETCH = 1`). Preserves the registered `IDLE -> TAG_CHECK -> TAG_RESP` 3-cycle hit pipeline over synchronous single-port Tag and Data SRAM macros (`sram_sp_88x64_wm4` and `4x sram_sp_64x128_wm`) while splitting MSHR allocation (`MISS_ALLOC`) and clean snoop invalidation (`SNOOP_INVAL`) onto full posedge cycles for 100+ MHz Sky130 timing, compresses MSHR refill installation (skipping `INST_TAG_RD`, clean `INST_DECIDE`, and `!vb_busy` `VB_CAP_0` plus direct `MISS_ALLOC -> INST_DRAIN` chaining), includes a decoupled 1-entry 128-bit dirty Victim Buffer with per-MSHR coherency hazard gating, serializes uncacheable single-beat MMIO after MSHR+VB quiescence, and provides a Phase 6A `snoop_inval_*` invalidation/writeback hook.",
   "hierarchy": {
-    "instantiated_by": [
-      {
-        "parent_module": "RISCV_Core",
-        "instance_name": "l1_dcache_inst"
-      }
-    ],
+    "instantiated_by": [],
     "submodules": [
       {
         "module_type": "sram_sp_88x64_wm4",

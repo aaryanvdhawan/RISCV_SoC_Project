@@ -3,70 +3,73 @@
 - **Module Under Test**: `FP_ExecCluster` (Stage: `Execute`)
 - **Specification Source**: `docs/rtl_docs_db/Execute/FP_ExecCluster.json` & `docs/RTL_Documentation.pdf`
 - **Testbench**: `verif/Execute/FP_ExecCluster/FP_ExecCluster_tb.cpp`
-- **Representative Trace**: `verif/Execute/FP_ExecCluster/FP_ExecCluster.trace` (Seed `0xEC0F4191`)
+- **Representative Trace**: `verif/Execute/FP_ExecCluster/FP_ExecCluster.trace` (Seed `0x664496B3`)
 - **Regression Command**: `python3 .agents/skills/verilator-dv/scripts/dv_manager.py run FP_ExecCluster --num-seeds 10 --vcd-on-fail --io-trace`
-- **Overall Status**: **PASS** (`10 / 10` seeds passed, `7,040` sequences verified, `0` failures, `118 / 118` functional coverage bins goal-met)
+- **Overall Status**: **PASS** (`10 / 10` seeds passed, `8,854` sequences verified, `0` failures, `129 / 129` functional coverage bins goal-met)
 
 ---
 
 ## 1. Layered Black-Box Verification Architecture
 
-The testbench at `verif/Execute/FP_ExecCluster/FP_ExecCluster_tb.cpp` was updated strictly from `docs/rtl_docs_db/Execute/FP_ExecCluster.json` without inspecting any RTL source files:
+The testbench at `verif/Execute/FP_ExecCluster/FP_ExecCluster_tb.cpp` was updated strictly from `docs/rtl_docs_db/Execute/FP_ExecCluster.json` (covering the 2-way SMT hart-isolation specification: `flush_hart[1:0]`, `frm_in_h[5:0]`, `br_resolve_hart`, and owning hart `rob_idx[5]`) without inspecting any RTL source files:
 
-1. **Generator (`FP_ExecCluster_Generator`)**: Combines 6 directed verification phases (single-op IEEE-754 coverage, 2-wide/7-subcore concurrency, 7->2 CDB fixed-priority collision stress, dedicated Port-1 FP-destination-only CDB arbitration & INT-skipping/blocking scenarios, speculative branch resolution/`flush_all`/mid-flight reset, and negative/`DOC_ERROR`/`PURE_GIGO` tests) followed by a variable-length seeded constrained-random OoO stress phase (`dv::DvRng::pick_test_length(450, 850)`) with boosted INT-destination traffic.
-2. **Driver (`FP_ExecCluster_Driver`)**: Drives DUT inputs on the falling clock edge, assigns monotonic sequence IDs, and manages a 64-entry ROB index pool that tracks only accepted launches and reclaims entries on CDB completions and speculative squashes/flushes (preventing ROB index exhaustion/aliasing across long ignored-launch streaks).
-3. **Passive Pin Monitors (`FP_ExecCluster_InMonitor`, `FP_ExecCluster_OutMonitor`)**: Strictly read-only `const VFP_ExecCluster_dv*` pin observers decoupled from Generator and Driver state, sampling all input/output ports prior to every rising clock edge and logging cycle-collapsed activity (including per-lane destination domain `I`/`F`) to `verif/Execute/FP_ExecCluster/FP_ExecCluster.trace`.
-4. **Independent Checker / Scoreboard (`FP_ExecCluster_Checker`)**: Models all 7 unified subcore slots (`S0..S1: DIV`, `S2..S3: FMA`, `S4..S6: ACU`), verifies per-cycle `subcore_free` and `*_free_cnt` consistency, slot allocation order, CDB validity and strict fixed-priority arbitration (`DIV0 > DIV1 > FMA0 > FMA1 > ACU0 > ACU1 > ACU2`), **Port 1 FP-destination-only gating (`wb_fp_rd_is_int[1] == 0` whenever `wb_fp_valid[1] == 1`, capping FP->INT retirements at 1/cycle on Port 0, skipping intermediate INT-dest slots to grant lower-priority FP-dest slots on Port 1, and holding ungranted INT-dest slots in `FP_SKID`)**, speculative `bmask` clear/squash and `flush_all` kill-on-completion invariants, sideband metadata preservation (`prd`, `rd_we`, `rd_is_int`, `rob_idx`), and bit-exact IEEE-754 results/flags via `verif/common/fp_golden.hpp`.
+1. **Generator (`FP_ExecCluster_Generator`)**: Combines 7 directed verification phases (single-op IEEE-754 coverage, 2-wide/7-subcore concurrency, 7->2 CDB fixed-priority collision stress, dedicated Port-1 FP-destination-only CDB arbitration & INT-skipping/blocking scenarios, speculative branch resolution/`flush_hart`/mid-flight reset, dedicated 2-way SMT hart-isolation verification across `frm_in_h`/`flush_hart`/`br_resolve_hart`, and negative/`DOC_ERROR`/`PURE_GIGO` tests) followed by a variable-length seeded constrained-random 2-hart OoO stress phase (`dv::DvRng::pick_test_length(450, 850)`).
+2. **Driver (`FP_ExecCluster_Driver`)**: Drives DUT inputs on the falling clock edge, assigns monotonic sequence IDs, and manages independent per-hart 32-entry ROB index pools (`rob_idx[5] == 0` for Hart 0 `[0..31]`, `rob_idx[5] == 1` for Hart 1 `[32..63]`) that track accepted launches and reclaim entries per hart on CDB completions, `flush_hart[h]`, and matching-hart `br_resolve_mispred`.
+3. **Passive Pin Monitors (`FP_ExecCluster_InMonitor`, `FP_ExecCluster_OutMonitor`)**: Strictly read-only `const VFP_ExecCluster_dv*` pin observers decoupled from Generator and Driver state, sampling all input/output ports prior to every rising clock edge and logging cycle-collapsed activity (including per-lane destination domain `I`/`F` and owning hart `h0`/`h1`) to `verif/Execute/FP_ExecCluster/FP_ExecCluster.trace`.
+4. **Independent Checker / Scoreboard (`FP_ExecCluster_Checker`)**: Models all 7 unified subcore slots (`S0..S1: DIV`, `S2..S3: FMA`, `S4..S6: ACU`), verifies per-cycle `subcore_free` and `*_free_cnt` consistency, slot allocation order, per-hart dynamic rounding mode resolution (`frm_in_h[2:0]` vs. `frm_in_h[5:3]`), CDB validity and strict fixed-priority arbitration (`DIV0 > DIV1 > FMA0 > FMA1 > ACU0 > ACU1 > ACU2`), Port 1 FP-destination-only gating (`wb_fp_rd_is_int[1] == 0` whenever `wb_fp_valid[1] == 1`), per-hart `flush_hart[h]` and matching-hart `br_resolve_hart` clear/squash invariants without disturbing the sibling hart, sideband metadata preservation (`prd`, `rd_we`, `rd_is_int`, `rob_idx`), and bit-exact IEEE-754 results/flags via `verif/common/fp_golden.hpp`.
 
 ---
 
-## 2. Verification Test Plan & Functional Coverage (`118 / 118` Bins)
+## 2. Verification Test Plan & Functional Coverage (`129 / 129` Bins)
 
 | Phase | Scope & Verified Scenarios | Status |
 | :--- | :--- | :---: |
-| **Phase 1: Directed Operations & Rounding** | All 17 documented `FPU_*` opcodes across SP (`fmt=0`) and DP (`fmt=1`) on Port 0 & Port 1 (`FADD`, `FSUB`, `FSGNJ/N/X`, `FMIN/MAX`, `FCVT.S.D/D.S`, `FLE/FLT/FEQ`, `FCVT.W/WU.S/D`, `FCVT.S/D.W/WU`, `FMV.X.W` including non-NaN-boxed upper 32b, `FMV.W.X`, `FCLASS` all 10 classes, `FMUL`, `FMADD/FMSUB/FNMSUB/FNMADD`, `FDIV`, `FSQRT`); static and dynamic (`funct3=3'b111 -> frm_in`) rounding modes `RNE/RTZ/RDN/RUP/RMM`; all 5 IEEE-754 exception flags (`NV`, `DZ`, `OF`, `UF`, `NX`); `rd_we={0,1}` and `rd_is_int={0,1}`. | PASS |
+| **Phase 1: Directed Operations & Rounding** | All 17 documented `FPU_*` opcodes across SP (`fmt=0`) and DP (`fmt=1`) on Port 0 & Port 1 (`FADD`, `FSUB`, `FSGNJ/N/X`, `FMIN/MAX`, `FCVT.S.D/D.S`, `FLE/FLT/FEQ`, `FCVT.W/WU.S/D`, `FCVT.S/D.W/WU`, `FMV.X.W` including non-NaN-boxed upper 32b, `FMV.W.X`, `FCLASS` all 10 classes, `FMUL`, `FMADD/FMSUB/FNMSUB/FNMADD`, `FDIV`, `FSQRT`); static and dynamic (`funct3=3'b111 -> frm_in_h`) rounding modes `RNE/RTZ/RDN/RUP/RMM`; all 5 IEEE-754 exception flags (`NV`, `DZ`, `OF`, `UF`, `NX`); `rd_we={0,1}` and `rd_is_int={0,1}`. | PASS |
 | **Phase 2: Asymmetric 2-Wide Issue & 7-Subcore Concurrency** | Same-cycle dual-ACU (`ACU0+ACU1`), dual-DIV (`DIV0+DIV1`), and cross-class (`FMA+ACU`, `FMA+DIV`, `DIV+ACU`, `ACU+DIV`) launches; full 7/7 simultaneous subcore saturation (`subcore_free == 7'h00`, counts `0/0/0`); lowest-indexed free slot reallocation when `ACU0` finishes ahead of `ACU1/ACU2`. | PASS |
 | **Phase 3A: 7->2 Fixed-Priority FP CDB Arbitration** | 3-way ACU collision (`ACU0/1` retire, `ACU2` held in `FP_SKID`), mixed FMA+ACU+DIV collision, and full 7-slot simultaneous `FP_SKID` collision draining strictly as `(DIV0,DIV1) -> (FMA0,FMA1) -> (ACU0,ACU1) -> (ACU2)` over 4 consecutive cycles with zero dropped results and exact 1-cycle post-grant `sub_free` release. | PASS |
-| **Phase 3B: Port 1 FP-Destination-Only CDB Arbitration** | Dual INT-dest collisions (`FMV.X.W+FCLASS.S`, `FEQ.S+FLT.D`, `FCVT.W.S+FCVT.WUD`, and `rd_we=0` INT-dest pairs) serialized 1/cycle on `CDB0` with `CDB1` idle; concurrent `CDB0[INT] + CDB1[FP]` retirement (`FMV.X.W+FSGNJ.S`, `FCVT.W.S+FCVT.S.W`); Port 1 skipping intermediate INT-dest slot (`ACU0[INT]`, `ACU1[INT]`, `ACU2[FP]` -> `(ACU0,ACU2)` then `ACU1`; `DIV0[FP] + ACU0[INT] + ACU1[FP]` -> `(DIV0,ACU1)` then `ACU0`; `FMA0[FP] + ACU0[INT] + ACU1[FP]` -> `(FMA0,ACU1)` then `ACU0`); higher-priority FP-dest blocking lower-priority INT-dest on `CDB1` (`ACU0[FP]+ACU1[INT]`, `FMA0[FP]+ACU0[INT]`, `DIV0[FP]+ACU0[INT]`); 3-way ALL-INT serialization over 3 consecutive `CDB0` cycles; 7-slot mixed FP + 3x INT drain over 5 cycles `(DIV0,DIV1)->(FMA0,FMA1)->(ACU0,-)->(ACU1,-)->(ACU2,-)`; speculative `br_resolve_mispred` and `flush_all` squashing an INT-dest op held in `FP_SKID` by the Port 1 restriction. | PASS |
-| **Phase 4: Speculation, `bmask`, `flush_all`, & Reset** | Launch-cycle `flush_all` and `br_resolve_mispred` gating; `FP_LAUNCH` immediate 1-cycle reclaim (suppressing `start` on `FDIV.D`/`FMADD.D`/`FSQRT.D`); `FP_BUSY` selective mispredict kill-on-completion while non-matching ops survive; kill offset sweep (`T+2..T+9`) covering simultaneous `sub_done` + kill; `FP_SKID` suppression on `br_resolve_mispred` (promoting lower-priority unsquashed op to `CDB0`) and `flush_all`; `br_clear_fire` at launch (`FP_IDLE->FP_LAUNCH`), in `FP_LAUNCH`, and in `FP_BUSY` followed by checkpoint reuse mispredict; simultaneous `flush_all + br_resolve_valid`; full 7-busy `flush_all` drain & recovery; mid-flight synchronous `reset` & recovery. | PASS |
+| **Phase 3B: Port 1 FP-Destination-Only CDB Arbitration** | Dual INT-dest collisions serialized 1/cycle on `CDB0` with `CDB1` idle; concurrent `CDB0[INT] + CDB1[FP]` retirement; Port 1 skipping intermediate INT-dest slots (`ACU0[INT]/ACU1[INT]/ACU2[FP]`, `DIV0[FP]/ACU0[INT]/ACU1[FP]`, `FMA0[FP]/ACU0[INT]/ACU1[FP]`); higher-priority FP-dest blocking lower-priority INT-dest on `CDB1`; 3-way ALL-INT serialization; 7-slot mixed FP + 3x INT drain over 5 cycles; speculative `br_resolve_mispred` and `flush_hart` squashing an INT-dest op held in `FP_SKID`. | PASS |
+| **Phase 4A: Speculation, `bmask`, `flush_hart`, & Reset** | Launch-cycle `flush_hart` and `br_resolve_mispred` gating; `FP_LAUNCH` immediate 1-cycle reclaim; `FP_BUSY` selective mispredict kill-on-completion while non-matching ops survive; kill offset sweep (`T+2..T+9`) covering simultaneous `sub_done` + kill; `FP_SKID` suppression on `br_resolve_mispred` and `flush_hart`; `br_clear_fire` at launch, in `FP_LAUNCH`, and in `FP_BUSY` followed by checkpoint reuse mispredict; simultaneous `flush_hart=2'b11 + br_resolve_valid`; full 7-busy flush drain & recovery; mid-flight synchronous `reset` & recovery across both harts. | PASS |
+| **Phase 4B: 2-Way SMT Hart Isolation** | **Per-hart dynamic RM (`frm_in_h`)**: same-cycle dual-hart `RM_DYN` ops with distinct `{frm_h1, frm_h0}` on identical inexact operands producing distinct hart-specific rounded results, 5-RM sweep on Hart 1, and valid/GIGO RM cross-hart isolation. **Per-hart `flush_hart[1:0]`**: launch-gate gating (verifying un-flushed Port 1 claims lowest free slot `ACU0` when Port 0 is flushed), `FP_LAUNCH` immediate reclaim without disturbing sibling hart, 7-busy interleaved `FP_BUSY` per-hart flush isolation (both `H0` and `H1`), and `FP_SKID` combinational suppression promoting sibling-hart slots to `CDB0`/`CDB1`. **Per-hart `br_resolve_hart`**: identical `bmask` bits across Hart 0 and Hart 1 with `br_resolve_mispred` at launch/`FP_LAUNCH`/`FP_BUSY`/`FP_SKID` and `br_clear` at launch & in-flight (verifying Hart A's clear never clears Hart B's `bmask` bit). **Simultaneous cross-hart events**: `flush_hart[0]` + `br_resolve_mispred` on Hart 1 and `flush_hart[1]` + `br_clear` on Hart 0 on the same cycle. | PASS |
 | **Phase 5: Negative (`DOC_ERROR`) & `PURE_GIGO`** | `DOC_ERROR`: Port 1 FMA-class ops ignored while Port 0 launches cleanly; `CTRL_INVALID (5'b11111)` ignored; full-class exhaustion and dual-issue with 1 free slot handled cleanly; non-NaN-boxed SP operands unpacked as canonical `qNaN`. `PURE_GIGO`: reserved rounding modes (`rm=5,6` static/dynamic) and invalid `funct3` sub-encodings on `FSGNJ`/`FMINMAX`/`FCMP`/`FMV_CLASS` complete without deadlock, preserve sideband metadata, and release slots cleanly. | PASS |
-| **Phase 6: Seeded Constrained-Random OoO Stress** | 450–850 cycles per seed of dual-port randomized FP/INT-dest traffic mixed with random `frm_in`, `br_resolve_valid` (clear & mispredict), `flush_all`, corner pools, `DOC_ERROR`, and `PURE_GIGO` stimuli followed by full drain verification. | PASS |
+| **Phase 6: Seeded Constrained-Random 2-Hart OoO Stress** | 450–850 cycles per seed of randomized dual-port, dual-hart (`rob_idx[5] in {0,1}`) FP/INT-dest traffic mixed with independent `{frm_h1, frm_h0}`, per-hart `flush_hart[1:0]`, `br_resolve_hart` clear/mispredict (including simultaneous flush + branch resolution), corner pools, `DOC_ERROR`, and `PURE_GIGO` stimuli followed by full drain verification. | PASS |
 
 ### Coverage Highlights (Aggregated across 10 Seeds)
-- **Total Functional Coverage**: `118 / 118` bins goal-met (`100%`) recorded in `verif/coverage_db.json`.
+- **Total Functional Coverage**: `129 / 129` bins goal-met (`100%`) recorded in `verif/coverage_db.json`.
 - **Operations**: All `48 / 48` SP/DP instruction mnemonics covered.
-- **Subcore Slots, Concurrency & Port-1 FP-Only CDB Arbiter**: All `7 / 7` slots (`S0_DIV0`..`S6_ACU2`), `all_7_busy`, all 6 dual-issue class pairings, all 6 CDB priority cross-orderings (`DIV>DIV`, `DIV>FMA`, `DIV>ACU`, `FMA>FMA`, `FMA>ACU`, `ACU>ACU`), `cdb/dual_fp0_fp1`, `cdb/dual_int0_fp1`, `cdb/int_port1_blocked`, `cdb/fp0_blocks_int1`, `cdb/p1_skip_int_for_fp`, `cdb/int_3way_serialized`, and `cdb/skid_backpressure_hold` covered.
-- **Speculation & Negative/GIGO**: Every FSM state kill path (`launch_gate`, `FP_LAUNCH`, `FP_BUSY`/`FP_SKID`), `spec/br_mispred_int_held_in_skid`, `br_clear` at launch and in-flight, `mid_flight_reset`, all 4 `DOC_ERROR` categories, and both `PURE_GIGO` categories covered.
+- **2-Way SMT Hart Isolation (11 New Bins)**: `smt/hart0_retire`, `smt/hart1_retire`, `smt/dual_hart_dual_issue`, `smt/dual_hart_dual_cdb`, `smt/dyn_frm_h0_h1_diff`, `smt/flush_h0_isolates_h1`, `smt/flush_h1_isolates_h0`, `smt/flush_skid_promotes_sibling`, `smt/br_mispred_isolates_sibling`, `smt/br_clear_isolates_sibling`, and `smt/simul_flush_and_sibling_br` all hit `100%`.
+- **Subcore Slots, Concurrency & Port-1 FP-Only CDB Arbiter**: All `7 / 7` slots (`S0_DIV0`..`S6_ACU2`), `all_7_busy`, all 6 dual-issue class pairings, all 6 CDB priority cross-orderings, `cdb/dual_fp0_fp1`, `cdb/dual_int0_fp1`, `cdb/int_port1_blocked`, `cdb/fp0_blocks_int1`, `cdb/p1_skip_int_for_fp`, `cdb/int_3way_serialized`, and `cdb/skid_backpressure_hold` covered.
+- **Speculation & Negative/GIGO**: Every FSM state kill path, `spec/br_mispred_int_held_in_skid`, `br_clear` at launch and in-flight, `mid_flight_reset`, all 4 `DOC_ERROR` categories, and both `PURE_GIGO` categories covered.
 
 ---
 
 ## 3. Multi-Seed Regression Results
 
-| # | Seed | Result | Sequences Verified | Runtime |
-| :-: | :--- | :---: | :---: | :---: |
-| 1 | `0xEC0F4191` (trace saved) | PASS | 698 | 0.03s |
-| 2 | `0xC3921905` | PASS | 867 | 0.03s |
-| 3 | `0xBF90754A` | PASS | 620 | 0.03s |
-| 4 | `0xB79F9395` | PASS | 757 | 0.04s |
-| 5 | `0xEC7E8D73` | PASS | 687 | 0.04s |
-| 6 | `0x5581AC35` | PASS | 717 | 0.03s |
-| 7 | `0x70246808` | PASS | 728 | 0.03s |
-| 8 | `0xBEF1E8A9` | PASS | 646 | 0.03s |
-| 9 | `0x19B963B7` | PASS | 664 | 0.02s |
-| 10 | `0x6AE93297` | PASS | 656 | 0.03s |
-| **Total** | **10 / 10 Passed** | **PASS** | **7,040** | **0.32s wall** |
+| # | Seed | Result | Sequences Verified | Cycles | Runtime |
+| :-: | :--- | :---: | :---: | :---: | :---: |
+| 1 | `0x664496B3` (trace saved) | PASS | 920 | 2,112 | 0.04s |
+| 2 | `0x2FAE1523` | PASS | 862 | 2,069 | 0.04s |
+| 3 | `0x06A3121B` | PASS | 901 | 2,123 | 0.04s |
+| 4 | `0x72B8FD09` | PASS | 920 | 2,159 | 0.04s |
+| 5 | `0x37FC2197` | PASS | 804 | 2,039 | 0.04s |
+| 6 | `0xB80DA629` | PASS | 871 | 2,118 | 0.04s |
+| 7 | `0x86D54B46` | PASS | 868 | 2,085 | 0.04s |
+| 8 | `0xF7CBDAEC` | PASS | 838 | 2,042 | 0.04s |
+| 9 | `0x5ABE9E1F` | PASS | 922 | 2,160 | 0.04s |
+| 10 | `0x0AB3B3E3` | PASS | 948 | 2,193 | 0.04s |
+| **Total** | **10 / 10 Passed** | **PASS** | **8,854** | **21,100** | **14.44s wall (incl. build)** |
 
-Representative seed `0xEC0F4191` metrics (`1,536` cycles):
-- **Sequences Verified**: `698` (`698` passed, `0` failed)
-- **Killed Ops Cleanly Reclaimed**: `130`
-- **Ignored Ops Verified (`DOC_ERROR` / Backpressure / Gated)**: `380`
-- **GIGO Ops Safely Completed**: `22`
-- **Dual-Issue Cycles**: `154` | **Dual-CDB Retire Cycles**: `60`
-- **Port 1 INT-Dest Blocks**: `76` | **Port 1 INT-Dest Skips (for lower-priority FP-dest)**: `5`
+Representative seed `0x664496B3` metrics (`2,112` cycles):
+- **Sequences Verified**: `920` (`920` passed, `0` failed)
+- **Killed Ops Cleanly Reclaimed**: `145`
+- **Ignored Ops Verified (`DOC_ERROR` / Backpressure / Gated)**: `463`
+- **GIGO Ops Safely Completed**: `11`
+- **Dual-Issue Cycles**: `208` | **Dual-CDB Retire Cycles**: `85`
+- **Port 1 INT-Dest Blocks**: `109` | **Port 1 INT-Dest Skips (for lower-priority FP-dest)**: `11`
 - **Max Concurrent Busy**: `7 / 7`
+- **Functional Coverage**: `129 / 129` bins
 
 ---
 
 ## 4. Black-Box DV Findings
 
-**None.** All 7,040 verified transactions across 10 randomized seeds matched the specification in `docs/rtl_docs_db/Execute/FP_ExecCluster.json` — including the updated Port 1 FP-destination-only CDB arbitration policy (`sub_rd_is_int_q[s] == 0`), INT-dest serialization on Port 0, Port 1 skipping over intermediate INT-dest slots to retire lower-priority FP-dest slots, and speculative squashing of INT-dest ops held in `FP_SKID` — with zero functional, timing, arbitration, speculation, or protocol discrepancies.
+**None.** All 8,854 verified sequences across 10 randomized seeds matched the specification in `docs/rtl_docs_db/Execute/FP_ExecCluster.json` — including 2-way SMT per-hart dynamic rounding modes (`frm_in_h[5:0]`), per-hart flush isolation (`flush_hart[1:0]`), per-hart branch checkpoint resolution (`br_resolve_hart`), Port 1 FP-destination-only CDB arbitration (`sub_rd_is_int_q[s] == 0`), and all IEEE-754 RV32F/D arithmetic/flag rules — with zero functional, timing, arbitration, speculation, or hart-isolation discrepancies.

@@ -1,19 +1,20 @@
 `timescale 1ns/1ps
 // ============================================================================
-// ROB_formal.sv — SymbiYosys Formal Suite for 64-Entry, 4-Wide ROB
+// ROB_formal.sv — SymbiYosys Formal Suite for 2-Hart Split ROB (2 x 32-Entry, 4-Wide)
 // Proves:
-//   1. Reset & full-flush clear count/head/tail/valid
-//   2. Registered alloc_ready == (rob_count <= 60) & rob_count <= 64
-//   3. Exact circular range invariant: mem_valid[i] == ((i - head_q) < count_q)
-//   4. Strict head priority: Async IRQ > Sync Exception > Replay > Commit
-//   5. Flush mutual exclusion (trap / replay / serial / branch rollback)
+//   1. Reset clears both harts' count/head/tail/valid; full flush clears ONLY comm_hart
+//   2. Registered per-hart alloc_ready[h] == (rob_count_h[h] <= 28) & count <= 32
+//   3. Exact circular range invariant per hart (in ROB.sv `ifdef FORMAL)
+//   4. Strict head priority on comm_hart: Async IRQ > Sync Exception > Replay > Commit
+//   5. Flush mutual exclusion (trap / replay / serial on comm_hart; independent br_flush)
 //   6. Contiguous comm_valid & strict head-only serialized retirement
-//   7. Exact 1-cycle branch tail rollback count & younger-entry invalidation
+//   7. Cross-hart isolation: trap/replay/serial flush on Hart 0 never clears Hart 1!
 // ============================================================================
 module ROB_formal (
     input logic         clk,
     input logic         reset,
 
+    input logic         alloc_hart,
     input logic [3:0]   alloc_valid,
     input logic [127:0] alloc_pc,
     input logic [3:0]   alloc_rd_we,
@@ -50,17 +51,18 @@ module ROB_formal (
     input logic [31:0]  wb_lsu_exc_tval,
     input logic         wb_lsu_replay,
 
-    input logic         head_serial_done,
-    input logic         head_serial_flush,
-    input logic         head_serial_exc_valid,
-    input logic [3:0]   head_serial_exc_cause,
-    input logic [31:0]  head_serial_exc_tval,
-    input logic         irq_pending,
-    input logic [3:0]   irq_cause
+    input logic [1:0]   head_serial_done,
+    input logic [1:0]   head_serial_flush,
+    input logic [1:0]   head_serial_exc_valid,
+    input logic [7:0]   head_serial_exc_cause,
+    input logic [63:0]  head_serial_exc_tval,
+    input logic [1:0]   irq_pending,
+    input logic [7:0]   irq_cause
 );
 
-    logic         alloc_ready;
+    logic [1:0]   alloc_ready;
     logic [23:0]  alloc_rob_idx;
+    logic         comm_hart;
     logic [3:0]   comm_valid;
     logic [2:0]   comm_count;
     logic [23:0]  comm_rob_idx;
@@ -73,11 +75,11 @@ module ROB_formal (
     logic [3:0]   comm_is_store;
     logic [3:0]   comm_is_branch;
     logic [4:0]   comm_fflags;
-    logic [5:0]   rob_head_idx;
-    logic         rob_head_valid;
-    logic         rob_head_ready;
-    logic         rob_head_is_serial;
-    logic [31:0]  rob_head_pc;
+    logic [11:0]  rob_head_idx_h;
+    logic [1:0]   rob_head_valid_h;
+    logic [1:0]   rob_head_ready_h;
+    logic [1:0]   rob_head_is_serial_h;
+    logic [63:0]  rob_head_pc_h;
     logic         trap_flush_valid;
     logic         trap_is_irq;
     logic [31:0]  trap_pc;
@@ -87,16 +89,18 @@ module ROB_formal (
     logic [31:0]  replay_pc;
     logic         serial_flush_valid;
     logic         br_flush_valid;
+    logic         br_flush_hart;
     logic [5:0]   br_flush_rob_idx;
     logic [31:0]  br_flush_target;
     logic [1:0]   br_flush_ckpt_id;
-    logic [6:0]   rob_count;
-    logic         rob_empty;
-    logic         rob_full;
+    logic [11:0]  rob_count_h;
+    logic [1:0]   rob_empty_h;
+    logic [1:0]   rob_full_h;
 
-    ROB #(.DEPTH(64)) dut (
+    ROB #(.DEPTH(32), .NUM_HARTS(2)) dut (
         .clk                   (clk),
         .reset                 (reset),
+        .alloc_hart            (alloc_hart),
         .alloc_valid           (alloc_valid),
         .alloc_ready           (alloc_ready),
         .alloc_rob_idx         (alloc_rob_idx),
@@ -137,6 +141,7 @@ module ROB_formal (
         .head_serial_exc_tval  (head_serial_exc_tval),
         .irq_pending           (irq_pending),
         .irq_cause             (irq_cause),
+        .comm_hart             (comm_hart),
         .comm_valid            (comm_valid),
         .comm_count            (comm_count),
         .comm_rob_idx          (comm_rob_idx),
@@ -149,11 +154,11 @@ module ROB_formal (
         .comm_is_store         (comm_is_store),
         .comm_is_branch        (comm_is_branch),
         .comm_fflags           (comm_fflags),
-        .rob_head_idx          (rob_head_idx),
-        .rob_head_valid        (rob_head_valid),
-        .rob_head_ready        (rob_head_ready),
-        .rob_head_is_serial    (rob_head_is_serial),
-        .rob_head_pc           (rob_head_pc),
+        .rob_head_idx_h        (rob_head_idx_h),
+        .rob_head_valid_h      (rob_head_valid_h),
+        .rob_head_ready_h      (rob_head_ready_h),
+        .rob_head_is_serial_h  (rob_head_is_serial_h),
+        .rob_head_pc_h         (rob_head_pc_h),
         .trap_flush_valid      (trap_flush_valid),
         .trap_is_irq           (trap_is_irq),
         .trap_pc               (trap_pc),
@@ -163,13 +168,19 @@ module ROB_formal (
         .replay_pc             (replay_pc),
         .serial_flush_valid    (serial_flush_valid),
         .br_flush_valid        (br_flush_valid),
+        .br_flush_hart         (br_flush_hart),
         .br_flush_rob_idx      (br_flush_rob_idx),
         .br_flush_target       (br_flush_target),
         .br_flush_ckpt_id      (br_flush_ckpt_id),
-        .rob_count             (rob_count),
-        .rob_empty             (rob_empty),
-        .rob_full              (rob_full)
+        .rob_count_h           (rob_count_h),
+        .rob_empty_h           (rob_empty_h),
+        .rob_full_h            (rob_full_h)
     );
+
+    wire [5:0] cnt_h0 = rob_count_h[5:0];
+    wire [5:0] cnt_h1 = rob_count_h[11:6];
+    wire [5:0] cnt_cm = comm_hart ? cnt_h1 : cnt_h0;
+    wire       full_flush_cm = trap_flush_valid || replay_flush_valid || serial_flush_valid;
 
     logic f_past_valid;
     initial f_past_valid = 1'b0;
@@ -182,31 +193,49 @@ module ROB_formal (
         end else begin
             assume(reset == 1'b0);
 
-            // --- 1. Circular Buffer & Occupancy Invariants ---
-            assert(rob_count <= 7'd64);
-            assert(rob_empty == (rob_count == 7'd0));
-            assert(rob_full  == (rob_count == 7'd64));
-            assert(alloc_ready == (rob_count <= 7'd60));
-            assert(rob_head_valid == !rob_empty);
-
-            // --- 2. Reset & Full Flush Clearing ---
-            if ($past(reset) || $past(trap_flush_valid) || $past(replay_flush_valid) || $past(serial_flush_valid)) begin
-                assert(rob_count == 7'd0);
-                assert(rob_empty == 1'b1);
-                assert(alloc_ready == 1'b1);
+            // --- 1. Per-Hart Circular Buffer & Occupancy Invariants ---
+            for (int h = 0; h < 2; h++) begin
+                assert(rob_count_h[h*6 +: 6] <= 6'd32);
+                assert(rob_empty_h[h]        == (rob_count_h[h*6 +: 6] == 6'd0));
+                assert(rob_full_h[h]         == (rob_count_h[h*6 +: 6] == 6'd32));
+                assert(alloc_ready[h]        == (rob_count_h[h*6 +: 6] <= 6'd28));
+                assert(rob_head_valid_h[h]   == !rob_empty_h[h]);
             end
 
-            // --- 3. Flush Mutual Exclusion & Strict Head Priority ---
+            // --- 2. Reset & Per-Hart Full-Flush Clearing + Cross-Hart Isolation ---
+            if ($past(reset)) begin
+                assert(cnt_h0 == 6'd0 && cnt_h1 == 6'd0);
+                assert(rob_empty_h == 2'b11);
+                assert(alloc_ready == 2'b11);
+            end else begin
+                if ($past(full_flush_cm && !comm_hart)) begin
+                    assert(cnt_h0 == 6'd0);
+                    // Hart 1 preserved if Hart 1 did not allocate or branch-flush on the same cycle
+                    if (!$past((alloc_valid != 4'b0000) && alloc_hart && alloc_ready[1]) &&
+                        !$past(br_flush_valid && br_flush_hart)) begin
+                        assert(cnt_h1 == $past(cnt_h1));
+                    end
+                end
+                if ($past(full_flush_cm && comm_hart)) begin
+                    assert(cnt_h1 == 6'd0);
+                    if (!$past((alloc_valid != 4'b0000) && !alloc_hart && alloc_ready[0]) &&
+                        !$past(br_flush_valid && !br_flush_hart)) begin
+                        assert(cnt_h0 == $past(cnt_h0));
+                    end
+                end
+            end
+
+            // --- 3. Same-Hart Flush Mutual Exclusion & Strict Head Priority ---
             assert(!(trap_flush_valid && replay_flush_valid));
             assert(!(trap_flush_valid && serial_flush_valid));
-            assert(!(trap_flush_valid && br_flush_valid));
             assert(!(replay_flush_valid && serial_flush_valid));
-            assert(!(replay_flush_valid && br_flush_valid));
-            assert(!(serial_flush_valid && br_flush_valid));
+            if (br_flush_valid && (br_flush_hart == comm_hart)) begin
+                assert(!trap_flush_valid && !replay_flush_valid && !serial_flush_valid);
+            end
 
-            if (rob_head_valid && irq_pending) begin
+            if (rob_head_valid_h[comm_hart] && irq_pending[comm_hart]) begin
                 assert(trap_flush_valid && trap_is_irq);
-                assert(trap_cause == irq_cause);
+                assert(trap_cause == irq_cause[comm_hart*4 +: 4]);
                 assert(trap_tval  == 32'b0);
                 assert(comm_valid == 4'b0000);
             end
@@ -220,22 +249,23 @@ module ROB_formal (
                    comm_valid == 4'b1111);
             assert(comm_count == ({2'b00, comm_valid[0]} + {2'b00, comm_valid[1]} +
                                   {2'b00, comm_valid[2]} + {2'b00, comm_valid[3]}));
-            assert({4'b0000, comm_count} <= rob_count);
+            assert({3'b000, comm_count} <= cnt_cm);
 
-            if (rob_head_is_serial) begin
+            if (rob_head_is_serial_h[comm_hart]) begin
                 assert(comm_valid[3:1] == 3'b000);
             end
             if (serial_flush_valid) begin
                 assert(comm_valid == 4'b0001);
             end
 
-            // --- 5. Cover Properties (Branch rollback internals asserted inside ROB.sv) ---
-            cover(comm_valid == 4'b1111);
-            cover(trap_flush_valid && trap_is_irq);
-            cover(trap_flush_valid && !trap_is_irq);
+            // --- 5. Cover Properties (Dual-Hart Commit & Cross-Hart Flush Isolation) ---
+            cover(comm_valid == 4'b1111 && !comm_hart);
+            cover(comm_valid == 4'b1111 &&  comm_hart);
+            cover(trap_flush_valid && !comm_hart && (cnt_h1 >= 6'd2));
+            cover(trap_flush_valid &&  comm_hart && (cnt_h0 >= 6'd2));
+            cover(br_flush_valid && br_flush_hart && (comm_count >= 3'd1) && !comm_hart);
             cover(replay_flush_valid);
             cover(serial_flush_valid);
-            cover(br_flush_valid && (comm_count >= 3'd1));
         end
     end
 

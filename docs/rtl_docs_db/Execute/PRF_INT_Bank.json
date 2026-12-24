@@ -1,0 +1,111 @@
+{
+  "module_name": "PRF_INT_Bank",
+  "unit_kind": "module",
+  "category": "Execute",
+  "source_file": "rtl/Execute/PRF_INT_Bank.sv",
+  "file_sha256": "c1a067066cdf8a9f51c04f62336f4deba8e73674710f07ad4219145f812b5956",
+  "module_sha256": "e67520be275a9154bb5d30f15a58903e0ad8b7243e13efad3d87e3fd96e9d149",
+  "last_updated": "2026-12-24 00:38 UTC",
+  "overview": "",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "PRF_INT",
+        "instance_name": "u_bank"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [
+    {
+      "name": "BANK_ENTRIES",
+      "kind": "parameter",
+      "type": "int",
+      "default": "32",
+      "description": "32 x 32-bit entries per bank"
+    },
+    {
+      "name": "NUM_READ_PORTS",
+      "kind": "parameter",
+      "type": "int",
+      "default": "12",
+      "description": "12 combinational read ports"
+    },
+    {
+      "name": "NUM_WRITE_PORTS",
+      "kind": "parameter",
+      "type": "int",
+      "default": "8",
+      "description": "8 synchronous write ports"
+    },
+    {
+      "name": "BANK_ADDR_W",
+      "kind": "localparam",
+      "type": "int",
+      "default": "5",
+      "description": ""
+    },
+    {
+      "name": "BANK_B",
+      "kind": "localparam",
+      "type": "int",
+      "default": "NUM_READ_PORTS / 2",
+      "description": ""
+    }
+  ],
+  "custom_types": [],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock"
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Synchronous active-high reset"
+    },
+    {
+      "name": "raddr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[NUM_READ_PORTS*5-1:0]",
+      "description": "12 x 5-bit bank-local read addresses"
+    },
+    {
+      "name": "rdata",
+      "direction": "output",
+      "type": "logic",
+      "width": "[NUM_READ_PORTS*32-1:0]",
+      "description": "12 x 32-bit read data (with same-cycle WB bypass)"
+    },
+    {
+      "name": "we",
+      "direction": "input",
+      "type": "logic",
+      "width": "[NUM_WRITE_PORTS-1:0]",
+      "description": "8 x 1-bit bank-qualified write enables"
+    },
+    {
+      "name": "waddr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[NUM_WRITE_PORTS*5-1:0]",
+      "description": "8 x 5-bit bank-local write addresses"
+    },
+    {
+      "name": "wdata",
+      "direction": "input",
+      "type": "logic",
+      "width": "[NUM_WRITE_PORTS*32-1:0]",
+      "description": "8 x 32-bit write data"
+    }
+  ],
+  "state_machines": [],
+  "datapath_and_logic": [],
+  "documented_sha256": ""
+}

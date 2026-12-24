@@ -13,6 +13,7 @@ module CSR_File #(
 ) (
     input  logic        clk,             // System clock (rising-edge triggered)
     input  logic        reset,           // Active-high synchronous reset
+    input  logic [1:0]  core_id = 2'd0,  // Multi-core tile ID (upper bits of mhartid)
 
     // -------------------------------------------------------------------------
     // CSR Read / Write Interface (Zicsr)
@@ -51,6 +52,7 @@ module CSR_File #(
     output logic        irq_pending,     // Combinational: enabled pending interrupt exists
     output logic [3:0]  irq_cause,       // Combinational: highest-priority enabled interrupt cause
     output logic        irq_to_smode,    // Combinational: highest-priority interrupt targets S-mode
+    output logic        wfi_wake,        // Combinational: |(mip & mie) wake condition for WFI sleep
 
     // -------------------------------------------------------------------------
     // Floating-Point Control & Status (fcsr / frm / fflags)
@@ -370,7 +372,7 @@ module CSR_File #(
             CSR_MVENDORID:     csr_rdata = 32'h0;
             CSR_MARCHID:       csr_rdata = 32'h0;
             CSR_MIMPID:        csr_rdata = 32'h0000_0001;
-            CSR_MHARTID:       csr_rdata = HART_ID;
+            CSR_MHARTID:       csr_rdata = HART_ID | {29'd0, core_id, 1'b0};
 
             default: begin
                 csr_exists = 1'b0;
@@ -430,6 +432,7 @@ module CSR_File #(
     assign s_global_ie    = (priv_mode_q == PRIV_U) || ((priv_mode_q == PRIV_S) && mstatus_sie_q);
     assign m_irqs_enabled = m_global_ie ? (mip_val & mie_q & ~mideleg_q) : 32'h0;
     assign s_irqs_enabled = s_global_ie ? (mip_val & mie_q &  mideleg_q) : 32'h0;
+    assign wfi_wake       = |(mip_val & mie_q);
 
     always_comb begin
         irq_pending  = 1'b0;

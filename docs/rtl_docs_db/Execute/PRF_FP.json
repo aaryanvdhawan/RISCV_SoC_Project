@@ -3,10 +3,10 @@
   "unit_kind": "module",
   "category": "Execute",
   "source_file": "rtl/Execute/PRF_FP.sv",
-  "file_sha256": "86df7816c8dd423007d3b4becbad5325b9cc4c678b0b4293363f6e8708f54298",
-  "module_sha256": "765dafb28e564798f95d21dca0b36aa5b0e126f74bcc2221e321e3ef189e9337",
-  "last_updated": "2026-12-12 22:45 UTC",
-  "overview": "64-entry, 64-bit Floating-Point Physical Register File (`6R / 3W`) for Stage 7 (RR) and Stage 9 (WB) of the 4-wide, 10-stage OoO core. Stores full 64-bit IEEE-754 double / NaN-boxed single-precision operands across writable registers `p0..p63` (`f0` is writable, unlike INT `x0`), serving asymmetric 2-wide FP issue (`3R + 2R`) plus dedicated LSU FP store read (`1R`) and `2x FP_ExecCluster + 1x LSU FP load` write ports with same-cycle write-to-read bypass.",
+  "file_sha256": "09df5f110c9ababa410fec000867b154c98aa21521bb3a643c3558a42b7be1be",
+  "module_sha256": "6b72524eb219a40549a248a39a93a50f965a686ea7ede5f7321554229d10485e",
+  "last_updated": "2026-12-24 00:38 UTC",
+  "overview": "96-entry, 64-bit Floating-Point Physical Register File (`6R / 3W`) for Stage 7 (RR) and Stage 9 (WB) of the 4-wide, 10-stage, 2-way SMT OoO core. Replicates storage across two identical `p0..p95` banks (`bank_a` serving read ports `0..2`, `bank_b` serving read ports `3..5`) to halve read-mux fanout for 100 MHz Sky130 timing. Stores full 64-bit IEEE-754 double / NaN-boxed single-precision operands across all writable registers `p0..p95` (`f0` is writable, unlike INT `x0`), serving asymmetric 2-wide FP issue (`3R + 2R`) plus dedicated LSU FP store read (`1R`) and `2x FP_ExecCluster + 1x LSU FP load` write ports with same-cycle write-to-read bypass.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -14,15 +14,21 @@
         "instance_name": "u_prf_fp"
       }
     ],
-    "submodules": []
+    "submodules": [
+      {
+        "module_type": "PRF_FP_Bank",
+        "instance_name": "u_bank",
+        "description": ""
+      }
+    ]
   },
   "parameters": [
     {
       "name": "ENTRIES",
       "kind": "parameter",
       "type": "int",
-      "default": "64",
-      "description": "Physical FP register count (p0..p63, expandable to 96 in Phase 5)"
+      "default": "96",
+      "description": "Physical FP register count (p0..p95 for 2-way SMT)"
     },
     {
       "name": "NUM_READ_PORTS",
@@ -42,8 +48,29 @@
       "name": "TAG_W",
       "kind": "localparam",
       "type": "int",
-      "default": "6",
-      "description": "6-bit physical FP register tag width (0..63)"
+      "default": "7",
+      "description": "7-bit physical FP register tag width (0..95)"
+    },
+    {
+      "name": "NUM_BANKS",
+      "kind": "localparam",
+      "type": "int",
+      "default": "3",
+      "description": ""
+    },
+    {
+      "name": "BANK_ENTRIES",
+      "kind": "localparam",
+      "type": "int",
+      "default": "32",
+      "description": ""
+    },
+    {
+      "name": "BANK_ADDR_W",
+      "kind": "localparam",
+      "type": "int",
+      "default": "5",
+      "description": ""
     }
   ],
   "custom_types": [],
@@ -60,14 +87,14 @@
       "direction": "input",
       "type": "logic",
       "width": "1",
-      "description": "Synchronous active-high reset (clears p0..p63 to 0)"
+      "description": "Synchronous active-high reset (clears p0..p95 to 0)"
     },
     {
       "name": "raddr",
       "direction": "input",
       "type": "logic",
-      "width": "[NUM_READ_PORTS*6-1:0]",
-      "description": "6 x 6-bit physical FP register read addresses"
+      "width": "[NUM_READ_PORTS*7-1:0]",
+      "description": "6 x 7-bit physical FP register read addresses"
     },
     {
       "name": "rdata",
@@ -87,8 +114,8 @@
       "name": "waddr",
       "direction": "input",
       "type": "logic",
-      "width": "[NUM_WRITE_PORTS*6-1:0]",
-      "description": "3 x 6-bit physical FP register write addresses"
+      "width": "[NUM_WRITE_PORTS*7-1:0]",
+      "description": "3 x 7-bit physical FP register write addresses"
     },
     {
       "name": "wdata",
@@ -101,14 +128,14 @@
   "state_machines": [],
   "datapath_and_logic": [
     {
-      "section": "64x64-Bit Writable Storage & Synchronous Reset",
-      "description": "Stores 64 full 64-bit registers `reg_mem[0:ENTRIES-1]` where all entries including `p0` are read/write. Synchronous `reset` clears all 64 entries to `64'b0`. Any out-of-range read (`raddr >= ENTRIES`) returns `64'b0` and out-of-range writes are ignored."
+      "section": "2-Copy Replicated 96x64-Bit Writable Storage & Synchronous Reset",
+      "description": "Stores 96 full 64-bit registers identically in `bank_a[0:ENTRIES-1]` (serving read ports `0..BANK_B-1`, default `0..2`) and `bank_b[0:ENTRIES-1]` (serving read ports `BANK_B..NUM_READ_PORTS-1`, default `3..5`), where all entries including `p0` are read/write. Synchronous `reset` clears all 96 entries in both banks to `64'b0`. Any out-of-range read (`raddr >= ENTRIES (96)`) returns `64'b0` and out-of-range writes (`waddr >= ENTRIES`) are ignored."
     },
     {
       "section": "3-Port Synchronous Write & Same-Cycle Write-to-Read Bypass",
-      "description": "On each non-reset rising edge of `clk`, active write ports `w in 0..2` (`we[w] == 1 && waddr[w] < ENTRIES`) write `wdata[w*64 +: 64]` to `reg_mem[waddr[w]]` (highest port index `w` wins on same-cycle write collision). Combinational reads on each port `r in 0..5` check all 3 active write ports and forward `wdata[w]` on exact address match (highest matching `w` wins), supporting zero-bubble WB-to-RR forwarding."
+      "description": "On each non-reset rising edge of `clk`, active write ports `w in 0..2` (`we[w] == 1 && waddr[w] < ENTRIES`) write `wdata[w*64 +: 64]` identically to both `bank_a[waddr[w]]` and `bank_b[waddr[w]]` (highest port index `w` wins on same-cycle write collision). Combinational reads on each port `r in 0..5` check all 3 active write ports and forward `wdata[w]` on exact address match (highest matching `w` wins), supporting zero-bubble WB-to-RR forwarding."
     }
   ],
-  "documented_sha256": "765dafb28e564798f95d21dca0b36aa5b0e126f74bcc2221e321e3ef189e9337",
-  "detailed_operation": "PRF_FP implements a 64 x 64-bit floating-point physical register file with 6 combinational read ports (`raddr[r*6 +: 6]` -> `rdata[r*64 +: 64]`) and 3 synchronous write ports (`we[w]`, `waddr[w*6 +: 6]`, `wdata[w*64 +: 64]`). Unlike PRF_INT, register `p0` is a normal writable 64-bit register. Synchronous `reset` clears all 64 registers to `64'b0`. On each non-reset rising clock edge, active write ports update `reg_mem` with highest port index priority on same-cycle collisions; combinational reads apply the same highest-port-index bypass priority for zero-cycle write-to-read forwarding."
+  "documented_sha256": "75f9241e88cf107c0e97884c17424fdea74966dbaf1ae588d3a167ff18ea946c",
+  "detailed_operation": "PRF_FP implements a 96 x 64-bit floating-point physical register file with 6 combinational read ports (`raddr[r*7 +: 7]` -> `rdata[r*64 +: 64]`) and 3 synchronous write ports (`we[w]`, `waddr[w*7 +: 7]`, `wdata[w*64 +: 64]`). Unlike PRF_INT, register `p0` is a normal writable 64-bit register, and out-of-range tags (`>= 96`) read as zero and ignore writes. Two identical replicated banks (`bank_a` for read ports 0..2, `bank_b` for read ports 3..5) are cleared to `64'b0` on synchronous `reset` and updated identically on every non-reset rising clock edge with highest port index priority on same-cycle collisions; combinational reads apply the same highest-port-index bypass priority for zero-cycle write-to-read forwarding."
 }

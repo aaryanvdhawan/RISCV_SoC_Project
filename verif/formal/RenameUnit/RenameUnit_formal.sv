@@ -1,21 +1,23 @@
 `timescale 1ns/1ps
 // ============================================================================
-// RenameUnit_formal.sv — SymbiYosys Formal Suite for 4-Wide RenameUnit
-// Proves (exhaustively over all 4-wide sequences up to BMC depth 8):
-//   1. x0 hardwired zero invariant (spec/arch INT RAT[0]==0; rd==0 never allocs)
-//   2. Free List exact bounds (int_fl_free_cnt <= 48, fp_fl_free_cnt <= 32)
-//   3. Exact stall/ready gating (FL empty, 4 checkpoints full, trap/mispredict)
-//   4. All 6 intra-bundle RAW & WAW bypass pairs (0->1..3, 1->2..3, 2->3)
-//      across both INT and FP domains
-//   5. Exact 1-cycle trap recovery: spec RAT == arch_next, ckpt_busy == 0,
-//      and exact full Free List conservation (48 INT / 32 FP free regs)
-//   6. Nested branch checkpoint reclamation: strictly older checkpoints survive
-//      while mispredicted + all younger checkpoints are freed without leaks
+// RenameUnit_formal.sv — SymbiYosys Formal Suite for 4-Wide, 2-Way SMT RenameUnit
+// Proves (exhaustively over dual-hart rename/commit/mispredict/trap streams):
+//   1. x0 hardwired zero invariant on BOTH harts (spec/arch INT RAT[h][0]==0)
+//   2. Exact 2-Hart Physical Register Conservation Theorem (Zero Leaks across
+//      shared 96 INT / 96 FP pools!):
+//        * int_fl_free_cnt + srob_int_allocs[0] + srob_int_allocs[1] == 33
+//        * fp_fl_free_cnt  + srob_fp_allocs[0]  + srob_fp_allocs[1]  == 32
+//   3. Exact stall/ready gating (FL empty, 4 checkpoints full, same-hart flush)
+//   4. Intra-bundle RAW & WAW bypass across INT and FP domains on both harts
+//   5. Exact 1-cycle cross-hart isolated trap recovery: flushing Hart h restores
+//      Hart h's Arch RAT & reclaims Hart h's spec regs while Hart 1-h stays intact!
+//   6. Nested per-hart branch checkpoint reclamation with zero register leaks
 // ============================================================================
 module RenameUnit_formal (
     input logic        clk,
     input logic        reset,
 
+    input logic        rn_hart,
     input logic [3:0]  rn_valid,
     input logic        rn_disp_ready,
     input logic [19:0] rn_rs1_arch,
@@ -30,14 +32,15 @@ module RenameUnit_formal (
     input logic [3:0]  rn_is_branch,
 
     input logic        br_resolve_valid,
+    input logic        br_resolve_hart,
     input logic        br_resolve_mispred,
     input logic [1:0]  br_resolve_ckpt_id,
 
-    input logic        trap_flush_valid
+    input logic        comm_hart,
+    input logic        trap_flush_valid,
+    input logic        trap_flush_hart
 );
 
-    // Architectural commit model fed cleanly from a lightweight in-order FIFO
-    // so formal tests valid commit/reclaim streams (matching real ROB behavior!)
     logic [3:0]  comm_valid;
     logic [3:0]  comm_rd_we;
     logic [3:0]  comm_rd_is_fp;
@@ -49,7 +52,7 @@ module RenameUnit_formal (
     logic [3:0]  rn_out_valid;
     logic [27:0] rn_prs1;
     logic [27:0] rn_prs2;
-    logic [23:0] rn_prs3;
+    logic [27:0] rn_prs3;
     logic [27:0] rn_prd_new;
     logic [27:0] rn_prd_old;
     logic [3:0]  rn_alloc_rd;
@@ -57,31 +60,29 @@ module RenameUnit_formal (
     logic [15:0] rn_ckpt_mask;
     logic        stall_fl_empty;
     logic        stall_ckpt_full;
-    logic [5:0]  int_fl_free_cnt;
-    logic [5:0]  fp_fl_free_cnt;
-    logic [3:0]  ckpt_busy_out;
+    logic [6:0]  int_fl_free_cnt;
+    logic [6:0]  fp_fl_free_cnt;
+    logic [7:0]  ckpt_busy_out;
 
-    // Tie off commit inputs to 0 for pure speculative + rollback/trap conservation proof
-    // OR drive 1-lane architectural commits from a tiny shadow commit queue!
-    // Let's include a 16-entry shadow ROB queue so simultaneous rename + commit + mispredict + trap
-    // are ALL exhaustively verified for zero register leaks!
+    // Per-hart 8-entry shadow ROB queues (0..1) modeling valid in-order commits
     (* anyseq *) logic [2:0] f_comm_req;
 
-    logic        srob_valid     [0:15];
-    logic        srob_rd_we     [0:15];
-    logic        srob_rd_is_fp  [0:15];
-    logic [4:0]  srob_rd_arch   [0:15];
-    logic [6:0]  srob_prd_new   [0:15];
-    logic [6:0]  srob_prd_old   [0:15];
-    logic [3:0]  srob_bmask     [0:15];
-    logic [3:0]  srob_head, srob_tail;
-    logic [4:0]  srob_count;
+    logic        srob_valid     [0:1][0:7];
+    logic        srob_rd_we     [0:1][0:7];
+    logic        srob_rd_is_fp  [0:1][0:7];
+    logic [4:0]  srob_rd_arch   [0:1][0:7];
+    logic [6:0]  srob_prd_new   [0:1][0:7];
+    logic [6:0]  srob_prd_old   [0:1][0:7];
+    logic [3:0]  srob_bmask     [0:1][0:7];
+    logic [2:0]  srob_head      [0:1];
+    logic [2:0]  srob_tail      [0:1];
+    logic [3:0]  srob_count     [0:1];
 
     always_comb begin
         logic [2:0] c_lim;
-        logic [3:0] idx;
+        logic [2:0] idx;
         c_lim = (f_comm_req > 3'd4) ? 3'd4 : f_comm_req;
-        if ({2'b00, c_lim} > srob_count) c_lim = srob_count[2:0];
+        if ({1'b0, c_lim} > srob_count[comm_hart]) c_lim = srob_count[comm_hart][2:0];
 
         comm_valid    = 4'b0000;
         comm_rd_we    = 4'b0000;
@@ -91,16 +92,17 @@ module RenameUnit_formal (
         comm_prd_old  = 28'b0;
 
         for (int m = 0; m < 4; m++) begin
-            idx = srob_head + m[3:0];
-            // Only commit entries strictly older than any unresolved checkpoint
-            if ((m[2:0] < c_lim) && srob_valid[idx] && (srob_bmask[idx] == 4'b0000)) begin
+            idx = srob_head[comm_hart] + m[2:0];
+            if ((m[2:0] < c_lim) && srob_valid[comm_hart][idx] &&
+                (srob_bmask[comm_hart][idx] == 4'b0000) &&
+                !(trap_flush_valid && (trap_flush_hart == comm_hart))) begin
                 if (m == 0 || comm_valid[m-1]) begin
                     comm_valid[m]            = 1'b1;
-                    comm_rd_we[m]            = srob_rd_we[idx];
-                    comm_rd_is_fp[m]         = srob_rd_is_fp[idx];
-                    comm_rd_arch[m*5 +: 5]   = srob_rd_arch[idx];
-                    comm_prd_new[m*7 +: 7]   = srob_prd_new[idx];
-                    comm_prd_old[m*7 +: 7]   = srob_prd_old[idx];
+                    comm_rd_we[m]            = srob_rd_we[comm_hart][idx];
+                    comm_rd_is_fp[m]         = srob_rd_is_fp[comm_hart][idx];
+                    comm_rd_arch[m*5 +: 5]   = srob_rd_arch[comm_hart][idx];
+                    comm_prd_new[m*7 +: 7]   = srob_prd_new[comm_hart][idx];
+                    comm_prd_old[m*7 +: 7]   = srob_prd_old[comm_hart][idx];
                 end
             end
         end
@@ -110,15 +112,16 @@ module RenameUnit_formal (
                               {2'b00, comm_valid[2]} + {2'b00, comm_valid[3]};
 
     RenameUnit #(
-        .INT_PRF_ENTRIES (80),
-        .FP_PRF_ENTRIES  (64),
-        .FL_DEPTH        (64),
-        .NUM_CKPTS       (4)
+        .INT_PRF_ENTRIES (96),
+        .FP_PRF_ENTRIES  (96),
+        .NUM_CKPTS       (4),
+        .NUM_HARTS       (2)
     ) dut (
         .clk                (clk),
         .reset              (reset),
+        .rn_hart            (rn_hart),
         .rn_valid           (rn_valid),
-        .rn_disp_ready      (rn_disp_ready && (srob_count <= 5'd12)),
+        .rn_disp_ready      (rn_disp_ready && (srob_count[rn_hart] <= 4'd4)),
         .rn_rs1_arch        (rn_rs1_arch),
         .rn_rs2_arch        (rn_rs2_arch),
         .rn_rs3_arch        (rn_rs3_arch),
@@ -140,8 +143,10 @@ module RenameUnit_formal (
         .rn_ckpt_id         (rn_ckpt_id),
         .rn_ckpt_mask       (rn_ckpt_mask),
         .br_resolve_valid   (br_resolve_valid),
+        .br_resolve_hart    (br_resolve_hart),
         .br_resolve_mispred (br_resolve_mispred),
         .br_resolve_ckpt_id (br_resolve_ckpt_id),
+        .comm_hart          (comm_hart),
         .comm_valid         (comm_valid),
         .comm_rd_we         (comm_rd_we),
         .comm_rd_is_fp      (comm_rd_is_fp),
@@ -149,6 +154,7 @@ module RenameUnit_formal (
         .comm_prd_new       (comm_prd_new),
         .comm_prd_old       (comm_prd_old),
         .trap_flush_valid   (trap_flush_valid),
+        .trap_flush_hart    (trap_flush_hart),
         .stall_fl_empty     (stall_fl_empty),
         .stall_ckpt_full    (stall_ckpt_full),
         .int_fl_free_cnt    (int_fl_free_cnt),
@@ -159,98 +165,125 @@ module RenameUnit_formal (
     logic f_past_valid;
     initial f_past_valid = 1'b0;
 
-    // Count uncommitted INT and FP allocations in shadow ROB
-    logic [5:0] srob_int_allocs;
-    logic [5:0] srob_fp_allocs;
+    // Count uncommitted INT and FP allocations across BOTH harts in shadow ROB
+    logic [6:0] srob_int_allocs;
+    logic [6:0] srob_fp_allocs;
     always_comb begin
-        srob_int_allocs = 6'd0;
-        srob_fp_allocs  = 6'd0;
-        for (int i = 0; i < 16; i++) begin
-            if (srob_valid[i] && srob_rd_we[i]) begin
-                if (srob_rd_is_fp[i]) srob_fp_allocs  = srob_fp_allocs  + 6'd1;
-                else if (srob_rd_arch[i] != 5'd0) srob_int_allocs = srob_int_allocs + 6'd1;
+        srob_int_allocs = 7'd0;
+        srob_fp_allocs  = 7'd0;
+        for (int h = 0; h < 2; h++) begin
+            for (int i = 0; i < 8; i++) begin
+                if (srob_valid[h][i] && srob_rd_we[h][i]) begin
+                    if (srob_rd_is_fp[h][i])            srob_fp_allocs  = srob_fp_allocs  + 7'd1;
+                    else if (srob_rd_arch[h][i] != 5'd0) srob_int_allocs = srob_int_allocs + 7'd1;
+                end
             end
         end
     end
 
-    wire [3:0] br_bit = 4'b0001 << br_resolve_ckpt_id;
+    wire [3:0] br_bit      = 4'b0001 << br_resolve_ckpt_id;
+    wire [3:0] ckpt_busy_h [0:1];
+    assign ckpt_busy_h[0]  = ckpt_busy_out[3:0];
+    assign ckpt_busy_h[1]  = ckpt_busy_out[7:4];
 
-    // Update shadow ROB in lockstep with RenameUnit
+    // Update 2-hart shadow ROB in lockstep with RenameUnit
     always @(posedge clk) begin
-        if (reset || trap_flush_valid) begin
-            srob_head  <= 4'd0;
-            srob_tail  <= 4'd0;
-            srob_count <= 5'd0;
-            for (int i = 0; i < 16; i++) begin
-                srob_valid[i] <= 1'b0;
-                srob_bmask[i] <= 4'b0000;
+        if (reset) begin
+            for (int h = 0; h < 2; h++) begin
+                srob_head[h]  <= 3'd0;
+                srob_tail[h]  <= 3'd0;
+                srob_count[h] <= 4'd0;
+                for (int i = 0; i < 8; i++) begin
+                    srob_valid[h][i] <= 1'b0;
+                    srob_bmask[h][i] <= 4'b0000;
+                end
             end
         end else begin
-            // Pop committed entries
-            for (int m = 0; m < 4; m++) begin
-                if (comm_valid[m]) srob_valid[srob_head + m[3:0]] <= 1'b0;
-            end
+            for (int h = 0; h < 2; h++) begin
+                logic       h_trap;
+                logic       h_br_mp;
+                logic       h_br_clr;
+                logic [2:0] h_comm_c;
 
-            if (br_resolve_valid && br_resolve_mispred) begin
-                // Squash entries tagged with mispredicted checkpoint (suffix rollback)
-                logic [3:0] new_tail;
-                logic [4:0] new_cnt;
-                logic       hit_sq;
-                logic [3:0] slot;
-                new_tail = srob_head + {1'b0, act_comm_cnt};
-                new_cnt  = 5'd0;
-                hit_sq   = 1'b0;
-                for (int a = 0; a < 16; a++) begin
-                    if (a[4:0] < srob_count && a[4:0] >= {2'b00, act_comm_cnt}) begin
-                        slot = srob_head + a[3:0];
-                        if (!hit_sq && ((srob_bmask[slot] & br_bit) == 4'b0000)) begin
-                            new_tail = srob_head + a[3:0] + 4'd1;
-                            new_cnt  = new_cnt + 5'd1;
-                        end else begin
-                            hit_sq           = 1'b1;
-                            srob_valid[slot] <= 1'b0;
+                h_trap   = trap_flush_valid && (trap_flush_hart == h[0]);
+                h_br_mp  = br_resolve_valid && br_resolve_mispred && (br_resolve_hart == h[0]);
+                h_br_clr = br_resolve_valid && !br_resolve_mispred && (br_resolve_hart == h[0]);
+                h_comm_c = (comm_hart == h[0]) ? act_comm_cnt : 3'd0;
+
+                if (h_trap) begin
+                    srob_head[h]  <= 3'd0;
+                    srob_tail[h]  <= 3'd0;
+                    srob_count[h] <= 4'd0;
+                    for (int i = 0; i < 8; i++) begin
+                        srob_valid[h][i] <= 1'b0;
+                        srob_bmask[h][i] <= 4'b0000;
+                    end
+                end else begin
+                    // Pop committed entries for hart h
+                    if (comm_hart == h[0]) begin
+                        for (int m = 0; m < 4; m++) begin
+                            if (comm_valid[m]) srob_valid[h][srob_head[h] + m[2:0]] <= 1'b0;
                         end
                     end
-                end
-                srob_head  <= srob_head + {1'b0, act_comm_cnt};
-                srob_tail  <= new_tail;
-                srob_count <= new_cnt;
-            end else begin
-                logic [2:0] enq_c;
-                logic [3:0] wptr;
-                enq_c = 3'd0;
-                wptr  = srob_tail;
 
-                // Clear resolved checkpoint bit on surviving shadow entries
-                if (br_resolve_valid) begin
-                    for (int i = 0; i < 16; i++) begin
-                        srob_bmask[i] <= srob_bmask[i] & ~br_bit;
-                    end
-                end
-
-                // Push newly renamed entries
-                if (rn_out_valid != 4'b0000) begin
-                    for (int k = 0; k < 4; k++) begin
-                        if (rn_out_valid[k]) begin
-                            srob_valid[wptr]    <= 1'b1;
-                            srob_rd_we[wptr]    <= rn_alloc_rd[k];
-                            srob_rd_is_fp[wptr] <= rn_rd_is_fp[k];
-                            srob_rd_arch[wptr]  <= rn_rd_arch[k*5 +: 5];
-                            srob_prd_new[wptr]  <= rn_prd_new[k*7 +: 7];
-                            srob_prd_old[wptr]  <= rn_prd_old[k*7 +: 7];
-                            // Note: branch instruction itself is NOT squashed by its own checkpoint!
-                            // Only instructions STRICTLY AFTER lane k carry lane k's checkpoint bit.
-                            srob_bmask[wptr]    <= (k == 0)
-                                                   ? (br_resolve_valid ? (ckpt_busy_out & ~br_bit) : ckpt_busy_out)
-                                                   : (br_resolve_valid ? (rn_ckpt_mask[(k-1)*4 +: 4] & ~br_bit) : rn_ckpt_mask[(k-1)*4 +: 4]);
-                            wptr  = wptr + 4'd1;
-                            enq_c = enq_c + 3'd1;
+                    if (h_br_mp) begin
+                        logic [2:0] new_tail;
+                        logic [3:0] new_cnt;
+                        logic       hit_sq;
+                        logic [2:0] slot;
+                        new_tail = srob_head[h] + h_comm_c;
+                        new_cnt  = 4'd0;
+                        hit_sq   = 1'b0;
+                        for (int a = 0; a < 8; a++) begin
+                            if (a[3:0] < srob_count[h] && a[3:0] >= {1'b0, h_comm_c}) begin
+                                slot = srob_head[h] + a[2:0];
+                                if (!hit_sq && ((srob_bmask[h][slot] & br_bit) == 4'b0000)) begin
+                                    new_tail = srob_head[h] + a[2:0] + 3'd1;
+                                    new_cnt  = new_cnt + 4'd1;
+                                end else begin
+                                    hit_sq              = 1'b1;
+                                    srob_valid[h][slot] <= 1'b0;
+                                end
+                            end
                         end
+                        srob_head[h]  <= srob_head[h] + h_comm_c;
+                        srob_tail[h]  <= new_tail;
+                        srob_count[h] <= new_cnt;
+                    end else begin
+                        logic [2:0] enq_c;
+                        logic [2:0] wptr;
+                        enq_c = 3'd0;
+                        wptr  = srob_tail[h];
+
+                        if (h_br_clr) begin
+                            for (int i = 0; i < 8; i++) begin
+                                srob_bmask[h][i] <= srob_bmask[h][i] & ~br_bit;
+                            end
+                        end
+
+                        if ((rn_out_valid != 4'b0000) && (rn_hart == h[0])) begin
+                            for (int k = 0; k < 4; k++) begin
+                                if (rn_out_valid[k]) begin
+                                    srob_valid[h][wptr]    <= 1'b1;
+                                    srob_rd_we[h][wptr]    <= rn_alloc_rd[k];
+                                    srob_rd_is_fp[h][wptr] <= rn_rd_is_fp[k];
+                                    srob_rd_arch[h][wptr]  <= rn_rd_arch[k*5 +: 5];
+                                    srob_prd_new[h][wptr]  <= rn_prd_new[k*7 +: 7];
+                                    srob_prd_old[h][wptr]  <= rn_prd_old[k*7 +: 7];
+                                    srob_bmask[h][wptr]    <= (k == 0)
+                                                              ? (h_br_clr ? (ckpt_busy_h[h] & ~br_bit) : ckpt_busy_h[h])
+                                                              : (h_br_clr ? (rn_ckpt_mask[(k-1)*4 +: 4] & ~br_bit)
+                                                                          : rn_ckpt_mask[(k-1)*4 +: 4]);
+                                    wptr  = wptr + 3'd1;
+                                    enq_c = enq_c + 3'd1;
+                                end
+                            end
+                        end
+                        srob_head[h]  <= srob_head[h] + h_comm_c;
+                        srob_tail[h]  <= wptr;
+                        srob_count[h] <= srob_count[h] + {1'b0, enq_c} - {1'b0, h_comm_c};
                     end
                 end
-                srob_head  <= srob_head + {1'b0, act_comm_cnt};
-                srob_tail  <= wptr;
-                srob_count <= srob_count + {2'b00, enq_c} - {2'b00, act_comm_cnt};
             end
         end
     end
@@ -263,12 +296,12 @@ module RenameUnit_formal (
         end else begin
             assume(reset == 1'b0);
 
-            // Legal branch resolution only references an active checkpoint slot
+            // Legal branch resolution only references an active checkpoint slot on br_resolve_hart
             if (br_resolve_valid) begin
-                assume(ckpt_busy_out[br_resolve_ckpt_id] == 1'b1);
+                assume(ckpt_busy_h[br_resolve_hart][br_resolve_ckpt_id] == 1'b1);
             end
 
-            // --- 1. x0 Hardwired Zero & Tag Domain Bounds (internal RAT invariants in RenameUnit.sv) ---
+            // --- 1. x0 Hardwired Zero on Both Harts ---
             for (int k = 0; k < 4; k++) begin
                 if (rn_valid[k] && !rn_rs1_is_fp[k] && (rn_rs1_arch[k*5 +: 5] == 5'd0)) begin
                     assert(rn_prs1[k*7 +: 7] == 7'd0);
@@ -278,20 +311,30 @@ module RenameUnit_formal (
                 end
             end
 
-            // --- 2. EXACT Physical Register Conservation Theorem (Zero Leaks!) ---
-            assert(int_fl_free_cnt <= 6'd48);
-            assert(fp_fl_free_cnt  <= 6'd32);
-            assert((int_fl_free_cnt + srob_int_allocs) == 6'd48);
-            assert((fp_fl_free_cnt  + srob_fp_allocs)  == 6'd32);
+            // --- 2. EXACT 2-Hart Shared Physical Register Conservation Theorem (Zero Leaks!) ---
+            assert(int_fl_free_cnt <= 7'd33);
+            assert(fp_fl_free_cnt  <= 7'd32);
+            assert((int_fl_free_cnt + srob_int_allocs) == 7'd33);
+            assert((fp_fl_free_cnt  + srob_fp_allocs)  == 7'd32);
 
-            // --- 3. 1-Cycle Trap Flush Exact Architectural Recovery (RAT sync asserted in RenameUnit.sv) ---
-            if ($past(trap_flush_valid) && !$past(reset)) begin
-                assert(int_fl_free_cnt == 6'd48);
-                assert(fp_fl_free_cnt  == 6'd32);
-                assert(ckpt_busy_out   == 4'b0000);
+            // --- 3. Cross-Hart Trap Flush Isolation ---
+            if ($past(trap_flush_valid && !trap_flush_hart) && !$past(reset)) begin
+                assert(ckpt_busy_h[0] == 4'b0000);
+                // Hart 1 checkpoints preserved unless Hart 1 also renamed/resolved
+                if (!$past(br_resolve_valid && br_resolve_hart) &&
+                    !$past((rn_out_valid != 4'b0000) && rn_hart && (|(rn_out_valid & rn_is_branch)))) begin
+                    assert(ckpt_busy_h[1] == $past(ckpt_busy_h[1]));
+                end
+            end
+            if ($past(trap_flush_valid && trap_flush_hart) && !$past(reset)) begin
+                assert(ckpt_busy_h[1] == 4'b0000);
+                if (!$past(br_resolve_valid && !br_resolve_hart) &&
+                    !$past((rn_out_valid != 4'b0000) && !rn_hart && (|(rn_out_valid & rn_is_branch)))) begin
+                    assert(ckpt_busy_h[0] == $past(ckpt_busy_h[0]));
+                end
             end
 
-            // --- 4. Intra-Bundle RAW & WAW Bypass Proof (All 6 Pairs) ---
+            // --- 4. Intra-Bundle RAW & WAW Bypass Proof (Both Harts) ---
             if (rn_out_valid[0] && rn_out_valid[1] && rn_alloc_rd[0] && !rn_rd_is_fp[0]) begin
                 if (!rn_rs1_is_fp[1] && (rn_rs1_arch[9:5] == rn_rd_arch[4:0])) begin
                     assert(rn_prs1[13:7] == rn_prd_new[6:0]);
@@ -303,21 +346,24 @@ module RenameUnit_formal (
             if (rn_out_valid[0] && rn_out_valid[3] && rn_alloc_rd[0] && rn_rd_is_fp[0] &&
                 !rn_alloc_rd[1] && !rn_alloc_rd[2]) begin
                 if (rn_rs3_valid[3] && (rn_rs3_arch[19:15] == rn_rd_arch[4:0])) begin
-                    assert(rn_prs3[23:18] == rn_prd_new[5:0]);
+                    assert(rn_prs3[27:21] == rn_prd_new[6:0]);
                 end
             end
 
-            // --- 5. Stall / Ready Consistency ---
-            if (stall_fl_empty || stall_ckpt_full || trap_flush_valid || (br_resolve_valid && br_resolve_mispred)) begin
+            // --- 5. Same-Hart Stall / Ready Consistency ---
+            if (stall_fl_empty || stall_ckpt_full ||
+                (trap_flush_valid && (trap_flush_hart == rn_hart)) ||
+                (br_resolve_valid && br_resolve_mispred && (br_resolve_hart == rn_hart))) begin
                 assert(!rn_ready);
                 assert(rn_out_valid == 4'b0000);
             end
 
-            // --- 6. Cover Properties ---
-            cover(rn_out_valid == 4'b1111 && rn_alloc_rd == 4'b1111);
+            // --- 6. Cover Properties (Cross-Hart Concurrent Rename + Flush + Mispredict) ---
+            cover(rn_out_valid == 4'b1111 && !rn_hart && rn_alloc_rd == 4'b1111);
+            cover(rn_out_valid == 4'b1111 &&  rn_hart && rn_alloc_rd == 4'b1111);
+            cover(trap_flush_valid && !trap_flush_hart && (rn_out_valid != 4'b0000) && rn_hart);
+            cover(br_resolve_valid && br_resolve_mispred && !br_resolve_hart && (srob_count[1] >= 4'd2));
             cover(stall_ckpt_full);
-            cover(br_resolve_valid && br_resolve_mispred && (ckpt_busy_out == 4'b0011) && (srob_int_allocs >= 6'd4));
-            cover(trap_flush_valid && (comm_valid != 4'b0000) && (srob_int_allocs >= 6'd4));
         end
     end
 

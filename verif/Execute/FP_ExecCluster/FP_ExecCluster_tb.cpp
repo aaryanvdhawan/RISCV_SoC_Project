@@ -162,6 +162,18 @@ inline std::string trim_spaces(const char* s) {
     return out;
 }
 
+inline uint8_t hart_of_rob(uint8_t rob_idx) {
+    return static_cast<uint8_t>((rob_idx >> 5) & 1U);
+}
+
+inline uint8_t frm_for_hart(uint8_t frm_in_h, uint8_t hart) {
+    return static_cast<uint8_t>((frm_in_h >> ((hart & 1U) ? 3U : 0U)) & 0x7U);
+}
+
+inline uint8_t pack_frm_h(uint8_t frm_h0, uint8_t frm_h1) {
+    return static_cast<uint8_t>(((frm_h1 & 0x7U) << 3) | (frm_h0 & 0x7U));
+}
+
 // ----------------------------------------------------------------------------
 // Per-Port Request & Pin Snapshot Structs
 // ----------------------------------------------------------------------------
@@ -180,14 +192,16 @@ struct PortReq {
     uint8_t  rd_is_int = 0;
     uint8_t  rob_idx   = 0;
     uint8_t  bmask     = 0;
+    uint8_t  hart      = 0;
     bool     auto_rob  = true;
 };
 
 struct CycleCmd {
     uint8_t     reset              = 0;
-    uint8_t     flush_all          = 0;
-    uint8_t     frm_in             = RM_RNE;
+    uint8_t     flush_hart         = 0;
+    uint8_t     frm_in_h           = 0;  // {frm_h1[2:0], frm_h0[2:0]}
     uint8_t     br_resolve_valid   = 0;
+    uint8_t     br_resolve_hart    = 0;
     uint8_t     br_resolve_mispred = 0;
     uint8_t     br_resolve_ckpt_id = 0;
     PortReq     p0{};
@@ -200,9 +214,10 @@ struct CycleCmd {
 struct InPinSnapshot {
     uint64_t cycle              = 0;
     uint8_t  reset              = 0;
-    uint8_t  flush_all          = 0;
-    uint8_t  frm_in             = 0;
+    uint8_t  flush_hart         = 0;
+    uint8_t  frm_in_h           = 0;
     uint8_t  br_resolve_valid   = 0;
+    uint8_t  br_resolve_hart    = 0;
     uint8_t  br_resolve_mispred = 0;
     uint8_t  br_resolve_ckpt_id = 0;
     uint8_t  subcore_free       = 0;
@@ -231,14 +246,15 @@ struct OutPinSnapshot {
 };
 
 // Classify NegPolicy purely from observed pin values (zero coupling to Generator)
-inline dv::NegPolicy classify_neg_policy(const PortReq& req, uint8_t frm_in, bool is_port1) {
+inline dv::NegPolicy classify_neg_policy(const PortReq& req, uint8_t frm_in_h, bool is_port1) {
     uint8_t c  = req.fpu_ctrl & 0x1FU;
     uint8_t f3 = req.funct3 & 0x7U;
     if (c == CTRL_INVALID) return dv::NegPolicy::DOC_ERROR;
     if (is_port1 && classify_ctrl(c) == SubClass::FMA) return dv::NegPolicy::DOC_ERROR;
     if (!is_documented_ctrl(c)) return dv::NegPolicy::PURE_GIGO;
 
-    uint8_t eff_rm = (f3 == RM_DYN) ? (frm_in & 0x7U) : f3;
+    uint8_t hart   = hart_of_rob(req.rob_idx);
+    uint8_t eff_rm = (f3 == RM_DYN) ? frm_for_hart(frm_in_h, hart) : f3;
     if (op_uses_rm(c) && (eff_rm == 5 || eff_rm == 6)) return dv::NegPolicy::PURE_GIGO;
     if (c == CTRL_FSGNJ && f3 >= 3)     return dv::NegPolicy::PURE_GIGO;
     if (c == CTRL_FMINMAX && f3 >= 2)   return dv::NegPolicy::PURE_GIGO;
@@ -269,7 +285,8 @@ public:
 
     PortReq make_op(uint8_t ctrl, uint8_t f3, uint8_t fmt, uint8_t rs2_sub,
                     uint64_t opA, uint64_t opB = 0, uint64_t opC = 0,
-                    uint32_t rs1_int = 0, uint8_t bmask = 0, uint8_t rd_we = 1) {
+                    uint32_t rs1_int = 0, uint8_t bmask = 0, uint8_t rd_we = 1,
+                    uint8_t hart = 0) {
         PortReq r{};
         r.valid     = 1;
         r.fpu_ctrl  = ctrl & 0x1FU;
@@ -287,6 +304,7 @@ public:
         if (next_prd == 0) next_prd = 1;
         r.rd_we     = rd_we & 1U;
         r.bmask     = bmask & 0xFU;
+        r.hart      = hart & 1U;
         r.auto_rob  = true;
         return r;
     }
@@ -294,7 +312,7 @@ public:
     void push_single_p0(const PortReq& p0, uint8_t frm = RM_RNE, bool wait_idle = false,
                         const std::string& tag = "") {
         CycleCmd c{};
-        c.frm_in        = frm;
+        c.frm_in_h      = pack_frm_h(frm, frm);
         c.p0            = p0;
         c.wait_all_idle = wait_idle;
         c.wait_for_free = !wait_idle;
@@ -305,7 +323,7 @@ public:
     void push_single_p1(const PortReq& p1, uint8_t frm = RM_RNE, bool wait_idle = false,
                         const std::string& tag = "") {
         CycleCmd c{};
-        c.frm_in        = frm;
+        c.frm_in_h      = pack_frm_h(frm, frm);
         c.p1            = p1;
         c.wait_all_idle = wait_idle;
         c.wait_for_free = !wait_idle;
@@ -316,7 +334,19 @@ public:
     void push_dual(const PortReq& p0, const PortReq& p1, uint8_t frm = RM_RNE,
                    bool wait_idle = false, const std::string& tag = "") {
         CycleCmd c{};
-        c.frm_in        = frm;
+        c.frm_in_h      = pack_frm_h(frm, frm);
+        c.p0            = p0;
+        c.p1            = p1;
+        c.wait_all_idle = wait_idle;
+        c.wait_for_free = !wait_idle;
+        c.tag           = tag;
+        cmd_queue.push(c);
+    }
+
+    void push_dual_frmh(const PortReq& p0, const PortReq& p1, uint8_t frm_h0, uint8_t frm_h1,
+                        bool wait_idle = false, const std::string& tag = "") {
+        CycleCmd c{};
+        c.frm_in_h      = pack_frm_h(frm_h0, frm_h1);
         c.p0            = p0;
         c.p1            = p1;
         c.wait_all_idle = wait_idle;
@@ -712,7 +742,7 @@ public:
             cmd_queue.push(c);
         }
 
-        // 3B.8: Speculative squash (br_resolve_mispred & flush_all) of INT-dest slot held in FP_SKID!
+        // 3B.8: Speculative squash (br_resolve_mispred & flush_hart) of INT-dest slot held in FP_SKID!
         // Case A: br_resolve_mispred kills ACU1[INT] on t=3 after ACU0[INT] took CDB0 on t=2
         push_dual(make_op(CTRL_FMV_CLASS, 0, 0, 0, a32, 0, 0, 0, 0b0000),
                   make_op(CTRL_FMV_CLASS, 1, 0, 0, b32, 0, 0, 0, 0b0100), RM_RNE, true, "P1FP_SKID_MISPRED_SETUP");
@@ -720,19 +750,20 @@ public:
         {
             CycleCmd c{};
             c.br_resolve_valid   = 1;
+            c.br_resolve_hart    = 0;
             c.br_resolve_mispred = 1;
             c.br_resolve_ckpt_id = 2; // squashes ACU1[INT] while held in FP_SKID!
             c.tag = "P1FP_SKID_MISPRED_KILL";
             cmd_queue.push(c);
         }
-        // Case B: flush_all kills ACU1[INT] on t=3 after ACU0[INT] took CDB0 on t=2
+        // Case B: flush_hart kills ACU1[INT] on t=3 after ACU0[INT] took CDB0 on t=2
         push_dual(make_op(CTRL_FMV_CLASS, 0, 0, 0, a32),
                   make_op(CTRL_FMV_CLASS, 1, 0, 0, b32), RM_RNE, true, "P1FP_SKID_FLUSH_SETUP");
         push_idle(2);
         {
             CycleCmd c{};
-            c.flush_all = 1;
-            c.tag       = "P1FP_SKID_FLUSH_KILL";
+            c.flush_hart = 0x1U;
+            c.tag        = "P1FP_SKID_FLUSH_KILL";
             cmd_queue.push(c);
         }
     }
@@ -741,11 +772,11 @@ public:
         const uint64_t a32 = float_to_nanbox(6.5f), b32 = float_to_nanbox(1.25f), c32 = float_to_nanbox(0.5f);
         const uint64_t a64 = double_to_bits(11.0),  b64 = double_to_bits(3.0),    c64 = double_to_bits(2.0);
 
-        // 1) Launch-cycle flush_all gate (must NOT allocate any slot)
+        // 1) Launch-cycle flush_hart gate (must NOT allocate any slot)
         {
             CycleCmd c{};
             c.wait_all_idle = true;
-            c.flush_all     = 1;
+            c.flush_hart    = 0x3U;
             c.p0            = make_op(CTRL_FDIV, RM_RNE, 1, 0, a64, b64);
             c.p1            = make_op(CTRL_FADD, RM_RNE, 1, 0, a64, b64);
             c.tag           = "SPEC_FLUSH_AT_LAUNCH";
@@ -757,6 +788,7 @@ public:
             CycleCmd c{};
             c.wait_all_idle      = true;
             c.br_resolve_valid   = 1;
+            c.br_resolve_hart    = 0;
             c.br_resolve_mispred = 1;
             c.br_resolve_ckpt_id = 2;
             c.p0 = make_op(CTRL_FDIV, RM_RNE, 1, 0, a64, b64, 0, 0, 0b0100); // squashed!
@@ -771,19 +803,20 @@ public:
         {
             CycleCmd c{};
             c.br_resolve_valid   = 1;
+            c.br_resolve_hart    = 0;
             c.br_resolve_mispred = 1;
             c.br_resolve_ckpt_id = 0; // kills DIV0 in FP_LAUNCH; DIV1 survives!
             c.tag = "SPEC_BR_KILL_IN_FP_LAUNCH";
             cmd_queue.push(c);
         }
 
-        // 4) flush_all in FP_LAUNCH (cycle T+1): both slots reclaim immediately on T+2!
+        // 4) flush_hart in FP_LAUNCH (cycle T+1): both slots reclaim immediately on T+2!
         push_dual(make_op(CTRL_FMADD, RM_RNE, 1, 0, a64, b64, c64),
                   make_op(CTRL_FSQRT, RM_RNE, 1, 0, a64), RM_RNE, true, "SPEC_FLUSH_LAUNCH_SETUP");
         {
             CycleCmd c{};
-            c.flush_all = 1;
-            c.tag       = "SPEC_FLUSH_IN_FP_LAUNCH";
+            c.flush_hart = 0x3U;
+            c.tag        = "SPEC_FLUSH_IN_FP_LAUNCH";
             cmd_queue.push(c);
         }
 
@@ -802,6 +835,7 @@ public:
         {
             CycleCmd c{};
             c.br_resolve_valid   = 1;
+            c.br_resolve_hart    = 0;
             c.br_resolve_mispred = 1;
             c.br_resolve_ckpt_id = 2;
             c.tag = "SPEC_BR_KILL_IN_FP_BUSY";
@@ -815,10 +849,11 @@ public:
             if (off > 1) push_idle(off - 1);
             CycleCmd k{};
             if (off % 2 == 0) {
-                k.flush_all = 1;
-                k.tag       = "SPEC_SWEEP_FLUSH";
+                k.flush_hart = 0x1U;
+                k.tag        = "SPEC_SWEEP_FLUSH";
             } else {
                 k.br_resolve_valid   = 1;
+                k.br_resolve_hart    = 0;
                 k.br_resolve_mispred = 1;
                 k.br_resolve_ckpt_id = 3;
                 k.tag                = "SPEC_SWEEP_MISPRED";
@@ -827,10 +862,6 @@ public:
         }
 
         // 7) Kill in FP_SKID (while waiting behind higher-priority DIV/FMA in CDB arbiter)
-        // t=0: P0=FDIV.S (DIV0, 19c, bmask=0), P1=FDIV.S (DIV1, 19c, bmask=0)
-        // t=18: P0=FMUL.S fast (FMA0, 1c, bmask=0b0010), P1=FSGNJ.S (ACU0, 1c, bmask=0b0100)
-        // At t=20: DIV0 & DIV1 win CDB; FMA0 & ACU0 are HELD in FP_SKID!
-        // At t=21: mispred ckpt 1 kills FMA0 in FP_SKID; ACU0 survives and retires on CDB0!
         push_dual(make_op(CTRL_FDIV, RM_RNE, 0, 0, a32, b32, 0, 0, 0),
                   make_op(CTRL_FDIV, RM_RNE, 0, 0, b32, a32, 0, 0, 0), RM_RNE, true, "SPEC_SKID_DIV01");
         push_idle(17);
@@ -841,32 +872,33 @@ public:
             c.tag = "SPEC_SKID_FMA0_ACU0";
             cmd_queue.push(c);
         }
-        push_idle(1); // cycle 19: FP_LAUNCH -> SKID; cycle 20: DIV0+DIV1 take CDB -> FMA0+ACU0 held
+        push_idle(1);
         push_idle(1);
         {
             CycleCmd c{};
             c.br_resolve_valid   = 1;
+            c.br_resolve_hart    = 0;
             c.br_resolve_mispred = 1;
-            c.br_resolve_ckpt_id = 1; // kills FMA0 while in FP_SKID (or if already retiring!)
+            c.br_resolve_ckpt_id = 1;
             c.tag = "SPEC_SKID_BR_KILL";
             cmd_queue.push(c);
         }
 
-        // Also flush_all while ops are in FP_SKID
+        // Also flush_hart while ops are in FP_SKID
         push_dual(make_op(CTRL_FADD, RM_RNE, 0, 0, a32, b32),
                   make_op(CTRL_FSUB, RM_RNE, 0, 0, a32, b32), RM_RNE, true, "SPEC_SKID_FLUSH_SETUP");
         push_idle(5);
         {
             CycleCmd c{};
-            c.p0  = make_op(CTRL_FSGNJ, 0, 0, 0, a32, b32); // ACU2 collides with ACU0, ACU1
+            c.p0  = make_op(CTRL_FSGNJ, 0, 0, 0, a32, b32);
             c.tag = "SPEC_SKID_FLUSH_ACU2";
             cmd_queue.push(c);
         }
-        push_idle(2); // ACU0+ACU1 retire; ACU2 is held in FP_SKID
+        push_idle(2);
         {
             CycleCmd c{};
-            c.flush_all = 1;
-            c.tag       = "SPEC_SKID_FLUSH_KILL";
+            c.flush_hart = 0x1U;
+            c.tag        = "SPEC_SKID_FLUSH_KILL";
             cmd_queue.push(c);
         }
 
@@ -875,10 +907,11 @@ public:
             CycleCmd c{};
             c.wait_all_idle      = true;
             c.br_resolve_valid   = 1;
+            c.br_resolve_hart    = 0;
             c.br_resolve_mispred = 0;
             c.br_resolve_ckpt_id = 1;
             c.p0  = make_op(CTRL_FMADD, RM_RNE, 1, 0, a64, b64, c64, 0, 0b0010);
-            c.p1  = make_op(CTRL_FADD,  RM_RNE, 1, 0, a64, b64, 0,   0, 0b0110); // bit 1 cleared, bit 2 stays!
+            c.p1  = make_op(CTRL_FADD,  RM_RNE, 1, 0, a64, b64, 0,   0, 0b0110);
             c.tag = "SPEC_BR_CLEAR_AT_LAUNCH";
             cmd_queue.push(c);
         }
@@ -886,8 +919,9 @@ public:
         {
             CycleCmd c{};
             c.br_resolve_valid   = 1;
+            c.br_resolve_hart    = 0;
             c.br_resolve_mispred = 1;
-            c.br_resolve_ckpt_id = 1; // reused ckpt 1: BOTH P0 & P1 must survive because bit 1 was cleared at launch!
+            c.br_resolve_ckpt_id = 1;
             c.tag = "SPEC_BR_REUSE_MISPRED_AFTER_LAUNCH_CLEAR";
             cmd_queue.push(c);
         }
@@ -900,8 +934,9 @@ public:
         {
             CycleCmd c{};
             c.br_resolve_valid   = 1;
+            c.br_resolve_hart    = 0;
             c.br_resolve_mispred = 0;
-            c.br_resolve_ckpt_id = 0; // clear bit 0
+            c.br_resolve_ckpt_id = 0;
             c.tag = "SPEC_BR_CLEAR_INFLIGHT";
             cmd_queue.push(c);
         }
@@ -909,21 +944,23 @@ public:
         {
             CycleCmd c{};
             c.br_resolve_valid   = 1;
+            c.br_resolve_hart    = 0;
             c.br_resolve_mispred = 1;
-            c.br_resolve_ckpt_id = 0; // bit 0 already cleared -> both survive!
+            c.br_resolve_ckpt_id = 0;
             c.tag = "SPEC_BR_MISPRED_CLEARED_BIT";
             cmd_queue.push(c);
         }
 
-        // 9b) Branch clear in FP_LAUNCH (cycle T+1) & simultaneous flush_all + br_resolve_valid
+        // 9b) Branch clear in FP_LAUNCH (cycle T+1) & simultaneous flush_hart + br_resolve_valid
         push_dual(make_op(CTRL_FMADD, RM_RNE, 1, 0, a64, b64, c64, 0, 0b1000),
                   make_op(CTRL_FADD,  RM_RNE, 1, 0, a64, b64, 0,   0, 0b1000),
                   RM_RNE, true, "SPEC_BR_CLEAR_LAUNCH_STATE_SETUP");
         {
             CycleCmd c{};
             c.br_resolve_valid   = 1;
+            c.br_resolve_hart    = 0;
             c.br_resolve_mispred = 0;
-            c.br_resolve_ckpt_id = 3; // clear bit 3 while BOTH are in FP_LAUNCH!
+            c.br_resolve_ckpt_id = 3;
             c.tag = "SPEC_BR_CLEAR_IN_FP_LAUNCH";
             cmd_queue.push(c);
         }
@@ -931,28 +968,30 @@ public:
         {
             CycleCmd c{};
             c.br_resolve_valid   = 1;
+            c.br_resolve_hart    = 0;
             c.br_resolve_mispred = 1;
-            c.br_resolve_ckpt_id = 3; // bit 3 already cleared -> both survive!
+            c.br_resolve_ckpt_id = 3;
             c.tag = "SPEC_BR_MISPRED_AFTER_LAUNCH_CLEAR";
             cmd_queue.push(c);
         }
 
-        // 9c) Simultaneous flush_all=1 and br_resolve_valid=1 (clear/mispred) -> flush_all flushes all
+        // 9c) Simultaneous flush_hart=2'b11 and br_resolve_valid=1 -> flush_hart flushes all
         push_dual(make_op(CTRL_FDIV, RM_RNE, 0, 0, a32, b32, 0, 0, 0b0000),
                   make_op(CTRL_FADD, RM_RNE, 0, 0, a32, b32, 0, 0, 0b0001),
                   RM_RNE, true, "SPEC_FLUSH_PLUS_BR_SETUP");
         push_idle(2);
         {
             CycleCmd c{};
-            c.flush_all          = 1;
+            c.flush_hart         = 0x3U;
             c.br_resolve_valid   = 1;
+            c.br_resolve_hart    = 0;
             c.br_resolve_mispred = 0;
             c.br_resolve_ckpt_id = 0;
             c.tag = "SPEC_FLUSH_AND_BR_CLEAR";
             cmd_queue.push(c);
         }
 
-        // 10) Full flush_all with all 7 subcores busy -> clean drain -> immediate reuse
+        // 10) Full flush_hart=2'b11 with all 7 subcores busy -> clean drain -> immediate reuse
         push_dual(make_op(CTRL_FDIV, RM_RNE, 1, 0, a64, b64),
                   make_op(CTRL_FDIV, RM_RNE, 1, 0, b64, a64), RM_RNE, true, "FLUSH7_DIV");
         {
@@ -975,8 +1014,8 @@ public:
         push_idle(2);
         {
             CycleCmd c{};
-            c.flush_all = 1;
-            c.tag       = "FLUSH7_FIRE";
+            c.flush_hart = 0x3U;
+            c.tag        = "FLUSH7_FIRE";
             cmd_queue.push(c);
         }
         // Immediately verify clean recovery once all 7 drain
@@ -984,8 +1023,8 @@ public:
                   make_op(CTRL_FADD,  RM_RNE, 0, 0, a32, b32), RM_RNE, true, "FLUSH7_RECOVER");
 
         // 11) Mid-flight synchronous reset -> clean recovery
-        push_dual(make_op(CTRL_FDIV, RM_RNE, 1, 0, a64, b64),
-                  make_op(CTRL_FADD, RM_RNE, 1, 0, a64, b64), RM_RNE, true, "MIDRST_LAUNCH");
+        push_dual(make_op(CTRL_FDIV, RM_RNE, 1, 0, a64, b64, 0, 0, 0, 1, /*hart=*/0),
+                  make_op(CTRL_FADD, RM_RNE, 1, 0, a64, b64, 0, 0, 0, 1, /*hart=*/1), RM_RNE, true, "MIDRST_LAUNCH");
         push_idle(3);
         for (int i = 0; i < 2; ++i) {
             CycleCmd c{};
@@ -993,8 +1032,334 @@ public:
             c.tag   = "MIDRST_ASSERT";
             cmd_queue.push(c);
         }
-        push_dual(make_op(CTRL_FMUL, RM_RNE, 1, 0, a64, b64),
-                  make_op(CTRL_FSQRT, RM_RNE, 0, 0, a32), RM_RNE, false, "MIDRST_RECOVER");
+        push_dual(make_op(CTRL_FMUL,  RM_RNE, 1, 0, a64, b64, 0, 0, 0, 1, /*hart=*/1),
+                  make_op(CTRL_FSQRT, RM_RNE, 0, 0, a32, 0,   0, 0, 0, 1, /*hart=*/0), RM_RNE, false, "MIDRST_RECOVER");
+    }
+
+    void generate_phase4b_smt_isolation() {
+        const uint64_t a32 = float_to_nanbox(5.5f),  b32 = float_to_nanbox(2.25f), c32 = float_to_nanbox(1.125f);
+        const uint64_t a64 = double_to_bits(13.5),   b64 = double_to_bits(3.25),   c64 = double_to_bits(0.75);
+        const uint64_t inx_a32 = float_to_nanbox(1.0f), inx_b32 = float_to_nanbox(1e-7f);
+        const uint64_t inx_a64 = double_to_bits(1.0),   inx_b64 = double_to_bits(1e-16);
+
+        // SMT-1: Per-hart dynamic rounding modes (frm_in_h = {frm_h1, frm_h0}) on SAME cycle
+        // Identical inexact operands on H0 and H1 must produce distinct rounded results!
+        push_dual_frmh(
+            make_op(CTRL_FADD, RM_DYN, 0, 0, inx_a32, inx_b32, 0, 0, 0, 1, /*hart=*/0),
+            make_op(CTRL_FADD, RM_DYN, 0, 0, inx_a32, inx_b32, 0, 0, 0, 1, /*hart=*/1),
+            RM_RDN, RM_RUP, true, "SMT_FRM_H0_RDN_H1_RUP");
+        push_dual_frmh(
+            make_op(CTRL_FADD, RM_DYN, 1, 0, inx_a64, inx_b64, 0, 0, 0, 1, /*hart=*/1),
+            make_op(CTRL_FADD, RM_DYN, 1, 0, inx_a64, inx_b64, 0, 0, 0, 1, /*hart=*/0),
+            RM_RUP, RM_RTZ, false, "SMT_FRM_H1_RTZ_H0_RUP");
+        // Sweep all 5 valid dynamic RMs on Hart 1 while Hart 0 uses a distinct RM
+        for (uint8_t rm1 = 0; rm1 <= 4; ++rm1) {
+            uint8_t rm0 = static_cast<uint8_t>((rm1 + 2U) % 5U);
+            push_dual_frmh(
+                make_op(CTRL_FMADD, RM_DYN, 0, 0, inx_a32, float_to_nanbox(1.0f), inx_b32, 0, 0, 1, /*hart=*/0),
+                make_op(CTRL_FDIV,  RM_DYN, 0, 0, float_to_nanbox(1.0f), float_to_nanbox(3.0f), 0, 0, 0, 1, /*hart=*/1),
+                rm0, rm1, false, "SMT_FRM_SWEEP");
+        }
+        // Hart 0 uses valid dynamic RM while Hart 1 has reserved GIGO RM=5 (and vice versa)
+        push_dual_frmh(
+            make_op(CTRL_FADD, RM_DYN, 0, 0, inx_a32, inx_b32, 0, 0, 0, 1, /*hart=*/0),
+            make_op(CTRL_FADD, RM_DYN, 0, 0, inx_a32, inx_b32, 0, 0, 0, 1, /*hart=*/1),
+            RM_RUP, 5, true, "SMT_FRM_H0_VALID_H1_GIGO");
+        push_dual_frmh(
+            make_op(CTRL_FADD, RM_DYN, 0, 0, inx_a32, inx_b32, 0, 0, 0, 1, /*hart=*/1),
+            make_op(CTRL_FADD, RM_DYN, 0, 0, inx_a32, inx_b32, 0, 0, 0, 1, /*hart=*/0),
+            6, RM_RDN, false, "SMT_FRM_H1_VALID_H0_GIGO");
+
+        // SMT-2: Per-hart flush_hart isolation at Launch Gate (and slot allocation order!)
+        // Flush H0 while P0=H0(ACU, gated) and P1=H1(ACU, MUST claim ACU0!)
+        {
+            CycleCmd c{};
+            c.wait_all_idle = true;
+            c.flush_hart    = 0x1U; // Flush H0 only
+            c.p0            = make_op(CTRL_FADD, RM_RNE, 0, 0, a32, b32, 0, 0, 0, 1, /*hart=*/0);
+            c.p1            = make_op(CTRL_FSUB, RM_RNE, 0, 0, a32, b32, 0, 0, 0, 1, /*hart=*/1);
+            c.tag           = "SMT_FLUSH_H0_LAUNCH_GATE";
+            cmd_queue.push(c);
+        }
+        // Flush H1 while P0=H0(DIV, MUST launch!) and P1=H1(DIV, gated!)
+        {
+            CycleCmd c{};
+            c.wait_all_idle = true;
+            c.flush_hart    = 0x2U; // Flush H1 only
+            c.p0            = make_op(CTRL_FDIV,  RM_RNE, 0, 0, a32, b32, 0, 0, 0, 1, /*hart=*/0);
+            c.p1            = make_op(CTRL_FSQRT, RM_RNE, 0, 0, a32, 0,   0, 0, 0, 1, /*hart=*/1);
+            c.tag           = "SMT_FLUSH_H1_LAUNCH_GATE";
+            cmd_queue.push(c);
+        }
+
+        // SMT-3: Per-hart flush_hart isolation in FP_LAUNCH
+        push_dual(make_op(CTRL_FDIV, RM_RNE, 1, 0, a64, b64, 0, 0, 0, 1, /*hart=*/0),
+                  make_op(CTRL_FDIV, RM_RNE, 1, 0, b64, a64, 0, 0, 0, 1, /*hart=*/1),
+                  RM_RNE, true, "SMT_FLUSH_H0_LAUNCH_SETUP");
+        {
+            CycleCmd c{};
+            c.flush_hart = 0x1U; // Reclaims DIV0 (H0) immediately; DIV1 (H1) proceeds to FP_BUSY!
+            c.tag        = "SMT_FLUSH_H0_IN_FP_LAUNCH";
+            cmd_queue.push(c);
+        }
+        push_dual(make_op(CTRL_FMADD, RM_RNE, 1, 0, a64, b64, c64, 0, 0, 1, /*hart=*/0),
+                  make_op(CTRL_FSQRT, RM_RNE, 1, 0, a64, 0,   0,   0, 0, 1, /*hart=*/1),
+                  RM_RNE, true, "SMT_FLUSH_H1_LAUNCH_SETUP");
+        {
+            CycleCmd c{};
+            c.flush_hart = 0x2U; // Reclaims DIV0 (H1) immediately; FMA0 (H0) proceeds to FP_BUSY!
+            c.tag        = "SMT_FLUSH_H1_IN_FP_LAUNCH";
+            cmd_queue.push(c);
+        }
+
+        // SMT-4: Per-hart flush_hart isolation in FP_BUSY with all 7 subcores interleaved (H0 & H1)
+        push_dual(make_op(CTRL_FDIV, RM_RNE, 1, 0, a64, b64, 0, 0, 0, 1, /*hart=*/0),
+                  make_op(CTRL_FDIV, RM_RNE, 1, 0, b64, a64, 0, 0, 0, 1, /*hart=*/1),
+                  RM_RNE, true, "SMT_FLUSH7_H0_DIV");
+        {
+            CycleCmd c{};
+            c.p0 = make_op(CTRL_FMADD, RM_RNE, 1, 0, a64, b64, c64, 0, 0, 1, /*hart=*/0);
+            c.p1 = make_op(CTRL_FADD,  RM_RNE, 1, 0, a64, b64, 0,   0, 0, 1, /*hart=*/1);
+            cmd_queue.push(c);
+        }
+        {
+            CycleCmd c{};
+            c.p0 = make_op(CTRL_FMSUB, RM_RNE, 1, 0, b64, a64, c64, 0, 0, 1, /*hart=*/1);
+            c.p1 = make_op(CTRL_FSUB,  RM_RNE, 1, 0, a64, b64, 0,   0, 0, 1, /*hart=*/0);
+            cmd_queue.push(c);
+        }
+        {
+            CycleCmd c{};
+            c.p0 = make_op(CTRL_FADD, RM_RNE, 0, 0, a32, b32, 0, 0, 0, 1, /*hart=*/0);
+            cmd_queue.push(c);
+        }
+        push_idle(2);
+        {
+            CycleCmd c{};
+            c.flush_hart = 0x1U; // Kills H0 across DIV0/FMA0/ACU1/ACU2; H1 DIV1/FMA1/ACU0 survive!
+            c.tag        = "SMT_FLUSH_H0_IN_FP_BUSY";
+            cmd_queue.push(c);
+        }
+
+        // Symmetric: flush H1 in FP_BUSY while H0 survives
+        push_dual(make_op(CTRL_FDIV, RM_RNE, 0, 0, a32, b32, 0, 0, 0, 1, /*hart=*/1),
+                  make_op(CTRL_FDIV, RM_RNE, 0, 0, b32, a32, 0, 0, 0, 1, /*hart=*/0),
+                  RM_RNE, true, "SMT_FLUSH_H1_BUSY_SETUP");
+        {
+            CycleCmd c{};
+            c.p0 = make_op(CTRL_FMADD, RM_RNE, 1, 0, a64, b64, c64, 0, 0, 1, /*hart=*/1);
+            c.p1 = make_op(CTRL_FADD,  RM_RNE, 1, 0, a64, b64, 0,   0, 0, 1, /*hart=*/0);
+            cmd_queue.push(c);
+        }
+        push_idle(3);
+        {
+            CycleCmd c{};
+            c.flush_hart = 0x2U; // Kills H1; H0 survives!
+            c.tag        = "SMT_FLUSH_H1_IN_FP_BUSY";
+            cmd_queue.push(c);
+        }
+
+        // SMT-5: Per-hart flush_hart in FP_SKID (H0 suppressed combinatorially -> H1 promotes to CDB0+CDB1!)
+        push_dual(make_op(CTRL_FDIV, RM_RNE, 0, 0, a32, b32, 0, 0, 0, 1, /*hart=*/0),
+                  make_op(CTRL_FDIV, RM_RNE, 0, 0, b32, a32, 0, 0, 0, 1, /*hart=*/1),
+                  RM_RNE, true, "SMT_SKID_FLUSH_DIV01");
+        push_idle(17);
+        {
+            CycleCmd c{};
+            c.p0  = make_op(CTRL_FMUL,  RM_RNE, 0, 0, nanbox32(0), a32, 0, 0, 0, 1, /*hart=*/0); // FMA0 H0 (1c)
+            c.p1  = make_op(CTRL_FSGNJ, 0,      0, 0, a32, b32,         0, 0, 0, 1, /*hart=*/1); // ACU0 H1 (1c)
+            c.tag = "SMT_SKID_FLUSH_FMA0_ACU0";
+            cmd_queue.push(c);
+        }
+        push_idle(1); // t=19: LAUNCH -> SKID; t=20: DIV0(H0), DIV1(H1), FMA0(H0), ACU0(H1) all in FP_SKID!
+        {
+            CycleCmd c{};
+            c.flush_hart = 0x1U; // Suppresses DIV0(H0) & FMA0(H0) -> DIV1(H1) wins CDB0 & ACU0(H1) wins CDB1!
+            c.tag        = "SMT_FLUSH_H0_IN_FP_SKID_PROMOTE_H1";
+            cmd_queue.push(c);
+        }
+
+        // Also flush H1 in FP_SKID while H0 INT-dest + H0 FP-dest retire cleanly
+        push_dual(make_op(CTRL_FMV_CLASS, 0, 0, 0, a32, 0, 0, 0, 0, 1, /*hart=*/1),
+                  make_op(CTRL_FMV_CLASS, 1, 0, 0, b32, 0, 0, 0, 0, 1, /*hart=*/0),
+                  RM_RNE, true, "SMT_SKID_FLUSH_H1_SETUP");
+        push_idle(1);
+        {
+            CycleCmd c{};
+            c.flush_hart = 0x2U; // Suppresses ACU0(H1,INT) -> ACU1(H0,INT) promotes to CDB0 immediately!
+            c.tag        = "SMT_FLUSH_H1_IN_FP_SKID_PROMOTE_H0";
+            cmd_queue.push(c);
+        }
+
+        // SMT-6: Per-hart br_resolve_mispred isolation (BOTH harts carry IDENTICAL bmask!)
+        // At launch gate: mispred H0 ckpt 2 -> H0 gated, H1 launches!
+        {
+            CycleCmd c{};
+            c.wait_all_idle      = true;
+            c.br_resolve_valid   = 1;
+            c.br_resolve_hart    = 0;
+            c.br_resolve_mispred = 1;
+            c.br_resolve_ckpt_id = 2;
+            c.p0 = make_op(CTRL_FADD, RM_RNE, 0, 0, a32, b32, 0, 0, 0b0100, 1, /*hart=*/0); // squashed!
+            c.p1 = make_op(CTRL_FSUB, RM_RNE, 0, 0, a32, b32, 0, 0, 0b0100, 1, /*hart=*/1); // survives & gets ACU0!
+            c.tag = "SMT_BR_MISPRED_H0_LAUNCH_GATE";
+            cmd_queue.push(c);
+        }
+        // In FP_LAUNCH: mispred H1 ckpt 0 -> H1 reclaimed immediately, H0 survives!
+        push_dual(make_op(CTRL_FDIV, RM_RNE, 1, 0, a64, b64, 0, 0, 0b0001, 1, /*hart=*/0),
+                  make_op(CTRL_FDIV, RM_RNE, 1, 0, b64, a64, 0, 0, 0b0001, 1, /*hart=*/1),
+                  RM_RNE, true, "SMT_BR_MISPRED_H1_LAUNCH_SETUP");
+        {
+            CycleCmd c{};
+            c.br_resolve_valid   = 1;
+            c.br_resolve_hart    = 1;
+            c.br_resolve_mispred = 1;
+            c.br_resolve_ckpt_id = 0; // kills DIV1(H1) in FP_LAUNCH; DIV0(H0) survives!
+            c.tag = "SMT_BR_MISPRED_H1_IN_FP_LAUNCH";
+            cmd_queue.push(c);
+        }
+        // In FP_BUSY: mispred H0 ckpt 3 -> H0 killed-draining, H1 with same bmask survives!
+        push_dual(make_op(CTRL_FDIV, RM_RNE, 0, 0, a32, b32, 0, 0, 0b1000, 1, /*hart=*/0),
+                  make_op(CTRL_FDIV, RM_RNE, 0, 0, b32, a32, 0, 0, 0b1000, 1, /*hart=*/1),
+                  RM_RNE, true, "SMT_BR_MISPRED_H0_BUSY_SETUP");
+        push_idle(3);
+        {
+            CycleCmd c{};
+            c.br_resolve_valid   = 1;
+            c.br_resolve_hart    = 0;
+            c.br_resolve_mispred = 1;
+            c.br_resolve_ckpt_id = 3; // kills DIV0(H0); DIV1(H1) survives!
+            c.tag = "SMT_BR_MISPRED_H0_IN_FP_BUSY";
+            cmd_queue.push(c);
+        }
+        // In FP_SKID: mispred H0 ckpt 1 -> H0 suppressed, H1 with same bmask retires on CDB0!
+        push_dual(make_op(CTRL_FSGNJ, 0, 0, 0, a32, b32, 0, 0, 0b0010, 1, /*hart=*/0),
+                  make_op(CTRL_FSGNJ, 1, 0, 0, a32, b32, 0, 0, 0b0010, 1, /*hart=*/1),
+                  RM_RNE, true, "SMT_BR_MISPRED_H0_SKID_SETUP");
+        push_idle(1); // Both hit FP_SKID on next cycle
+        {
+            CycleCmd c{};
+            c.br_resolve_valid   = 1;
+            c.br_resolve_hart    = 0;
+            c.br_resolve_mispred = 1;
+            c.br_resolve_ckpt_id = 1; // kills ACU0(H0) in FP_SKID; ACU1(H1) wins CDB0!
+            c.tag = "SMT_BR_MISPRED_H0_IN_FP_SKID";
+            cmd_queue.push(c);
+        }
+
+        // SMT-7: Per-hart br_resolve_clear isolation (H0 clear MUST NOT clear H1's bmask bit!)
+        // Case A: br_clear at launch for H0 ckpt 2 while both H0 & H1 launch with bmask=0b0100
+        {
+            CycleCmd c{};
+            c.wait_all_idle      = true;
+            c.br_resolve_valid   = 1;
+            c.br_resolve_hart    = 0;
+            c.br_resolve_mispred = 0; // clear H0 bit 2 only!
+            c.br_resolve_ckpt_id = 2;
+            c.p0 = make_op(CTRL_FDIV, RM_RNE, 0, 0, a32, b32, 0, 0, 0b0100, 1, /*hart=*/0);
+            c.p1 = make_op(CTRL_FDIV, RM_RNE, 0, 0, b32, a32, 0, 0, 0b0100, 1, /*hart=*/1);
+            c.tag = "SMT_BR_CLEAR_H0_AT_LAUNCH";
+            cmd_queue.push(c);
+        }
+        push_idle(2);
+        {
+            CycleCmd c{};
+            c.br_resolve_valid   = 1;
+            c.br_resolve_hart    = 0;
+            c.br_resolve_mispred = 1;
+            c.br_resolve_ckpt_id = 2; // H0 bit 2 was cleared -> H0 MUST SURVIVE!
+            c.tag = "SMT_BR_MISPRED_H0_AFTER_H0_CLEAR";
+            cmd_queue.push(c);
+        }
+        {
+            CycleCmd c{};
+            c.br_resolve_valid   = 1;
+            c.br_resolve_hart    = 1;
+            c.br_resolve_mispred = 1;
+            c.br_resolve_ckpt_id = 2; // H1 bit 2 was NOT cleared by H0's clear -> H1 MUST BE SQUASHED!
+            c.tag = "SMT_BR_MISPRED_H1_UNTOUCHED_BY_H0_CLEAR";
+            cmd_queue.push(c);
+        }
+        // Case B: in-flight br_clear for H1 ckpt 1 -> H1 survives H1 mispred, H0 squashed by H0 mispred!
+        push_dual(make_op(CTRL_FDIV, RM_RNE, 0, 0, a32, b32, 0, 0, 0b0010, 1, /*hart=*/0),
+                  make_op(CTRL_FDIV, RM_RNE, 0, 0, b32, a32, 0, 0, 0b0010, 1, /*hart=*/1),
+                  RM_RNE, true, "SMT_BR_CLEAR_H1_INFLIGHT_SETUP");
+        push_idle(2);
+        {
+            CycleCmd c{};
+            c.br_resolve_valid   = 1;
+            c.br_resolve_hart    = 1;
+            c.br_resolve_mispred = 0; // clear H1 bit 1 only!
+            c.br_resolve_ckpt_id = 1;
+            c.tag = "SMT_BR_CLEAR_H1_INFLIGHT";
+            cmd_queue.push(c);
+        }
+        {
+            CycleCmd c{};
+            c.br_resolve_valid   = 1;
+            c.br_resolve_hart    = 1;
+            c.br_resolve_mispred = 1;
+            c.br_resolve_ckpt_id = 1; // H1 survives!
+            c.tag = "SMT_BR_MISPRED_H1_AFTER_H1_CLEAR";
+            cmd_queue.push(c);
+        }
+        {
+            CycleCmd c{};
+            c.br_resolve_valid   = 1;
+            c.br_resolve_hart    = 0;
+            c.br_resolve_mispred = 1;
+            c.br_resolve_ckpt_id = 1; // H0 squashed!
+            c.tag = "SMT_BR_MISPRED_H0_UNTOUCHED_BY_H1_CLEAR";
+            cmd_queue.push(c);
+        }
+
+        // SMT-8: Simultaneous flush_hart on Hart A + br_resolve on Hart B!
+        push_dual(make_op(CTRL_FDIV, RM_RNE, 0, 0, a32, b32, 0, 0, 0b0000, 1, /*hart=*/0),
+                  make_op(CTRL_FDIV, RM_RNE, 0, 0, b32, a32, 0, 0, 0b0010, 1, /*hart=*/1),
+                  RM_RNE, true, "SMT_SIMUL_FLUSH0_BR1_DIV");
+        {
+            CycleCmd c{};
+            c.p0 = make_op(CTRL_FMADD, RM_RNE, 1, 0, a64, b64, c64, 0, 0b0100, 1, /*hart=*/1); // survives!
+            c.p1 = make_op(CTRL_FADD,  RM_RNE, 1, 0, a64, b64, 0,   0, 0b0001, 1, /*hart=*/0); // flushed!
+            cmd_queue.push(c);
+        }
+        push_idle(2);
+        {
+            CycleCmd c{};
+            c.flush_hart         = 0x1U; // Flush H0
+            c.br_resolve_valid   = 1;
+            c.br_resolve_hart    = 1;
+            c.br_resolve_mispred = 1;
+            c.br_resolve_ckpt_id = 1;    // Simultaneously mispred H1 ckpt 1 (DIV1 killed, FMA0 survives!)
+            c.tag = "SMT_SIMUL_FLUSH_H0_AND_MISPRED_H1";
+            cmd_queue.push(c);
+        }
+
+        // Simultaneous flush H1 + br_clear H0
+        push_dual(make_op(CTRL_FDIV, RM_RNE, 0, 0, a32, b32, 0, 0, 0b0001, 1, /*hart=*/0),
+                  make_op(CTRL_FDIV, RM_RNE, 0, 0, b32, a32, 0, 0, 0b0001, 1, /*hart=*/1),
+                  RM_RNE, true, "SMT_SIMUL_FLUSH1_CLEAR0_SETUP");
+        push_idle(2);
+        {
+            CycleCmd c{};
+            c.flush_hart         = 0x2U; // Flush H1
+            c.br_resolve_valid   = 1;
+            c.br_resolve_hart    = 0;
+            c.br_resolve_mispred = 0;
+            c.br_resolve_ckpt_id = 0;    // Simultaneously clear H0 ckpt 0!
+            c.tag = "SMT_SIMUL_FLUSH_H1_AND_CLEAR_H0";
+            cmd_queue.push(c);
+        }
+        push_idle(1);
+        {
+            CycleCmd c{};
+            c.br_resolve_valid   = 1;
+            c.br_resolve_hart    = 0;
+            c.br_resolve_mispred = 1;
+            c.br_resolve_ckpt_id = 0;    // H0 bit 0 was cleared during H1 flush -> H0 survives!
+            c.tag = "SMT_VERIFY_CLEAR_DURING_SIBLING_FLUSH";
+            cmd_queue.push(c);
+        }
     }
 
     void generate_phase5_negative_and_gigo() {
@@ -1145,8 +1510,9 @@ public:
         uint32_t rs1    = rng.chance(35) ? rng.pick_one(dv::INT32_CORNERS) : rng.u32();
         uint8_t  bmask  = rng.chance(60) ? static_cast<uint8_t>(rng.range_u32(0, 15)) : 0U;
         uint8_t  rd_we  = rng.chance(90) ? 1U : 0U;
+        uint8_t  hart   = static_cast<uint8_t>(rng.range_u32(0, 1));
 
-        return make_op(ctrl, f3, fmt, rs2_sub, opA, opB, opC, rs1, bmask, rd_we);
+        return make_op(ctrl, f3, fmt, rs2_sub, opA, opB, opC, rs1, bmask, rd_we, hart);
     }
 
     void generate_phase6_random_stress(dv::DvRng& rng, uint64_t rand_cycles) {
@@ -1155,12 +1521,19 @@ public:
 
         for (uint64_t i = 0; i < rand_cycles; ++i) {
             CycleCmd c{};
-            c.frm_in = rng.chance(2) ? static_cast<uint8_t>(rng.range_u32(5, 6))
-                                     : static_cast<uint8_t>(rng.range_u32(0, 4));
-            if (rng.chance(3)) {
-                c.flush_all = 1;
-            } else if (rng.chance(14)) {
+            uint8_t frm0 = rng.chance(2) ? static_cast<uint8_t>(rng.range_u32(5, 6))
+                                         : static_cast<uint8_t>(rng.range_u32(0, 4));
+            uint8_t frm1 = rng.chance(2) ? static_cast<uint8_t>(rng.range_u32(5, 6))
+                                         : static_cast<uint8_t>(rng.range_u32(0, 4));
+            c.frm_in_h = pack_frm_h(frm0, frm1);
+
+            if (rng.chance(5)) {
+                // Single-hart or dual-hart flush
+                c.flush_hart = static_cast<uint8_t>(rng.range_u32(1, 3));
+            }
+            if (rng.chance(16)) {
                 c.br_resolve_valid   = 1;
+                c.br_resolve_hart    = static_cast<uint8_t>(rng.range_u32(0, 1));
                 c.br_resolve_mispred = rng.chance(35) ? 1U : 0U;
                 c.br_resolve_ckpt_id = static_cast<uint8_t>(rng.range_u32(0, 3));
             }
@@ -1181,6 +1554,7 @@ public:
         generate_phase3_cdb_arbitration();
         generate_phase3b_cdb_port1_fp_only();
         generate_phase4_speculation_flush_reset();
+        generate_phase4b_smt_isolation();
         generate_phase5_negative_and_gigo();
         generate_phase6_random_stress(rng, rand_cycles);
     }
@@ -1195,65 +1569,76 @@ public:
 };
 
 // ============================================================================
-// 2. DRIVER: Drives DUT Inputs, Manages Realistic ROB Index Allocation
+// 2. DRIVER: Drives DUT Inputs, Manages Realistic Per-Hart ROB Index Allocation
 // ============================================================================
 class FP_ExecCluster_Driver {
 public:
-    uint64_t drv_seq_id  = 1;
-    uint64_t rob_in_use  = 0;  // 64-bit bitmask of in-flight ROB indices
-    uint8_t  rob_bmask[64]{};
-    uint8_t  rob_cursor  = 0;
+    uint64_t drv_seq_id        = 1;
+    uint32_t rob_in_use[2]     = {0, 0};  // 32-bit bitmask of in-flight ROB entries per hart
+    uint8_t  rob_bmask[2][32]{};
+    uint8_t  rob_cursor[2]     = {0, 0};
 
     void on_reset() {
-        rob_in_use = 0;
-        for (int i = 0; i < 64; ++i) rob_bmask[i] = 0;
+        for (int h = 0; h < 2; ++h) {
+            rob_in_use[h] = 0;
+            for (int i = 0; i < 32; ++i) rob_bmask[h][i] = 0;
+        }
     }
 
-    // Observe CDB completions to reclaim ROB indices (just like an OoO ROB)
+    // Observe CDB completions to reclaim per-hart ROB indices (rob_idx[5] = hart)
     void observe_wb(const VFP_ExecCluster_dv* dut) {
         uint8_t v = dut->wb_fp_valid & 0x3U;
         if (v & 1U) {
             uint8_t r = dut->wb_fp_rob_idx & 0x3FU;
-            rob_in_use &= ~(1ULL << r);
+            rob_in_use[hart_of_rob(r)] &= ~(1U << (r & 0x1FU));
         }
         if (v & 2U) {
             uint8_t r = (dut->wb_fp_rob_idx >> 6) & 0x3FU;
-            rob_in_use &= ~(1ULL << r);
+            rob_in_use[hart_of_rob(r)] &= ~(1U << (r & 0x1FU));
         }
     }
 
-    uint8_t alloc_rob(uint8_t bmask, bool mark_in_use) {
-        for (int k = 0; k < 64; ++k) {
-            uint8_t idx = static_cast<uint8_t>((rob_cursor + k) & 0x3FU);
-            if (((rob_in_use >> idx) & 1ULL) == 0ULL) {
-                rob_cursor = static_cast<uint8_t>((idx + 1U) & 0x3FU);
+    uint8_t alloc_rob(uint8_t hart, uint8_t bmask, bool mark_in_use) {
+        uint8_t h = hart & 1U;
+        for (int k = 0; k < 32; ++k) {
+            uint8_t local = static_cast<uint8_t>((rob_cursor[h] + k) & 0x1FU);
+            if (((rob_in_use[h] >> local) & 1U) == 0U) {
+                rob_cursor[h] = static_cast<uint8_t>((local + 1U) & 0x1FU);
                 if (mark_in_use) {
-                    rob_in_use |= (1ULL << idx);
-                    rob_bmask[idx] = bmask & 0xFU;
+                    rob_in_use[h] |= (1U << local);
+                    rob_bmask[h][local] = bmask & 0xFU;
                 }
-                return idx;
+                return static_cast<uint8_t>((h << 5) | local);
             }
         }
-        // Fallback (unreachable when mark_in_use is only set for accepted launches <= 7)
-        uint8_t idx = rob_cursor;
-        rob_cursor = static_cast<uint8_t>((rob_cursor + 1U) & 0x3FU);
-        if (mark_in_use) rob_bmask[idx] = bmask & 0xFU;
-        return idx;
+        uint8_t local = rob_cursor[h];
+        rob_cursor[h] = static_cast<uint8_t>((local + 1U) & 0x1FU);
+        if (mark_in_use) rob_bmask[h][local] = bmask & 0xFU;
+        return static_cast<uint8_t>((h << 5) | local);
     }
 
     void update_rob_on_spec(const CycleCmd& cmd) {
-        if (cmd.reset || cmd.flush_all) {
+        if (cmd.reset) {
             on_reset();
             return;
         }
+        for (int h = 0; h < 2; ++h) {
+            if ((cmd.flush_hart >> h) & 1U) {
+                rob_in_use[h] = 0;
+                for (int r = 0; r < 32; ++r) rob_bmask[h][r] = 0;
+            }
+        }
         if (cmd.br_resolve_valid) {
+            uint8_t h   = cmd.br_resolve_hart & 1U;
             uint8_t bit = static_cast<uint8_t>(1U << (cmd.br_resolve_ckpt_id & 3U));
-            for (int r = 0; r < 64; ++r) {
-                if (((rob_in_use >> r) & 1ULL) == 0ULL) continue;
-                if (cmd.br_resolve_mispred) {
-                    if (rob_bmask[r] & bit) rob_in_use &= ~(1ULL << r);
-                } else {
-                    rob_bmask[r] &= static_cast<uint8_t>(~bit);
+            if (((cmd.flush_hart >> h) & 1U) == 0U) {
+                for (int r = 0; r < 32; ++r) {
+                    if (((rob_in_use[h] >> r) & 1U) == 0U) continue;
+                    if (cmd.br_resolve_mispred) {
+                        if (rob_bmask[h][r] & bit) rob_in_use[h] &= ~(1U << r);
+                    } else {
+                        rob_bmask[h][r] &= static_cast<uint8_t>(~bit);
+                    }
                 }
             }
         }
@@ -1280,9 +1665,10 @@ public:
 
     void drive_idle(VFP_ExecCluster_dv* dut, uint8_t rst = 0) {
         dut->reset              = rst & 1U;
-        dut->flush_all          = 0;
-        dut->frm_in             = RM_RNE;
+        dut->flush_hart         = 0;
+        dut->frm_in_h           = pack_frm_h(RM_RNE, RM_RNE);
         dut->br_resolve_valid   = 0;
+        dut->br_resolve_hart    = 0;
         dut->br_resolve_mispred = 0;
         dut->br_resolve_ckpt_id = 0;
         dut->p0_valid           = 0;
@@ -1336,19 +1722,25 @@ public:
 
         bool br_clear   = (cmd.br_resolve_valid != 0 && cmd.br_resolve_mispred == 0);
         bool br_mispred = (cmd.br_resolve_valid != 0 && cmd.br_resolve_mispred != 0);
+        uint8_t br_h    = cmd.br_resolve_hart & 1U;
         uint8_t br_bit  = static_cast<uint8_t>(1U << (cmd.br_resolve_ckpt_id & 3U));
+
+        uint8_t p0_h = cmd.p0.auto_rob ? (cmd.p0.hart & 1U) : hart_of_rob(cmd.p0.rob_idx);
+        uint8_t p1_h = cmd.p1.auto_rob ? (cmd.p1.hart & 1U) : hart_of_rob(cmd.p1.rob_idx);
 
         // Predict whether each port will actually allocate a subcore so ROB entries
         // are never leaked on ignored/gated launches.
         int p0_slot = -1;
-        if (cmd.p0.valid && !cmd.reset && !cmd.flush_all &&
-            !(br_mispred && (cmd.p0.bmask & br_bit)) && cmd.p0.fpu_ctrl != CTRL_INVALID) {
+        if (cmd.p0.valid && !cmd.reset && (((cmd.flush_hart >> p0_h) & 1U) == 0U) &&
+            !(br_mispred && (br_h == p0_h) && (cmd.p0.bmask & br_bit)) &&
+            cmd.p0.fpu_ctrl != CTRL_INVALID) {
             SubClass c0 = classify_ctrl(cmd.p0.fpu_ctrl);
             if (c0 != SubClass::NONE) p0_slot = find_lowest_free_slot(c0, free_mask);
         }
         int p1_slot = -1;
-        if (cmd.p1.valid && !cmd.reset && !cmd.flush_all &&
-            !(br_mispred && (cmd.p1.bmask & br_bit)) && cmd.p1.fpu_ctrl != CTRL_INVALID) {
+        if (cmd.p1.valid && !cmd.reset && (((cmd.flush_hart >> p1_h) & 1U) == 0U) &&
+            !(br_mispred && (br_h == p1_h) && (cmd.p1.bmask & br_bit)) &&
+            cmd.p1.fpu_ctrl != CTRL_INVALID) {
             SubClass c1 = classify_ctrl(cmd.p1.fpu_ctrl);
             if (c1 == SubClass::DIV || c1 == SubClass::ACU) {
                 p1_slot = find_lowest_free_slot(c1, free_mask, p0_slot);
@@ -1356,20 +1748,25 @@ public:
         }
 
         if (cmd.p0.valid && cmd.p0.auto_rob) {
-            uint8_t eff_bm = br_clear ? static_cast<uint8_t>(cmd.p0.bmask & ~br_bit) : cmd.p0.bmask;
-            cmd.p0.rob_idx = alloc_rob(eff_bm, /*mark_in_use=*/(p0_slot >= 0));
+            uint8_t eff_bm = (br_clear && (br_h == p0_h))
+                                 ? static_cast<uint8_t>(cmd.p0.bmask & ~br_bit)
+                                 : cmd.p0.bmask;
+            cmd.p0.rob_idx = alloc_rob(p0_h, eff_bm, /*mark_in_use=*/(p0_slot >= 0));
             drv_seq_id++;
         }
         if (cmd.p1.valid && cmd.p1.auto_rob) {
-            uint8_t eff_bm = br_clear ? static_cast<uint8_t>(cmd.p1.bmask & ~br_bit) : cmd.p1.bmask;
-            cmd.p1.rob_idx = alloc_rob(eff_bm, /*mark_in_use=*/(p1_slot >= 0));
+            uint8_t eff_bm = (br_clear && (br_h == p1_h))
+                                 ? static_cast<uint8_t>(cmd.p1.bmask & ~br_bit)
+                                 : cmd.p1.bmask;
+            cmd.p1.rob_idx = alloc_rob(p1_h, eff_bm, /*mark_in_use=*/(p1_slot >= 0));
             drv_seq_id++;
         }
 
         dut->reset              = cmd.reset & 1U;
-        dut->flush_all          = cmd.flush_all & 1U;
-        dut->frm_in             = cmd.frm_in & 0x7U;
+        dut->flush_hart         = cmd.flush_hart & 0x3U;
+        dut->frm_in_h           = cmd.frm_in_h & 0x3FU;
         dut->br_resolve_valid   = cmd.br_resolve_valid & 1U;
+        dut->br_resolve_hart    = cmd.br_resolve_hart & 1U;
         dut->br_resolve_mispred = cmd.br_resolve_mispred & 1U;
         dut->br_resolve_ckpt_id = cmd.br_resolve_ckpt_id & 0x3U;
 
@@ -1419,9 +1816,10 @@ public:
         InPinSnapshot s{};
         s.cycle              = cycle;
         s.reset              = dut->reset & 1U;
-        s.flush_all          = dut->flush_all & 1U;
-        s.frm_in             = dut->frm_in & 0x7U;
+        s.flush_hart         = dut->flush_hart & 0x3U;
+        s.frm_in_h           = dut->frm_in_h & 0x3FU;
         s.br_resolve_valid   = dut->br_resolve_valid & 1U;
+        s.br_resolve_hart    = dut->br_resolve_hart & 1U;
         s.br_resolve_mispred = dut->br_resolve_mispred & 1U;
         s.br_resolve_ckpt_id = dut->br_resolve_ckpt_id & 0x3U;
         s.subcore_free       = dut->subcore_free & 0x7FU;
@@ -1440,6 +1838,7 @@ public:
         s.p0.rd_is_int = dut->p0_rd_is_int & 1U;
         s.p0.rob_idx   = dut->p0_rob_idx & 0x3FU;
         s.p0.bmask     = dut->p0_bmask & 0xFU;
+        s.p0.hart      = hart_of_rob(s.p0.rob_idx);
 
         s.p1.valid     = dut->p1_valid & 1U;
         s.p1.fpu_ctrl  = dut->p1_fpu_ctrl & 0x1FU;
@@ -1454,6 +1853,7 @@ public:
         s.p1.rd_is_int = dut->p1_rd_is_int & 1U;
         s.p1.rob_idx   = dut->p1_rob_idx & 0x3FU;
         s.p1.bmask     = dut->p1_bmask & 0xFU;
+        s.p1.hart      = hart_of_rob(s.p1.rob_idx);
         return s;
     }
 };
@@ -1514,7 +1914,8 @@ public:
         uint64_t       launch_cyc  = 0;
         uint64_t       kill_cyc    = 0;
         uint8_t        src_port    = 0;
-        uint8_t        frm_in      = 0;
+        uint8_t        hart        = 0;
+        uint8_t        frm_eff     = 0;
         PortReq        req{};
         uint8_t        bmask       = 0;
         bool           had_clear   = false;
@@ -1591,6 +1992,13 @@ public:
             "spec/br_mispred_int_held_in_skid",
             "spec/br_clear_at_launch", "spec/br_clear_in_flight", "spec/br_selective_survive",
             "spec/mid_flight_reset",
+            "smt/hart0_retire", "smt/hart1_retire",
+            "smt/dual_hart_dual_issue", "smt/dual_hart_dual_cdb",
+            "smt/dyn_frm_h0_h1_diff",
+            "smt/flush_h0_isolates_h1", "smt/flush_h1_isolates_h0",
+            "smt/flush_skid_promotes_sibling",
+            "smt/br_mispred_isolates_sibling", "smt/br_clear_isolates_sibling",
+            "smt/simul_flush_and_sibling_br",
             "neg/doc_err_p1_fma_ignored", "neg/doc_err_ctrl_invalid", "neg/doc_err_sp_unboxed",
             "neg/doc_err_class_full", "neg/pure_gigo_rm", "neg/pure_gigo_funct3"
         };
@@ -1737,9 +2145,9 @@ public:
         if (out.wb_fp_valid == 0x2U) {
             record_fail(rep, cyc, "Invalid CDB strobe wb_fp_valid=2'b10 (Port 1 valid without Port 0)");
         }
-        if (in.flush_all && out.wb_fp_valid != 0) {
+        if (in.flush_hart == 0x3U && out.wb_fp_valid != 0) {
             std::ostringstream oss;
-            oss << "CDB fired (wb_fp_valid=" << (int)out.wb_fp_valid << ") while flush_all=1";
+            oss << "CDB fired (wb_fp_valid=" << (int)out.wb_fp_valid << ") while flush_hart=2'b11";
             record_fail(rep, cyc, oss.str());
         }
         // Spec rule: Port 1 is restricted to FP-destination slots (sub_rd_is_int_q[s] == 0),
@@ -1758,19 +2166,30 @@ public:
         const uint8_t br_bit = static_cast<uint8_t>(1U << (in.br_resolve_ckpt_id & 3U));
         const bool br_mispred_now = (in.br_resolve_valid != 0 && in.br_resolve_mispred != 0);
         const bool br_clear_now   = (in.br_resolve_valid != 0 && in.br_resolve_mispred == 0);
+        const uint8_t br_h        = in.br_resolve_hart & 1U;
+
+        auto slot_flushed_now = [&](uint8_t h) -> bool {
+            return ((in.flush_hart >> (h & 1U)) & 1U) != 0;
+        };
+        auto slot_mispred_now = [&](uint8_t h, uint8_t bmask) -> bool {
+            return br_mispred_now && (br_h == (h & 1U)) && ((bmask & br_bit) != 0);
+        };
 
         // Identify slots guaranteed to be ready in FP_SKID on this cycle (non-GIGO ops
-        // whose leaf execution latency has elapsed and are not flushed/squashed).
+        // whose leaf execution latency has elapsed and are not flushed/squashed for their hart).
         std::array<bool, NUM_SUB> known_skid{};
-        if (!in.flush_all) {
-            for (int s = 0; s < NUM_SUB; ++s) {
-                const auto& sl = slots[s];
-                if (sl.state != SlotTrackState::ACTIVE) continue;
-                if (br_mispred_now && ((sl.bmask & br_bit) != 0)) continue;
-                if (sl.neg_policy == dv::NegPolicy::PURE_GIGO) continue;
-                if (cyc >= sl.launch_cyc + sl.golden.expected_latency + 1) {
-                    known_skid[s] = true;
+        bool flushed_skid_present = false;
+        for (int s = 0; s < NUM_SUB; ++s) {
+            const auto& sl = slots[s];
+            if (sl.state != SlotTrackState::ACTIVE) continue;
+            if (sl.neg_policy == dv::NegPolicy::PURE_GIGO) continue;
+            if (cyc >= sl.launch_cyc + sl.golden.expected_latency + 1) {
+                if (slot_flushed_now(sl.hart)) {
+                    flushed_skid_present = true;
+                    continue;
                 }
+                if (slot_mispred_now(sl.hart, sl.bmask)) continue;
+                known_skid[s] = true;
             }
         }
 
@@ -1808,15 +2227,30 @@ public:
             rep.cdb_slot[c]  = matched;
             rep.cdb_seq[c]   = sl.seq_id;
 
-            // Spec rule: FP_SKID must NOT request CDB if squashed on this cycle!
-            if (br_mispred_now && ((sl.bmask & br_bit) != 0)) {
+            // Spec rule: FP_SKID must NOT request CDB if flushed or squashed for its owning hart!
+            if (slot_flushed_now(sl.hart)) {
                 std::ostringstream oss;
-                oss << "CDB" << c << " retired squashed " << slot_name(matched)
-                    << " SEQ#" << sl.seq_id << " (bmask=0x" << std::hex << (int)sl.bmask
-                    << " ckpt=" << std::dec << (int)in.br_resolve_ckpt_id << ")";
+                oss << "CDB" << c << " retired flushed " << slot_name(matched)
+                    << " H" << (int)sl.hart << " SEQ#" << sl.seq_id
+                    << " while flush_hart=0x" << std::hex << (int)in.flush_hart << std::dec;
                 record_fail(rep, cyc, oss.str());
                 sl.state = SlotTrackState::EXPECT_FREE_NEXT;
                 continue;
+            }
+            if (slot_mispred_now(sl.hart, sl.bmask)) {
+                std::ostringstream oss;
+                oss << "CDB" << c << " retired squashed " << slot_name(matched)
+                    << " H" << (int)sl.hart << " SEQ#" << sl.seq_id
+                    << " (bmask=0x" << std::hex << (int)sl.bmask
+                    << " br_h=" << std::dec << (int)br_h
+                    << " ckpt=" << (int)in.br_resolve_ckpt_id << ")";
+                record_fail(rep, cyc, oss.str());
+                sl.state = SlotTrackState::EXPECT_FREE_NEXT;
+                continue;
+            }
+
+            if (flushed_skid_present && in.flush_hart != 0) {
+                cov.hit("smt/flush_skid_promotes_sibling");
             }
 
             uint64_t lat = cyc - sl.launch_cyc;
@@ -1861,13 +2295,14 @@ public:
 
                 if (!meta_ok || !data_ok || !flags_ok) {
                     std::ostringstream oss;
-                    oss << "CDB" << c << " " << slot_name(matched) << " SEQ#" << sl.seq_id
+                    oss << "CDB" << c << " " << slot_name(matched) << " H" << (int)sl.hart
+                        << " SEQ#" << sl.seq_id
                         << " " << trim_spaces(op_mnemonic_8(sl.req.fpu_ctrl, sl.req.funct3, sl.req.fmt, sl.req.rs2_subop))
                         << " opA=" << dv::fmt_hex64(sl.req.opA)
                         << " opB=" << dv::fmt_hex64(sl.req.opB)
                         << " opC=" << dv::fmt_hex64(sl.req.opC)
                         << " rs1=" << dv::fmt_hex32(sl.req.rs1_int)
-                        << " f3=" << (int)sl.req.funct3 << " frm=" << (int)sl.frm_in
+                        << " f3=" << (int)sl.req.funct3 << " frm=" << (int)sl.frm_eff
                         << " exp(data=" << dv::fmt_hex64(sl.golden.result)
                         << ",flg=" << fflags_str(sl.golden.fflags)
                         << ",prd=" << (int)sl.req.prd << ",we=" << (int)sl.req.rd_we
@@ -1885,6 +2320,7 @@ public:
 
                     // Functional coverage hits on passing completions
                     cov.hit(slot_cov_name(matched));
+                    cov.hit(sl.hart ? "smt/hart1_retire" : "smt/hart0_retire");
                     cov.hit("op/" + trim_spaces(op_mnemonic_8(sl.req.fpu_ctrl, sl.req.funct3,
                                                               sl.req.fmt, sl.req.rs2_subop)));
                     cov.hit(sl.req.rd_is_int ? "sideband/rd_is_int_1" : "sideband/rd_is_int_0");
@@ -1897,7 +2333,7 @@ public:
                     if (lane.fflags & FLAG_NX) cov.hit("fflags/NX");
                     if (op_uses_rm(sl.req.fpu_ctrl)) {
                         if (sl.req.funct3 == RM_DYN) cov.hit("rm/DYN_frm");
-                        uint8_t eff_rm = (sl.req.funct3 == RM_DYN) ? sl.frm_in : sl.req.funct3;
+                        uint8_t eff_rm = (sl.req.funct3 == RM_DYN) ? sl.frm_eff : sl.req.funct3;
                         cov.hit(std::string("rm/") + rm_name_3(eff_rm));
                     }
                     if (sl.neg_policy == dv::NegPolicy::DOC_ERROR) {
@@ -1919,6 +2355,9 @@ public:
         } else if (out.wb_fp_valid == 0x3U) {
             dual_retire_count++;
             cov.hit("cdb/dual_retire");
+            if (hart_of_rob(out.cdb[0].rob_idx) != hart_of_rob(out.cdb[1].rob_idx)) {
+                cov.hit("smt/dual_hart_dual_cdb");
+            }
             if (out.cdb[0].rd_is_int == 0 && out.cdb[1].rd_is_int == 0) {
                 cov.hit("cdb/dual_fp0_fp1");
             } else if (out.cdb[0].rd_is_int == 1 && out.cdb[1].rd_is_int == 0) {
@@ -1947,7 +2386,7 @@ public:
             if (!known_skid[s]) continue;
             if (out.wb_fp_valid == 0x0U) {
                 std::ostringstream oss;
-                oss << slot_name(s) << " SEQ#" << slots[s].seq_id
+                oss << slot_name(s) << " H" << (int)slots[s].hart << " SEQ#" << slots[s].seq_id
                     << " ready in FP_SKID but CDB0 remained idle (wb_fp_valid=0)";
                 record_fail(rep, cyc, oss.str());
             } else if (retired_slots[0] >= 0 && s < retired_slots[0]) {
@@ -1998,67 +2437,69 @@ public:
         }
 
         // --------------------------------------------------------------------
-        // Step 3: Process flush_all & br_resolve on In-Flight Slots (for posedge)
+        // Step 3: Process Per-Hart flush_hart & br_resolve on In-Flight Slots (posedge)
         // --------------------------------------------------------------------
-        if (in.flush_all) {
-            record_pass_event(rep, "FLUSH_ALL");
-            for (int s = 0; s < NUM_SUB; ++s) {
-                auto& sl = slots[s];
+        if (in.flush_hart != 0) {
+            std::string ftag = (in.flush_hart == 0x3U) ? "FLUSH_H01"
+                             : (in.flush_hart == 0x1U) ? "FLUSH_H0" : "FLUSH_H1";
+            record_pass_event(rep, ftag);
+        }
+        if (br_mispred_now) {
+            record_pass_event(rep, "BR_MISPRED(H" + std::to_string(br_h) +
+                                   ",ckpt=" + std::to_string(in.br_resolve_ckpt_id) + ")");
+        } else if (br_clear_now) {
+            record_pass_event(rep, "BR_CLEAR(H" + std::to_string(br_h) +
+                                   ",ckpt=" + std::to_string(in.br_resolve_ckpt_id) + ")");
+        }
+        if ((in.flush_hart == 0x1U && in.br_resolve_valid && br_h == 1U) ||
+            (in.flush_hart == 0x2U && in.br_resolve_valid && br_h == 0U)) {
+            cov.hit("smt/simul_flush_and_sibling_br");
+        }
+
+        for (int s = 0; s < NUM_SUB; ++s) {
+            auto& sl = slots[s];
+            if (sl.state != SlotTrackState::LAUNCH_NEXT && sl.state != SlotTrackState::ACTIVE) continue;
+
+            bool s_flushed = slot_flushed_now(sl.hart);
+            bool s_mispred = slot_mispred_now(sl.hart, sl.bmask);
+            bool s_clear   = br_clear_now && (br_h == sl.hart) && ((sl.bmask & br_bit) != 0);
+
+            // Coverage for sibling-hart isolation
+            if (!s_flushed && in.flush_hart != 0) {
+                cov.hit(sl.hart ? "smt/flush_h0_isolates_h1" : "smt/flush_h1_isolates_h0");
+            }
+            if (br_mispred_now && (br_h != sl.hart) && ((sl.bmask & br_bit) != 0)) {
+                cov.hit("smt/br_mispred_isolates_sibling");
+            }
+            if (br_clear_now && (br_h != sl.hart) && ((sl.bmask & br_bit) != 0)) {
+                cov.hit("smt/br_clear_isolates_sibling");
+            }
+
+            if (s_flushed || s_mispred) {
                 if (sl.state == SlotTrackState::LAUNCH_NEXT) {
                     // In FP_LAUNCH -> suppresses start, returns immediately to FP_IDLE on next cycle!
-                    cov.hit("spec/flush_in_FP_LAUNCH");
+                    cov.hit(s_flushed ? "spec/flush_in_FP_LAUNCH" : "spec/br_mispred_in_FP_LAUNCH");
                     killed_verified++;
                     total_checked++;
                     pass_count++;
                     sl.state = SlotTrackState::EXPECT_FREE_NEXT;
-                } else if (sl.state == SlotTrackState::ACTIVE) {
-                    cov.hit("spec/flush_in_FP_BUSY_OR_SKID");
+                } else {
+                    cov.hit(s_flushed ? "spec/flush_in_FP_BUSY_OR_SKID" : "spec/br_mispred_in_FP_BUSY_OR_SKID");
+                    if (!s_flushed && sl.held_int_skid) cov.hit("spec/br_mispred_int_held_in_skid");
                     sl.kill_cyc = cyc;
                     sl.state    = SlotTrackState::KILLED_DRAINING;
                 }
-            }
-        } else if (br_mispred_now) {
-            record_pass_event(rep, "BR_MISPRED(ckpt=" + std::to_string(in.br_resolve_ckpt_id) + ")");
-            for (int s = 0; s < NUM_SUB; ++s) {
-                auto& sl = slots[s];
-                if (sl.state == SlotTrackState::LAUNCH_NEXT) {
-                    if (sl.bmask & br_bit) {
-                        cov.hit("spec/br_mispred_in_FP_LAUNCH");
-                        killed_verified++;
-                        total_checked++;
-                        pass_count++;
-                        sl.state = SlotTrackState::EXPECT_FREE_NEXT;
-                    } else {
-                        cov.hit("spec/br_selective_survive");
-                        sl.state = SlotTrackState::ACTIVE;
-                    }
-                } else if (sl.state == SlotTrackState::ACTIVE) {
-                    if (sl.bmask & br_bit) {
-                        cov.hit("spec/br_mispred_in_FP_BUSY_OR_SKID");
-                        if (sl.held_int_skid) cov.hit("spec/br_mispred_int_held_in_skid");
-                        sl.kill_cyc = cyc;
-                        sl.state    = SlotTrackState::KILLED_DRAINING;
-                    } else {
-                        cov.hit("spec/br_selective_survive");
-                    }
+            } else {
+                if (br_mispred_now && (br_h == sl.hart)) {
+                    cov.hit("spec/br_selective_survive");
                 }
-            }
-        } else {
-            // Normal progression: FP_LAUNCH -> ACTIVE (FP_BUSY or FP_SKID)
-            if (br_clear_now) {
-                record_pass_event(rep, "BR_CLEAR(ckpt=" + std::to_string(in.br_resolve_ckpt_id) + ")");
-            }
-            for (int s = 0; s < NUM_SUB; ++s) {
-                auto& sl = slots[s];
-                if (sl.state == SlotTrackState::LAUNCH_NEXT || sl.state == SlotTrackState::ACTIVE) {
-                    if (br_clear_now && (sl.bmask & br_bit)) {
-                        sl.bmask &= static_cast<uint8_t>(~br_bit);
-                        sl.had_clear = true;
-                        cov.hit("spec/br_clear_in_flight");
-                    }
-                    if (sl.state == SlotTrackState::LAUNCH_NEXT) {
-                        sl.state = SlotTrackState::ACTIVE;
-                    }
+                if (s_clear) {
+                    sl.bmask &= static_cast<uint8_t>(~br_bit);
+                    sl.had_clear = true;
+                    cov.hit("spec/br_clear_in_flight");
+                }
+                if (sl.state == SlotTrackState::LAUNCH_NEXT) {
+                    sl.state = SlotTrackState::ACTIVE;
                 }
             }
         }
@@ -2080,12 +2521,13 @@ public:
                 ignored_verified++;
                 return -1;
             }
-            if (in.flush_all) {
+            uint8_t h = hart_of_rob(req.rob_idx);
+            if (slot_flushed_now(h)) {
                 cov.hit("spec/flush_at_launch_gate");
                 ignored_verified++;
                 return -1;
             }
-            if (br_mispred_now && (req.bmask & br_bit)) {
+            if (slot_mispred_now(h, req.bmask)) {
                 cov.hit("spec/br_mispred_at_launch_gate");
                 ignored_verified++;
                 return -1;
@@ -2103,18 +2545,21 @@ public:
             e.seq_id     = mon_seq_id++;
             e.launch_cyc = cyc;
             e.src_port   = is_p1 ? 1U : 0U;
-            e.frm_in     = in.frm_in;
+            e.hart       = h;
+            e.frm_eff    = frm_for_hart(in.frm_in_h, h);
             e.req        = req;
             e.bmask      = req.bmask;
-            if (br_clear_now && (e.bmask & br_bit)) {
+            if (br_clear_now && (br_h == h) && (e.bmask & br_bit)) {
                 e.bmask &= static_cast<uint8_t>(~br_bit);
                 e.had_clear = true;
                 cov.hit("spec/br_clear_at_launch");
+            } else if (br_clear_now && (br_h != h) && (e.bmask & br_bit)) {
+                cov.hit("smt/br_clear_isolates_sibling");
             }
-            e.neg_policy = classify_neg_policy(req, in.frm_in, is_p1);
+            e.neg_policy = classify_neg_policy(req, in.frm_in_h, is_p1);
 
             if (e.neg_policy == dv::NegPolicy::PURE_GIGO) {
-                uint8_t eff_rm = (req.funct3 == RM_DYN) ? in.frm_in : req.funct3;
+                uint8_t eff_rm = (req.funct3 == RM_DYN) ? e.frm_eff : req.funct3;
                 if (op_uses_rm(req.fpu_ctrl) && (eff_rm == 5 || eff_rm == 6)) {
                     cov.hit("neg/pure_gigo_rm");
                 } else {
@@ -2124,7 +2569,7 @@ public:
                 // Compute independent IEEE-754 golden result (minus FPU.sv's +2c wrapper offset)
                 GoldenResult gr = golden_fpu_top(
                     req.fpu_ctrl, req.funct3, req.fmt, req.rs2_subop,
-                    in.frm_in, req.opA, req.opB, is_p1 ? 0ULL : req.opC, req.rs1_int);
+                    e.frm_eff, req.opA, req.opB, is_p1 ? 0ULL : req.opC, req.rs1_int);
                 if (gr.expected_latency >= 2) gr.expected_latency -= 2;
                 e.golden = gr;
             }
@@ -2165,6 +2610,14 @@ public:
         }
         if (s0 >= 0 && s1 >= 0) {
             dual_issue_count++;
+            if (slots[s0].hart != slots[s1].hart) {
+                cov.hit("smt/dual_hart_dual_issue");
+                if (in.p0.funct3 == RM_DYN && in.p1.funct3 == RM_DYN &&
+                    op_uses_rm(in.p0.fpu_ctrl) && op_uses_rm(in.p1.fpu_ctrl) &&
+                    slots[s0].frm_eff != slots[s1].frm_eff) {
+                    cov.hit("smt/dyn_frm_h0_h1_diff");
+                }
+            }
             SubClass c0 = classify_ctrl(in.p0.fpu_ctrl);
             SubClass c1 = classify_ctrl(in.p1.fpu_ctrl);
             auto cn = [](SubClass c) -> std::string {
@@ -2193,7 +2646,7 @@ std::string format_trace_cols(const InPinSnapshot& in, const OutPinSnapshot& out
                   out.subcore_free, out.acu_free_cnt, out.fma_free_cnt, out.div_free_cnt);
     std::string col_free = pad_col(free_buf, 13);
 
-    // Col 2: Issue (P0 / P1) = 34 chars
+    // Col 2: Issue (P0 / P1) = 38 chars (includes hart h0/h1)
     std::string iss;
     if (rep.is_reset) {
         iss = " RESET";
@@ -2203,34 +2656,35 @@ std::string format_trace_cols(const InPinSnapshot& in, const OutPinSnapshot& out
         std::ostringstream oss;
         oss << " ";
         if (rep.p0_slot >= 0) {
-            oss << "P0:" << slot_short(rep.p0_slot) << " "
+            oss << "P0:" << slot_short(rep.p0_slot) << "h" << (int)hart_of_rob(in.p0.rob_idx) << " "
                 << trim_spaces(op_mnemonic_8(in.p0.fpu_ctrl, in.p0.funct3, in.p0.fmt, in.p0.rs2_subop));
         } else {
             oss << "P0:-";
         }
         oss << " / ";
         if (rep.p1_slot >= 0) {
-            oss << "P1:" << slot_short(rep.p1_slot) << " "
+            oss << "P1:" << slot_short(rep.p1_slot) << "h" << (int)hart_of_rob(in.p1.rob_idx) << " "
                 << trim_spaces(op_mnemonic_8(in.p1.fpu_ctrl, in.p1.funct3, in.p1.fmt, in.p1.rs2_subop));
         } else {
             oss << "P1:-";
         }
         iss = oss.str();
     }
-    std::string col_iss = pad_col(iss, 34);
+    std::string col_iss = pad_col(iss, 38);
 
-    // Col 3 & 4: CDB0 / CDB1 = 36 chars each (includes domain tag I/F)
+    // Col 3 & 4: CDB0 / CDB1 = 38 chars each (includes domain tag I/F & hart h0/h1)
     auto fmt_cdb = [&](int c) -> std::string {
-        if (!out.cdb[c].valid) return pad_col(" -", 36);
+        if (!out.cdb[c].valid) return pad_col(" -", 38);
         char dom = out.cdb[c].rd_is_int ? 'I' : 'F';
         char buf[64];
-        std::snprintf(buf, sizeof(buf), " %s%c #%04llu 0x%016llX %s ",
+        std::snprintf(buf, sizeof(buf), " %s%ch%u #%04llu 0x%016llX %s ",
                       slot_short(rep.cdb_slot[c]),
                       dom,
+                      static_cast<unsigned>(hart_of_rob(out.cdb[c].rob_idx)),
                       static_cast<unsigned long long>(rep.cdb_seq[c]),
                       static_cast<unsigned long long>(out.cdb[c].data),
                       fflags_str(out.cdb[c].fflags).c_str());
-        return pad_col(buf, 36);
+        return pad_col(buf, 38);
     };
 
     return col_free + "|" + col_iss + "|" + fmt_cdb(0) + "|" + fmt_cdb(1) + "|";
@@ -2253,14 +2707,14 @@ int main(int argc, char** argv) {
     FP_ExecCluster_Checker    chk;
     dv::CycleTraceLogger      log;
 
-    // Exact column widths: Cycle(12) | Free(13) | Issue(34) | CDB0(36) | CDB1(36) | Event & Verdict
+    // Exact column widths: Cycle(12) | Free(13) | Issue(38) | CDB0(38) | CDB1(38) | Event & Verdict
     const std::string hdr =
-        "   Cycle    | Free(A,F,D) |          Issue (P0 / P1)         |"
-        "     CDB0 (SlotD Seq Data Flg)      |     CDB1 (SlotD Seq Data Flg)      | Event & Verdict";
+        "   Cycle    | Free(A,F,D) |            Issue (P0 / P1)           |"
+        "     CDB0 (SlotDH Seq Data Flg)       |     CDB1 (SlotDH Seq Data Flg)       | Event & Verdict";
     const std::string sep =
-        "------------+-------------+----------------------------------+"
-        "------------------------------------+------------------------------------+--------------------------";
-    if (!log.open(opt.trace_file_path, "FP_ExecCluster", opt.seed, hdr, sep, 167, 10)) {
+        "------------+-------------+--------------------------------------+"
+        "--------------------------------------+--------------------------------------+--------------------------";
+    if (!log.open(opt.trace_file_path, "FP_ExecCluster", opt.seed, hdr, sep, 175, 10)) {
         std::cerr << "[ERROR] Could not open trace file: " << opt.trace_file_path << "\n";
         return 1;
     }

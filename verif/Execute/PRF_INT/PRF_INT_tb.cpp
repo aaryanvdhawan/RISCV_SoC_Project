@@ -9,7 +9,7 @@
 //   2. PRF_INT_Driver    : Drives DUT input pins with monotonic seq_id
 //   3. PRF_INT_Monitor   : Passive pin-level observer (const VPRF_INT_dv* ONLY)
 //                          via dv::SingleCycleMonitor + PRF_INT_PinAdapter
-//   4. PRF_INT_Checker   : Independent golden 80x32 register file + combinational
+//   4. PRF_INT_Checker   : Independent golden 96x32 register file + combinational
 //                          8W->12R bypass model + black-box functional coverage
 // ============================================================================
 // Documented C++ Port Map:
@@ -42,7 +42,7 @@
 
 namespace {
 
-constexpr int      kEntries       = 80;
+constexpr int      kEntries       = 96;
 constexpr int      kNumReadPorts  = 12;
 constexpr int      kNumWritePorts = 8;
 constexpr int      kBankBStart    = kNumReadPorts / 2;  // 6 (ports 0..5 bank_a, 6..11 bank_b)
@@ -189,7 +189,7 @@ public:
         }
     }
 
-    // Sweep-read all 80 registers (p0..p79) simultaneously on bank_a (0..5) and bank_b (6..11)
+    // Sweep-read all 96 registers (p0..p95) simultaneously on bank_a (0..5) and bank_b (6..11)
     void push_full_bank_sweep(const std::string& label) {
         for (int base = 0; base < kEntries; base += kBankBStart) {
             PRF_INT_InTx tx{};
@@ -215,7 +215,7 @@ public:
         push_full_bank_sweep("POST_INIT_RST_SWEEP");
 
         // --------------------------------------------------------------------
-        // Phase 2: Populate ALL p1..p79 using all 8 write ports + full readback
+        // Phase 2: Populate ALL p1..p95 using all 8 write ports + full readback
         // --------------------------------------------------------------------
         for (int base = 1; base < kEntries; base += kNumWritePorts) {
             PRF_INT_InTx tx{};
@@ -248,8 +248,11 @@ public:
                 size_t ci = idx + static_cast<size_t>(w);
                 if (ci < dv::INT32_CORNERS.size()) {
                     tx.we |= static_cast<uint8_t>(1U << w);
-                    // Include p1 and p79 explicitly among corner targets
-                    uint8_t reg = (ci == 0) ? 1 : (ci == dv::INT32_CORNERS.size() - 1) ? 79 : static_cast<uint8_t>(10 + ci);
+                    // Include p1, p80 (upper SMT range), and p95 (max valid) explicitly among corner targets
+                    uint8_t reg = (ci == 0) ? 1
+                                : (ci == dv::INT32_CORNERS.size() - 1) ? static_cast<uint8_t>(kEntries - 1)
+                                : (ci == dv::INT32_CORNERS.size() - 2) ? 80
+                                : static_cast<uint8_t>(10 + ci);
                     tx.waddr[w] = reg;
                     tx.wdata[w] = dv::INT32_CORNERS[ci];
                 }
@@ -263,7 +266,7 @@ public:
         push_full_bank_sweep("VERIFY_CORNER_DATA");
 
         // --------------------------------------------------------------------
-        // Phase 3: Hardwired Zero (p0) & Out-of-Range (>= 80) DOC_ERROR Tests
+        // Phase 3: Hardwired Zero (p0) & Out-of-Range (>= 96) DOC_ERROR Tests
         // --------------------------------------------------------------------
         // 3a. Attempt to write p0 on ALL 8 write ports simultaneously while reading p0 on ALL 12 ports
         {
@@ -288,8 +291,8 @@ public:
             tx_queue.push(rd);
         }
 
-        // 3b. Sweep ALL out-of-range addresses 80..127 with simultaneous writes + same-cycle reads
-        //     on BOTH bank_a and bank_b (verifies OOR reads return 0 AND OOR writes do NOT bypass or corrupt p1..p79)
+        // 3b. Sweep ALL out-of-range addresses 96..127 with simultaneous writes + same-cycle reads
+        //     on BOTH bank_a and bank_b (verifies OOR reads return 0 AND OOR writes do NOT bypass or corrupt p1..p95)
         for (int base = kEntries; base < 128; base += kBankBStart) {
             PRF_INT_InTx tx{};
             tx.neg_policy = dv::NegPolicy::DOC_ERROR;
@@ -309,37 +312,40 @@ public:
             tx_queue.push(tx);
         }
 
-        // Exact boundary juxtaposition: p79 (valid) right next to p80 (invalid) and p127 (max 7-bit)
+        // Exact boundary juxtaposition: p80 & p95 (valid) right next to p96 (invalid) and p127 (max 7-bit)
         {
             PRF_INT_InTx tx{};
             tx.neg_policy = dv::NegPolicy::DOC_ERROR;
-            tx.desc       = "DOC_ERR_BOUNDARY_79_80_127";
-            tx.we         = 0xC7U;  // w0, w1, w2, w6, w7 active
-            tx.waddr[0]   = 79;
-            tx.wdata[0]   = 0x79797979U;
-            tx.waddr[1]   = 80;
-            tx.wdata[1]   = 0x80808080U;
+            tx.desc       = "DOC_ERR_BOUNDARY_95_96_127";
+            tx.we         = 0xCFU;  // w0, w1, w2, w3, w6, w7 active
+            tx.waddr[0]   = 95;
+            tx.wdata[0]   = 0x95959595U;
+            tx.waddr[1]   = 96;
+            tx.wdata[1]   = 0x96969696U;
             tx.waddr[2]   = 127;
             tx.wdata[2]   = 0x7F7F7F7FU;
+            tx.waddr[3]   = 80;
+            tx.wdata[3]   = 0x80808080U;
             tx.waddr[6]   = 0;
             tx.wdata[6]   = 0x00DEAD06U;
-            tx.waddr[7]   = 80;
-            tx.wdata[7]   = 0x80808007U;
-            const std::array<uint8_t, 6> probe = {0, 1, 79, 80, 81, 127};
+            tx.waddr[7]   = 96;
+            tx.wdata[7]   = 0x96969607U;
+            const std::array<uint8_t, 6> probe = {0, 80, 95, 96, 97, 127};
             for (int i = 0; i < 6; ++i) {
                 tx.raddr[i]     = probe[i];
                 tx.raddr[i + 6] = probe[i];
             }
             tx_queue.push(tx);
         }
-        // Confirm OOR writes caused ZERO corruption/wrap-around anywhere in p1..p79
+        // Confirm OOR writes caused ZERO corruption/wrap-around anywhere in p1..p95
         push_full_bank_sweep("VERIFY_NO_OOR_CORRUPTION");
 
         // --------------------------------------------------------------------
         // Phase 4: Exhaustive 8W x 12R Same-Cycle Bypass & we=0 Suppression
         // --------------------------------------------------------------------
+        const std::array<uint8_t, kNumWritePorts> byp_targets = {1, 20, 40, 60, 79, 80, 90, 95};
         for (int w = 0; w < kNumWritePorts; ++w) {
-            const uint8_t target = static_cast<uint8_t>(20 + w);
+            const uint8_t target = byp_targets[w];
             // Step A: Write known OLD value
             {
                 PRF_INT_InTx tx{};
@@ -385,7 +391,7 @@ public:
         // --------------------------------------------------------------------
         for (int lo = 0; lo < kNumWritePorts; ++lo) {
             for (int hi = lo + 1; hi < kNumWritePorts; ++hi) {
-                const uint8_t target = static_cast<uint8_t>(30 + ((lo * 8 + hi) % 45));
+                const uint8_t target = static_cast<uint8_t>(30 + ((lo * 8 + hi) % 65));
 
                 // 5a. Both lo and hi enabled -> hi MUST win in bypass AND storage
                 {
@@ -427,26 +433,26 @@ public:
             }
         }
 
-        // 5c. All 8 write ports colliding on p79 -> port 7 wins
+        // 5c. All 8 write ports colliding on p95 (max valid) -> port 7 wins
         {
             PRF_INT_InTx tx{};
             tx.we   = kWeMask;
-            tx.desc = "WCOLL_ALL8_ON_P79";
+            tx.desc = "WCOLL_ALL8_ON_P95";
             for (int w = 0; w < kNumWritePorts; ++w) {
-                tx.waddr[w] = 79;
+                tx.waddr[w] = static_cast<uint8_t>(kEntries - 1);
                 tx.wdata[w] = 0x88000000U | static_cast<uint32_t>(w * 0x1111U);
             }
-            tx.raddr.fill(79);
+            tx.raddr.fill(static_cast<uint8_t>(kEntries - 1));
             tx_queue.push(tx);
 
             PRF_INT_InTx rd{};
             rd.we = 0;
-            rd.raddr.fill(79);
+            rd.raddr.fill(static_cast<uint8_t>(kEntries - 1));
             rd.desc = "WCOLL_ALL8_COMMIT_VERIFY";
             tx_queue.push(rd);
         }
 
-        // 5d. Multi-group collision + back-to-back overwrite chain on p30 across all 8 write ports
+        // 5d. Multi-group collision + back-to-back overwrite chain on p85 across all 8 write ports
         {
             PRF_INT_InTx tx{};
             tx.we   = kWeMask;
@@ -456,31 +462,31 @@ public:
             tx.waddr[2] = 20; tx.wdata[2] = 0xA2000000U;
             tx.waddr[4] = 20; tx.wdata[4] = 0xA4000000U;
             tx.waddr[6] = 20; tx.wdata[6] = 0xA6000000U;
-            // Group B: w1, w3, w5, w7 -> p50 (w7 wins)
-            tx.waddr[1] = 50; tx.wdata[1] = 0xB1000000U;
-            tx.waddr[3] = 50; tx.wdata[3] = 0xB3000000U;
-            tx.waddr[5] = 50; tx.wdata[5] = 0xB5000000U;
-            tx.waddr[7] = 50; tx.wdata[7] = 0xB7000000U;
+            // Group B: w1, w3, w5, w7 -> p85 (w7 wins)
+            tx.waddr[1] = 85; tx.wdata[1] = 0xB1000000U;
+            tx.waddr[3] = 85; tx.wdata[3] = 0xB3000000U;
+            tx.waddr[5] = 85; tx.wdata[5] = 0xB5000000U;
+            tx.waddr[7] = 85; tx.wdata[7] = 0xB7000000U;
             for (int i = 0; i < 6; ++i) {
-                tx.raddr[i]     = (i % 2 == 0) ? 20 : 50;
-                tx.raddr[i + 6] = (i % 2 == 0) ? 50 : 20;
+                tx.raddr[i]     = (i % 2 == 0) ? 20 : 85;
+                tx.raddr[i + 6] = (i % 2 == 0) ? 85 : 20;
             }
             tx_queue.push(tx);
 
-            // Back-to-back overwrite chain on p30 over 8 consecutive cycles (w0..w7)
+            // Back-to-back overwrite chain on p85 over 8 consecutive cycles (w0..w7)
             for (uint32_t step = 0; step < static_cast<uint32_t>(kNumWritePorts); ++step) {
                 PRF_INT_InTx b2b{};
                 int wp        = static_cast<int>(step % kNumWritePorts);
                 b2b.we        = static_cast<uint8_t>(1U << wp);
-                b2b.waddr[wp] = 30;
-                b2b.wdata[wp] = 0xC0000000U | (step << 16) | 0x30U;
-                b2b.raddr.fill(30);
+                b2b.waddr[wp] = 85;
+                b2b.wdata[wp] = 0xC0000000U | (step << 16) | 0x85U;
+                b2b.raddr.fill(85);
                 b2b.desc = "B2B_OVERWRITE_CHAIN";
                 tx_queue.push(b2b);
             }
             PRF_INT_InTx rd{};
             rd.we = 0;
-            rd.raddr.fill(30);
+            rd.raddr.fill(85);
             rd.desc = "B2B_CHAIN_COMMIT_VERIFY";
             tx_queue.push(rd);
         }
@@ -489,10 +495,10 @@ public:
         // Phase 6: Mid-Run 1-Cycle Synchronous Reset (with active writes on all 8 ports!)
         // --------------------------------------------------------------------
         {
-            std::array<uint8_t, kNumWritePorts>  wa = {1, 2, 20, 40, 50, 60, 78, 79};
+            std::array<uint8_t, kNumWritePorts>  wa = {1, 2, 20, 40, 60, 80, 94, 95};
             std::array<uint32_t, kNumWritePorts> wd = {
                 0xCAFE0001U, 0xCAFE0002U, 0xCAFE0020U, 0xCAFE0040U,
-                0xCAFE0050U, 0xCAFE0060U, 0xCAFE0078U, 0xCAFE0079U
+                0xCAFE0060U, 0xCAFE0080U, 0xCAFE0094U, 0xCAFE0095U
             };
             push_reset(1, kWeMask, wa, wd, "MID_RUN_1C_RST_WITH_WE");
             push_full_bank_sweep("POST_MID_RST_ZERO_SWEEP");
@@ -625,7 +631,7 @@ public:
             tx_queue.push(tx);
         }
 
-        // Final full bank_a vs bank_b consistency sweep across all p0..p79
+        // Final full bank_a vs bank_b consistency sweep across all p0..p95
         push_full_bank_sweep("FINAL_FULL_BANK_SWEEP");
     }
 
@@ -694,16 +700,16 @@ public:
         cov.define("reset/initial", 1);
         cov.define("reset/mid_run", 1);
         cov.define("reset/with_active_we", 1);
-        cov.define("storage/all_79_regs_written", 1);
-        cov.define("storage/all_80_regs_read_bank_a", 1);
-        cov.define("storage/all_80_regs_read_bank_b", 1);
+        cov.define("storage/all_95_regs_written", 1);
+        cov.define("storage/all_96_regs_read_bank_a", 1);
+        cov.define("storage/all_96_regs_read_bank_b", 1);
         cov.define("bank_sync/same_addr_both_banks", 1);
         cov.define("bypass/no_bypass_when_we0", 1);
         cov.define("wcoll/all_8_ports", 1);
         cov.define("wcoll/disabled_hi_vs_enabled_lo", 1);
         cov.define("doc_err/write_p0_ignored", 1);
         cov.define("doc_err/bypass_p0_blocked", 1);
-        cov.define("doc_err/read_oor_80", 1);
+        cov.define("doc_err/read_oor_96", 1);
         cov.define("doc_err/read_oor_127", 1);
         cov.define("doc_err/read_oor_bank_a", 1);
         cov.define("doc_err/read_oor_bank_b", 1);
@@ -779,7 +785,7 @@ public:
                 }
             } else if (ra >= kEntries) {
                 exp_rdata[r] = 0U;
-                if (ra == kEntries) cov.hit("doc_err/read_oor_80");
+                if (ra == kEntries) cov.hit("doc_err/read_oor_96");
                 if (ra == 127) cov.hit("doc_err/read_oor_127");
                 if (r < kBankBStart) cov.hit("doc_err/read_oor_bank_a");
                 else                 cov.hit("doc_err/read_oor_bank_b");
@@ -909,15 +915,15 @@ public:
         for (int i = 1; i < kEntries; ++i) {
             if (!seen_reg_write[i]) all_w = false;
         }
-        if (all_w) cov.hit("storage/all_79_regs_written");
+        if (all_w) cov.hit("storage/all_95_regs_written");
 
         bool all_ra = true, all_rb = true;
         for (int i = 0; i < kEntries; ++i) {
             if (!seen_reg_read_a[i]) all_ra = false;
             if (!seen_reg_read_b[i]) all_rb = false;
         }
-        if (all_ra) cov.hit("storage/all_80_regs_read_bank_a");
-        if (all_rb) cov.hit("storage/all_80_regs_read_bank_b");
+        if (all_ra) cov.hit("storage/all_96_regs_read_bank_a");
+        if (all_rb) cov.hit("storage/all_96_regs_read_bank_b");
     }
 };
 

@@ -3,10 +3,10 @@
   "unit_kind": "module",
   "category": "Commit",
   "source_file": "rtl/Commit/ROB.sv",
-  "file_sha256": "7e10966e501a8ecab0ae9ab87635fcf660cafef92cd7d076441aa15aed893a5c",
-  "module_sha256": "8ea22ad60fe2c76e5b0eff787c078f2f4d23d2f917da78802db8ac00a999be9c",
-  "last_updated": "2026-12-15 02:46 UTC",
-  "overview": "64-entry, 4-wide circular Reorder Buffer (Stages 5 DISP & 10 CM) providing out-of-order completion tracking across 9 specialized zero-stall per-cluster writeback ports (`5x INT ALU`, `1x RV32M`, `2x FP`, `1x LSU`), 1-cycle branch mispredict tail rollback, 4-wide in-order retirement with FP `fflags` accumulation, and single-commit-point serialization at ROB head for precise exceptions, async interrupts, memory-order replays, CSRs, system instructions, and uncacheable MMIO.",
+  "file_sha256": "1cf333ed312ef557fdf55b45d2be4769c28c4f2e557dd46794ea8663bc25322a",
+  "module_sha256": "df2bfd58dc6aa570c17fb582b721885793a629c36b6ad1f31c4f2de886f78a72",
+  "last_updated": "2026-12-23 17:43 UTC",
+  "overview": "2-way SMT statically partitioned Split Reorder Buffer (`2 x 32` entries = 64 total, 4-wide allocate / 4-wide round-robin per-hart commit, Stages 5 DISP & 10 CM). Encodes every 6-bit global ROB index as `{hart_id (bit 5), slot[4:0]}` so all 9 specialized zero-stall per-cluster writeback ports route directly to the owning hart bank without widening datapaths, enabling isolated 1-cycle per-hart branch mispredict tail rollback, independent per-hart precise trap/replay/serial flushes, and fair 1-hart-per-cycle 4-wide in-order retirement with FP `fflags` accumulation.",
   "hierarchy": {
     "instantiated_by": [
       {
@@ -21,29 +21,43 @@
       "name": "DEPTH",
       "kind": "parameter",
       "type": "int",
-      "default": "64",
-      "description": "Power-of-2 ROB capacity (64 entries -> 6-bit index)"
+      "default": "32",
+      "description": "Per-hart power-of-2 ROB capacity (32 entries per hart -> 5-bit slot, 64 total across 2 harts)"
+    },
+    {
+      "name": "NUM_HARTS",
+      "kind": "parameter",
+      "type": "int",
+      "default": "2",
+      "description": "Number of hardware threads (2-way SMT)"
     },
     {
       "name": "IDX_W",
       "kind": "localparam",
       "type": "int",
       "default": "$clog2(DEPTH)",
-      "description": "6 bits for DEPTH=64"
+      "description": "Per-hart slot index width (5 bits for DEPTH=32; combined with 1-bit hart ID for 6-bit global ROB index)"
     },
     {
-      "name": "DEPTH_U7",
+      "name": "DEPTH_U6",
       "kind": "localparam",
-      "type": "logic [6:0]",
-      "default": "DEPTH[6:0]",
-      "description": "7-bit unsigned representation of ROB capacity (`64`)."
+      "type": "logic [5:0]",
+      "default": "DEPTH[5:0]",
+      "description": "6-bit unsigned representation of per-hart ROB capacity `DEPTH` (`32`)."
     },
     {
       "name": "ALLOC_TH",
       "kind": "localparam",
-      "type": "logic [6:0]",
-      "default": "DEPTH_U7 - 7'd4",
-      "description": "Maximum registered occupancy (`60`) at which `alloc_ready` remains asserted."
+      "type": "logic [5:0]",
+      "default": "DEPTH_U6 - 6'd4",
+      "description": "Maximum registered per-hart occupancy (`28`) at which `alloc_ready[h]` remains asserted."
+    },
+    {
+      "name": "H_MAX",
+      "kind": "localparam",
+      "type": "int",
+      "default": "(NUM_HARTS > 1) ? 2 : 1",
+      "description": "Effective per-hart bank count (`2` when `NUM_HARTS > 1`, else `1`)."
     }
   ],
   "custom_types": [],
@@ -63,6 +77,13 @@
       "description": "Synchronous active-high reset"
     },
     {
+      "name": "alloc_hart",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Target hart ID for this cycle's allocation [0..1]"
+    },
+    {
       "name": "alloc_valid",
       "direction": "input",
       "type": "logic",
@@ -73,15 +94,15 @@
       "name": "alloc_ready",
       "direction": "output",
       "type": "logic",
-      "width": "1",
-      "description": "High when ROB has >= 4 free entries (registered-only)"
+      "width": "[1:0]",
+      "description": "Per-hart ready: bank `h` has >= 4 free entries (registered-only)"
     },
     {
       "name": "alloc_rob_idx",
       "direction": "output",
       "type": "logic",
       "width": "[23:0]",
-      "description": "4 x 6-bit assigned ROB indices for each lane"
+      "description": "4 x 6-bit assigned global ROB indices `{alloc_hart, slot[4:0]}`"
     },
     {
       "name": "alloc_pc",
@@ -297,50 +318,57 @@
       "name": "head_serial_done",
       "direction": "input",
       "type": "logic",
-      "width": "1",
+      "width": "[1:0]",
       "description": "High when serialized head op (CSR/MMIO/SYS) is ready to retire"
     },
     {
       "name": "head_serial_flush",
       "direction": "input",
       "type": "logic",
-      "width": "1",
+      "width": "[1:0]",
       "description": "High when retiring head op must flush younger ops (MRET/SFENCE/FENCE.I)"
     },
     {
       "name": "head_serial_exc_valid",
       "direction": "input",
       "type": "logic",
-      "width": "1",
+      "width": "[1:0]",
       "description": "High if serialized head op raised an exception (e.g., illegal CSR/ECALL)"
     },
     {
       "name": "head_serial_exc_cause",
       "direction": "input",
       "type": "logic",
-      "width": "[3:0]",
+      "width": "[7:0]",
       "description": "Exception cause from serialized head op"
     },
     {
       "name": "head_serial_exc_tval",
       "direction": "input",
       "type": "logic",
-      "width": "[31:0]",
+      "width": "[63:0]",
       "description": "Exception tval from serialized head op"
     },
     {
       "name": "irq_pending",
       "direction": "input",
       "type": "logic",
-      "width": "1",
+      "width": "[1:0]",
       "description": "Active-high architectural interrupt pending at ROB head"
     },
     {
       "name": "irq_cause",
       "direction": "input",
       "type": "logic",
-      "width": "[3:0]",
+      "width": "[7:0]",
       "description": "Interrupt cause code (3=MSIP, 7=MTIP, 9=SEIP, 11=MEIP, etc.)"
+    },
+    {
+      "name": "comm_hart",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Hart ID owning this cycle's commit / trap / replay / serial flush"
     },
     {
       "name": "comm_valid",
@@ -427,39 +455,39 @@
       "description": "Bitwise-OR accumulated FP fflags across retiring FP lanes"
     },
     {
-      "name": "rob_head_idx",
+      "name": "rob_head_idx_h",
       "direction": "output",
       "type": "logic",
-      "width": "[5:0]",
-      "description": "Current ROB head pointer [0..63]"
+      "width": "[11:0]",
+      "description": "2 x 6-bit current ROB head global indices {h, head_q[h]}"
     },
     {
-      "name": "rob_head_valid",
+      "name": "rob_head_valid_h",
       "direction": "output",
       "type": "logic",
-      "width": "1",
-      "description": "High when ROB head entry is valid"
+      "width": "[1:0]",
+      "description": "Per-hart ROB head valid"
     },
     {
-      "name": "rob_head_ready",
+      "name": "rob_head_ready_h",
       "direction": "output",
       "type": "logic",
-      "width": "1",
-      "description": "High when ROB head entry is completed"
+      "width": "[1:0]",
+      "description": "Per-hart ROB head completed"
     },
     {
-      "name": "rob_head_is_serial",
+      "name": "rob_head_is_serial_h",
       "direction": "output",
       "type": "logic",
-      "width": "1",
-      "description": "High when ROB head entry requires serialized execution"
+      "width": "[1:0]",
+      "description": "Per-hart ROB head requires serialized execution"
     },
     {
-      "name": "rob_head_pc",
+      "name": "rob_head_pc_h",
       "direction": "output",
       "type": "logic",
-      "width": "[31:0]",
-      "description": "PC of current ROB head entry"
+      "width": "[63:0]",
+      "description": "2 x 32-bit PC of current ROB head entry per hart"
     },
     {
       "name": "trap_flush_valid",
@@ -525,6 +553,13 @@
       "description": "High on EX branch mispredict (rolls back ROB tail & younger ops)"
     },
     {
+      "name": "br_flush_hart",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": "Hart ID of the mispredicted branch"
+    },
+    {
       "name": "br_flush_rob_idx",
       "direction": "output",
       "type": "logic",
@@ -546,46 +581,46 @@
       "description": "Checkpoint slot ID of the mispredicted branch"
     },
     {
-      "name": "rob_count",
+      "name": "rob_count_h",
       "direction": "output",
       "type": "logic",
-      "width": "[6:0]",
-      "description": "Current number of valid ROB entries [0..DEPTH]"
+      "width": "[11:0]",
+      "description": "2 x 6-bit valid ROB entry counts [0..DEPTH]"
     },
     {
-      "name": "rob_empty",
+      "name": "rob_empty_h",
       "direction": "output",
       "type": "logic",
-      "width": "1",
-      "description": "High when ROB is empty (rob_count == 0)"
+      "width": "[1:0]",
+      "description": "Per-hart empty flags"
     },
     {
-      "name": "rob_full",
+      "name": "rob_full_h",
       "direction": "output",
       "type": "logic",
-      "width": "1",
-      "description": "High when ROB is full (rob_count == DEPTH)"
+      "width": "[1:0]",
+      "description": "Per-hart full flags"
     }
   ],
   "state_machines": [],
   "datapath_and_logic": [
     {
-      "section": "4-Wide Masked Allocation & Registered Backpressure (DISP)",
-      "description": "Maintains circular pointers `head_q[5:0]`, `tail_q[5:0]`, and `count_q[6:0]` (`0..64`). Asserts `alloc_ready = (count_q <= DEPTH - 4)` purely from registered state. Compacts `alloc_valid[3:0]` via prefix popcount starting at `tail_q` and drives assigned indices on `alloc_rob_idx[k*6 +: 6]`. Allocation takes effect (`do_alloc`) when `alloc_valid != 0 && alloc_ready && !full_flush && !br_flush_valid`, writing all per-lane metadata, setting `mem_valid <= 1`, clearing `mem_fflags <= 0` and `mem_replay <= 0`, and initializing `mem_ready <= alloc_exc_valid[k]` (so frontend/decode faults immediately await trap delivery at ROB head)."
+      "section": "2 x 32-Entry Per-Hart Allocation & Registered Backpressure (DISP)",
+      "description": "Maintains independent per-hart circular pointers `head_q[h][4:0]`, `tail_q[h][4:0]`, and `count_q[h][5:0]` (`0..32`). Asserts `alloc_ready[h] = (count_q[h] <= DEPTH - 4)` purely from registered state. Compacts `alloc_valid[3:0]` for `alloc_hart` via prefix popcount starting at `tail_q[alloc_hart]` and outputs global 6-bit indices `{alloc_hart, slot[4:0]}` on `alloc_rob_idx`. Allocation fires only if bank `alloc_hart` is not taking a full flush (`full_flush_h[alloc_hart]`) or branch mispredict (`br_flush_valid && br_flush_hart == alloc_hart`), allowing the sibling hart to allocate uninterrupted."
     },
     {
       "section": "9 Specialized Per-Cluster Writeback Completion Ports (WB)",
-      "description": "Accepts concurrent completions from `5x INT ALU` (`wb_alu_valid[4:0]`), `1x RV32M` (`wb_muldiv_valid`), `2x FP` (`wb_fp_valid[1:0]`), and `1x LSU` (`wb_lsu_valid`). Each port updates `mem_ready[idx] <= 1` only when `mem_valid[idx] && !mem_ready[idx]` (guarding against stale or duplicate completions). ALU Port 3 (`wb_br_live = wb_alu_valid[3] && mem_valid[wb_br_idx] && !mem_ready[wb_br_idx]`) records misaligned target exception (`cause = 0`, `tval = wb_br_exc_tval`) when `wb_br_exc_valid == 1`, or triggers 1-cycle branch tail rollback (`br_flush_valid = !full_flush && wb_br_live && wb_br_mispred && !wb_br_exc_valid`). FP ports record `mem_fflags[idx] <= wb_fp_fflags[p*5 +: 5]`. LSU port records `mem_exc_valid/cause/tval` (when `wb_lsu_exc_valid == 1`) and `mem_replay[idx] <= wb_lsu_replay`."
+      "description": "Decodes `{hart = rob_idx[5], slot = rob_idx[4:0]}` on all 9 writeback ports (`5x INT ALU`, `1x RV32M`, `2x FP`, `1x LSU`) so completions from both harts retire concurrently into their respective banks with zero structural stalls. Each port sets `mem_ready[h][slot] <= 1` only when `mem_valid[h][slot] && !mem_ready[h][slot]`. ALU Port 3 (`wb_br_live`) records misaligned target exception (`cause = 0`) or triggers isolated per-hart 1-cycle branch tail rollback (`br_flush_valid`, `br_flush_hart = wb_br_idx[5]`). FP ports record `mem_fflags` and LSU records `mem_exc_*` and `mem_replay`."
     },
     {
-      "section": "4-Wide In-Order Commit, Head Serialization & Trap/Replay Priority (CM)",
-      "description": "Inspects `head_q` (`cm_idx[0]`) with strict priority when `mem_valid[head_q]`: (1) Async IRQ (`irq_pending == 1`): asserts `trap_flush_valid = 1`, `trap_is_irq = 1`, `trap_pc = mem_pc[head_q]`, `trap_cause = irq_cause`, `trap_tval = 0`, commits 0 lanes; (2) Sync Exception (`head_sync_exc = (mem_ready[head_q] && mem_exc_valid[head_q]) || (mem_is_serial[head_q] && head_serial_done && head_serial_exc_valid)`): asserts `trap_flush_valid = 1`, `trap_is_irq = 0`, `trap_pc = mem_pc[head_q]`, selecting stored `mem_exc_*` if `mem_exc_valid[head_q]` else `head_serial_exc_*`, commits 0 lanes; (3) Memory-Order Replay (`mem_ready[head_q] && mem_replay[head_q]`): asserts `replay_flush_valid = 1`, `replay_pc = mem_pc[head_q]`, commits 0 lanes; (4) Commit: Lane 0 retires when `mem_is_serial[head_q] ? head_serial_done : mem_ready[head_q]`. If Lane 0 is serialized (`mem_is_serial[head_q]`), Lanes 1..3 are blocked and `serial_flush_valid = comm_valid[0] && head_serial_flush`. Otherwise, Lanes 1..3 retire contiguously while `comm_valid[k-1] && mem_valid[idx] && mem_ready[idx] && !mem_is_serial[idx] && !mem_exc_valid[idx] && !mem_replay[idx]`. `comm_fflags` is the bitwise OR of `mem_fflags` across all retiring lanes with `mem_rd_is_fp == 1`."
+      "section": "Round-Robin 1-Hart-Per-Cycle 4-Wide Commit & Head Serialization (CM)",
+      "description": "Evaluates commit/trap/replay eligibility independently at `head_q[0]` and `head_q[1]` with strict per-hart priority (`Async IRQ > Sync Exception > Memory-Order Replay > Normal/Serialized Commit`) and exposes live per-hart head inspection (`rob_head_*_h`). A fair round-robin pointer (`comm_rr_q`) arbitrates one active hart per cycle (`comm_hart`) onto the shared 4-wide commit, trap, replay, and serial-flush output ports (matching 4-wide RenameUnit and RVFI). Serialized instructions (`alloc_is_serial`) retire strictly alone in Lane 0 upon `head_serial_done[comm_hart]`; normal instructions retire up to 4/cycle contiguously and OR-accumulate retiring FP `fflags`."
     },
     {
-      "section": "Flush & 1-Cycle Branch Mispredict Tail Rollback",
-      "description": "On `reset` or `full_flush` (`trap_flush_valid || replay_flush_valid || serial_flush_valid`), clears `head_q`, `tail_q`, `count_q`, and all `mem_valid`/`mem_ready` bits to 0 (note: on `serial_flush_valid`, Lane 0's `comm_valid[0]` still fires on that cycle before the ROB clears). On `br_flush_valid` (lower priority than `full_flush`), older retiring lanes commit normally (`head_next = head_q + comm_count`), `wb_br_idx` and older completing entries retain their `mem_ready <= 1` updates, every slot `i` strictly younger than `wb_br_idx` (`(i - head_q) mod 64 > (wb_br_idx - head_q) mod 64`) clears `mem_valid <= 0` and `mem_ready <= 0`, `tail_q <= wb_br_idx + 1`, and `count_q <= {1'b0, (wb_br_idx - head_next) mod 64} + 7'd1` (exact across all 1..64 occupancies)."
+      "section": "Per-Hart Isolated Flush & 1-Cycle Branch Mispredict Tail Rollback",
+      "description": "On `reset`, both banks clear. On a full flush (`trap_flush_valid || replay_flush_valid || serial_flush_valid`) for `comm_hart`, only bank `comm_hart` resets its `head_q`, `tail_q`, `count_q`, and `mem_valid`/`mem_ready` bits (after Lane 0 commits on `serial_flush_valid`), leaving the sibling bank completely untouched. On `br_flush_valid` for `br_flush_hart` (suppressed if that same hart is taking a full flush), bank `br_flush_hart` keeps entries up to `wb_br_slot`, clears all strictly younger slots via 5-bit circular age comparison, rolls back `tail_q[h] <= wb_br_slot + 1`, and recomputes `count_q[h]` exactly without affecting the other hart."
     }
   ],
-  "documented_sha256": "8ea22ad60fe2c76e5b0eff787c078f2f4d23d2f917da78802db8ac00a999be9c",
-  "detailed_operation": "ROB tracks up to 64 in-flight instructions in a circular FIFO (`head_q`, `tail_q`, `count_q`) with 4-wide allocation, 9 parallel per-cluster completion ports, and 4-wide in-order retirement. During allocation, `alloc_ready` is asserted purely from registered occupancy (`count_q <= 60`), compacting up to 4 incoming instructions starting at `tail_q` and immediately marking pre-flagged frontend exceptions (`alloc_exc_valid`) ready. During execution writeback, 5 INT ALU ports, 1 RV32M port, 2 FP ports (with `fflags`), and 1 LSU port (with memory faults and replay flag) mark valid, uncompleted ROB entries ready without structural arbitration stalls. At commit, ROB head enforces exact priority: async `irq_pending` > synchronous exception (stored or serialized head exception) > memory-order `replay` > normal/serialized retirement. Serialized instructions (`alloc_is_serial`) retire strictly alone in Lane 0 upon `head_serial_done` (optionally triggering `serial_flush_valid` via `head_serial_flush`); normal instructions retire up to 4/cycle contiguously, stopping before any unready, serialized, faulting, or replaying entry, and OR-accumulating retiring FP `fflags`. Any `full_flush` clears the entire ROB on the next clock edge, whereas a non-faulting EX branch mispredict on ALU Port 3 (`br_flush_valid`) keeps entries up to `wb_br_idx`, clears all strictly younger entries via 6-bit circular age comparison, rolls back `tail_q <= wb_br_idx + 1`, and recomputes `count_q` exactly."
+  "documented_sha256": "df2bfd58dc6aa570c17fb582b721885793a629c36b6ad1f31c4f2de886f78a72",
+  "detailed_operation": "ROB implements two statically partitioned 32-entry circular banks (`NUM_HARTS=2`, `DEPTH=32` -> 64 total entries) addressed via 6-bit global indices `{hart_id, slot[4:0]}`. During allocation, `alloc_ready[h]` asserts purely from registered occupancy (`count_q[h] <= 28`), compacting up to 4 incoming ops for `alloc_hart` starting at `tail_q[alloc_hart]`. During writeback, all 9 per-cluster completion ports decode `rob_idx[5]` to route completions directly into Hart 0 or Hart 1 in parallel without widening execution-cluster buses.\n\nAt commit, each bank independently evaluates head priority (`irq_pending[h]` > synchronous exception > memory-order `replay` > normal/serialized commit) and exports live per-hart head inspection (`rob_head_*_h`) for serialized CSR/SYS/MMIO execution. A fair round-robin arbiter selects one active hart per cycle (`comm_hart`) to retire up to 4 instructions contiguously or fire `trap_flush_valid`, `replay_flush_valid`, or `serial_flush_valid` strictly for `comm_hart`. Likewise, EX branch mispredicts (`br_flush_valid`, `br_flush_hart`) roll back only the mispredicting hart's tail and younger entries in 1 cycle while leaving the sibling hart completely undisturbed."
 }
