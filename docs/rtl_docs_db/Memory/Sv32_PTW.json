@@ -10,7 +10,7 @@
   "hierarchy": {
     "instantiated_by": [
       {
-        "parent_module": "RISCV_Core",
+        "parent_module": "Core_Ctrl_MMU",
         "instance_name": "u_ptw"
       }
     ],

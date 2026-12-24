@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/CSR_File.sv",
-  "file_sha256": "2a2bca8a7f1b7821fd07ace1a60966eaec2fbf2ff6ca6cc295ff1393a9d79dbe",
-  "module_sha256": "585e58fe292e7d7977c38f0b01276aa4e90d0ef6f323e8f5d110f52c6e072b4a",
-  "last_updated": "2026-12-23 17:43 UTC",
+  "file_sha256": "7ceb095b2966c4e48f9cd28a7afbd2f9db27c3817aa8cbc40b3d67ec462751a8",
+  "module_sha256": "c769b16ac1767df019d089d6222900581acf420c0b330ee4692d20a99dbac33a",
+  "last_updated": "2026-12-24 00:38 UTC",
   "overview": "Manages the processor's privilege levels (Machine, Supervisor, and User modes), system configuration, interrupt routing, exception handling, and performance counters according to the RISC-V Privileged Specification v1.12. It also stores the floating-point rounding mode and accrued exception flags, virtual memory page-table root (Sv32 satp), and 64-bit cycle/instruction/cache-miss counters.",
   "hierarchy": {
     "instantiated_by": [],
@@ -448,6 +448,13 @@
       "type": "logic",
       "width": "1",
       "description": "Synchronous active-high reset; sets M-mode, mstatus.FS=Dirty, and clears other CSRs."
+    },
+    {
+      "name": "d0",
+      "direction": "input",
+      "type": "logic core_id",
+      "width": "[1:0]",
+      "description": "Multi-core tile ID (upper bits of mhartid)"
     },
     {
       "name": "csr_addr",

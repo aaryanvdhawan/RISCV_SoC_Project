@@ -1,0 +1,111 @@
+{
+  "module_name": "PRF_FP_Bank",
+  "unit_kind": "module",
+  "category": "Execute",
+  "source_file": "rtl/Execute/PRF_FP_Bank.sv",
+  "file_sha256": "1c81663b17c5237a58fab1d598d2e2a924b71a7f070a47fa3394c271f8d4d798",
+  "module_sha256": "9c6d01d4714b3bcd255aaf50f0c31337dbd6a60c3f79d5e24f6ef48e1d229c7a",
+  "last_updated": "2026-12-24 00:38 UTC",
+  "overview": "",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "PRF_FP",
+        "instance_name": "u_bank"
+      }
+    ],
+    "submodules": []
+  },
+  "parameters": [
+    {
+      "name": "BANK_ENTRIES",
+      "kind": "parameter",
+      "type": "int",
+      "default": "32",
+      "description": "32 x 64-bit entries per bank"
+    },
+    {
+      "name": "NUM_READ_PORTS",
+      "kind": "parameter",
+      "type": "int",
+      "default": "6",
+      "description": "6 combinational read ports"
+    },
+    {
+      "name": "NUM_WRITE_PORTS",
+      "kind": "parameter",
+      "type": "int",
+      "default": "3",
+      "description": "3 synchronous write ports"
+    },
+    {
+      "name": "BANK_ADDR_W",
+      "kind": "localparam",
+      "type": "int",
+      "default": "5",
+      "description": ""
+    },
+    {
+      "name": "BANK_B",
+      "kind": "localparam",
+      "type": "int",
+      "default": "NUM_READ_PORTS / 2",
+      "description": ""
+    }
+  ],
+  "custom_types": [],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "System clock"
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": "Synchronous active-high reset"
+    },
+    {
+      "name": "raddr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[NUM_READ_PORTS*5-1:0]",
+      "description": "6 x 5-bit bank-local read addresses"
+    },
+    {
+      "name": "rdata",
+      "direction": "output",
+      "type": "logic",
+      "width": "[NUM_READ_PORTS*64-1:0]",
+      "description": "6 x 64-bit read data (with same-cycle WB bypass)"
+    },
+    {
+      "name": "we",
+      "direction": "input",
+      "type": "logic",
+      "width": "[NUM_WRITE_PORTS-1:0]",
+      "description": "3 x 1-bit bank-qualified write enables"
+    },
+    {
+      "name": "waddr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[NUM_WRITE_PORTS*5-1:0]",
+      "description": "3 x 5-bit bank-local write addresses"
+    },
+    {
+      "name": "wdata",
+      "direction": "input",
+      "type": "logic",
+      "width": "[NUM_WRITE_PORTS*64-1:0]",
+      "description": "3 x 64-bit write data"
+    }
+  ],
+  "state_machines": [],
+  "datapath_and_logic": [],
+  "documented_sha256": ""
+}

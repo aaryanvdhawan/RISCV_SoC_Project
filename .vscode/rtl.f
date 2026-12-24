@@ -17,7 +17,9 @@
 ../rtl/Execute/FMA_Core.sv
 ../rtl/Execute/FPU.sv
 ../rtl/Execute/FP_ExecCluster.sv
+../rtl/Execute/PRF_FP_Bank.sv
 ../rtl/Execute/PRF_FP.sv
+../rtl/Execute/PRF_INT_Bank.sv
 ../rtl/Execute/PRF_INT.sv
 ../rtl/Execute/SRT_Radix4_Divider.sv
 ../rtl/Execute/RV32M.sv

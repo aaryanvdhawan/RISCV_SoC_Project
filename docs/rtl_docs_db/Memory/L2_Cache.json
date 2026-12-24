@@ -10,7 +10,7 @@
   "hierarchy": {
     "instantiated_by": [
       {
-        "parent_module": "RISCV_SoC_Top",
+        "parent_module": "RISCV_Core_Tile",
         "instance_name": "u_l2_cache"
       }
     ],

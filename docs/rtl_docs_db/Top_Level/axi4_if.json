@@ -15,51 +15,39 @@
       },
       {
         "parent_module": "RISCV_Core",
-        "instance_name": "ptw_axi"
-      },
-      {
-        "parent_module": "RISCV_Core",
         "instance_name": "l1d_axi"
-      },
-      {
-        "parent_module": "RISCV_Core",
-        "instance_name": "bootrom_axi"
-      },
-      {
-        "parent_module": "RISCV_SoC_Top",
-        "instance_name": "ext_mainmem_bus"
-      },
-      {
-        "parent_module": "RISCV_SoC_Top",
-        "instance_name": "ext_clint_bus"
-      },
-      {
-        "parent_module": "RISCV_SoC_Top",
-        "instance_name": "ext_plic_bus"
-      },
-      {
-        "parent_module": "RISCV_SoC_Top",
-        "instance_name": "ext_uart_bus"
-      },
-      {
-        "parent_module": "RISCV_SoC_Top",
-        "instance_name": "ext_gpio_bus"
-      },
-      {
-        "parent_module": "RISCV_SoC_Top",
-        "instance_name": "ext_timer_bus"
-      },
-      {
-        "parent_module": "RISCV_SoC_Top",
-        "instance_name": "ext_spi_bus"
-      },
-      {
-        "parent_module": "RISCV_SoC_Top",
-        "instance_name": "core_mainmem_bus"
       },
       {
         "parent_module": "Dummy_AXI_RAM_Top",
         "instance_name": "s_axi_bus"
+      },
+      {
+        "parent_module": "SoC_Peripherals",
+        "instance_name": "bootrom_bus"
+      },
+      {
+        "parent_module": "SoC_Peripherals",
+        "instance_name": "clint_bus"
+      },
+      {
+        "parent_module": "SoC_Peripherals",
+        "instance_name": "plic_bus"
+      },
+      {
+        "parent_module": "SoC_Peripherals",
+        "instance_name": "uart_bus"
+      },
+      {
+        "parent_module": "SoC_Peripherals",
+        "instance_name": "gpio_bus"
+      },
+      {
+        "parent_module": "SoC_Peripherals",
+        "instance_name": "timer_bus"
+      },
+      {
+        "parent_module": "SoC_Peripherals",
+        "instance_name": "spi_bus"
       }
     ],
     "submodules": []

@@ -3,9 +3,9 @@
   "unit_kind": "module",
   "category": "Execute",
   "source_file": "rtl/Execute/PRF_INT.sv",
-  "file_sha256": "23fa5365376b64f6dd5d012312adb65b8f230ae9c75fa196ed350a404b40a93d",
-  "module_sha256": "ac7c14cf2a0fcac9cf5d0df06033effb2e3fcf1f85746740886fd405bf6b830f",
-  "last_updated": "2026-12-23 03:07 UTC",
+  "file_sha256": "0483efaf381b63b6a509b6d7180c8ac18fe7d910e83e8cafc945388a9b863096",
+  "module_sha256": "4fd99c6766c3465249b612856f9cc763038303c15edc25509767b094a792d534",
+  "last_updated": "2026-12-24 00:38 UTC",
   "overview": "96-entry, 32-bit Integer Physical Register File (`12R / 8W` default) for Stage 7 (RR) and Stage 9 (WB) of the 4-wide, 10-stage, 2-way SMT OoO core. Replicates storage across two identical `p1..p95` banks (`bank_a` serving lower read ports `0..5`, `bank_b` serving upper read ports `6..11`) to halve read-mux fanout for 100 MHz Sky130 timing, hardwires `p0` to `32'b0`, ignores out-of-range writes (`>= 96`), and provides same-cycle write-to-read bypass forwarding across all 8 write ports.",
   "hierarchy": {
     "instantiated_by": [
@@ -14,7 +14,13 @@
         "instance_name": "u_prf_int"
       }
     ],
-    "submodules": []
+    "submodules": [
+      {
+        "module_type": "PRF_INT_Bank",
+        "instance_name": "u_bank",
+        "description": ""
+      }
+    ]
   },
   "parameters": [
     {
@@ -46,11 +52,25 @@
       "description": "7-bit physical register tag width"
     },
     {
-      "name": "BANK_B",
+      "name": "NUM_BANKS",
       "kind": "localparam",
       "type": "int",
-      "default": "NUM_READ_PORTS / 2",
-      "description": "Split read ports evenly across replicated banks (6 + 6)"
+      "default": "3",
+      "description": ""
+    },
+    {
+      "name": "BANK_ENTRIES",
+      "kind": "localparam",
+      "type": "int",
+      "default": "32",
+      "description": ""
+    },
+    {
+      "name": "BANK_ADDR_W",
+      "kind": "localparam",
+      "type": "int",
+      "default": "5",
+      "description": ""
     }
   ],
   "custom_types": [],

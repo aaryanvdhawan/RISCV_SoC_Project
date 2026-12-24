@@ -4,11 +4,11 @@
 # Connects:
 #   - Outer met4/met5 tile power ring (4.0 um wide, clean 4-edge abutment)
 #   - Top-level stdcell grid (met1 followpins + met4 V + met5 H straps)
-#   - Tier-1A met4_only macros (ROB, PRF_INT, PRF_FP, INT_ExecCluster, Core_Ctrl_MMU):
+#   - Tier-1A met4_only macros (ROB, INT_ExecCluster, Core_Ctrl_MMU):
 #       overhead met5 straps stitch directly via via4 across the macro interior
 #   - Tier-1B ring_met5 macros (L2_Cache, L1D_Cache_64, L1I_Cache, BranchPredictor,
-#       FP_ExecCluster): top-level met5 straps stop at interior met5 OBS and tap
-#       onto the macro's 3.1 um perimeter met4/met5 power ring via via4.
+#       FP_ExecCluster, PRF_INT, PRF_FP): top-level met5 straps stop at interior
+#       met5 OBS and tap onto the macro's 3.1 um perimeter met4/met5 power ring via via4.
 # ============================================================================
 
 # 1. Global Power / Ground Connections
@@ -72,7 +72,7 @@ define_pdn_grid \
     -macro \
     -name macro_met4 \
     -voltage_domains CORE \
-    -cells {ROB PRF_INT PRF_FP INT_ExecCluster Core_Ctrl_MMU} \
+    -cells {ROB INT_ExecCluster Core_Ctrl_MMU} \
     -halo {5.0 5.0}
 
 add_pdn_connect -grid macro_met4 -layers {met4 met5}
@@ -82,7 +82,7 @@ define_pdn_grid \
     -macro \
     -name macro_ring_met5 \
     -voltage_domains CORE \
-    -cells {L2_Cache L1D_Cache_64 L1I_Cache BranchPredictor FP_ExecCluster} \
+    -cells {L2_Cache L1D_Cache_64 L1I_Cache BranchPredictor FP_ExecCluster PRF_INT PRF_FP} \
     -halo {5.0 5.0}
 
 add_pdn_connect -grid macro_ring_met5 -layers {met4 met5}

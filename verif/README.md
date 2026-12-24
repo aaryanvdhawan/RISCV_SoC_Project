@@ -148,16 +148,16 @@ python3 .agents/skills/verilator-dv/scripts/dv_manager.py regress --all --num-se
 Every `dv_manager.py run` and `regress` merges per-seed event counters into **`verif/coverage_db.json`** and automatically refreshes the tables below. Both **Latest Run** (for immediate coverage-hole detection) and **Lifetime Cumulative** counts (persistent across the project) are tracked.
 
 <!-- COVERAGE:START -->
-*Last Updated:* `2026-12-23 03:48:25 UTC` *(auto-updated by `dv_manager.py` from `verif/coverage_db.json`)*
+*Last Updated:* `2026-12-24 00:38:36 UTC` *(auto-updated by `dv_manager.py` from `verif/coverage_db.json`)*
 
 ### Project-Wide Lifetime Totals
 
 | Metric | Cumulative Lifetime Count |
 | :--- | ---: |
-| **Total Regression Runs** | `220` |
-| **Total Seeds Executed** | `1,974` |
-| **Total Sequences Verified** | `1,191,115` |
-| **Total Simulation Cycles** | `9,796,122` |
+| **Total Regression Runs** | `222` |
+| **Total Seeds Executed** | `1,976` |
+| **Total Sequences Verified** | `1,192,799` |
+| **Total Simulation Cycles** | `9,797,847` |
 
 ### Active C++ Unit DV Coverage & Event Counters (13 Units)
 
@@ -169,8 +169,8 @@ Every `dv_manager.py run` and `regress` merges per-seed event counters into **`v
 | `Execute` | **`FPU`** | `10/10` | `12/12` (100%) | `2,767` | `90` | `27,792` | `241,103` | ✅ `0` |
 | `Execute` | **`FP_ExecCluster`** | `10/10` | `129/129` (100%) | `7,466` | `114` | `82,777` | `184,017` | ✅ `0` |
 | `Execute` | **`INT_ExecCluster`** | `10/10` | `75/75` (100%) | `7,335` | `100` | `72,109` | `120,650` | ✅ `0` |
-| `Execute` | **`PRF_FP`** | `10/10` | `57/57` (100%) | `11,564` | `80` | `69,737` | `71,542` | ✅ `0` |
-| `Execute` | **`PRF_INT`** | `10/10` | `154/154` (100%) | `7,393` | `110` | `79,944` | `82,760` | ✅ `0` |
+| `Execute` | **`PRF_FP`** | `1/1` | `57/57` (100%) | `976` | `81` | `70,713` | `72,537` | ✅ `0` |
+| `Execute` | **`PRF_INT`** | `1/1` | `154/154` (100%) | `708` | `111` | `80,652` | `83,490` | ✅ `0` |
 | `Execute` | **`RV32M`** | `10/10` | `11/11` (100%) | `5,939` | `91` | `53,431` | `360,167` | ✅ `0` |
 | `Fetch` | **`L1I_Cache`** | `10/10` | `19/19` (100%) | `3,310` | `224` | `68,967` | `481,465` | ✅ `0` |
 | `Memory` | **`L1D_Cache_64`** | `10/10` | `53/53` (100%) | `8,498` | `311` | `167,904` | `1,275,137` | ✅ `0` |

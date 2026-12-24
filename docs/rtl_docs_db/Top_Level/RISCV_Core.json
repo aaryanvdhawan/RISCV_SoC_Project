@@ -3,14 +3,14 @@
   "unit_kind": "module",
   "category": "Top_Level",
   "source_file": "rtl/Top_Level/RISCV_Core.sv",
-  "file_sha256": "2aa004bf49532d2db6e26818c8752667d1e4883f991ef3d27a1a32c0d26d69c6",
-  "module_sha256": "06d800202a604dfa0d85273e16dc0bdd4ae0931f70c1bc955714f9e1da82b163",
-  "last_updated": "2026-12-23 17:43 UTC",
+  "file_sha256": "6c6f7c95f1dcb157ccba1c480b38783241e77aa59d96956ee4afdde4a1e28d4e",
+  "module_sha256": "3016912d022d4e537dc1b59662920a161836e88a64169b1b9c9623b64b9c744b",
+  "last_updated": "2026-12-24 00:38 UTC",
   "overview": "4-wide, 10-stage, 2-way SMT Out-of-Order (OoO) superscalar RISC-V processor core (IF1/IF2, ID, RN, DISP, ISS, RR, EX, WB, CM) implementing RV32IMFD with per-hart M/S/U privilege modes and Sv32 virtual memory. Integrates dual-hart PCs + ICOUNT `SMT_FetchArbiter`, 2-hart `BranchPredictor` (SRAM-backed BTB/Gshare/RAS), 4 KB 128-bit VIPT `L1I_Cache`, 2x 8-entry per-hart `FetchBuffer`s, 2-hart `RenameUnit` (dual RAT/4-ckpt + unified 96-bit INT/FP free bitmaps), split 2x 32-entry `ROB`, hart-tagged distributed `IssueQueue`s (INT 20e/4I, FP 16e/2I, MEM 12e/1I) with 9-port CDB wakeup, `PRF_INT` (96x32, 12R/8W) + `PRF_FP` (96x64, 6R/3W), `INT_ExecCluster` (4x ALU + 2x RV32M), `FP_ExecCluster` (3x ACU + 2x FMA + 2x DIV_SQRT), split 2x6e `LSQ`, 4-MSHR `L1D_Cache_64` with stride-gated prefetcher, hart-tagged Sv32 I/D-TLBs + 4-requestor `Sv32_PTW`, dual `CSR_File` instances (`mhartid` 0 & 1, true WFI sleep/wake), `BootROM_AXI`, and 3-master `AXI_Interconnect`.",
   "hierarchy": {
     "instantiated_by": [
       {
-        "parent_module": "RISCV_SoC_Top",
+        "parent_module": "RISCV_Core_Tile",
         "instance_name": "u_riscv_core"
       }
     ],
@@ -22,28 +22,8 @@
       },
       {
         "module_type": "axi4_if",
-        "instance_name": "ptw_axi",
-        "description": "Internal 32-bit read-only AXI4 bus connecting Sv32_PTW to AXI_Interconnect.m_ptw."
-      },
-      {
-        "module_type": "axi4_if",
         "instance_name": "l1d_axi",
         "description": "64-bit AXI4 interface connecting the L1 Data Cache master to the AXI Interconnect."
-      },
-      {
-        "module_type": "axi4_if",
-        "instance_name": "bootrom_axi",
-        "description": "32-bit AXI4 slave interface connecting the AXI Interconnect to the on-chip Boot ROM."
-      },
-      {
-        "module_type": "AXI_Interconnect",
-        "instance_name": "bus_matrix_inst",
-        "description": "3-master (L1D 64b > PTW 32b > L1I 32b) to 8-slave (BootROM, CLINT, PLIC, UART, GPIO, Timer, SPI, Main Memory/L2) AXI4 interconnect and arbiter."
-      },
-      {
-        "module_type": "BootROM_AXI",
-        "instance_name": "boot_rom",
-        "description": "On-chip read-only AXI4 memory holding initial boot and self-test instructions at `0x0000_0000`."
       },
       {
         "module_type": "SMT_FetchArbiter",
@@ -54,11 +34,6 @@
         "module_type": "BranchPredictor",
         "instance_name": "u_branch_predictor",
         "description": "2-hart 4-wide fetch-block branch predictor (shared 128-entry 2-way SRAM-backed BTB + hart-XORed 1024-entry Gshare PHT, per-hart GHR, 8-entry RAS, and 4-slot checkpoints)."
-      },
-      {
-        "module_type": "TLB",
-        "instance_name": "u_itlb",
-        "description": "16-entry fully-associative hart-tagged Sv32 Instruction TLB (IS_ITLB=1) translating active-hart pc_IF in parallel with VIPT L1I_Cache indexing."
       },
       {
         "module_type": "L1I_Cache",
@@ -131,24 +106,14 @@
         "description": "2-way SMT split Load-Store Queue (2x 6e LQ + 2x 6e SQ) providing shared OoO AGU/hart-tagged D-TLB lookup, pipelined same-hart store-to-load forwarding, cross-hart RVWMO coherence stalls, and per-hart ROB-gated store/MMIO retirement."
       },
       {
-        "module_type": "TLB",
-        "instance_name": "u_dtlb",
-        "description": "16-entry fully-associative hart-tagged Sv32 Data TLB (IS_ITLB=0) translating LSQ AGU effective virtual addresses."
-      },
-      {
-        "module_type": "Sv32_PTW",
-        "instance_name": "u_ptw",
-        "description": "Shared 2-level Sv32 hardware page table walker arbitrating 4 requestors (H0/H1 D-TLB > H0/H1 I-TLB) using per-hart `satp` and connected to AXI_Interconnect Master 2."
-      },
-      {
-        "module_type": "L1D_Cache_64",
-        "instance_name": "l1_dcache_inst",
-        "description": "4 KB 4-way write-back VIPT L1 Data Cache (`REQ_TAG_W=4` for 2-hart global LQ tags) with 4-entry non-blocking MSHRs, 2-bit AXI4 ARID/RID tagging, stride-gated `+2` prefetcher, and decoupled Victim Buffer."
-      },
-      {
         "module_type": "ROB",
         "instance_name": "u_rob",
         "description": "Split 2x 32-entry (64 total), 4-wide allocate / fair round-robin 4-wide commit Reorder Buffer with 8 active execution WB completion ports, isolated 1-cycle per-hart branch rollback, and per-hart precise trap/serial handling."
+      },
+      {
+        "module_type": "Core_Ctrl_MMU",
+        "instance_name": "u_core_ctrl_mmu",
+        "description": ""
       }
     ]
   },
@@ -267,6 +232,13 @@
       "description": "Active-high core enable gating instruction fetch PC updates."
     },
     {
+      "name": "core_id",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
+    },
+    {
       "name": "msip_irq",
       "direction": "input",
       "type": "logic",
@@ -302,53 +274,312 @@
       "description": "Live 64-bit mtime value from CLINT for time/timeh CSRs."
     },
     {
-      "name": "ext_clint_bus",
-      "direction": "interface",
-      "type": "axi4_if.master",
-      "width": "bus",
-      "description": "32-bit AXI4 master bus to CLINT (0x0200_0000 - 0x0200_FFFF)."
+      "name": "m_mem_axi_arid",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
     },
     {
-      "name": "ext_plic_bus",
-      "direction": "interface",
-      "type": "axi4_if.master",
-      "width": "bus",
-      "description": "32-bit AXI4 master bus to PLIC (0x0C00_0000 - 0x0CFF_FFFF)."
+      "name": "m_mem_axi_araddr",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
     },
     {
-      "name": "ext_uart_bus",
-      "direction": "interface",
-      "type": "axi4_if.master",
-      "width": "bus",
-      "description": "32-bit AXI4 master bus to UART (0x1000_0000 - 0x1000_FFFF)."
+      "name": "m_mem_axi_arlen",
+      "direction": "output",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": ""
     },
     {
-      "name": "ext_gpio_bus",
-      "direction": "interface",
-      "type": "axi4_if.master",
-      "width": "bus",
-      "description": "32-bit AXI4 master bus to GPIO (0x1001_0000 - 0x1001_FFFF)."
+      "name": "m_mem_axi_arvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
     },
     {
-      "name": "ext_timer_bus",
-      "direction": "interface",
-      "type": "axi4_if.master",
-      "width": "bus",
-      "description": "32-bit AXI4 master bus to Timer/PWM (0x1002_0000 - 0x1002_FFFF)."
+      "name": "m_mem_axi_arready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
     },
     {
-      "name": "ext_spi_bus",
-      "direction": "interface",
-      "type": "axi4_if.master",
-      "width": "bus",
-      "description": "32-bit AXI4 master bus to SPI Master (0x1003_0000 - 0x1003_FFFF)."
+      "name": "m_mem_axi_rid",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
     },
     {
-      "name": "ext_mainmem_bus",
-      "direction": "interface",
-      "type": "axi4_if.master",
-      "width": "bus",
-      "description": "32-bit AXI4 master bus to external Main Memory (0x8000_0000+)."
+      "name": "m_mem_axi_rdata",
+      "direction": "input",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_rlast",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_rvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_rready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_rresp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_awaddr",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_awlen",
+      "direction": "output",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_awvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_awready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_wdata",
+      "direction": "output",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_wlast",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_wvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_wready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_wstrb",
+      "direction": "output",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_bresp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_bvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mem_axi_bready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_araddr",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_arlen",
+      "direction": "output",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_arvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_arready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_rdata",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_rlast",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_rvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_rready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_rresp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_awaddr",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_awlen",
+      "direction": "output",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_awvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_awready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_wdata",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_wlast",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_wvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_wready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_wstrb",
+      "direction": "output",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_bresp",
+      "direction": "input",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_bvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "m_mmio_axi_bready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
     }
   ],
   "state_machines": [],

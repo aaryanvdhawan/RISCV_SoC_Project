@@ -101,11 +101,11 @@ PRESETS: Dict[str, List[str]] = {
         "ACU_Core",
         "FMA_Core",
         "DIV_SQRT_Core",
+        "PRF_INT_Bank",
+        "PRF_FP_Bank",
     ],
     "p55-wave2": [
         "ROB",
-        "PRF_INT",
-        "PRF_FP",
         "INT_ExecCluster",
         "Core_Ctrl_MMU",
         "SoC_Peripherals",
@@ -116,6 +116,8 @@ PRESETS: Dict[str, List[str]] = {
         "L1D_Cache_64",
         "L2_Cache",
         "FP_ExecCluster",
+        "PRF_INT",
+        "PRF_FP",
     ],
 }
 

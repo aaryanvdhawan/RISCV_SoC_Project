@@ -10,8 +10,8 @@
   "hierarchy": {
     "instantiated_by": [
       {
-        "parent_module": "RISCV_Core",
-        "instance_name": "boot_rom"
+        "parent_module": "SoC_Peripherals",
+        "instance_name": "u_boot_rom"
       }
     ],
     "submodules": []

@@ -759,15 +759,15 @@ def resolve_sky130_sram_macros(
 # Phase 5.5 Hierarchical Sky130 PDN, Fixed Die Areas & User-Macro Floorplans
 # =============================================================================
 PHASE55_PDN_DEFAULTS: Dict[str, str] = {
-    # Tier 0: Leaf compute macros (met4_only vertical rails, no met5)
+    # Tier 0: Leaf compute & PRF bank macros (met4_only vertical rails, no met5)
     "ACU_Core": "met4_only",
     "FMA_Core": "met4_only",
     "DIV_SQRT_Core": "met4_only",
     "RV32M": "met4_only",
+    "PRF_INT_Bank": "met4_only",
+    "PRF_FP_Bank": "met4_only",
     # Tier 1A: Pure-stdcell core/uncore macros (met4_only vertical rails)
     "ROB": "met4_only",
-    "PRF_INT": "met4_only",
-    "PRF_FP": "met4_only",
     "INT_ExecCluster": "met4_only",
     "Core_Ctrl_MMU": "met4_only",
     "SoC_Peripherals": "met4_only",
@@ -777,6 +777,8 @@ PHASE55_PDN_DEFAULTS: Dict[str, str] = {
     "L1D_Cache_64": "ring_met5",
     "L2_Cache": "ring_met5",
     "FP_ExecCluster": "ring_met5",
+    "PRF_INT": "ring_met5",
+    "PRF_FP": "ring_met5",
     # Tier 2: Tile & full-chip top (outer core ring + custom macro-ring tap PDN)
     "RISCV_Core_Tile": "top_ring",
     "RISCV_SoC_Top": "top_ring",
@@ -793,8 +795,10 @@ PHASE55_DIE_AREAS: Dict[str, List[float]] = {
     "L2_Cache": [0.0, 0.0, 2600.0, 2100.0],
     "INT_ExecCluster": [0.0, 0.0, 1300.0, 700.0],
     "FP_ExecCluster": [0.0, 0.0, 1560.0, 2540.0],
-    "PRF_INT": [0.0, 0.0, 1600.0, 1650.0],
-    "PRF_FP": [0.0, 0.0, 1200.0, 1950.0],
+    "PRF_INT_Bank": [0.0, 0.0, 1550.0, 550.0],
+    "PRF_FP_Bank": [0.0, 0.0, 950.0, 520.0],
+    "PRF_INT": [0.0, 0.0, 1800.0, 1850.0],
+    "PRF_FP": [0.0, 0.0, 1200.0, 1850.0],
     "SoC_Peripherals": [0.0, 0.0, 1800.0, 580.0],
     "RISCV_Core_Tile": [0.0, 0.0, 5900.0, 6000.0],
     "RISCV_SoC_Top": [0.0, 0.0, 6100.0, 6900.0],
@@ -821,6 +825,28 @@ HIERARCHICAL_FLOORPLANS: Dict[str, Dict[str, Any]] = {
             "DIV_SQRT_Core": {
                 "gen_div[0].u_div_core": {"location": [1060.0, 565.0], "orientation": "N"},
                 "gen_div[1].u_div_core": {"location": [1060.0, 1560.0], "orientation": "N"},
+            },
+        },
+    },
+    "PRF_INT": {
+        "die_area": [0.0, 0.0, 1800.0, 1850.0],
+        "macros": ["PRF_INT_Bank"],
+        "instances": {
+            "PRF_INT_Bank": {
+                "gen_bank[0].u_bank": {"location": [160.0, 50.0], "orientation": "N"},
+                "gen_bank[1].u_bank": {"location": [160.0, 650.0], "orientation": "N"},
+                "gen_bank[2].u_bank": {"location": [160.0, 1250.0], "orientation": "N"},
+            },
+        },
+    },
+    "PRF_FP": {
+        "die_area": [0.0, 0.0, 1200.0, 1850.0],
+        "macros": ["PRF_FP_Bank"],
+        "instances": {
+            "PRF_FP_Bank": {
+                "gen_bank[0].u_bank": {"location": [150.0, 50.0], "orientation": "N"},
+                "gen_bank[1].u_bank": {"location": [150.0, 620.0], "orientation": "N"},
+                "gen_bank[2].u_bank": {"location": [150.0, 1190.0], "orientation": "N"},
             },
         },
     },
@@ -852,7 +878,7 @@ HIERARCHICAL_FLOORPLANS: Dict[str, Dict[str, Any]] = {
                 "u_riscv_core.u_branch_predictor": {"location": [1850.0, 5050.0], "orientation": "N"},
             },
             "PRF_INT": {
-                "u_riscv_core.u_prf_int": {"location": [1800.0, 3150.0], "orientation": "N"},
+                "u_riscv_core.u_prf_int": {"location": [1800.0, 3050.0], "orientation": "N"},
             },
             "PRF_FP": {
                 "u_riscv_core.u_prf_fp": {"location": [1820.0, 1000.0], "orientation": "N"},
@@ -875,7 +901,29 @@ HIERARCHICAL_FLOORPLANS: Dict[str, Dict[str, Any]] = {
         "die_area": [0.0, 0.0, 6100.0, 6900.0],
         "macros": ["RISCV_Core_Tile", "SoC_Peripherals"],
         "instances": {
-            "RISCV_Core_Tile": {
+            "PRF_INT": {
+        "die_area": [0.0, 0.0, 1800.0, 1850.0],
+        "macros": ["PRF_INT_Bank"],
+        "instances": {
+            "PRF_INT_Bank": {
+                "gen_bank[0].u_bank": {"location": [160.0, 50.0], "orientation": "N"},
+                "gen_bank[1].u_bank": {"location": [160.0, 650.0], "orientation": "N"},
+                "gen_bank[2].u_bank": {"location": [160.0, 1250.0], "orientation": "N"},
+            },
+        },
+    },
+    "PRF_FP": {
+        "die_area": [0.0, 0.0, 1200.0, 1850.0],
+        "macros": ["PRF_FP_Bank"],
+        "instances": {
+            "PRF_FP_Bank": {
+                "gen_bank[0].u_bank": {"location": [150.0, 50.0], "orientation": "N"},
+                "gen_bank[1].u_bank": {"location": [150.0, 620.0], "orientation": "N"},
+                "gen_bank[2].u_bank": {"location": [150.0, 1190.0], "orientation": "N"},
+            },
+        },
+    },
+    "RISCV_Core_Tile": {
                 "u_core_tile": {"location": [100.0, 100.0], "orientation": "N"},
             },
             "SoC_Peripherals": {
@@ -1199,8 +1247,8 @@ def generate_config_yaml(
         config["FP_PDN_VSPACING"] = 1.7
         if design_name in PHASE55_LEAF_MACROS:
             config["FP_PDN_VPITCH"] = 60.0
-        elif design_name in ("PRF_INT", "PRF_FP"):
-            config["FP_PDN_VPITCH"] = 120.0
+        elif design_name in ("PRF_INT_Bank", "PRF_FP_Bank"):
+            config["FP_PDN_VPITCH"] = 100.0
         elif design_name == "ROB":
             config["FP_PDN_VPITCH"] = 100.0
         else:

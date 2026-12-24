@@ -1,0 +1,457 @@
+{
+  "module_name": "SoC_Peripherals",
+  "unit_kind": "module",
+  "category": "Top_Level",
+  "source_file": "rtl/Top_Level/SoC_Peripherals.sv",
+  "file_sha256": "264aff8a84d91d2786799878df1902153e636ad5e24126fb6405676b0a3e755e",
+  "module_sha256": "84aa910761d62ea5912871dc8a98ab48c19a71711afae7bf5995f7893ed89164",
+  "last_updated": "2026-12-24 00:38 UTC",
+  "overview": "",
+  "hierarchy": {
+    "instantiated_by": [
+      {
+        "parent_module": "RISCV_SoC_Top",
+        "instance_name": "u_peripherals"
+      }
+    ],
+    "submodules": [
+      {
+        "module_type": "axi4_if",
+        "instance_name": "bootrom_bus",
+        "description": ""
+      },
+      {
+        "module_type": "axi4_if",
+        "instance_name": "clint_bus",
+        "description": ""
+      },
+      {
+        "module_type": "axi4_if",
+        "instance_name": "plic_bus",
+        "description": ""
+      },
+      {
+        "module_type": "axi4_if",
+        "instance_name": "uart_bus",
+        "description": ""
+      },
+      {
+        "module_type": "axi4_if",
+        "instance_name": "gpio_bus",
+        "description": ""
+      },
+      {
+        "module_type": "axi4_if",
+        "instance_name": "timer_bus",
+        "description": ""
+      },
+      {
+        "module_type": "axi4_if",
+        "instance_name": "spi_bus",
+        "description": ""
+      },
+      {
+        "module_type": "BootROM_AXI",
+        "instance_name": "u_boot_rom",
+        "description": ""
+      },
+      {
+        "module_type": "CLINT_AXI",
+        "instance_name": "u_clint",
+        "description": ""
+      },
+      {
+        "module_type": "PLIC_AXI",
+        "instance_name": "u_plic",
+        "description": ""
+      },
+      {
+        "module_type": "UART_AXI",
+        "instance_name": "u_uart",
+        "description": ""
+      },
+      {
+        "module_type": "GPIO_AXI",
+        "instance_name": "u_gpio",
+        "description": ""
+      },
+      {
+        "module_type": "Timer_AXI",
+        "instance_name": "u_timer",
+        "description": ""
+      },
+      {
+        "module_type": "SPI_AXI",
+        "instance_name": "u_spi",
+        "description": ""
+      }
+    ]
+  },
+  "parameters": [],
+  "custom_types": [
+    {
+      "name": "mmio_tgt_t",
+      "kind": "enum",
+      "definition": "enum logic [3:0] { TGT_BOOTROM = 4'd0, TGT_CLINT  = 4'd1, TGT_PLIC  = 4'd2, TGT_UART  = 4'd3, TGT_GPIO  = 4'd4, TGT_TIMER  = 4'd5, TGT_SPI   = 4'd6, TGT_ERR   = 4'd7 }",
+      "description": ""
+    },
+    {
+      "name": "w_state_t",
+      "kind": "enum",
+      "definition": "enum logic [1:0] { W_IDLE, W_DATA, W_RESP }",
+      "description": ""
+    }
+  ],
+  "ports": [
+    {
+      "name": "clk",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "reset",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_mmio_araddr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "s_mmio_arlen",
+      "direction": "input",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": ""
+    },
+    {
+      "name": "s_mmio_arvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_mmio_arready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_mmio_rdata",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "s_mmio_rlast",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_mmio_rvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_mmio_rready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_mmio_rresp",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
+    },
+    {
+      "name": "s_mmio_awaddr",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "s_mmio_awlen",
+      "direction": "input",
+      "type": "logic",
+      "width": "[7:0]",
+      "description": ""
+    },
+    {
+      "name": "s_mmio_awvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_mmio_awready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_mmio_wdata",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "s_mmio_wlast",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_mmio_wvalid",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_mmio_wready",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_mmio_wstrb",
+      "direction": "input",
+      "type": "logic",
+      "width": "[3:0]",
+      "description": ""
+    },
+    {
+      "name": "s_mmio_bresp",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
+    },
+    {
+      "name": "s_mmio_bvalid",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "s_mmio_bready",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "msip_irq",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
+    },
+    {
+      "name": "mtip_irq",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
+    },
+    {
+      "name": "meip_irq",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
+    },
+    {
+      "name": "seip_irq",
+      "direction": "output",
+      "type": "logic",
+      "width": "[1:0]",
+      "description": ""
+    },
+    {
+      "name": "mtime_out",
+      "direction": "output",
+      "type": "logic",
+      "width": "[63:0]",
+      "description": ""
+    },
+    {
+      "name": "uart_tx",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "uart_rx",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "gpio_in",
+      "direction": "input",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "gpio_out",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "gpio_oe",
+      "direction": "output",
+      "type": "logic",
+      "width": "[31:0]",
+      "description": ""
+    },
+    {
+      "name": "pwm_out",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "spi_sclk",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "spi_mosi",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "spi_miso",
+      "direction": "input",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    },
+    {
+      "name": "spi_cs_n",
+      "direction": "output",
+      "type": "logic",
+      "width": "1",
+      "description": ""
+    }
+  ],
+  "state_machines": [
+    {
+      "name": "mmio_tgt_t",
+      "state_enum": "enum logic [3:0] { TGT_BOOTROM = 4'd0, TGT_CLINT  = 4'd1, TGT_PLIC  = 4'd2, TGT_UART  = 4'd3, TGT_GPIO  = 4'd4, TGT_TIMER  = 4'd5, TGT_SPI   = 4'd6, TGT_ERR   = 4'd7 }",
+      "summary": "",
+      "states": [
+        {
+          "name": "TGT_BOOTROM",
+          "encoding": "4'd0",
+          "behavior": "",
+          "transitions": ""
+        },
+        {
+          "name": "TGT_CLINT",
+          "encoding": "4'd1",
+          "behavior": "",
+          "transitions": ""
+        },
+        {
+          "name": "TGT_PLIC",
+          "encoding": "4'd2",
+          "behavior": "",
+          "transitions": ""
+        },
+        {
+          "name": "TGT_UART",
+          "encoding": "4'd3",
+          "behavior": "",
+          "transitions": ""
+        },
+        {
+          "name": "TGT_GPIO",
+          "encoding": "4'd4",
+          "behavior": "",
+          "transitions": ""
+        },
+        {
+          "name": "TGT_TIMER",
+          "encoding": "4'd5",
+          "behavior": "",
+          "transitions": ""
+        },
+        {
+          "name": "TGT_SPI",
+          "encoding": "4'd6",
+          "behavior": "",
+          "transitions": ""
+        },
+        {
+          "name": "TGT_ERR",
+          "encoding": "4'd7",
+          "behavior": "",
+          "transitions": ""
+        }
+      ]
+    },
+    {
+      "name": "w_state_t",
+      "state_enum": "enum logic [1:0] { W_IDLE, W_DATA, W_RESP }",
+      "summary": "",
+      "states": [
+        {
+          "name": "W_IDLE",
+          "encoding": "0",
+          "behavior": "",
+          "transitions": ""
+        },
+        {
+          "name": "W_DATA",
+          "encoding": "1",
+          "behavior": "",
+          "transitions": ""
+        },
+        {
+          "name": "W_RESP",
+          "encoding": "2",
+          "behavior": "",
+          "transitions": ""
+        }
+      ]
+    }
+  ],
+  "datapath_and_logic": [],
+  "documented_sha256": ""
+}
